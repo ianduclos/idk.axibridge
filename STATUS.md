@@ -3,12 +3,10 @@ project: idk.axibridge
 state: active
 updated: 2026-10-31
 machine: mac+pi
-summary: Gesture Studies device layers implemented; native activation and final Fill verification remain pending.
+summary: Fill activated with a green full suite; Gesture Studies device layers ready for Ian's native check.
 next:
-  - Ian — Keep the open Bold swell draft, then relaunch AxiBridge to check separate measurement-device layers
-  - Diagnose the Gallery browser failure and stalled full-suite run on main before acceptance
-  - Preserve the live project and activate Fill through its normal app launcher after verification
-  - Ian — check Fill in the native app after activation
+  - Ian — try Fill with gaps, holes and Detail in the reopened native app
+  - Ian — Keep a study with multiple measuring devices and check its separate device layers
   - Ian — Synthesis S4 and fresh-session MCP live-sync acceptance remain open
 handoff_for: Codex-hub
 ---
@@ -20,9 +18,24 @@ layer per device that drew ink, within the study group. Devices can be hidden
 or assigned pens independently; full-sheet placement, pins and one-step undo
 are preserved. Older combined Measure layers remain valid. Relevant generator,
 browser and MCP regression checks: 233 passed, two slow-control checks skipped;
-build and typecheck passed. Native activation
-is deferred because Ian has an unkept Bold swell draft and preview history
-open in the running app; preserve that draft before relaunching.
+build and typecheck passed. Activated with the current build on 31 October,
+after Ian closed the app. Ian's native check remains pending; the saved
+three-layer `gest-3-incomplete` project was restored.
+
+**31 October Fill activation:** Full hardware-free suite: **2,587 passed,
+three expected skips** in 1408.54 s; typecheck/build/diffcheck passed. Gallery's
+async card-readiness race was reproduced and corrected; the Fill undo test
+now waits for the actual server response. Browser-server logs use a file
+instead of an unread pipe. One initial repaired-gap browser timeout did not
+recur in 20 repetitions, all 68 source/built Fill cases or the fresh full run;
+its cause remains unproven. Test corrections are committed as `d50eace`.
+
+The normal app launcher owns its fresh backend. Fill is visible after Shape;
+native capture, Hatch and Cmd-Z were exercised on a temporary drawing. All
+test edits were undone, its recovery removed, and `gest-3-incomplete` restored
+with matching recipes, transforms, pens, settings and byte-identical saved
+geometry. Native/paper acceptance remains Ian's. Pi SSH is reachable, but no
+USB plotter is currently enumerated; the earlier pen-lift fault is unresolved.
 
 **28 October Fill wrap-up:** Fill is merged into `main` via [PR #1](https://github.com/ianduclos/idk.axibridge/pull/1)
 (`87dd6a2`), explicitly authorized by Ian after publication, with task
@@ -31,15 +44,14 @@ Detail refits reject stale revisions atomically, and abandoned/superseded hover
 searches cancel per client. Focused checks passed: 145 server/regression tests,
 68 source/built Fill browser tests, typecheck/build, and independent review probes.
 
-The latest completed full suite was **2,584 passed, three skipped, one failed**
+At that wrap-up, the latest completed suite was **2,584 passed, three skipped, one failed**
 (24m25s). Its Gesture Studies setup failure was corrected and all eight bench
 browser tests passed. The subsequent full rerun reported a Gallery browser
 failure and stalled around 33%; its owned test processes were terminated at
 wrap-up. That run is incomplete, and the Gallery traceback was not recovered.
-**The final verification gate is not green.** Native activation was deferred;
-the original live backend/project remain untouched. The initially published
-draft was subsequently merged at Ian's explicit request. Merge does not imply
-completed verification or native activation.
+At that wrap-up the verification gate was not green and activation was deferred.
+The 31 October entry above supersedes those blockers. The initially published
+draft was subsequently merged at Ian's explicit request.
 
 [Fill guide](https://github.com/ianduclos/idk.axibridge/blob/main/docs/FILL-TOOL.md) · [results, decisions and recovery handoff](https://github.com/ianduclos/idk.axibridge/blob/main/docs/superpowers/plans/2026-10-27-fill-tool-RESULTS.md)
 
