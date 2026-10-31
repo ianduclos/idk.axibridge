@@ -1,10 +1,11 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-10-28
+updated: 2026-10-31
 machine: mac+pi
-summary: Pen v2, Hand and Fill are merged and pushed to main; final Fill verification and native activation remain pending.
+summary: Gesture Studies device layers implemented; native activation and final Fill verification remain pending.
 next:
+  - Ian — Keep the open Bold swell draft, then relaunch AxiBridge to check separate measurement-device layers
   - Diagnose the Gallery browser failure and stalled full-suite run on main before acceptance
   - Preserve the live project and activate Fill through its normal app launcher after verification
   - Ian — check Fill in the native app after activation
@@ -13,6 +14,15 @@ handoff_for: Codex-hub
 ---
 
 # idk.axibridge — status
+
+**31 October Gesture Studies:** Keep with measurements now makes one named
+layer per device that drew ink, within the study group. Devices can be hidden
+or assigned pens independently; full-sheet placement, pins and one-step undo
+are preserved. Older combined Measure layers remain valid. Relevant generator,
+browser and MCP regression checks: 233 passed, two slow-control checks skipped;
+build and typecheck passed. Native activation
+is deferred because Ian has an unkept Bold swell draft and preview history
+open in the running app; preserve that draft before relaunching.
 
 **28 October Fill wrap-up:** Fill is merged into `main` via [PR #1](https://github.com/ianduclos/idk.axibridge/pull/1)
 (`87dd6a2`), explicitly authorized by Ian after publication, with task

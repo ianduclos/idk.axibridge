@@ -582,9 +582,15 @@ study dropdown inside; each study shows only its own controls.
   devices fitted as one) and the preview reports each device's run, its inks
   count (0 = nothing to read: the bench says so) and `measure_layer`. Keep with
   devices on (`POST /api/gesture-studies/keep`) makes a group: the drawing (or
-  one layer per voice) with `show: "drawing"` plus ONE "Measure" layer
-  (`show: "measure"`) on its own pen, one undo step; the Measure layer sits
-  below when every device is `under`. Slow: the hand-drawn ledger (~30 s on a
+  one layer per voice) with `show: "drawing"` plus one named "Measure · …"
+  layer per device that drew ink (`show: "measure"`, `measure_device: id`).
+  Each is independently visible and assignable to a pen; same-colour devices
+  initially share a measurement pen, distinct from the drawing's pens. All
+  members retain the full device list and are fitted together before filtering,
+  preserving panel positions. Under-devices sit below the drawing, the rest
+  above; Keep remains one undo step. Older combined Measure layers (no
+  `measure_device`) still draw all devices. Resuming any member clears the
+  selector and opens the whole study. Slow: the hand-drawn ledger (~30 s on a
   busy study) and the misfit grid (1–15 s); the rest under 0.25 s.
 - **Cost** (app venv, default values): Hand Drift 0.4 s, Drawing and its
   measure 0.3 s, Three voices 0.8 s, Conversation 1.6 s, Danced chain 4 s,

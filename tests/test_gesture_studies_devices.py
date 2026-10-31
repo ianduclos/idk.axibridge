@@ -6,7 +6,7 @@ Ian: "a selection of these to be added as a separate layer"; the pen's flight
 devices drew (fixtures written by tools/gesture_studies/freeze.py), the
 `devices` param is validated against the registry, `beside` grows the frame,
 the preview reports each device's run and what it read, and Keep with devices
-makes a group (drawing + a Measure layer on its own pen) in one undo step,
+makes a group (drawing + a named layer per device) in one undo step,
 while Keep without devices is unchanged."""
 import json
 from collections import Counter
@@ -218,6 +218,15 @@ def test_hand_drift_study_takes_devices_without_changing_its_drawing():
     doc = doc_of(params("hand_drift", {"length": 2.0}, devices=[ROSE, {"id": "meas_turning", "place": "over"}]))
     assert fingerprint(doc.layers[0].paths) == fingerprint(plain)
     assert doc.layers[1].name == "Measure" and doc.layers[1].paths
+    # Hand Drift has a separate render branch: selecting a device must still
+    # partition the same fitted sheet, including a panel beside the drawing.
+    selected = [doc_of(params("hand_drift", {"length": 2.0},
+                             devices=[ROSE, {"id": "meas_turning", "place": "over"}],
+                             show="measure", measure_device=did))
+                for did in ("heading_rose", "meas_turning")]
+    assert all(paths_of(d) for d in selected)
+    assert Counter(json.dumps(q.model_dump(), sort_keys=True) for d in selected for q in paths_of(d)) == \
+        Counter(json.dumps(q.model_dump(), sort_keys=True) for q in doc.layers[1].paths)
 
 
 def test_ledger_hand_is_pinned_at_keep():
@@ -227,27 +236,35 @@ def test_ledger_hand_is_pinned_at_keep():
 
 
 # ---------------------------------------------------------------------------
-# Keep: a group with the drawing and one Measure layer, one undo step
+# Keep: a group with the drawing and one layer per device, one undo step
 # ---------------------------------------------------------------------------
 
-def test_keep_with_devices_makes_a_group_with_a_measure_layer():
+def test_keep_with_devices_makes_independent_layers_in_register():
     from axibridge.session import session
     from axibridge.stores import pen_library
 
     before = session.project.model_copy(deep=True)
     p = params("river_zoom", devices=[RULER, ROSE])
     group, layers = session.keep_gesture_study_measured(p)
-    assert group.name == "Amazon, zooming" and [l.name for l in layers] == ["Amazon, zooming", "Measure"]
-    drawing, measure = layers
+    assert group.name == "Amazon, zooming" and [l.name for l in layers] == [
+        "Amazon, zooming", "Measure · Scale ruler", "Measure · Heading rose"]
+    drawing, *measures = layers
     assert all(l.group_id == group.id for l in layers)
-    assert drawing.source.params["show"] == "drawing" and measure.source.params["show"] == "measure"
-    assert measure.pen_id and measure.pen_id != drawing.pen_id
-    assert pen_library.get(measure.pen_id).color.lower() == "#100f0f"
-    assert drawing.transform == measure.transform                      # in register
-    assert drawing.source.params["library"] == measure.source.params["library"] == FL.current_snapshot()
+    assert drawing.source.params["show"] == "drawing"
+    assert [m.source.params["measure_device"] for m in measures] == ["scale_ruler", "heading_rose"]
+    for measure in measures:
+        assert measure.source.params["show"] == "measure"
+        assert measure.source.params["devices"] == drawing.source.params["devices"]
+        assert measure.pen_id and measure.pen_id != drawing.pen_id
+        assert pen_library.get(measure.pen_id).color.lower() == "#100f0f"
+        assert drawing.transform == measure.transform
+        assert drawing.source.params["library"] == measure.source.params["library"] == FL.current_snapshot()
+        # Regeneration (and project reload) keeps just this device's original geometry.
+        assert paths_of(doc_of(measure.source.params)) == session.source_geometry[measure.id]
     full = doc_of(p)
-    assert fingerprint(session.source_geometry[drawing.id]) == fingerprint(full.layers[0].paths)
-    assert fingerprint(session.source_geometry[measure.id]) == fingerprint(full.layers[1].paths)
+    assert session.source_geometry[drawing.id] == full.layers[0].paths
+    assert Counter(json.dumps(q.model_dump(), sort_keys=True) for m in measures for q in session.source_geometry[m.id]) == \
+        Counter(json.dumps(q.model_dump(), sort_keys=True) for q in full.layers[1].paths)
     session.undo()                                                     # one undo for the whole keep
     assert [l.id for l in session.project.layers] == [l.id for l in before.layers]
     assert [g.id for g in session.project.groups] == [g.id for g in before.groups]
@@ -258,10 +275,34 @@ def test_keep_under_puts_the_measure_layer_below():
 
     grid = {"id": "misfit_grid", "place": "under", "strength": 2.0, "clear": 0.0, "pitch": 20.0}
     _, layers = session.keep_gesture_study_measured(params("river_zoom", devices=[grid]))
-    assert [l.name for l in layers] == ["Measure", "Amazon, zooming"]
+    assert [l.name for l in layers] == ["Measure · Misfit grid", "Amazon, zooming"]
     ids = [l.id for l in session.project.layers]
     assert ids.index(layers[0].id) < ids.index(layers[1].id)          # first = bottom of the stack
     session.undo()
+
+
+def test_keep_mixed_placements_skips_empty_devices_and_preserves_panel_positions():
+    from axibridge.session import session
+
+    p = params("river_zoom", devices=[ROSE,
+        {"id": "misfit_grid", "place": "under", "clear": 0.0, "pitch": 20.0},
+        {"id": "meas_arcs", "place": "beside", "side": "bottom", "size": 50},
+        {"id": "meas_turning", "place": "beside", "side": "right", "size": 50}])
+    _, layers = session.keep_gesture_study_measured(p)
+    assert [l.name for l in layers] == ["Measure · Misfit grid", "Amazon, zooming",
+                                      "Measure · Heading rose", "Measure · Turning fan"]
+    full = doc_of(p)
+    assert Counter(json.dumps(q.model_dump(), sort_keys=True) for l in layers for q in session.source_geometry[l.id]) == \
+        Counter(json.dumps(q.model_dump(), sort_keys=True) for q in paths_of(full))
+    assert len({json.dumps(l.transform.model_dump(), sort_keys=True) for l in layers}) == 1
+
+
+def test_measure_selector_rejects_missing_device_and_non_measure_show():
+    for extra in ({"show": "measure", "measure_device": "scale_ruler"},
+                  {"show": "drawing", "measure_device": "heading_rose"},
+                  {"measure_device": "heading_rose"}):
+        with pytest.raises(ValidationError):
+            SRC.Params(**params("river_zoom", devices=[ROSE], **extra))
 
 
 def test_keep_voices_with_devices_adds_one_measure_layer():
@@ -269,7 +310,7 @@ def test_keep_voices_with_devices_adds_one_measure_layer():
 
     p = params("chorus", {"arranger.voices": 2}, devices=[{"id": "meas_air", "place": "over"}])
     group, layers = session.keep_gesture_study_measured(p)
-    assert [l.name for l in layers] == ["Chorus, several pens · black", "Chorus, several pens · red", "Measure"]
+    assert [l.name for l in layers] == ["Chorus, several pens · black", "Chorus, several pens · red", "Measure · Pen's flight"]
     assert [l.source.params.get("voice") for l in layers] == [0, 1, None]
     assert len({l.pen_id for l in layers}) == 3                         # the Measure on its own pen
     assert len({json.dumps(l.transform.model_dump(), sort_keys=True) for l in layers}) == 1
@@ -283,7 +324,7 @@ def test_keep_endpoint_with_and_without_devices():
         r = c.post("/api/gesture-studies/keep", json={"params": params("river_zoom", devices=[ROSE])})
         assert r.status_code == 200, r.text
         body = r.json()
-        assert [l["name"] for l in body["layers"]] == ["Amazon, zooming", "Measure"]
+        assert [l["name"] for l in body["layers"]] == ["Amazon, zooming", "Measure · Heading rose"]
         proj = c.get("/api/project").json()
         assert {l["group_id"] for l in proj["layers"] if l["id"] in {x["id"] for x in body["layers"]}} == \
             {body["group"]["id"]}

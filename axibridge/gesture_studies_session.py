@@ -14,12 +14,12 @@ Pens: each voice ink (a Flexoki 600 accent) goes to a pen of exactly that
 colour in the pen library, a different pen per voice; when the library has
 none, a pen named after the ink is added to it (so the next chorus reuses it).
 
-Measuring devices (study bench v3, move G): a study kept with devices on is a
-group too — the drawing's layer (or one per voice) plus ONE "Measure" layer
-holding the device inks, on its own pen, so the readings can be hidden,
-deleted or plotted on their own. Every member carries the same pinned params
-and devices (`show` says which part it draws), so they resolve the same sheet
-and stay in register. One undo step, like the chorus.
+Measuring devices: a study kept with devices on is a group too — the drawing's
+layer (or one per voice) plus a named layer per nonempty device. Each reading
+can be hidden, assigned a pen, deleted or plotted on its own. Every member
+carries the same pinned params and full device list (`show` and
+`measure_device` select its ink), so they resolve the same sheet and stay in
+register. One undo step, like the chorus.
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ def _hex(c: str) -> str:
 
 
 def measure_pen(color: str, used: set[str]) -> str:
-    """The Measure layer's pen: a library pen of exactly its colour that no
+    """A device layer's pen: a library pen of exactly its colour that no
     drawing layer of this keep uses; added when there is none."""
     want = _hex(color)
     pen = next((p for p in sorted(pen_library.all(), key=lambda p: (p.name, p.id))
@@ -75,8 +75,8 @@ class GestureStudiesSessionMixin:
 
     def keep_gesture_study_measured(self, params: dict[str, Any]) -> tuple[LayerGroup, list[CanvasLayer]]:
         """Keep a study with measuring devices as a group: the drawing (one
-        layer, or one per voice on its own pen) and a Measure layer of the
-        device inks on its own pen — one undo step."""
+        layer, or one per voice on its own pen) and a named layer per device
+        with ink — one undo step."""
         with self.render_work.mutation():
             return self._keep_measured(params)
 
@@ -85,10 +85,11 @@ class GestureStudiesSessionMixin:
         from .groups import validate_hierarchy  # noqa: PLC0415
         from .registry import get_source  # noqa: PLC0415
         from .sources._gesture_studies import studies as ST  # noqa: PLC0415
+        from .sources._gesture_studies.devices import CATALOGUE  # noqa: PLC0415
         from .sources.gesture_studies import MEASURE_NAME  # noqa: PLC0415
 
         src = get_source(SOURCE)
-        base = {k: v for k, v in params.items() if k not in ("voice", "show")}
+        base = {k: v for k, v in params.items() if k not in ("voice", "show", "measure_device")}
         base = self._completed(src, base)                     # pin once: every member, the same sheet
         p = src.Params(**base)
         if not p.devices:
@@ -110,11 +111,17 @@ class GestureStudiesSessionMixin:
             raise ValueError(f"the measuring devices found nothing to read in {label}; turn on another one")
         if not drawn:
             raise ValueError(f"{label} drew nothing to keep")
+        measured = []
+        for device in p.devices:
+            mp = {**mparams, "measure_device": device["id"]}
+            doc = gencache.generate_cached(src, mp)
+            paths = [q for layer in doc.layers for q in layer.paths]
+            if paths:
+                measured.append((device, mp, doc, paths))
         all_paths = [q for *_, paths in drawn for q in paths] + mpaths
         transform = self._placement_transform(SOURCE, mparams, mdoc, all_paths)
         pens = voice_pens([v for _, _, v, _, _ in drawn]) if voices else [None] * len(drawn)
-        mpen = measure_pen(mdoc.layers[0].color, {x for x in pens if x})
-        under = all(d["place"] == "under" for d in p.devices)
+        mpens = [measure_pen(doc.layers[0].color, {x for x in pens if x}) for _, _, doc, _ in measured]
         with self._lock:
             candidate = self._hierarchy_candidate()
             group = LayerGroup(name=label)
@@ -123,14 +130,17 @@ class GestureStudiesSessionMixin:
                                     source=LayerSource(type="generator", generator=SOURCE, params=mp),
                                     transform=transform.model_copy()), paths)
                        for (name, mp, _v, _doc, paths), pen_id in zip(drawn, pens)]
-            measure = (CanvasLayer(name=MEASURE_NAME, group_id=group.id, pen_id=mpen,
-                                   source=LayerSource(type="generator", generator=SOURCE, params=mparams),
-                                   transform=transform.model_copy()), mpaths)
-            # pen order: a Measure laid under the drawing plots (and stacks) first
-            members = [measure, *members] if under else [*members, measure]
+            below, above = [], []
+            for (device, mp, _doc, paths), pen_id in zip(measured, mpens):
+                measure = (CanvasLayer(name=f"{MEASURE_NAME} · {CATALOGUE[device['id']]['label']}",
+                                       group_id=group.id, pen_id=pen_id,
+                                       source=LayerSource(type="generator", generator=SOURCE, params=mp),
+                                       transform=transform.model_copy()), paths)
+                (below if device["place"] == "under" else above).append(measure)
+            members = [*below, *members, *above]
             candidate.layers.extend(layer for layer, _ in members)
             validate_hierarchy(candidate)
-            for pen_id in [*pens, mpen]:
+            for pen_id in [*pens, *mpens]:
                 pen = pen_library.get(pen_id) if pen_id else None
                 if pen:
                     candidate.pens_used[pen.id] = pen

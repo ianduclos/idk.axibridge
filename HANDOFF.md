@@ -1,8 +1,14 @@
 ---
 project: idk.axibridge
-updated: 2026-10-28
-entries: 32
+updated: 2026-10-31
+entries: 33
 ---
+
+### Gesture Studies device layers: native check pending — opened 2026-10-31, owner: ian
+- done: Keep splits nonempty measuring devices into named layers inside the study group. Full device list/library/placement remains on every member, with a hidden device selector applied after full-sheet fitting; legacy combined Measure layers still render. Under-devices go below the drawing; same-colour devices initially share a pen, independently assignable per layer. Resuming any member opens the full measured study. Relevant Gesture Studies generator/browser and MCP regression checks: 233 passed, two slow-control checks skipped; build/typecheck passed. Additional selected-device Hand Drift partition check passed.
+- next: Keep Ian's current Bold swell draft before relaunching AxiBridge, then try keeping it with multiple devices and hiding or assigning pens to individual device layers.
+- blockers: The native app was deliberately left running with its unkept draft and recent preview history intact. Source/build verification is provisional until Ian checks it; no hardware action or live project mutation occurred.
+- context: `tests/test_gesture_studies_devices.py`, `tests/test_gesture_studies_bench_ui.py`, `docs/MODULES.md` (Measure).
 
 ### Fill verification and native activation pending; Pen/Hand accepted and merged — opened 2026-10-22, updated 2026-10-28, owner: Codex-hub
 - done: Pen v2 and Hand accepted by Ian and fast-forwarded into local main through `8d62de5`. Fill implemented/reviewed on `codex/fill-tool` (`/Users/ianduclos/worktrees/codex/fill-tool/idk.axibridge`), including atomic revision-guarded refits and per-client/disconnect cancellation. Focused 145 server checks and 68 source/built Fill UI cases passed; typecheck/build passed. API/MCP and usage guide are documented. Ian then explicitly authorized the merge; [PR #1](https://github.com/ianduclos/idk.axibridge/pull/1) merged into main as `87dd6a2` on 28 October and the local main checkout is synchronized. Final verification and native activation remain pending.

@@ -141,7 +141,8 @@ def keep_voices(body: KeepVoices) -> dict[str, Any]:
     the study, one ordinary `gesture_studies` layer per voice inside it, each
     on its own pen (pinned once, so every voice resolves the same recipe).
     With measuring devices on (`params.devices`, any study): the group also
-    holds one "Measure" layer of the device inks on its own pen (bench v3, G)."""
+    holds one named layer per device that drew ink, each independently
+    assignable to a pen (same-colour devices initially share a pen)."""
     from .session import session  # noqa: PLC0415
 
     def keep():

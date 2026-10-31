@@ -35,8 +35,8 @@
 // with its placement (over / under / margin / beside) and two or three params.
 // The devices live in the params (`devices`), so undo, history and the preview
 // cache include them; Keep with any device on makes a group (the drawing + a
-// Measure layer on its own pen) through /api/gesture-studies/keep. A device
-// that finds nothing to read in the study says so instead of drawing nothing.
+// named layer per device, with pens chosen by ink) through /api/gesture-studies/keep.
+// A device that finds nothing to read in the study says so instead of drawing nothing.
 import { api } from './api.js';
 import { actions } from './main.js';
 import { benchProjectEpoch, openBenchShell, closeBenchShell, clearBenchError, showBenchError } from './bench_host.js';
@@ -1059,7 +1059,7 @@ export function initGestureStudiesBench() {
     </section>
     <section class="gs-section" aria-label="Controls"><div id="gs-controls"></div></section>
     <section id="gs-measure" class="gs-section gs-measure" aria-label="Measure" hidden><h4>Measure</h4>
-      <p class="hint">Readings of this drawing, laid over, under, in a margin or beside it. Off until you turn one on; Keep puts them on their own Measure layer and pen.</p>
+      <p class="hint">Readings of this drawing, laid over, under, in a margin or beside it. Off until you turn one on; Keep gives each device its own named layer, with a separately assignable pen.</p>
       <div id="gs-measure-devices"></div></section>
     <details id="gs-advanced" class="gs-advanced"><summary>Advanced</summary>
       <div id="gs-advanced-body">
@@ -1128,6 +1128,7 @@ export async function openGestureStudiesBench({ mod, params, contextKey, onKeep,
   input.values = input.values || {};
   delete input.voice;              // a chorus voice layer resumes the whole chorus
   delete input.show;               // a kept drawing / Measure layer resumes the whole measured study
+  delete input.measure_device;     // a device member resumes all devices in the study
   const inputKey = JSON.stringify(input);
   const context = `${benchProjectEpoch()}:${contextKey || `new:${mod.id}`}`;
   let draft = drafts.get(context);
@@ -1202,7 +1203,7 @@ function installPresetControls() {
     mod: owner.mod,
     getParams: () => {
       const p = copy(owner.draft.params);
-      for (const k of ['library', 'pins', 'sampled', 'voice', 'show']) delete p[k];
+      for (const k of ['library', 'pins', 'sampled', 'voice', 'show', 'measure_device']) delete p[k];
       return p;
     },
     isBusy: () => active !== owner || owner.keeping || owner.savingGallery || owner.inFlight,
@@ -1340,13 +1341,13 @@ async function keep() {
   try {
     if (isVoices(exact.study) || exact.devices?.length) {
       // one undo step on the server: a group named after the study, a layer per voice on its own pen,
-      // and with devices on, a Measure layer of the device inks on its own pen
+      // and with devices on, a named layer per device, pens chosen by ink
       const res = await api.post('/api/gesture-studies/keep', { params: exact });
       await actions.refreshProject();
       await actions.refreshResolved();
       actions.setSelectionTargets([{ kind: 'group', id: res.group.id }]);
       const pens = new Set(res.layers.map(l => l.pen_id || '')).size;
-      const measure = res.layers.some(l => l.name === 'Measure') ? ' (with Measure)' : '';
+      const measure = res.layers.some(l => l.source?.params?.show === 'measure') ? ' (with Measure)' : '';
       if (active === owner) $('gesture-studies-kept').textContent = `Kept · group ${res.group.name} · ${res.layers.length} layers on ${pens} pens${measure}`;
     } else {
       const layer = await owner.onKeep(exact);

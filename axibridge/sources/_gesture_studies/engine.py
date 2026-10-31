@@ -318,13 +318,14 @@ def measured_sheet(engine: str, recipe: dict, lib: FL.FrozenLibrary, devices: li
 
 
 def render_measured(engine: str, recipe: dict, lib: FL.FrozenLibrary, devices: list[dict],
-                    inks: list[str] | None = None):
+                    inks: list[str] | None = None, *, measure_device: str | None = None):
     """A study with devices → ((W, H) grown by any `beside` panel,
     [(tag, Path, (colour, width))] in pen order, the device notes). The tag is
     MEASURE for a device ink, else the part (or, with `inks`, the voice index).
     Drawing and devices are fitted inside the frame as ONE drawing, so the
     drawing and its Measure layer stay in register; Hand Drift's own paths are
-    used as they are (not simplified twice)."""
+    used as they are (not simplified twice). A selected device is filtered
+    AFTER fitting the whole sheet, preserving every panel's position."""
     sheet, notes = measured_sheet(engine, recipe, lib, devices)
     W, H = sheet.frame
 
@@ -356,7 +357,10 @@ def render_measured(engine: str, recipe: dict, lib: FL.FrozenLibrary, devices: l
         tagged = _tagged(sheet.inks, tag)
         styles = [ink_style(k) for _, _, k in tagged]
     fitted = _fit_inside([p for _, p, _ in tagged], W, H)
-    return (float(W), float(H)), [(t, p, s) for (t, _, _), p, s in zip(tagged, fitted, styles)], notes
+    return (float(W), float(H)), [
+        (t, p, s) for (t, _, ink), p, s in zip(tagged, fitted, styles)
+        if t != MEASURE or measure_device is None or ink.meta.get("device") == measure_device
+    ], notes
 
 
 def render(engine: str, recipe: dict, lib: FL.FrozenLibrary) -> list[Path]:

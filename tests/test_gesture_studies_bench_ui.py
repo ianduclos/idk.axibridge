@@ -353,8 +353,8 @@ def device(page, label):
 def test_measure_devices_preview_and_keep_as_a_group(ui, server):
     """Bench v3 move G: a device is a toggle with a placement; it previews as
     its own run (its own colour and width) and Keep makes a group of the
-    drawing and a Measure layer on its own pen. One that has nothing to read
-    in the study says so."""
+    drawing and a named layer per device, with pens chosen by ink. A device
+    that has nothing to read in the study says so."""
     open_bench(ui)
     ui.select_option('#gs-study', 'river_zoom')
     ready(ui)
@@ -401,7 +401,7 @@ def test_measure_devices_preview_and_keep_as_a_group(ui, server):
     assert not ui.locator('#gs-measure .gs-device[data-device="meas_stations"] .gs-device-note').count()
     shot(ui, 'measure-river-km')
 
-    # Keep: a group of the drawing and a Measure layer, the Measure on its own pen
+    # Keep: the drawing and two separately assignable, named device layers
     assert not _get(f'{server}/api/project')['layers']
     ui.click('#gesture-studies-keep')
     ui.wait_for_function("() => document.querySelector('#gesture-studies-kept').textContent.includes('Kept')")
@@ -409,11 +409,34 @@ def test_measure_devices_preview_and_keep_as_a_group(ui, server):
     proj = _get(f'{server}/api/project')
     assert len(proj['groups']) == 1 and proj['groups'][0]['name'] == 'Amazon, zooming'
     layers = proj['layers']
-    assert [layer['name'] for layer in layers] == ['Amazon, zooming', 'Measure']
+    assert [layer['name'] for layer in layers] == [
+        'Amazon, zooming', 'Measure · Stations (river km / dance seconds)', 'Measure · Heading rose']
     assert {layer['group_id'] for layer in layers} == {proj['groups'][0]['id']}
-    assert layers[1]['pen_id'] and layers[1]['pen_id'] != layers[0]['pen_id']
-    assert [layer['source']['params']['show'] for layer in layers] == ['drawing', 'measure']
+    assert all(layer['pen_id'] for layer in layers[1:])
+    assert [layer['source']['params']['show'] for layer in layers] == ['drawing', 'measure', 'measure']
+    assert [layer['source']['params']['measure_device'] for layer in layers[1:]] == [
+        'meas_stations', 'heading_rose']
     shot(ui, 'measure-kept')
+
+    # Either device member reopens the whole study, with both devices visible.
+    full_study = recipe(ui)
+    expected = {k: v for k, v in layers[1]['source']['params'].items()
+                if k not in {'voice', 'show', 'measure_device'}}
+    for index in (1, 2):
+        ui.click('#process-close')
+        ui.wait_for_timeout(500)
+        if index == 1:
+            ui.get_by_role('button', name='Enter Amazon, zooming', exact=True).click()
+        select_layer(ui, index)
+        ui.click('#process-resume')
+        ready(ui)
+        resumed = recipe(ui)
+        assert 'measure_device' not in resumed and 'show' not in resumed
+        assert resumed == expected
+        assert resumed['devices'] == full_study['devices']
+        assert device(ui, 'Heading rose').is_checked()
+        assert device(ui, 'Stations (river km / dance seconds)').is_checked()
+        assert ui.locator('#process-canvas .gs-measure-ink polyline').count() > 0
     assert not ui.errors
 
 

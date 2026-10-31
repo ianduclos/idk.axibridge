@@ -33,9 +33,10 @@ is edited, renamed, deleted or the library is refrozen:
               against the frozen device registry. `beside` grows the frame.
               Off (empty) by default: Ian, "has to be optional".
 - `show`    — with devices: `all` (the bench preview), `drawing` (the
-              drawing's layer of a kept group) or `measure` (its Measure
-              layer: the device inks alone, on their own pen). Every member of
-              the group resolves the same sheet, so they stay in register.
+              drawing's layer of a kept group) or `measure` (device inks alone).
+- `measure_device` — on a kept measurement layer, the device id it draws.
+              Null preserves older combined Measure layers. Every member keeps
+              all devices and resolves the same sheet, so they stay in register.
 
 Output: the study's frame in mm (`placement_frame`, fitted onto the bed when
 kept); ink paths simplified at 0.01 mm; closed rings closed exactly, outline
@@ -100,6 +101,8 @@ class GestureStudiesParams(BaseModel):
     devices: list[dict[str, Any]] = Field(default_factory=list, max_length=13, title="Measuring devices",
                                           json_schema_extra=_HIDDEN)
     show: Literal["all", "drawing", "measure"] = Field(default="all", title="Show", json_schema_extra=_HIDDEN)
+    measure_device: str | None = Field(default=None, max_length=64, title="Measurement device",
+                                        json_schema_extra=_HIDDEN)
 
     _recipe: dict | None = PrivateAttr(default=None)
     _run: dict | None = PrivateAttr(default=None)
@@ -116,6 +119,11 @@ class GestureStudiesParams(BaseModel):
                 raise ST.StudyError("only a study with measuring devices shows its drawing or its measure alone")
             if self.show == "measure" and self.voice is not None:
                 raise ST.StudyError("the Measure layer draws the devices of every voice: it takes no voice")
+            if self.measure_device is not None:
+                if self.show != "measure":
+                    raise ST.StudyError("a measurement device is selected only on a measure layer")
+                if self.measure_device not in {d["id"] for d in self.devices}:
+                    raise ST.StudyError("the selected measurement device is not enabled on this study")
             if self.voice is not None:
                 n = len(ST.voices_of(self.study, self._run))
                 if not n:
@@ -232,11 +240,14 @@ class GestureStudiesSource(SourceModule):
         """A study with measuring devices: the drawing's layer(s) — one per
         voice for a voices study — and a Measure layer holding the device inks,
         in pen order (the Measure layer first when every device sits under).
-        `show` keeps the drawing's or the Measure's alone (a kept group's members)."""
+        `show` keeps the drawing's or the Measure's alone; `measure_device`
+        selects one device's ink for a newly kept measurement member. Older
+        combined Measure layers have no selector and still draw all devices."""
         from ._gesture_studies import engine  # noqa: PLC0415
         st = params.study
         (W, H), items, notes = engine.render_measured(eng, recipe, lib, params.devices,
-                                                      st.inks if voices else None)
+                                                      st.inks if voices else None,
+                                                      measure_device=params.measure_device)
         measure = [(p, s) for t, p, s in items if t == engine.MEASURE]
         groups: list[tuple[Layer, list[tuple[str, float]]]] = []
         if params.show != "measure":
