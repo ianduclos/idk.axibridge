@@ -109,17 +109,22 @@ def server(frontend_mode):
         "AXIBRIDGE_CONFIG_DIR": tempfile.mkdtemp(prefix="axibridge-acceptance-"),
         "AXIBRIDGE_NO_AUTOCONNECT": "1",
     }
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "axibridge.app:create_app", "--factory",
-         "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
-        cwd=REPO, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-    )
+    # Keep diagnostics without an unread pipe: enough server output would
+    # otherwise block logging and make a browser failure look like a hang.
+    with tempfile.NamedTemporaryFile(prefix="axibridge-acceptance-server-", suffix=".log",
+                                     delete=False) as log:
+        log_path = Path(log.name)
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "axibridge.app:create_app", "--factory",
+             "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
+            cwd=REPO, env=env, stdout=log, stderr=subprocess.STDOUT,
+        )
     base = f"http://127.0.0.1:{port}"
     deadline = time.time() + BOOT_TIMEOUT_S
     while time.time() < deadline:
         if proc.poll() is not None:
-            out = (proc.stdout.read() or b"").decode()[-2000:]
-            pytest.fail(f"server exited before it answered:\n{out}")
+            out = log_path.read_text(errors="replace")[-2000:]
+            pytest.fail(f"server exited before it answered (log: {log_path}):\n{out}")
         try:
             _get(f"{base}/api/state", timeout=1.0)
             break
@@ -127,7 +132,7 @@ def server(frontend_mode):
             time.sleep(0.15)
     else:
         proc.kill()
-        pytest.fail("server never answered /api/state")
+        pytest.fail(f"server never answered /api/state (log: {log_path})")
     yield base
     proc.terminate()
     try:

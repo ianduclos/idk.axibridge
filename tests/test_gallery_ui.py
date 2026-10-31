@@ -50,6 +50,7 @@ def test_gallery_browses_filters_and_remembers_search(ui):
     _seed_asset(ui, "Eight sides", ["angular"], sides=8)
     reload_app(ui)
     _open_gallery(ui)
+    ui.wait_for_function("() => document.querySelectorAll('.gallery-card').length === 2")
     assert ui.locator(".gallery-card").count() == 2
     previews_fit = ui.evaluate("""() => [...document.querySelectorAll(
       '.gallery-card-preview, .gallery-detail-preview, .gallery-save-preview'

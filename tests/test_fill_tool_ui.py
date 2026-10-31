@@ -498,7 +498,9 @@ def test_held_refit_cannot_overwrite_external_regenerate(ui):
     ui.errors[:] = [error for error in ui.errors if not ('HTTP 409' in error and '/regenerate' in error and 'Drawing changed; refit abandoned' in error)]
     ui.wait_for_function("() => document.querySelector('#fill-effect').disabled")
     assert _get(ui.base + '/api/project')['layers'][-1]['source']['params']['subpaths'] == changed['subpaths']
-    ui.keyboard.press('Meta+z')
+    with ui.expect_response('**/api/undo') as undo:
+        ui.keyboard.press('Meta+z')
+    assert undo.value.status == 200
     ui.wait_for_function("() => !document.querySelector('#fill-detail').matches(':focus')")
     assert _get(ui.base + '/api/project')['layers'][-1]['source']['params']['subpaths'] == original['source']['params']['subpaths']
     assert not ui.errors
