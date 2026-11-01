@@ -10,11 +10,11 @@ entries: 37
 - blockers: Ian's go for the restart. Pi walk_home unverified on hardware (no USB plotter on idkpi now).
 - context: `axibridge/backends/pi_ssh.py`, `tests/test_pi_ssh.py`, `launch/axibridge_app.py` (`maximize_window`), `docs/FILL-TOOL.md`, `docs/MODULES.md` "Bench status bar", `tests/test_bench_status*.py`. Known limits: Mosca 2 and Territory benches not wired to the bar; a few kit stages sit on one percentage for 7–15 s.
 
-### Gesture Studies measurement roles as separate layers: in progress — opened 2026-11-01, owner: claude
-- done: Ian asked that studies with built-in measurements (Specimen plate, Dance atlas, Drawing and measure, Numbered atlas, Margin chart, …) keep each measurement on its own layer. The frozen kit already tags ink with `meta["measure_role"]` (chart/index/answer/shadow, rechain; `annotate` via voice_id). A background agent began the app-side split (engine.py, gesture_studies.py, gesture_studies_session.py, gesture_studies_api.py, gesture_studies_bench.js, docs/MODULES.md, new `tests/test_gesture_studies_measure_roles.py`) — uncommitted at wrapup time.
-- next: Review the diff (if the agent did not commit it), check conservation test (union of member layers == unsplit sheet) and backward compatibility of existing kept layers, run the gesture-studies tests + full suite, commit, activate with the restart above.
-- blockers: none known; frozen kit must not be edited.
-- context: `axibridge/sources/_gesture_studies/kit/measure_pairs.py` (role docstring), `axibridge/gesture_studies_session.py` (device-layer keep, the pattern to mirror).
+### Gesture Studies measurement roles as separate layers: committed, NOT activated — opened 2026-11-01, owner: ian
+- done: 99982d7. Keep splits a study's built-in measurement by kit `measure_role` into "Measure · Chart / Numbers / Answer / Shadow / Re-chain" layers beside the drawing (hidden selector `measure_role`; null = whole sheet, so older kept layers are unchanged). Splits: specimen_plate, numbered_atlas, dance_atlas, margin_chart, ledger_straight, river_taxonomy (chart+numbers), dance_triptych (+re-chain), drawing_and_measure and Sampler's annotate (chart). Not split: merged_shadow, rechain (one kind only); found_ground (its renderer drops the tag; the frozen kit was not edited). Composes with device layers (one per device) and voices. Full suite 2618 passed, 3 skipped (agent run); 14 role tests rerun green by the lead. Frozen kit diff empty.
+- next: Activate with the restart in the entry above; Ian keeps Specimen plate / Dance atlas and checks the layers. Voices + measurement path is validated but untested (no built-in study combines them). Scalebar marks stay with the drawing.
+- blockers: the restart.
+- context: `tests/test_gesture_studies_measure_roles.py`, `axibridge/sources/_gesture_studies/engine.py` (`role_of`), `docs/MODULES.md` "Gesture Studies bench".
 
 ### Selection / eraser / scissor: design — opened 2026-11-01, owner: claude
 - done: Ian's decisions recorded in ROADMAP.md "Near term — selection, eraser and scissor": live masks plus a Bake button; cut exactly; brush eraser plus a Photoshop-style transient selection (marquee/lasso/polygon) with Delete / Crop / Cut to new layer / Copy to new layer, scope selected layer or all visible.

@@ -3,10 +3,10 @@ project: idk.axibridge
 state: active
 updated: 2026-11-01
 machine: mac+pi
-summary: Bench status bar, maximized window, Fill/Outline choice, Pi Stop return-home and the expanded-bench header fix are committed but not live yet; measurement-role layers are mid-build.
+summary: Bench status bar, maximized window, Fill/Outline choice, Pi Stop return-home and the expanded-bench header fix are committed but not live yet; per-measurement study layers (99982d7) too.
 next:
   - Restart the app backend cleanly (the reopened window attached to the orphan pre-change server PID 89048), recovering Ian's draft first, then verify /api/state
-  - Finish, review and activate measurement-role layers for Gesture Studies (uncommitted work in progress)
+  - Ian — keep Specimen plate / Dance atlas and check the new per-measurement layers (99982d7)
   - Ian — check the status bar, maximized window, Fill pick-before-click and Pi Stop return-home (hardware)
   - Write the selection / eraser / scissor spec (ROADMAP "selection, eraser and scissor")
 handoff_for: ian
@@ -24,7 +24,7 @@ line-art previews, real server progress (`X-Axb-Task` header → tagged `gen`
 SSE events); the standard for new benches is in docs/MODULES.md. Expanded
 benches leave the native traffic-light corner clear (a72a528). Not live: Ian's
 reopened window attached to the old orphan backend. Measurement-role layers
-(one layer per kit `measure_role` on Keep) are being built, uncommitted.
+(one layer per kit `measure_role` on Keep) landed in 99982d7, also not live.
 
 **1 November Draw repair:** Releasing a freehand stroke called the obsolete
 `commitStroke` name after the shared committer had been renamed
