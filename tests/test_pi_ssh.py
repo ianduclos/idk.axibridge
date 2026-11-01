@@ -138,6 +138,9 @@ def test_manager_stop_with_return_home_walks_pi_home(monkeypatch):
 
     monkeypatch.setattr("axibridge.backends.pi_ssh.subprocess.run", fake_run)
     monkeypatch.setattr("axibridge.backends.pi_ssh.time.sleep", lambda s: None)
+    # status events go nowhere: an earlier test may have left the bus bound
+    # to a closed loop
+    monkeypatch.setattr("axibridge.machine.bus.emit", lambda e: None)
     m = MachineManager()
     m.select_backend("pi_ssh")
     b = m.active
