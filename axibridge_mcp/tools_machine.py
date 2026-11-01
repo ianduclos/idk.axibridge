@@ -76,8 +76,8 @@ def register(tool, targets: Targets) -> None:
     @tool
     def go_home(target: TargetName = "live") -> str:
         """MOVES THE MACHINE. Pen-up travel to the design origin (0, 0) — the
-        physical home corner only when no custom origin is set. Errors on the
-        pi_ssh backend, which has no goto."""
+        physical home corner only when no custom origin is set. On pi_ssh it
+        walks home by the EBB's step counters first."""
         c = targets.live_only(target)
         r = c.post("/api/machine/goto", {"x": 0.0, "y": 0.0})
         return f"position {r['position']}"
@@ -85,7 +85,7 @@ def register(tool, targets: Targets) -> None:
     @tool
     def stop(return_home: bool = True, target: TargetName = "live") -> str:
         """Stop the running job (safe to call any time). return_home walks the
-        carriage home afterwards (see docs/MCP.md for the pi_ssh caveat)."""
+        carriage home afterwards (pi_ssh included, via axicli walk_home)."""
         st = targets.client(target).post("/api/plot/stop", {"return_home": return_home})
         return f"stop sent — job {st.get('job_state')}"
 

@@ -42,7 +42,8 @@ Every tool takes `target`:
   `project`, `save_project` and `call_api` stay prompted: ⌘Z can't undo them.
 - `jog` is a pen-up move.
 - `go_home` goes to the design origin (0, 0): the physical home corner only
-  when there is no custom origin. The `pi_ssh` backend has no goto.
+  when there is no custom origin. On `pi_ssh` it runs axicli `walk_home`
+  (EBB step counters, so it is right even after a killed job).
 - `stop` and `pause` are always safe.
 - `call_api` refuses machine motion, calibration, non-GET `/api/limits` on
   live ("changes the machine's soft limits") and (on live) server restart,
@@ -56,9 +57,6 @@ Every tool takes `target`:
 - `project(new|open)` on a dirty project fails with "unsaved work" unless
   given `recovery_action`; on live prefer "recover", never "discard" unless
   Ian said so.
-- Known caveat: on the `pi_ssh` backend, `stop(return_home=True)` does not
-  actually move the carriage home (dead-reckoned position never changes);
-  tracked separately.
 
 ### Known residuals
 
@@ -69,7 +67,8 @@ Every tool takes `target`:
 3. `/api/connect` and `/api/backend/select` stay reachable via `call_api`.
    They only raise the pen.
 4. `stop`/`pause` on the sandbox start it needlessly.
-5. The `pi_ssh` "returned home" caveat above.
+5. (Resolved 2026-11-01: `pi_ssh` stop/go_home now walk home via axicli
+   `walk_home`; not yet verified on hardware.)
 6. Saving under the same name doesn't bump `edit_rev`, so another open
    window may keep showing a stale "unsaved" marker until its next refetch.
 7. An MCP edit that lands mid-way through one of Ian's slider drags breaks

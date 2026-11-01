@@ -98,7 +98,8 @@ class PiSshBackend(ExecutionBackend):
                 "homes to its start position). Jobs run DETACHED on the Pi: "
                 "they survive the Mac sleeping or dropping off the network, "
                 "and completion pings the Pi's ntfy topic. Stop kills the "
-                "detached job over ssh and best-effort raises the pen. "
+                "detached job over ssh, best-effort raises the pen, and "
+                "(with return-home) walks home by the EBB step counters. "
                 "Jog/pen are one ssh round-trip each (~1-2 s)."
             ),
         )
@@ -186,6 +187,23 @@ class PiSshBackend(ExecutionBackend):
             self._axicli_run(params, ["-m", "manual", "-M", "walk_y",
                                       "--walk_dist", f"{dy / 25.4:.4f}"])
         self._pos = (self._pos[0] + dx, self._pos[1] + dy)
+        return self._pos
+
+    def goto(self, x: float, y: float, params: PiSshParams) -> tuple[float, float]:
+        """Absolute pen-up move: ``walk_home`` first, then a relative walk.
+
+        The local dead-reckoned position is stale after a killed plot (the
+        job's last position never reaches the Mac), so it cannot be the
+        reference. ``walk_home`` reads the EBB's own step counters (firmware
+        ≥ 2.6.2), which survive the kill — the same mechanism AxiDraw's own
+        "return home after pause" uses. Home is where the motors were
+        enabled, i.e. the home corner this backend requires plots to start
+        from. This is what makes Stop → return home work over ssh."""
+        self._require()
+        self._axicli_run(params, ["-m", "manual", "-M", "walk_home"], timeout=120)
+        self._pos = (0.0, 0.0)
+        if x or y:
+            self.jog(x, y, params)
         return self._pos
 
     def position(self) -> tuple[float, float]:
