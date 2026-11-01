@@ -5,7 +5,7 @@ import { renderForm } from './forms.js';
 import { FaceRegions } from './linedraw_regions.js';
 import { DetailRegions } from './linedraw_detail_regions.js';
 import { beginDrawingUpdate } from './drawing_status.js';
-import { openBenchShell, closeBenchShell, showBenchError, clearBenchError, benchProjectEpoch } from './bench_host.js';
+import { benchTask, openBenchShell, closeBenchShell, showBenchError, clearBenchError, benchProjectEpoch } from './bench_host.js';
 const $ = id => document.getElementById(id);
 const copy = v => JSON.parse(JSON.stringify(v));
 const NS = 'http://www.w3.org/2000/svg';
@@ -340,19 +340,25 @@ async function run(operation) {
   $('process-status').textContent='Analyzing · 0%';
   const valid = () => active===draft && draft.token===token && draft.epoch===benchProjectEpoch();
   try {
-    let job=await api.post('/api/linedraw/jobs',{ revision,params:copy(draft.params),operation });
-    if (!valid()) { await api.del(`/api/linedraw/jobs/${job.id}`); return; }
-    draft.job=job.id;
-    while (['queued','running'].includes(job.state)) {
-      $('linedraw-message').textContent = `${job.message || 'Waiting'} · ${Math.round(job.progress*100)}%`;
-      $('process-status').textContent=`${job.message || 'Analyzing'} · ${Math.round((job.progress || 0)*100)}%`;
-      await new Promise(resolve => setTimeout(resolve,250));
-      if (!valid()) return;
-      job=await api.get(`/api/linedraw/jobs/${job.id}`);
-      if (!valid()) return;
-    }
-    if (job.state==='failed') throw new Error(job.error);
-    if (job.state!=='complete') return;
+    // the job reports its own progress; the shared status bar follows it while polling
+    const job = await benchTask('Analyzing', async task => {
+      let job=await api.post('/api/linedraw/jobs',{ revision,params:copy(draft.params),operation });
+      if (!valid()) { task.abandon(); await api.del(`/api/linedraw/jobs/${job.id}`); return null; }
+      draft.job=job.id;
+      while (['queued','running'].includes(job.state)) {
+        $('linedraw-message').textContent = `${job.message || 'Waiting'} · ${Math.round(job.progress*100)}%`;
+        $('process-status').textContent=`${job.message || 'Analyzing'} · ${Math.round((job.progress || 0)*100)}%`;
+        task.progress(Number(job.progress) || 0, job.message || '');
+        await new Promise(resolve => setTimeout(resolve,250));
+        if (!valid()) { task.abandon(); return null; }
+        job=await api.get(`/api/linedraw/jobs/${job.id}`);
+        if (!valid()) { task.abandon(); return null; }
+      }
+      if (job.state==='failed') throw new Error(job.error);
+      if (job.state!=='complete') task.abandon();
+      return job;
+    }, { done: 'Analyzed' });
+    if (!job || job.state!=='complete') return;
     draft.params=copy(job.result.params); draft.params.people ||= []; draft.params.detail_regions ||= [];
     draft.selected=draft.params.faces.length?0:-1;
     draft.selectedPerson=Math.min(draft.selectedPerson,draft.params.people.length-1);
@@ -456,7 +462,7 @@ async function keep(apply) {
   if (!active || active.busy || active.keeping || active.rendered!==key()) return;
   const draft=active; draft.keeping=true; buttons(); clearBenchError();
   try {
-    await (apply ? draft.onApply : draft.onCreate)(copy(draft.params));
+    await benchTask(apply ? 'Updating layer' : 'Keeping', task => (apply ? draft.onApply : draft.onCreate)(copy(draft.params), task), { done: apply ? 'Layer updated' : 'Kept' });
     if (active===draft) $('linedraw-message').textContent=apply?'Layer updated.':'Kept as a layer.';
   } catch(error) { if (active===draft) showBenchError(error); }
   finally { if (active===draft) { draft.keeping=false; buttons(); } }

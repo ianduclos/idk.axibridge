@@ -26,6 +26,7 @@ import { initPenMode, activatePenMode, deactivatePenMode, handlePenEscape, refre
          commitPendingPath, handlePenHistoryKey, penSettled, penLayerSelectionChanged } from "./pen.js";
 import { initShapeMode, activateShapeMode, deactivateShapeMode, handleShapeEscape } from "./shapes.js";
 import { initProcessPopup } from "./process.js";
+import { benchProgressEvent } from "./bench_host.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -1333,6 +1334,9 @@ function onEvent(ev) {
   } else if (ev.type === "job") {
     onJobEvent(ev);
   } else if (ev.type === "gen") {
+    // a bench task's progress (tagged by the request that asked for it) feeds
+    // that bench's status bar only; untagged progress is Compose's
+    if (ev.task) { benchProgressEvent(ev); return; }
     setGenProgress(ev.frac ?? 0, ev.msg || "");
     setAssetProgress(ev.frac ?? 0, ev.msg || "");
   } else if (ev.type === "project") {

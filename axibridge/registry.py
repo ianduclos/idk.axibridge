@@ -79,8 +79,10 @@ _progress: ContextVar[Callable[[float, str], None] | None] = ContextVar(
 )
 
 
-def report_progress(frac: float, msg: str = "") -> None:
-    """Cheap to call in inner loops: a sink decides throttling, not the module."""
+def report_progress(frac: float | None, msg: str = "") -> None:
+    """Cheap to call in inner loops: a sink decides throttling, not the module.
+    ``frac`` None: a stage message whose share of the whole is unknown (the
+    bench status bar stays indeterminate and shows the message)."""
     checkpoint()
     cb = _progress.get()
     if cb is not None:

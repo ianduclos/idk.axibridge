@@ -37,7 +37,7 @@ from .assets import AssetStore, SEQUENCE_FRAME_RE, asset_store, safe_asset_name
 from .fill_geometry import MAX_ANCHORS, MAX_RING_VERTICES
 from .compose import PaperGuide, PlotOptions, Project
 from .estimate import EstimatorConstants, MotionParams, plan_job
-from .events import bus
+from .events import bus, progress_sink
 from .machine import SoftLimits, manager
 from .process import ProcessModule
 from .registry import describe_modules, get_effect, get_source, progress_scope
@@ -372,20 +372,8 @@ class GenerateBody(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
-def _gen_progress_sink() -> Any:
-    """SSE sink for report_progress: the generate request itself blocks until
-    done (the button awaits it), so progress is broadcast-only UI feed.
-    Throttled here, not in the modules — they may call per inner-loop row."""
-    last = {"t": 0.0, "frac": -1.0, "msg": ""}
-
-    def sink(frac: float, msg: str = "") -> None:
-        now = time.monotonic()
-        if msg == last["msg"] and now - last["t"] < 0.1 and frac - last["frac"] < 0.02:
-            return
-        last.update(t=now, frac=frac, msg=msg)
-        bus.emit({"type": "gen", "frac": round(min(max(frac, 0.0), 1.0), 3), "msg": msg})
-
-    return sink
+#: the shared SSE progress sink (events.progress_sink): tags a bench task's events
+_gen_progress_sink = progress_sink
 
 
 #: live-preview responses cap their point count; the wire and the canvas both

@@ -118,8 +118,10 @@ Contract:
   width x height field: `Session._placement_transform` bakes portrait's
   quarter-turn into the layer's affine at creation).
 - Slow generators should call `registry.report_progress(frac, msg)` from
-  their loops — it feeds the Generate button's load bar over SSE and is a
-  no-op outside a request. Call it freely; the API layer throttles.
+  their loops — it feeds the Generate button's load bar over SSE (and a
+  bench's status bar, see "Bench status bar") and is a no-op outside a
+  request. Call it freely; the API layer throttles. `frac=None` sends a stage
+  message whose share of the whole is unknown.
 - **Pixel-space image generators** (the plotterfun family): subclass
   `sources/_pixelgen.PixelGenParams` (image/rotate/width/show_map + the
   collapsed Image processing group), sample darkness 0–255 through
@@ -446,6 +448,48 @@ structural edits. Locks affect Scatter only. `pole_spacing` optionally thins
 whole routes after boundary filtering and before mark styling; zero preserves
 the existing geometry. It compares closest sampled approaches within 12 mm of
 each pole, not global curve clearance.
+
+### Bench status bar (2026-11-01) — the standard for every bench
+
+Every bench popup has one status line at its bottom (`#bench-status`, owned by
+`static/js/bench_host.js`). It names the step that is running with a live
+elapsed timer, turns determinate with the stage message when the server
+reports progress, and afterwards keeps "Recomposed in 3.2 s" until the next
+step. A new bench gets it by following two rules:
+
+1. **Client: wrap every call that can take more than a moment** — previews,
+   generate/regenerate, Keep, writers, anything that plays a score:
+
+   ```js
+   const out = await benchTask('Recomposing', task => api.post(url, body, task), { done: 'Recomposed' });
+   ```
+
+   `task` doubles as the request options: it sends `X-Axb-Task`, so the
+   progress events that request causes come back tagged for this bench (and
+   Compose's generator bar ignores them). Add a signal with
+   `{ ...task, signal }`. A Keep through the adapter's `onKeep`/`onCreate`
+   passes it on: `task => owner.onKeep(exact, task)`. Job-style work that polls
+   feeds the bar itself with `task.progress(frac, msg)` (Line drawing);
+   superseded work that returns normally calls `task.abandon()`. Errors are
+   re-thrown: show them with `showBenchError` as before. Overlapping tasks
+   stack. Quick calls (validation, catalogue reads) need no wrapper; under
+   150 ms a task never shows a busy state, only its time.
+2. **Server: the slow path streams progress.** A route a bench calls wraps its
+   work in `events.progress_feed()` (the generator preview/generate routes
+   already do; `synthesis_api`, `gesture_studies_api` and `mosca_api` do it in
+   their `_call`/`call` helper), and the work calls
+   `registry.report_progress(frac, msg)` at natural loop points: per layer,
+   per hand, per relation, per study. Frozen research code is never edited for
+   this — progress goes in the app-side wrappers, as in
+   `_gesture_studies/engine.py` (`stage_progress`: every kit stage is a step,
+   a renderer's marks are sub-steps) and `_synthesis/engine.py` (a play reports
+   the layer it grows, then the renderers inking the layers; writers report
+   the layer with no fraction because they play many trial scores). A path
+   that cannot report stays indeterminate: busy, elapsed, and how long the
+   last step took — still honest, just less precise.
+
+Tests: `tests/test_bench_status.py` (tagged progress from the slow routes),
+`tests/test_bench_status_ui.py` (what the bar shows during and after a step).
 
 
 ### Hand Drift bench (2026-10-17)

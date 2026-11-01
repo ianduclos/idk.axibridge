@@ -14,6 +14,12 @@ argument through, so output is unchanged (the parity test runs through them).
 
 One synthesis plays at a time (`_PLAY`): the executor's per-layer cache is a
 plain OrderedDict shared by the process.
+
+Progress (the bench status bar): `_grow_layer` is wrapped (pass-through) so a
+play reports "growing layer 3 of 10" over the first half of the bar, and the
+loaded Gesture Studies engine's stage plan counts the renderers that ink each
+layer over the second. A writer (compose / recompose) may play many trial
+scores, so it reports the layer it is growing with no fraction.
 """
 from __future__ import annotations
 
@@ -60,6 +66,37 @@ def _hooked(fn):
     return wrapped
 
 
+GROW = (0.05, 0.55)      # a play's bar: growing the layers, then inking them (renderer steps)
+INK = (0.55, 0.95)
+
+
+def _growing(fn):
+    """`_synth._grow_layer(rec, L, k, ...)`: one layer grown, as a step of the play."""
+    @functools.wraps(fn)
+    def wrapped(rec, L, k, *a, **kw):
+        plan = _gse._PLAN.get()
+        n = max(1, len(rec.get("layers") or ()))
+        msg = f"growing layer {k + 1} of {n} · {L.get('role', '')}".rstrip(" ·")
+        if plan is None:
+            report_progress(None, msg)
+            return fn(rec, L, k, *a, **kw)
+        plan.at(GROW[0] + (GROW[1] - GROW[0]) * k / n, msg)
+        plan.paused += 1                 # a sealed layer's own kit stages are inside this step
+        try:
+            return fn(rec, L, k, *a, **kw)
+        finally:
+            plan.paused -= 1
+            plan.at(GROW[0] + (GROW[1] - GROW[0]) * (k + 1) / n, msg)
+    wrapped._syn_hooked = True
+    return wrapped
+
+
+def _play_plan(score: dict):
+    """A stage plan for one play: its visible layers' renderers fill INK."""
+    visible = sum(1 for L in score.get("layers") or () if L.get("role") != _synth.UNSEEN)
+    return _gse.stage_progress(max(1, visible), INK[0], INK[1], kinds={"renderer"}, start=GROW[0])
+
+
 def install_hooks() -> None:
     global _HOOKED
     if _HOOKED:
@@ -69,6 +106,8 @@ def install_hooks() -> None:
         for rid, r in list(reg.items()):
             if not getattr(r.fn, "_syn_hooked", False):
                 reg[rid] = dataclasses.replace(r, fn=_hooked(r.fn))
+    if not getattr(_synth._grow_layer, "_syn_hooked", False):
+        _synth._grow_layer = _growing(_synth._grow_layer)
     # a stray `library.default()` inside the kit must reach the frozen library, never a research path
     _kl._DEFAULT = FL.FrozenLibrary()
     _HOOKED = True
@@ -99,10 +138,11 @@ def play(score: dict, lib: FL.FrozenLibrary) -> tuple[Any, list[dict] | None]:
             return hit
         report_progress(0.05, "playing the score")
         bare = {**score, "devices": []}
-        sheet = _synth.run(bare, library=lib)
+        with _play_plan(score):
+            sheet = _synth.run(bare, library=lib)
         notes = None
         if score.get("devices"):
-            report_progress(0.9, "measuring")
+            report_progress(0.95, "measuring")
             specs = DV.check_specs(score["devices"], lib)
             sheet, notes = DV.apply(sheet, specs, lib, memo_key=json.dumps([score_hash(bare), lib_key(lib)]))
         report_progress(0.97, f"{len(sheet.inks)} ink paths")
@@ -120,17 +160,21 @@ def clear() -> None:
 
 def compose(writer: str, *, lib: FL.FrozenLibrary, **kw) -> dict:
     with _PLAY:
+        report_progress(None, f"composing with {writer}")
         return _writers.compose(writer, library=lib, **kw)
 
 
 def recompose(score: dict, *, lib: FL.FrozenLibrary, **kw) -> dict:
     with _PLAY:
+        report_progress(None, "recomposing")
         return _writers.recompose(score, library=lib, **kw)
 
 
 def pin(score: dict, ids, *, lib: FL.FrozenLibrary) -> dict:
     with _PLAY:
-        return _synth.pin(score, ids, library=lib)
+        report_progress(0.05, "locking: playing the score")
+        with _play_plan(score):
+            return _synth.pin(score, ids, library=lib)
 
 
 def validate(score: dict, lib: FL.FrozenLibrary) -> dict:

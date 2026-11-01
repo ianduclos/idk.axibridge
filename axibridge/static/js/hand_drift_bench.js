@@ -4,7 +4,7 @@
 // Keep creates a new layer through the normal creation path; Resume copies a
 // kept layer's recipe into a fresh draft.
 import { api } from './api.js';
-import { benchProjectEpoch, openBenchShell, closeBenchShell, clearBenchError, showBenchError } from './bench_host.js';
+import { benchProjectEpoch, benchTask, openBenchShell, closeBenchShell, clearBenchError, showBenchError } from './bench_host.js';
 import { openGallerySave } from './gallery.js';
 import { createPresetControls } from './module_library.js';
 
@@ -323,7 +323,7 @@ async function requestPreview() {
   owner.inFlight = true; owner.queued = false; owner.error = false;
   clearBenchError(); renderControls();
   try {
-    const output = await api.post('/api/generators/preview', { module: owner.mod.id, params: exact });
+    const output = await benchTask('Drawing the line', task => api.post('/api/generators/preview', { module: owner.mod.id, params: exact }, task), { done: 'Line drawn' });
     if (active !== owner || key() !== expected) return;
     owner.output = output; owner.renderedKey = expected;
     const svg = $('process-canvas');
@@ -363,7 +363,7 @@ async function keep() {
   const owner = active, exact = copy(owner.draft.params);
   owner.keeping = true; clearBenchError(); renderControls();
   try {
-    const layer = await owner.onKeep(exact);
+    const layer = await benchTask('Keeping', task => owner.onKeep(exact, task), { done: 'Kept' });
     if (active === owner) $('hand-drift-kept').textContent = `Kept · ${layer?.name || 'layer'}`;
   } catch (error) {
     if (active === owner) showBenchError(error); // no automatic retry of writes

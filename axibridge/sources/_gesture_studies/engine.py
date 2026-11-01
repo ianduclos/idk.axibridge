@@ -18,6 +18,14 @@ Preview cancellation: the frozen kit never calls the app's `checkpoint()`;
 inner loops (grammar restyle, regime render) with checkpoint calls. The
 wrappers only call `checkpoint()` and `report_progress()` and pass every
 argument through, so output is unchanged (the parity test runs through them).
+
+Progress (the bench status bar, docs/MODULES.md): while a `stage_progress`
+plan is active, every finished kit stage is one step of the plan and a
+renderer's marks (each a `regime.render` call for nib-style renderers) are
+sub-steps of its step, so a slow study reports "step 3 of 8 · renderer nib ·
+mark 120 of 400". The plan's total is an estimate from the recipe (arrangers
+may call voices more often), so the fraction never goes backwards and stops
+short of 1 until the run returns.
 """
 from __future__ import annotations
 
@@ -26,6 +34,8 @@ import functools
 import json
 import threading
 from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import numpy as np
 
@@ -41,11 +51,74 @@ from .kit._research import regime as _regime
 _HOOKED = False
 
 
-def _stage(fn):
+class _Plan:
+    """Step progress of one run: `total` estimated steps mapped onto [lo, hi]."""
+
+    def __init__(self, total: int, lo: float, hi: float, kinds, start: float | None = None) -> None:
+        self.total, self.lo, self.hi, self.kinds = max(1, int(total)), lo, hi, kinds
+        self.done = 0
+        self.sub = [0, 0]           # marks inked / marks given, inside a renderer step
+        self.paused = 0             # >0: steps are counted by an outer wrapper (synthesis growth)
+        self.best = lo if start is None else start     # an outer wrapper may report below lo first
+
+    def counts(self, kind: str) -> bool:
+        return not self.paused and (self.kinds is None or kind in self.kinds)
+
+    def report(self, msg: str) -> None:
+        done = self.done + (self.sub[0] / self.sub[1] if self.sub[1] else 0.0)
+        frac = self.lo + (self.hi - self.lo) * min(0.99, done / max(self.total, self.done + 1))
+        self.best = max(self.best, frac)
+        report_progress(self.best, msg)
+
+    def at(self, frac: float, msg: str) -> None:
+        """An outer wrapper's own fraction (never backwards)."""
+        self.best = max(self.best, frac)
+        report_progress(self.best, msg)
+
+    def step_label(self, kind: str, mid: str, finished: bool = False) -> str:
+        k = self.done if finished else self.done + 1
+        of = f" of {self.total}" if k <= self.total else ""     # past the estimate: no false total
+        return f"step {k}{of} · {kind} {mid}"
+
+
+_PLAN: ContextVar["_Plan | None"] = ContextVar("gesture_studies_stage_plan", default=None)
+
+
+@contextmanager
+def stage_progress(total: int, lo: float = 0.05, hi: float = 0.95, kinds=None, start: float | None = None):
+    """Report each kit stage (of `kinds`; None = every kind) as a step of ~`total`."""
+    plan = _Plan(total, lo, hi, kinds, start)
+    token = _PLAN.set(plan)
+    try:
+        yield plan
+    finally:
+        _PLAN.reset(token)
+
+
+def recipe_steps(recipe: dict) -> int:
+    """Estimated kit stages of a recipe: per part a voice, its modulators and a
+    renderer, plus the arranger."""
+    parts = recipe.get("parts") or []
+    return 1 + sum(2 + len(p.get("modulators") or []) for p in parts if isinstance(p, dict))
+
+
+def _stage(fn, kind: str = "stage", mid: str = ""):
     @functools.wraps(fn)
     def wrapped(*a, **k):
         checkpoint()
-        out = fn(*a, **k)
+        plan = _PLAN.get()
+        if plan is not None and plan.counts(kind):
+            marks = a[1] if len(a) > 1 else k.get("marks")
+            plan.sub = [0, len(marks) if kind == "renderer" and hasattr(marks, "__len__") else 0]
+            plan.report(plan.step_label(kind, mid))
+            try:
+                out = fn(*a, **k)
+            finally:
+                plan.sub = [0, 0]
+            plan.done += 1
+            plan.report(plan.step_label(kind, mid, finished=True))
+        else:
+            out = fn(*a, **k)
         checkpoint()
         return out
     wrapped._gs_hooked = True
@@ -61,19 +134,34 @@ def _loop(fn):
     return wrapped
 
 
+def _ink_loop(fn):
+    """`regime.render`: one mark inked. Inside a renderer step it is a sub-step."""
+    @functools.wraps(fn)
+    def wrapped(*a, **k):
+        checkpoint()
+        out = fn(*a, **k)
+        plan = _PLAN.get()
+        if plan is not None and plan.sub[1] and not plan.paused:
+            plan.sub[0] = min(plan.sub[0] + 1, plan.sub[1])
+            plan.report(f"inking mark {plan.sub[0]} of {plan.sub[1]}")
+        return out
+    wrapped._gs_hooked = True
+    return wrapped
+
+
 def install_hooks() -> None:
     global _HOOKED
     if _HOOKED:
         return
     _kit.discover()
-    for mods in _core._REGISTRY.values():
+    for kind, mods in _core._REGISTRY.items():
         for mid, m in list(mods.items()):
             if not getattr(m.fn, "_gs_hooked", False):
-                mods[mid] = dataclasses.replace(m, fn=_stage(m.fn))
-    for mod, name in ((_grammar, "restyle"), (_regime, "render")):
+                mods[mid] = dataclasses.replace(m, fn=_stage(m.fn, str(kind), str(mid)))
+    for mod, name, wrap in ((_grammar, "restyle", _loop), (_regime, "render", _ink_loop)):
         f = getattr(mod, name)
         if not getattr(f, "_gs_hooked", False):
-            setattr(mod, name, _loop(f))
+            setattr(mod, name, wrap(f))
     _HOOKED = True
 
 
@@ -173,7 +261,8 @@ def run_kit(recipe: dict, lib: FL.FrozenLibrary):
             _SHEETS.move_to_end(key)
             return hit
     report_progress(0.05, "drawing the study")
-    sheet = _kit.run(recipe, library=lib)
+    with stage_progress(recipe_steps(recipe), 0.05, 0.95):
+        sheet = _kit.run(recipe, library=lib)
     report_progress(0.95, f"{len(sheet.inks)} ink paths")
     with _SHEETS_LOCK:
         _SHEETS[key] = sheet

@@ -8,6 +8,7 @@ import { api } from "./api.js";
 import { actions } from "./main.js";
 import {
   benchProjectEpoch,
+  benchTask,
   clearBenchError,
   closeBenchShell,
   openBenchShell,
@@ -657,9 +658,9 @@ async function keep() {
   const button = $("process-keep");
   button.disabled = true;
   try {
-    const layer = active.onKeep
-      ? await active.onKeep(copy(exact))
-      : await api.post("/api/layers/generate", { module: active.mod.id, params: copy(exact) });
+    const layer = await benchTask("Keeping", task => active.onKeep
+      ? active.onKeep(copy(exact), task)
+      : api.post("/api/layers/generate", { module: active.mod.id, params: copy(exact) }, task), { done: "Kept" });
     if (!active || branch() !== b || recipeKey(b) !== key) return;
     b.kept = layer?.name || "layer";
     b.keptKey = key;
@@ -841,7 +842,7 @@ async function requestPreview() {
   clearBenchError();
   renderChrome();
   try {
-    const out = await api.post("/api/generators/preview", { module: active.mod.id, params: copy(exact) });
+    const out = await benchTask("Reading", task => api.post("/api/generators/preview", { module: active.mod.id, params: copy(exact) }, task), { done: "Read" });
     if (!active || serial !== openSerial || active.draft.active !== branchId) return;
     b.awaiting = false;
     b.renderedKey = key;

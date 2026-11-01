@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
-from typing import Any, AsyncIterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, AsyncIterator, Callable, Iterator
 
 
 #: pushed into every subscriber queue at shutdown — see EventBus.close.
@@ -95,3 +98,54 @@ class EventBus:
 
 
 bus = EventBus()
+
+
+# -- generation progress over SSE ---------------------------------------------
+#
+# ``registry.report_progress`` is a no-op until a request installs a sink; this
+# is the one sink, broadcasting ``{"type": "gen", "frac", "msg"}``. A request
+# that carries an ``X-Axb-Task`` header (a bench task: ``benchTask`` in
+# static/js/bench_host.js) gets its events tagged ``"task": <id>`` so the bench
+# status bar follows its own task and Compose's generator bar ignores it.
+# ``app.TaskTagMiddleware`` sets the tag; the contextvar survives the threadpool.
+
+TASK_HEADER = "x-axb-task"
+_TASK_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+progress_task: ContextVar[str | None] = ContextVar("axibridge_progress_task", default=None)
+
+
+def clean_task_tag(value: str | None) -> str | None:
+    """A header value as a task tag, or None when it is not a short plain id."""
+    return value if value and _TASK_RE.match(value) else None
+
+
+def progress_sink() -> Callable[[float, str], None]:
+    """SSE sink for report_progress. The request itself blocks until done (the
+    caller awaits it), so progress is a broadcast-only UI feed. Throttled here,
+    not in the modules: they may call per inner-loop row."""
+    last = {"t": 0.0, "frac": -1.0, "msg": ""}
+    task = progress_task.get()
+
+    def sink(frac: float | None, msg: str = "") -> None:
+        now = time.monotonic()
+        moved = (frac or 0.0) - last["frac"] if frac is not None else 0.0
+        if msg == last["msg"] and now - last["t"] < 0.1 and moved < 0.02:
+            return
+        last.update(t=now, frac=-1.0 if frac is None else frac, msg=msg)
+        value = None if frac is None else round(min(max(frac, 0.0), 1.0), 3)
+        event: dict[str, Any] = {"type": "gen", "frac": value, "msg": msg}
+        if task:
+            event["task"] = task
+        bus.emit(event)
+
+    return sink
+
+
+@contextmanager
+def progress_feed() -> Iterator[None]:
+    """Stream this request's report_progress calls as SSE ``gen`` events.
+    Slow bench endpoints wrap their work in it (docs/MODULES.md, "Bench status bar")."""
+    from .registry import progress_scope  # noqa: PLC0415 — registry imports the model; keep events light
+
+    with progress_scope(progress_sink()):
+        yield

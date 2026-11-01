@@ -541,6 +541,13 @@
         </details>
       </aside>
     </div>
+    <div id="bench-status" class="bench-status" data-state="idle">
+      <div class="bench-status-track" aria-hidden="true"><div id="bench-status-bar"></div></div>
+      <span id="bench-status-label" role="status" aria-live="polite">Ready</span>
+      <span id="bench-status-elapsed" class="bench-status-elapsed" aria-hidden="true"></span>
+      <span id="bench-status-msg" class="bench-status-msg hint"></span>
+      <span id="bench-status-last" class="bench-status-last hint"></span>
+    </div>
     <div class="bench-machine"><span class="hint">Bench previews do not plot. Return to Compose to plot a kept layer.</span><button id="process-stop" class="danger" disabled>Stop plot</button></div>
   </div>
 </div>

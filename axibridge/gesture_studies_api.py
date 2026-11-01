@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from .events import progress_feed
 from .gesture_studies_store import gesture_study_store
 from .gesture_studies_thumbs import thumbnails
 from .sources._gesture_studies import devices as DV
@@ -23,8 +24,11 @@ router = APIRouter(prefix="/gesture-studies")
 
 
 def _call(fn, *args, **kwargs):
+    """Run a route's work: errors as HTTP, and its progress (a Keep resolving
+    every voice, a sampler validating) streamed to the bench status bar."""
     try:
-        return fn(*args, **kwargs)
+        with progress_feed():
+            return fn(*args, **kwargs)
     except KeyError as exc:
         raise HTTPException(404, str(exc).strip("'")) from exc
     except ValidationError as exc:

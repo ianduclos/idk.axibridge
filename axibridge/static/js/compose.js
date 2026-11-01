@@ -329,8 +329,8 @@ export function initComposeTab() {
       mod: benchMod,
       params: benchParams,
       onReroll: (params) => rollSeed(moduleSchema, params),
-      onCreate: async (params) => {
-        const layer = await api.post("/api/layers/generate", { module: moduleId, params });
+      onCreate: async (params, task) => {   // task: a bench task's request options (bench_host.js benchTask)
+        const layer = await api.post("/api/layers/generate", { module: moduleId, params }, task);
         // Keep stays open, so retain the caller's object even if an unrelated
         // selection has replaced the Generate panel's current parameters.
         Object.assign(benchParams, params);

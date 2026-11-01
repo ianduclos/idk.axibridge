@@ -39,7 +39,7 @@ import { renderForm } from "./forms.js";
 import { openGallerySave } from "./gallery.js";
 import { createPresetControls } from "./module_library.js";
 import { benchAdapter, benchDescriptor, benchUnavailableReason, registerBenchAdapter } from "./bench_registry.js";
-import { initBenchHost, openBenchShell, closeBenchShell, clearBenchError, showBenchError } from "./bench_host.js";
+import { benchTask, initBenchHost, openBenchShell, closeBenchShell, clearBenchError, showBenchError } from "./bench_host.js";
 import {
   closeSecondReadingBench,
   initSecondReadingBench,
@@ -227,14 +227,14 @@ export function openProcessLayerBench(id) {
   adapter.open({
     mod, params, contextKey: `layer:${layer.id}`,
     sourceLayerId: moduleId === 'linedraw_v3' ? layer.id : undefined,
-    onApply: moduleId === 'linedraw_v3' ? async (exact) => {
-      const updated = await api.post(`/api/layers/${layer.id}/regenerate`, { params: exact });
+    onApply: moduleId === 'linedraw_v3' ? async (exact, task) => {
+      const updated = await api.post(`/api/layers/${layer.id}/regenerate`, { params: exact }, task);
       await actions.refreshProject();
       await actions.refreshResolved();
       return updated;
     } : undefined,
-    onCreate: async (exact) => {
-      const kept = await api.post("/api/layers/generate", { module: moduleId, params: exact });
+    onCreate: async (exact, task) => {      // task: a bench task's request options (bench_host.js benchTask)
+      const kept = await api.post("/api/layers/generate", { module: moduleId, params: exact }, task);
       await actions.refreshProject();
       await actions.refreshResolved();
       actions.setSelection([kept.id]);
@@ -494,7 +494,7 @@ async function commit() {
   updateGenericActions();
   clearBenchError();
   try {
-    await onCreate(params);
+    await benchTask('Creating layer', task => onCreate(params, task), { done: 'Layer created' });
     // A completed write cannot be canceled by closing the popup. Never close
     // a different bench that opened while this command was in flight.
     if (ownerSession === viewSession && renderedKey === key && !isSecondReadingBenchOpen()) close();
@@ -584,7 +584,7 @@ async function render() {
   const key = JSON.stringify({ module: cur.mod.id, params });
   clearBenchError();
   try {
-    const out = await api.post('/api/generators/preview', { module: cur.mod.id, params });
+    const out = await benchTask('Resolving preview', task => api.post('/api/generators/preview', { module: cur.mod.id, params }, task), { done: 'Preview resolved' });
     if (serial === renderSerial && !$("process-popup").hidden && !isSecondReadingBenchOpen() && key === currentKey()) {
       draw(out.lines || []);
       renderedKey = key;

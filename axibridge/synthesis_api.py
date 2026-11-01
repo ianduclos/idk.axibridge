@@ -17,6 +17,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
+from .events import progress_feed
 from .synthesis_store import synthesis_store
 
 router = APIRouter(prefix="/synthesis")
@@ -32,7 +33,8 @@ def _call(fn, *args, **kwargs):
     from .sources._synthesis import frozen_library as FL  # noqa: PLC0415
     from .sources._synthesis.kit import core  # noqa: PLC0415
     try:
-        return fn(*args, **kwargs)
+        with progress_feed():       # writers, plays and pins stream progress to the bench status bar
+            return fn(*args, **kwargs)
     except KeyError as exc:
         raise HTTPException(404, str(exc).strip("'")) from exc
     except ValidationError as exc:

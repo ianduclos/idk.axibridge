@@ -1,6 +1,6 @@
 // A recorded trajectory editor; all ink comes from the registered Mosca source.
 import { api } from './api.js';
-import { openBenchShell, closeBenchShell, clearBenchError, showBenchError } from './bench_host.js';
+import { benchTask, openBenchShell, closeBenchShell, clearBenchError, showBenchError } from './bench_host.js';
 const $ = id => document.getElementById(id);
 const copy = x => JSON.parse(JSON.stringify(x));
 let active = null;
@@ -119,7 +119,7 @@ async function select(record) {
   $('process-canvas').replaceChildren(); update(); clearBenchError();
   $('process-status').textContent = 'Loading recording…';
   try {
-    const meta = await api.post('/api/mosca/prepare',{id:record.id});
+    const meta = await benchTask('Loading recording', task => api.post('/api/mosca/prepare',{id:record.id},task), { done: 'Recording loaded' });
     if (active !== owner || selection !== owner.selection) return;
     owner.params.recording = meta.recording; owner.params.progress = 1; owner.meta = meta;
     invalidate();
@@ -165,7 +165,7 @@ async function preview() {
   const owner = active, serial = ++owner.serial, exact = copy(owner.params);
   owner.abort = new AbortController(); clearBenchError();
   try {
-    const output = await api.post('/api/mosca/preview',{params:exact},{signal:owner.abort.signal});
+    const output = await benchTask('Drawing', task => api.post('/api/mosca/preview',{params:exact},{...task,signal:owner.abort.signal}), { done: 'Drawn' });
     if (active !== owner || serial !== owner.serial) return;
     owner.output = output; owner.rendered = JSON.stringify(exact);
     const svg = $('process-canvas'); svg.replaceChildren();
@@ -192,7 +192,7 @@ async function keep() {
   if (!active || $('mosca-keep').disabled) return;
   stop(); const owner = active, exact = copy(owner.params); owner.keeping = true; update(); clearBenchError();
   try {
-    await owner.onKeep(exact);
+    await benchTask('Keeping', task => owner.onKeep(exact, task), { done: 'Kept' });
     if (active === owner) $('mosca-kept').textContent = 'Kept as a new layer';
   } catch (error) { if (active === owner) showBenchError(error); }
   finally { owner.keeping = false; if (active === owner) { $('process-mosca').inert = false; update(); } }

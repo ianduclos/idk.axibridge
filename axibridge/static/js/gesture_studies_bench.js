@@ -39,7 +39,7 @@
 // A device that finds nothing to read in the study says so instead of drawing nothing.
 import { api } from './api.js';
 import { actions } from './main.js';
-import { benchProjectEpoch, openBenchShell, closeBenchShell, clearBenchError, showBenchError } from './bench_host.js';
+import { benchProjectEpoch, benchTask, openBenchShell, closeBenchShell, clearBenchError, showBenchError } from './bench_host.js';
 import { openGallerySave } from './gallery.js';
 import { createPresetControls } from './module_library.js';
 import { canon, holds, reasonOf } from './when.js';
@@ -1312,7 +1312,7 @@ async function requestPreview() {
   owner.timer = setInterval(() => { if (active === owner && owner.inFlight) renderStatus(); }, 500);
   renderControls();
   try {
-    const output = await api.post('/api/generators/preview', { module: owner.mod.id, params: exact });
+    const output = await benchTask('Drawing the study', task => api.post('/api/generators/preview', { module: owner.mod.id, params: exact }, task), { done: 'Study drawn' });
     owner.lastMs = performance.now() - owner.startedAt;
     cachePreview(expected, output);
     // while a slider drags, the latest finished drawing shows even if the slider has moved on
@@ -1342,7 +1342,7 @@ async function keep() {
     if (isVoices(exact.study) || exact.devices?.length) {
       // one undo step on the server: a group named after the study, a layer per voice on its own pen,
       // and with devices on, a named layer per device, pens chosen by ink
-      const res = await api.post('/api/gesture-studies/keep', { params: exact });
+      const res = await benchTask('Keeping', task => api.post('/api/gesture-studies/keep', { params: exact }, task), { done: 'Kept' });
       await actions.refreshProject();
       await actions.refreshResolved();
       actions.setSelectionTargets([{ kind: 'group', id: res.group.id }]);
@@ -1350,7 +1350,7 @@ async function keep() {
       const measure = res.layers.some(l => l.source?.params?.show === 'measure') ? ' (with Measure)' : '';
       if (active === owner) $('gesture-studies-kept').textContent = `Kept · group ${res.group.name} · ${res.layers.length} layers on ${pens} pens${measure}`;
     } else {
-      const layer = await owner.onKeep(exact);
+      const layer = await benchTask('Keeping', task => owner.onKeep(exact, task), { done: 'Kept' });
       if (active === owner) $('gesture-studies-kept').textContent = `Kept · ${layer?.name || 'layer'}`;
     }
   } catch (error) {

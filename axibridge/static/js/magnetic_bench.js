@@ -1,7 +1,7 @@
 // A local arrangement editor. Geometry always comes from the registered source.
 import { api } from './api.js';
 import { fit, scattered, hasPresets, completePresets, interpolated, withPresetSize } from './magnetic_arrangement.js';
-import { benchProjectEpoch, openBenchShell, closeBenchShell, clearBenchError, showBenchError } from './bench_host.js';
+import { benchProjectEpoch, benchTask, openBenchShell, closeBenchShell, clearBenchError, showBenchError } from './bench_host.js';
 import { openGallerySave } from './gallery.js';
 import { createPresetControls } from './module_library.js';
 
@@ -392,7 +392,7 @@ async function requestPreview() {
   owner.inFlight = true; owner.queued = false; owner.error = false;
   clearBenchError(); renderControls();
   try {
-    const output = await api.post('/api/generators/preview',{module:owner.mod.id,params:exact});
+    const output = await benchTask('Tracing the field', task => api.post('/api/generators/preview',{module:owner.mod.id,params:exact},task), { done: 'Field traced' });
     if (active !== owner || key() !== expected || gesture) return;
     owner.output = output; owner.renderedKey = expected;
     const svg = $('process-canvas');
@@ -497,7 +497,7 @@ async function keep() {
   const owner = active, exact = copy(owner.draft.params);
   owner.keeping = true; clearBenchError(); renderControls();
   try {
-    const layer = await owner.onKeep(exact);
+    const layer = await benchTask('Keeping', task => owner.onKeep(exact, task), { done: 'Kept' });
     if (active === owner) $('magnetic-kept').textContent = `Kept · ${layer?.name || 'layer'}`;
   } catch (error) {
     if (active === owner) showBenchError(error); // no automatic retry of writes

@@ -18,8 +18,12 @@ function settle(mutating) {
   if (mutating && --mutationsInFlight === 0) idleListeners.forEach((fn) => fn());
 }
 
+// requestOpts: { signal, task } — `task` is a bench task's id (benchTask in
+// bench_host.js passes its handle here); the server tags this request's
+// progress events with it so only that bench's status bar follows them.
 async function req(method, url, body, requestOpts = {}) {
   const opts = { method, headers: { "X-Axb-Client": CLIENT_ID }, signal: requestOpts.signal };
+  if (requestOpts.task) opts.headers["X-Axb-Task"] = requestOpts.task;
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);

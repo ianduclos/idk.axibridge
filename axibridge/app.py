@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from . import logbuf
 from .api import router
 from .linedraw_api import router as linedraw_router
-from .events import bus
+from .events import TASK_HEADER, bus, clean_task_tag, progress_task
 from .machine import manager
 from .registry import load_builtin_modules
 
@@ -109,6 +109,27 @@ class _RevalidatedStatic(StaticFiles):
         return response
 
 
+class TaskTagMiddleware:
+    """A bench task's id (`X-Axb-Task`, sent by `benchTask` in bench_host.js)
+    into `events.progress_task` for the whole request, so the progress events
+    it emits carry it. Plain ASGI, outermost: a contextvar set here is copied
+    into every task and worker thread below it."""
+
+    def __init__(self, app) -> None:
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        raw = next((v for k, v in scope.get("headers", ()) if k == TASK_HEADER.encode()), b"")
+        token = progress_task.set(clean_task_tag(raw.decode("latin-1")))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            progress_task.reset(token)
+
+
 def create_app() -> FastAPI:
     app = FastAPI(title="axibridge", lifespan=_lifespan)
     @app.middleware("http")
@@ -139,6 +160,7 @@ def create_app() -> FastAPI:
                 bus.emit({"type": "project", "rev": session.edit_rev,
                           "origin": request.headers.get("x-axb-client")})
 
+    app.add_middleware(TaskTagMiddleware)
     app.include_router(router)
     app.include_router(linedraw_router)
     served = frontend_dir()

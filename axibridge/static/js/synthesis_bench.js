@@ -2,7 +2,7 @@
 // the bench owns whole-score history, selection, and the preview lifecycle.
 import { api } from './api.js';
 import { actions } from './main.js';
-import { benchProjectEpoch, openBenchShell, closeBenchShell } from './bench_host.js';
+import { benchProjectEpoch, benchTask, openBenchShell, closeBenchShell } from './bench_host.js';
 import { holds, reasonOf } from './when.js';
 
 const $ = id => document.getElementById(id);
@@ -99,7 +99,7 @@ function transact(task) {
 function change(mutator, edited = null) {
   return transact(async (score, owner) => {
     const ripple = bench(score).ripple || 'all';
-    if (edited && ripple !== 'all') score = (await api.post('/api/synthesis/hold', { score, edited, ripple, ...libOf(owner) })).score;
+    if (edited && ripple !== 'all') score = (await benchTask('Holding layers', task => api.post('/api/synthesis/hold', { score, edited, ripple, ...libOf(owner) }, task), { done: 'Layers held' })).score;
     if (active !== owner) return null;
     mutator(score);
     return (await api.post('/api/synthesis/validate', { score, ...libOf(owner) })).score;
@@ -153,7 +153,7 @@ async function preview(owner) {
   try {
     let output = previews.get(cacheKey);
     if (!output) {
-      output = await api.post('/api/generators/preview', { module: 'synthesis', params: exact }, { signal: controller.signal });
+      output = await benchTask('Drawing the score', task => api.post('/api/generators/preview', { module: 'synthesis', params: exact }, { ...task, signal: controller.signal }), { done: 'Score drawn' });
       previews.set(cacheKey, output);
       while (previews.size > 18) previews.delete(previews.keys().next().value);
     }
@@ -248,7 +248,7 @@ function renderStack() {
     row.classList.toggle('sy-unseen', layer.role === 'unseen'); row.classList.toggle('sy-locked', Boolean(layer.lock));
     const head = el('div', 'sy-row');
     head.append(button(`${layer.id} · ${layer.label || layer.role}`, () => chooseLayer(layer.id)));
-    head.append(button(`${layer.lock ? 'Unlock' : 'Lock'} ${layer.id}`, () => transact(async (s, o) => (await api.post(`/api/synthesis/${layer.lock ? 'unlock' : 'lock'}`, { score: s, ids: [layer.id], ...libOf(o) })).score), layer.lock ? 'lock' : 'open'));
+    head.append(button(`${layer.lock ? 'Unlock' : 'Lock'} ${layer.id}`, () => transact(async (s, o) => (await benchTask(layer.lock ? 'Unlocking' : 'Locking', task => api.post(`/api/synthesis/${layer.lock ? 'unlock' : 'lock'}`, { score: s, ids: [layer.id], ...libOf(o) }, task), { done: layer.lock ? 'Unlocked' : 'Locked' })).score), layer.lock ? 'lock' : 'open'));
     if (held.includes(layer.id)) head.append(button(`Release ${layer.id}`, () => transact(async (s, o) => (await api.post('/api/synthesis/unlock', { score: s, ids: [layer.id], ...libOf(o) })).score)));
     const die = button(`Roll ${layer.id}`, e => e.shiftKey || e.altKey ? rollHand(layer.id) : layerEdit(layer.id, l => { l.seed = randomSeed(); }), 'die');
     die.disabled = Boolean(layer.lock); die.title = layer.lock ? 'Locked geometry: unlock to vary' : 'Roll layer seed; Shift or Alt rolls its hand'; head.append(die, controlLock(`L:${layer.id}:seed`, `Seed ${layer.id}`)); row.append(head);
@@ -566,7 +566,7 @@ async function shuffle() {
 }
 function recompose() {
   transact(async (score, owner) => {
-    const result = await api.post('/api/synthesis/recompose', { score, seed: randomSeed(), locked: score.layers.filter(l => l.lock).map(l => l.id), locked_relations: lockedRelations(score), ...libOf(owner) });
+    const result = await benchTask('Recomposing', task => api.post('/api/synthesis/recompose', { score, seed: randomSeed(), locked: score.layers.filter(l => l.lock).map(l => l.id), locked_relations: lockedRelations(score), ...libOf(owner) }, task), { done: 'Recomposed' });
     if (active !== owner) return null;
     result.score.decisions ||= {}; result.score.decisions.bench = { ...bench(score), ...result.score.decisions.bench };
     if (result.dropped?.length) $('sy-notice').textContent = `Relations released because their ends changed: ${result.dropped.join(', ')}`;
@@ -628,7 +628,7 @@ async function openGallery() {
 function start(gallery, params = {}) {
   closeGallery();
   transact(async (_score, owner) => {
-    const result = await api.post('/api/synthesis/start', { gallery, params, ...(gallery.startsWith('writer:') ? { seed: owner.draft.score?.seed ?? randomSeed() } : {}), ...libOf(owner) });
+    const result = await benchTask(gallery.startsWith('writer:') ? 'Composing' : 'Opening', task => api.post('/api/synthesis/start', { gallery, params, ...(gallery.startsWith('writer:') ? { seed: owner.draft.score?.seed ?? randomSeed() } : {}), ...libOf(owner) }, task), { done: gallery.startsWith('writer:') ? 'Composed' : 'Opened' });
     if (active !== owner) return null;
     bench(result.score).from = gallery; owner.selected = null; owner.relation = null; owner.pending = null;
     return result.score;
@@ -659,7 +659,7 @@ async function keep(replace = false) {
   if (!active || $('sy-keep').disabled) return;
   const owner = active, params = paramsOf(owner); owner.busy = true; updateReady();
   try {
-    const result = await api.post('/api/synthesis/keep', { params, ...(replace && owner.group ? { replace: owner.group } : {}) });
+    const result = await benchTask(replace ? 'Replacing the group' : 'Keeping', task => api.post('/api/synthesis/keep', { params, ...(replace && owner.group ? { replace: owner.group } : {}) }, task), { done: replace ? 'Group replaced' : 'Kept' });
     await actions.refreshProject(); await actions.refreshResolved();
     actions.setSelectionTargets([{ kind: 'group', id: result.group.id }]);
     if (active === owner) $('sy-notice').textContent = `${replace ? 'Replaced' : 'Kept'} · ${result.group.name} · ${result.layers.length} layers${result.layers.some(l => l.name === 'Measure') ? ' · with Measure' : ''}`;

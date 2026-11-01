@@ -4,6 +4,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from . import mosca, gencache
+from .events import progress_feed
 from .registry import get_source
 from .render_work import RenderWork, RenderCancelled, checkpoint
 
@@ -13,7 +14,8 @@ _preview_work = RenderWork()
 
 def call(fn, *args):
     try:
-        return fn(*args)
+        with progress_feed():       # any report_progress reaches the bench status bar
+            return fn(*args)
     except (KeyError, FileNotFoundError) as exc:
         raise HTTPException(404, str(exc).strip("'")) from exc
     except (ValueError, OSError) as exc:
