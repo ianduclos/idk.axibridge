@@ -1,5 +1,9 @@
-"""Browser regressions for one-shot Pen and Shape completion."""
-from test_acceptance_ui import _get, frontend_mode, server, ui
+"""Browser regressions for drawing-tool completion."""
+import pytest
+
+from test_acceptance_ui import (
+    _get, _post, frontend_mode, reload_app, select_layer, server, ui, wait_for_ink,
+)
 
 
 def _canvas_point(page, dx=0, dy=0):
@@ -160,3 +164,42 @@ def test_late_pen_commit_does_not_override_a_new_tool_choice(ui):
     ui.wait_for_function("() => document.querySelectorAll('#layer-list .layer-row.selected').length === 1")
     assert "on" in (ui.locator('#tool-toggle button[data-tool="brush"]').get_attribute("class") or "")
     assert len(_get(f"{ui.base}/api/project")["layers"]) == 1
+
+
+@pytest.mark.parametrize("existing_drawing", [False, True])
+def test_draw_pointer_release_commits_each_stroke_and_undoes_one_at_a_time(ui, existing_drawing):
+    if existing_drawing:
+        _post(f"{ui.base}/api/layers/generate", {"module": "drawing", "params": {"strokes": []}})
+        reload_app(ui)
+        select_layer(ui, 0)
+
+    ui.click('#tool-toggle button[data-tool="fill"]')
+    ui.click('#tool-toggle button[data-tool="draw"]')
+    for count in (1, 2):
+        x, y = _canvas_point(ui, -60, count * 25)
+        with ui.expect_response(
+            lambda response: response.request.method == "POST"
+            and response.url.endswith(("/generate", "/regenerate")), timeout=3000,
+        ) as committed:
+            ui.mouse.move(x, y)
+            ui.mouse.down()
+            ui.mouse.move(x + 100, y + 30, steps=8)
+            ui.mouse.up()
+            assert not ui.errors
+        assert committed.value.status == 200
+        ui.wait_for_function("() => document.querySelectorAll('#layer-list .layer-row.selected').length === 1")
+        wait_for_ink(ui)
+        project = _get(f"{ui.base}/api/project")
+        assert len(project["layers"]) == 1
+        layer = project["layers"][0]
+        assert layer["source"]["generator"] == "drawing"
+        assert len(layer["source"]["params"]["strokes"]) == count
+        assert "on" in ui.locator('#tool-toggle [data-tool="draw"]').get_attribute("class")
+
+    ui.keyboard.press("Escape")
+    assert "on" in ui.locator('#tool-toggle [data-tool="select"]').get_attribute("class")
+    with ui.expect_response('**/api/undo') as undo:
+        ui.keyboard.press("Meta+z")
+    assert undo.value.status == 200
+    assert len(_get(f"{ui.base}/api/project")["layers"][0]["source"]["params"]["strokes"]) == 1
+    assert not ui.errors

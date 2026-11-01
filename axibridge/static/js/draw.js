@@ -158,7 +158,7 @@ function onUp(e) {
   const d = drag;
   drag = null;
   d.liveEl.remove();
-  commitStroke(d.pts);
+  commitDrawStroke(d.pts);
 }
 
 // -- commit: one stroke -> append to the active drawing layer, or create one ---

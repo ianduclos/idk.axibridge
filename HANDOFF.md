@@ -1,8 +1,16 @@
 ---
 project: idk.axibridge
-updated: 2026-10-31
-entries: 33
+updated: 2026-11-01
+entries: 34
 ---
+
+### Draw pointer release: ready for Ian's check — opened 2026-11-01, owner: ian
+- done: Fixed the stale `commitStroke` call in `draw.js`'s pointer-release handler to use the shared `commitDrawStroke`. The function rename originated in the Shape-line integration; existing coverage exercised Shape lines but missed actual freehand release. A browser regression reproduced `commitStroke is not defined` before correction.
+- verification: 31 related browser/source checks passed, covering new and selected empty drawing layers, Fill→Draw switching, two real strokes on one layer, one-stroke undo after exiting Draw, Pen/Shape completion and Shape's shared line committer. Build/typecheck/diffcheck passed; bounded Sol review found no blocking defect. Full suite not rerun for this one-line correction; the prior 2,587-pass run did not cover freehand release.
+- activation: Normal app reopened with `index-DI0oVDlk.js`; a native stroke saved to Ian's existing drawing layer and rendered, then was undone. The current unsaved one-layer untitled draft was recovered, compared to its pre-restart snapshot (only saved source-file references normalized), and checkpointed again. Backup: `/var/folders/5m/fcghkvmx6zs4c2lmlgm4y3g00000gn/T/axibridge-draw-fix-dt807nb9/`. Current backend is simulator/disconnected; no hardware action.
+- next: Ian retries Draw. Escape returns to Select before keyboard undo under the existing shortcut policy; this correction does not broaden tool shortcuts.
+- blockers: Ian's native acceptance only.
+- context: `axibridge/static/js/draw.js`, `tests/test_drawing_tool_completion.py`; red `/tmp/axibridge-draw-red-20261101.log`, green `/tmp/axibridge-draw-green-20261101-r2.log`.
 
 ### Gesture Studies device layers: native check pending — opened 2026-10-31, owner: ian
 - done: Keep splits nonempty measuring devices into named layers inside the study group. Full device list/library/placement remains on every member, with a hidden device selector applied after full-sheet fitting; legacy combined Measure layers still render. Under-devices go below the drawing; same-colour devices initially share a pen, independently assignable per layer. Resuming any member opens the full measured study. Relevant Gesture Studies generator/browser and MCP regression checks: 233 passed, two slow-control checks skipped; build/typecheck passed. Additional selected-device Hand Drift partition check passed.

@@ -1,10 +1,11 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-10-31
+updated: 2026-11-01
 machine: mac+pi
-summary: Fill activated with a green full suite; Gesture Studies device layers ready for Ian's native check.
+summary: Draw release repaired and activated; Fill and Gesture Studies device layers ready for Ian's check.
 next:
+  - Ian — retry freehand Draw in the reopened app
   - Ian — try Fill with gaps, holes and Detail in the reopened native app
   - Ian — Keep a study with multiple measuring devices and check its separate device layers
   - Ian — Synthesis S4 and fresh-session MCP live-sync acceptance remain open
@@ -12,6 +13,20 @@ handoff_for: Codex-hub
 ---
 
 # idk.axibridge — status
+
+**1 November Draw repair:** Releasing a freehand stroke called the obsolete
+`commitStroke` name after the shared committer had been renamed
+`commitDrawStroke` for Shape lines. The regression reproduced the exact
+ReferenceError before the one-line correction. **31 related checks passed**,
+including real pointer releases into new and selected empty drawing layers,
+second-stroke append, undo after leaving Draw, Pen/Shape completion and the
+drawing source. Build/typecheck/diffcheck passed; the whole suite was not rerun
+for this correction. A bounded Sol review found no blocking defects.
+
+The normal app was reopened with `index-DI0oVDlk.js`; a native freehand stroke
+saved and rendered, then was undone. Ian's current unsaved one-layer untitled
+draft was recovered and matched against the pre-restart snapshot. Native
+acceptance remains Ian's. Backup: `/var/folders/5m/fcghkvmx6zs4c2lmlgm4y3g00000gn/T/axibridge-draw-fix-dt807nb9/`.
 
 **31 October Gesture Studies:** Keep with measurements now makes one named
 layer per device that drew ink, within the study group. Devices can be hidden
