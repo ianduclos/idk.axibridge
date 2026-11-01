@@ -167,6 +167,31 @@ def terminate(proc: subprocess.Popen, grace: float = 5.0) -> None:
 _titlebar_status = "pending"
 
 
+def maximize_window(window) -> bool:
+    """Open filling the screen's VISIBLE frame (menu bar and Dock excluded).
+
+    Not pywebview's ``maximized=True``: on Cocoa that resizes to the whole
+    screen size, tucking the bottom under the Dock. Not ``zoom_`` either: it
+    toggles, so a window macOS restored as already-zoomed would shrink. An
+    explicit frame is deterministic. Dispatched to the main queue like every
+    other AppKit poke here (off-main window mutations silently do nothing).
+    """
+    try:
+        native = getattr(window, "native", None)
+        if native is None:
+            return False
+
+        def apply() -> None:
+            screen = native.screen()
+            if screen is not None:
+                native.setFrame_display_(screen.visibleFrame(), True)
+
+        return on_main(apply, "maximize window")
+    except Exception as exc:  # noqa: BLE001 — logged; the window still opens
+        shell_log(f"maximize window FAILED: {exc!r}")
+        return False
+
+
 def integrate_titlebar(window) -> bool:
     """Merge the title bar into the page: transparent bar, no duplicated
     title, content running full height, and the title bar's own background
@@ -638,6 +663,7 @@ def main() -> None:
 
     def on_shown():
         integrate_titlebar(window)
+        maximize_window(window)
         merge_native_menus()   # before the reorder: it removes menu items
         order_menu_file_first()
 
