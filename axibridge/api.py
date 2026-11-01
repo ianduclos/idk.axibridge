@@ -30,7 +30,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
 from . import calibration, compose, curvefit, depth_pro, gencache, logbuf, project_io, svg_io, system_fonts, trajectory
 from .assets import AssetStore, SEQUENCE_FRAME_RE, asset_store, safe_asset_name
@@ -1073,8 +1073,22 @@ class FaceBody(BaseModel):
     master_t: FaceUnit | None = None
 
 
+#: the fill effects the Fill tool offers; each has an ``outline`` param
+FILL_EFFECTS = ("hatch_fill", "offset_fill", "offset_fill_v2", "eigen_fill")
+
+
 class FillBody(FaceBody):
     revision: int = Field(ge=0, strict=True)
+    #: chosen before the click: the new face is created already styled, in
+    #: the same single undo step. None = outline only (the old behaviour).
+    fill_effect: Literal[FILL_EFFECTS] | None = None  # type: ignore[valid-type]
+    outline: bool = True
+
+    @model_validator(mode="after")
+    def _something_visible(self) -> "FillBody":
+        if self.fill_effect is None and not self.outline:
+            raise ValueError("Fill and Outline can't both be off")
+        return self
 
 
 class FaceFitBody(BaseModel):

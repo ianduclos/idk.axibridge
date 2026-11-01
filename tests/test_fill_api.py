@@ -231,3 +231,32 @@ def test_session_regenerate_rejects_invalid_expected_revision(fresh_session, inv
     with pytest.raises(ValueError):
         session.regenerate_layer(layer.id, expected_revision=invalid)
     assert snapshot() == before
+
+
+def test_style_chosen_before_click_lands_in_one_undo_step(client):
+    source()
+    body = {'point': [30,30], 'detail': 1}
+    rev = client.post('/api/geometry/face', json=body).json()['revision']
+    history = len(session._history)
+    r = client.post('/api/layers/fill', json={**body, 'revision': rev,
+                                              'fill_effect': 'hatch_fill', 'outline': False})
+    assert r.status_code == 200, r.text
+    fx = r.json()['effects']
+    assert [f['effect'] for f in fx] == ['hatch_fill'] and fx[0]['params']['outline'] is False
+    assert len(session._history) == history + 1
+    session.undo()
+    assert len(session.project.layers) == 1
+
+
+@pytest.mark.parametrize('extra,code', [
+    ({'outline': False}, 422),                    # nothing would be drawn
+    ({'fill_effect': 'bitmap'}, 422),             # not a fill effect
+])
+def test_style_refusals_are_atomic(client, extra, code):
+    source()
+    body = {'point': [30,30], 'detail': 1}
+    rev = client.post('/api/geometry/face', json=body).json()['revision']
+    before = snapshot()
+    r = client.post('/api/layers/fill', json={**body, 'revision': rev, **extra})
+    assert r.status_code == code, r.text
+    assert snapshot() == before

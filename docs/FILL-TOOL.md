@@ -3,7 +3,7 @@
 Choose **Fill**, then click inside an area enclosed by visible lines. With
 Gap at zero, a quick click waits for the face to be found and creates it once.
 The highlight shows the selected face with its holes. Creation adds a selected,
-editable **Found face** pen layer, with its outline and no fill effect.
+editable **Found face** pen layer, styled with the chosen Fill and Outline.
 
 Lines can come from several layers, transformed groups and effect output.
 The tool reads the same resolved geometry as the canvas, at the current
@@ -20,11 +20,13 @@ not change the captured boundary. Sheet/tray preview disables drawing tools.
   moving right follows the original boundary more closely. It re-fits only
   the latest found shape while this editing run is active. Each slider gesture
   has one undo step. An invalid fit leaves the previous shape intact.
-- **Fill** explicitly applies Hatch, Offset, Offset v2 or Cymatic as an ordinary
-  effect. **None** leaves the outline. Further tuning uses the normal effect
-  controls.
-- **Outline** controls the selected fill effect's existing outline option.
-  It is available after choosing a fill effect.
+- **Fill** and **Outline** are chosen before clicking: every new face is
+  created with that style, in the same undo step. Fill applies Hatch, Offset,
+  Offset v2 or Cymatic as an ordinary effect; **None** leaves the outline.
+  Outline is the fill effect's own outline option, so it can only be turned
+  off when a fill is chosen (one of the two always stays on). While the face
+  just created is still selected, the same controls edit it, and its style
+  carries on to the next face. Further tuning uses the normal effect controls.
 
 Switch to **Pen** to edit the captured anchors. Selection changes, unrelated
 edits, timeline changes, undo or leaving Fill end the temporary Detail-refit

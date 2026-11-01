@@ -123,9 +123,12 @@ MCP tool is needed:
 - `POST /api/layers/fill`: the same request plus the preview's `revision`
   recomputes the face and returns one ordinary `pen` layer in paper space.
   Preserve the exact point, Gap, Detail and `master_t` from preview. The layer
-  is a frozen snapshot, with closed filled subpaths for exterior and holes,
-  an outline and no fill effect. Creation is one undo step and emits the
-  normal project event. A stale revision returns 409 without editing.
+  is a frozen snapshot, with closed filled subpaths for exterior and holes.
+  Optional `fill_effect` (`hatch_fill`, `offset_fill`, `offset_fill_v2`,
+  `eigen_fill`; default null = outline only) and `outline` (default true) add
+  that effect with its defaults; both off is a 422. Creation is one undo step
+  and emits the normal project event. A stale revision returns 409 without
+  editing.
 - `POST /api/geometry/face/fit`: `{rings, detail: 1}` returns `{subpaths}`
   from the original closed exterior ring followed by its hole rings. This
   pure refit does not read page geometry or mutate the project; keep these

@@ -793,8 +793,15 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
     def add_fill_layer(
         self, point: tuple[float, float], revision: int, gap_mm: float = 0.0,
         detail: float = 1.0, master_t: float | None = None,
+        fill_effect: str | None = None, outline: bool = True,
     ) -> CanvasLayer:
-        """Recompute and freeze one face, validating before the sole checkpoint."""
+        """Recompute and freeze one face, validating before the sole checkpoint.
+
+        ``fill_effect`` (a fill effect id) is added as an ordinary effect step
+        with its defaults and ``outline`` — the style chosen before the click,
+        in the same undo step as the face."""
+        if fill_effect is None and not outline:
+            raise ValueError("Fill and Outline can't both be off")
         with self._lock:
             if revision != self.edit_rev:
                 raise RuntimeError("Drawing changed; preview the face again")
@@ -803,8 +810,16 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             params = self._completed(src, {"subpaths": candidate["subpaths"], "flatten_tol": .05})
             doc = gencache.generate_cached(src, params)
             paths = [p for layer in doc.layers for p in layer.paths]
+            effects = []
+            if fill_effect is not None:
+                module = get_effect(fill_effect)
+                effects = self._completed_effects([{
+                    "effect": fill_effect, "enabled": True,
+                    "params": {**module.Params().model_dump(), "outline": outline},
+                }], [])
             layer = CanvasLayer(name="Found face", source=LayerSource(
-                type="generator", generator="pen", params=params), transform=Affine())
+                type="generator", generator="pen", params=params), transform=Affine(),
+                effects=effects)
             self._checkpoint()
             self.project.layers.append(layer)
             self.source_geometry[layer.id] = paths

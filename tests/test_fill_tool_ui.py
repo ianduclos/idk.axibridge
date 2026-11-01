@@ -95,6 +95,26 @@ def test_explicit_effect_and_outline(ui,effect):
     assert _get(ui.base+'/api/project')['layers'][-1]['effects']==[]
 
 
+@pytest.mark.parametrize('outline',[True,False])
+def test_style_chosen_before_click(ui,outline):
+    seed(ui)
+    ui.click('[data-tool=fill]')
+    assert ui.locator('#fill-outline').is_disabled()       # None: outline is all there is
+    ui.select_option('#fill-effect','hatch_fill')
+    assert not ui.locator('#fill-outline').is_disabled()
+    ui.set_checked('#fill-outline',outline)
+    hover(ui)
+    ui.mouse.click(*point(ui))
+    ui.wait_for_function("() => document.querySelectorAll('#layer-list .layer-row').length === 2")
+    fx=_get(ui.base+'/api/project')['layers'][-1]['effects']
+    assert [f['effect'] for f in fx]==['hatch_fill'] and fx[0]['params']['outline'] is outline
+    ui.keyboard.press('Meta+z')                            # face + style: one undo step
+    ui.wait_for_function("() => document.querySelectorAll('#layer-list .layer-row').length === 1")
+    ui.select_option('#fill-effect','')
+    assert ui.locator('#fill-outline').is_checked() and ui.locator('#fill-outline').is_disabled()
+    assert not ui.errors
+
+
 def test_escape_and_mode_exit_clear_preview(ui):
     seed(ui)
     ui.click('[data-tool=fill]')
@@ -315,7 +335,11 @@ def test_change_during_sync_ends_raw_ring_ownership(ui,interruption):
     ui.locator('#fill-detail').evaluate('(e)=>{e.value=.95;e.dispatchEvent(new Event("input",{bubbles:true}));}')
     ui.wait_for_timeout(200)
     assert len(fits)==count
-    assert ui.locator('#fill-effect').is_disabled()
+    # the run is over: Fill now only sets the style for the NEXT face
+    effects=_get(ui.base+'/api/project')['layers'][-1]['effects']
+    ui.select_option('#fill-effect','hatch_fill')
+    ui.wait_for_timeout(300)
+    assert _get(ui.base+'/api/project')['layers'][-1]['effects']==effects
 
 
 def test_timeline_scrub_abandons_held_candidate_even_without_edit(ui):
@@ -496,7 +520,7 @@ def test_held_refit_cannot_overwrite_external_regenerate(ui):
         route, result = held.pop(); route.fulfill(response=result)
     assert response.value.status == 409
     ui.errors[:] = [error for error in ui.errors if not ('HTTP 409' in error and '/regenerate' in error and 'Drawing changed; refit abandoned' in error)]
-    ui.wait_for_function("() => document.querySelector('#fill-effect').disabled")
+    ui.wait_for_function("() => !document.querySelector('#fill-effect').disabled")  # refit settled
     assert _get(ui.base + '/api/project')['layers'][-1]['source']['params']['subpaths'] == changed['subpaths']
     with ui.expect_response('**/api/undo') as undo:
         ui.keyboard.press('Meta+z')

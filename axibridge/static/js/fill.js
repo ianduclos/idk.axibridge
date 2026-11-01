@@ -23,18 +23,27 @@ function clearCandidate() {
   read = null; intent = null;
   ++epoch; clearTimeout(timer); abort?.abort(); abort = null; candidate = null;
   document.querySelector('.fill-candidate')?.remove();
-  if (wired) $('fill-status').textContent = latest ? 'Boundary created — choose a fill' : 'Hover a bounded face';
+  if (wired) $('fill-status').textContent = latest ? createdMessage() : 'Hover a bounded face';
 }
 function endResult() { latest = null; queuedFit = null; gestureToken = null; controls(); }
+// Fill and Outline are chosen BEFORE clicking: the controls are the style
+// every new face is created with (one undo step, server-side). While the
+// latest face is still being edited they show and edit that face, and its
+// style carries on to the next one. At least one stays on: with Fill None the
+// outline is all there is, so Outline is forced on.
+const FILLS = ['hatch_fill','offset_fill','offset_fill_v2','eigen_fill'];
+const createdMessage = () => $('fill-effect').value ? 'Face created' : 'Boundary created — choose a fill';
 function controls() {
   const l = layer();
-  const fx = l?.effects?.find(f => ['hatch_fill','offset_fill','offset_fill_v2','eigen_fill'].includes(f.effect));
+  const fx = l?.effects?.find(f => FILLS.includes(f.effect));
   const locked = busy || refitting;
-  $('fill-effect').disabled = !l || locked;
-  $('fill-outline').disabled = !fx || locked;
-  if (locked) return;
-  $('fill-effect').value = fx?.effect || '';
-  $('fill-outline').checked = fx ? fx.params.outline !== false : true;
+  $('fill-effect').disabled = locked;
+  if (!locked && l) {
+    $('fill-effect').value = fx?.effect || '';
+    $('fill-outline').checked = fx ? fx.params.outline !== false : true;
+  }
+  if (!$('fill-effect').value) $('fill-outline').checked = true;
+  $('fill-outline').disabled = locked || !$('fill-effect').value;
 }
 export function refreshFillState() {
   if (!wired || !on) return;
@@ -137,7 +146,8 @@ async function writeCandidate(c) {
   endResult();
   busy = true; controls();
   try {
-    const created = await api.post('/api/layers/fill',{...c.body,revision:c.revision});
+    const style = {fill_effect:$('fill-effect').value || null, outline:$('fill-outline').checked};
+    const created = await api.post('/api/layers/fill',{...c.body,revision:c.revision,...style});
     clearCandidate();
     // A write already sent may finish after tool exit. It still belongs in
     // the project, but may never reopen controls or steal the new selection.
@@ -147,7 +157,7 @@ async function writeCandidate(c) {
       latest = {id:created.id, rings:c.rings, stamp:stamp(), masterT:c.body.master_t};
     }
     await sync(latest, expectedRev);
-    $('fill-status').textContent = on ? 'Boundary created — choose a fill' : '';
+    $('fill-status').textContent = on ? createdMessage() : '';
   } catch(e) { actions.oops(e); if (e.status === 409) clearCandidate(); }
   finally {
     busy = false; controls();
@@ -183,10 +193,11 @@ async function refit() {
   }
 }
 async function effectChange() {
-  if (!latest || busy || refitting) return;
+  if (busy || refitting) return;
+  if (!latest) { controls(); return; }  // only the style for the next face
   const run = latest, expectedRev = S.state.project.edit_rev + 1;
   const l = layer(), id = $('fill-effect').value;
-  const known = ['hatch_fill','offset_fill','offset_fill_v2','eigen_fill'];
+  const known = FILLS;
   const old = l.effects.find(f=>known.includes(f.effect));
   const rest = l.effects.filter(f=>!known.includes(f.effect));
   const mod = S.state.modules.effects.find(m=>m.id === id);
