@@ -220,6 +220,28 @@ No paper test yet; no general aesthetic success claim. Current controls:
 `docs/plans/second-reading-quick-guide.md`; retained evidence and limits:
 `docs/reviews/second-reading-0906-lead.md` and `shots/second-reading-cleanup-0906/`.
 
+## Near term — selection, eraser and scissor (2026-11-01, designing)
+
+Ian: a scissor tool to divide a layer into separate layers and an eraser to
+erase lines from the selected layer or from all, "for retouching and whatnot".
+Decided (2026-11-01): **live, with a Bake button** — the cut is a stored mask
+on the layer, so reseeding or tweaking a generator keeps it, and Bake freezes
+to a pen layer when wanted; **cut exactly** — a line crossing the boundary is
+clipped there, never moved whole; marking by **brush drag** and by a
+**Photoshop-style selection** (Ian's idea, instead of drawing a shape layer
+and deleting it).
+
+Proposed shape, not yet agreed in detail: one transient selection primitive
+(rect / ellipse marquee, lasso from the Draw stroke, polygon from the Pen;
+shift adds, option subtracts; never a layer, never in undo) with actions on
+it — Delete = erase inside, Crop = erase outside, Cut to new layer = scissor
+(two layers, same source, complementary masks), Copy to new layer. Scope:
+selected layer or all visible (all = a region layer carrying the mask, so it
+affects everything below). The brush eraser writes the same mask kind
+(stroke buffered by its width). Masks apply in paper space after the layer's
+effects; keep Path.filled + closure, and occlusion masks must still see the
+erased geometry correctly.
+
 ## Near term — make what exists comfortable
 
 - **Collapsible panels** (`<details>`/`<summary>` needs ~no JS) and
