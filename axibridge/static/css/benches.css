@@ -6,6 +6,9 @@
 #process-popup .preview-modal { width:min(1200px,100%); height:100%; max-height:860px; min-height:0; padding:0; gap:0; overflow:hidden; display:flex; flex-direction:column; border:1px solid var(--bench-edge); }
 #process-popup.expanded { padding:0; }
 #process-popup.expanded .preview-modal { width:100%; height:100%; max-height:none; }
+/* Expanded fills the window; in the app shell the title bar is transparent, so
+   the head leaves the traffic lights their corner (style.css, data-shell). */
+:root[data-shell="native"] #process-popup.expanded .preview-head { padding-left:84px; min-height:38px; }
 #process-popup .preview-head { flex:none; display:flex; align-items:center; gap:var(--space-2); padding:var(--space-3) var(--space-4); border-bottom:1px solid var(--bench-edge); box-shadow:0 6px 10px -6px rgba(0,0,0,.6); }
 #process-popup .preview-head > div { flex:1; min-width:0; }
 #process-popup .preview-head h2 { margin:0; }

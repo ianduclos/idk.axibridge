@@ -53,3 +53,18 @@ def test_a_slow_study_shows_its_step_while_drawing_and_its_time_after(ui):
     assert re.fullmatch(r'Study drawn in \d+(\.\d)? s', final), final
     assert not ui.locator('#bench-status-elapsed').text_content()
     assert not ui.errors
+
+
+def test_expanded_bench_head_clears_the_native_traffic_lights(ui):
+    # In AxiBridge.app the title bar is transparent; an expanded bench fills the
+    # window, so its head must leave the close/minimise/zoom corner empty.
+    ui.evaluate("document.documentElement.dataset.shell = 'native'")
+    ui.wait_for_function("() => !!document.querySelector('#gen-select option[value=gesture_studies]')",
+                         timeout=20_000)
+    ui.select_option('#gen-select', 'gesture_studies')
+    ui.click('#btn-bench')
+    ready(ui)
+    if not ui.evaluate("document.querySelector('#process-popup').classList.contains('expanded')"):
+        ui.click('#process-expand')
+    title = ui.locator('#process-title').bounding_box()
+    assert title['x'] >= 80, title
