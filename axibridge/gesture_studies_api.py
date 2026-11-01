@@ -146,14 +146,13 @@ def keep_voices(body: KeepVoices) -> dict[str, Any]:
     on its own pen (pinned once, so every voice resolves the same recipe).
     With measuring devices on (`params.devices`, any study): the group also
     holds one named layer per device that drew ink, each independently
-    assignable to a pen (same-colour devices initially share a pen)."""
+    assignable to a pen (same-colour devices initially share a pen). A study
+    that draws its own measurement beside its drawing (the preview's
+    `measure_roles`) keeps each kind of measurement on its own layer."""
     from .session import session  # noqa: PLC0415
 
     def keep():
-        if body.params.get("devices"):
-            group, layers = session.keep_gesture_study_measured(body.params)
-        else:
-            group, layers = session.keep_gesture_study_voices(body.params)
+        group, layers = session.keep_gesture_study_group(body.params)
         return {"group": group.model_dump(), "layers": [layer.model_dump() for layer in layers]}
     return _call(keep)
 

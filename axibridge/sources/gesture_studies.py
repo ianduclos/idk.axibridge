@@ -37,6 +37,15 @@ is edited, renamed, deleted or the library is refrozen:
 - `measure_device` — on a kept measurement layer, the device id it draws.
               Null preserves older combined Measure layers. Every member keeps
               all devices and resolves the same sheet, so they stay in register.
+- `measure_role` — a study whose recipe draws its own measurement beside the
+              drawing (Specimen plate, Dance atlas, Drawing and its measure, …):
+              which of its inks this kept layer draws — `drawing` (every
+              unmeasured mark) or one measurement role (`chart`, `index`,
+              `answer`, `shadow`, `rechain`; engine.ROLE_LABELS). Null = the
+              whole sheet, as every layer kept before 2026-11-01. Device inks
+              are never filtered by it (with devices it sits on `show:
+              "drawing"` members). A role layer takes no voice: it holds the
+              measurement of every voice.
 
 Output: the study's frame in mm (`placement_frame`, fitted onto the bed when
 kept); ink paths simplified at 0.01 mm; closed rings closed exactly, outline
@@ -103,6 +112,8 @@ class GestureStudiesParams(BaseModel):
     show: Literal["all", "drawing", "measure"] = Field(default="all", title="Show", json_schema_extra=_HIDDEN)
     measure_device: str | None = Field(default=None, max_length=64, title="Measurement device",
                                         json_schema_extra=_HIDDEN)
+    measure_role: Literal["drawing", "chart", "index", "answer", "shadow", "rechain"] | None = Field(
+        default=None, title="Measurement role", json_schema_extra=_HIDDEN)
 
     _recipe: dict | None = PrivateAttr(default=None)
     _run: dict | None = PrivateAttr(default=None)
@@ -124,6 +135,12 @@ class GestureStudiesParams(BaseModel):
                     raise ST.StudyError("a measurement device is selected only on a measure layer")
                 if self.measure_device not in {d["id"] for d in self.devices}:
                     raise ST.StudyError("the selected measurement device is not enabled on this study")
+            if self.measure_role is not None:
+                if self.devices and self.show != "drawing":
+                    raise ST.StudyError("with measuring devices, a measurement role is selected only on a "
+                                        "drawing layer (the devices have their own layers)")
+                if self.measure_role != "drawing" and self.voice is not None:
+                    raise ST.StudyError("a measurement layer draws the measurement of every voice: it takes no voice")
             if self.voice is not None:
                 n = len(ST.voices_of(self.study, self._run))
                 if not n:
@@ -189,7 +206,7 @@ class GestureStudiesSource(SourceModule):
             return hit
         t0 = time.perf_counter()
         doc, styles, notes = self._generate(params)
-        _remember_styles(doc, styles, notes)
+        _remember_styles(doc, styles, notes, self._split_roles(params))
         if time.perf_counter() - t0 >= SLOW_SECONDS:
             _slow_put(key, doc)
         return doc
@@ -203,13 +220,29 @@ class GestureStudiesSource(SourceModule):
     def preview_extra(self, doc: PathDocument) -> dict | None:
         """What else the bench shows beside the preview: per measuring device,
         how many inks it drew (none = nothing to read) or why it refused, its
-        seconds; and which of the document's layers is the Measure layer."""
+        seconds; and which of the document's layers is the Measure layer.
+        `measure_roles`: the measurements the study draws beside its drawing
+        that Keep puts on layers of their own (so Keep makes a group)."""
         meta = _STYLES.get(id(doc)) or {}
-        if meta.get("devices") is None:
+        out: dict = {}
+        if meta.get("devices") is not None:
+            names = [layer.name for layer in doc.layers]
+            out.update({"devices": meta["devices"], "measure_layer": names.index(MEASURE_NAME)
+                        if MEASURE_NAME in names else None})
+        if meta.get("roles"):
+            out["measure_roles"] = meta["roles"]
+        return out or None
+
+    @staticmethod
+    def _split_roles(params: GestureStudiesParams) -> list[dict] | None:
+        """For the bench's whole-sheet preview: the measurement roles Keep
+        puts on their own layers ([{"id", "label"}]), or None."""
+        from ._gesture_studies import engine  # noqa: PLC0415
+        if params.measure_role is not None or params.show == "measure":
             return None
-        names = [layer.name for layer in doc.layers]
-        return {"devices": meta["devices"], "measure_layer": names.index(MEASURE_NAME)
-                if MEASURE_NAME in names else None}
+        roles = engine.split_roles(engine.sheet_roles(_engine(params), params.run_recipe,
+                                                      params.frozen_library()))
+        return [{"id": r, "label": f"{MEASURE_NAME} · {engine.ROLE_LABELS[r]}"} for r in roles] or None
 
     def _generate(self, params: GestureStudiesParams):
         from ._gesture_studies import engine  # noqa: PLC0415
@@ -219,14 +252,23 @@ class GestureStudiesSource(SourceModule):
         eng = _engine(params)
         W, H = engine.frame_of(eng, recipe)
         tag = f"gesture_studies {st.id} v{st.version} (kit {frozen_from()}, library {lib.snapshot_id})"
+        role = params.measure_role
+        if role is not None:
+            tag += f" {role}"
         voices = ST.voices_of(st, recipe)
         if params.devices:
             return self._generate_measured(params, eng, recipe, lib, tag, voices)
-        if not voices:
-            paths, styles = engine.render_styled(eng, recipe, lib)
-            return (PathDocument(layers=[Layer(id=1, name=st.label, color=_INK, paths=paths)] if paths else [],
+        if not voices or _is_measurement(role):
+            if not voices:
+                paths, styles = engine.render_styled(eng, recipe, lib, measure_role=role)
+            else:                   # one voices study's measurement: every voice's, one layer
+                by_voice = engine.render_voices_styled(recipe, lib, st.inks, measure_role=role)
+                both = [x for v in voices for x in by_voice.get(v["index"], [])]
+                paths, styles = [p for p, _ in both], [s for _, s in both]
+            name, colour = (_role_name(role), measure_colour(styles)) if _is_measurement(role) else (st.label, _INK)
+            return (PathDocument(layers=[Layer(id=1, name=name, color=colour, paths=paths)] if paths else [],
                                  width=W, height=H, source=tag), styles, None)
-        by_voice = engine.render_voices_styled(recipe, lib, st.inks)
+        by_voice = engine.render_voices_styled(recipe, lib, st.inks, measure_role=role)
         want = [v for v in voices if params.voice is None or v["index"] == params.voice]
         layers = [Layer(id=v["index"] + 1, name=f"{st.label} · {v['ink']}", color=v["color"],
                         paths=[p for p, _ in by_voice.get(v["index"], [])]) for v in want]
@@ -247,11 +289,17 @@ class GestureStudiesSource(SourceModule):
         st = params.study
         (W, H), items, notes = engine.render_measured(eng, recipe, lib, params.devices,
                                                       st.inks if voices else None,
-                                                      measure_device=params.measure_device)
+                                                      measure_device=params.measure_device,
+                                                      measure_role=params.measure_role)
         measure = [(p, s) for t, p, s in items if t == engine.MEASURE]
         groups: list[tuple[Layer, list[tuple[str, float]]]] = []
         if params.show != "measure":
-            if not voices:
+            if _is_measurement(params.measure_role):        # the study's own measurement, every voice's
+                drawn = [(p, s) for t, p, s in items if t != engine.MEASURE]
+                groups.append((Layer(id=1, name=_role_name(params.measure_role),
+                                     color=measure_colour([s for _, s in drawn]), paths=[p for p, _ in drawn]),
+                               [s for _, s in drawn]))
+            elif not voices:
                 drawn = [(p, s) for t, p, s in items if t != engine.MEASURE]
                 groups.append((Layer(id=1, name=st.label, color=_INK, paths=[p for p, _ in drawn]),
                                [s for _, s in drawn]))
@@ -300,6 +348,15 @@ def _runs(styles: list[tuple[str, float]]) -> list[dict]:
     return out
 
 
+def _is_measurement(role: str | None) -> bool:
+    return role is not None and role != "drawing"
+
+
+def _role_name(role: str) -> str:
+    from ._gesture_studies.engine import ROLE_LABELS  # noqa: PLC0415
+    return f"{MEASURE_NAME} · {ROLE_LABELS[role]}"
+
+
 def measure_colour(styles: list[tuple[str, float]]) -> str:
     """The Measure layer's colour (its pen): the ink most of its paths are drawn in."""
     if not styles:
@@ -310,10 +367,11 @@ def measure_colour(styles: list[tuple[str, float]]) -> str:
     return max(count, key=lambda c: (count[c], c == _INK))
 
 
-def _remember_styles(doc: PathDocument, styles: list[tuple[str, float]], notes: list[dict] | None = None) -> None:
+def _remember_styles(doc: PathDocument, styles: list[tuple[str, float]], notes: list[dict] | None = None,
+                     roles: list[dict] | None = None) -> None:
     # keyed by the document object (gencache hands the same object back), and
     # forgotten with it, so the table never outgrows the caches holding documents
-    _STYLES[id(doc)] = {"runs": _runs(styles), "devices": notes}
+    _STYLES[id(doc)] = {"runs": _runs(styles), "devices": notes, "roles": roles}
     weakref.finalize(doc, _STYLES.pop, id(doc), None)
 
 

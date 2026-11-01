@@ -37,6 +37,11 @@
 // cache include them; Keep with any device on makes a group (the drawing + a
 // named layer per device, with pens chosen by ink) through /api/gesture-studies/keep.
 // A device that finds nothing to read in the study says so instead of drawing nothing.
+//
+// Measurements a study draws itself (2026-11-01): when the preview reports
+// `measure_roles` (Specimen plate, Dance atlas, Drawing and its measure, …),
+// Keep makes a group through the same endpoint — the drawing plus one
+// "Measure · Chart / Numbers / …" layer per kind (`measure_role` selects it).
 import { api } from './api.js';
 import { actions } from './main.js';
 import { benchProjectEpoch, benchTask, openBenchShell, closeBenchShell, clearBenchError, showBenchError } from './bench_host.js';
@@ -108,6 +113,8 @@ async function ensureSnapshot() {
   snapshots.set(sid, res.library);
 }
 const isVoices = study => study?.keep === 'voices';
+// the measurements the current preview draws beside its drawing, each kept on its own layer
+const measureRoles = () => (active && active.renderedKey === key() && active.output?.measure_roles) || [];
 const isSampler = study => study?.engine === 'sampler';
 function catalogueEntry(study) {
   return catalogue?.studies.find(s => s.id === study.id && s.version === study.version
@@ -686,7 +693,7 @@ function renderControls() {
   $('gs-shuffle').disabled = active.keeping;
   renderStatus();
   $('gesture-studies-keep').textContent = active.keeping ? 'Keeping…'
-    : isVoices(active.draft.params.study) || devicesOn().length ? 'Keep as group' : 'Keep as layer';
+    : isVoices(active.draft.params.study) || devicesOn().length || measureRoles().length ? 'Keep as group' : 'Keep as layer';
   renderPinned();
   renderMeasure();
   renderHistory();
@@ -697,6 +704,8 @@ function renderStatus() {
   const nVoices = (out?.layers || []).filter((_, i) => i !== out.measure_layer).length;
   const voices = isVoices(active.draft.params.study) && nVoices ? ` · ${nVoices} voices` : '';
   const measured = out?.measure_layer != null ? ' · with Measure' : '';
+  const roles = measureRoles();
+  const ownMeasure = roles.length ? ` · ${roles.map(r => r.label.replace(/^Measure · /, '').toLowerCase()).join(' + ')} on ${roles.length === 1 ? 'its own layer' : 'their own layers'}` : '';
   let text;
   if (active.error) text = 'Preview unavailable — retry below';
   else if (active.renderedKey !== key()) {
@@ -704,7 +713,7 @@ function renderStatus() {
     text = `Drawing ${label}…${s >= 1 ? ` ${Math.floor(s)} s` : ''}`;
   } else {
     const o = active.output;
-    text = `${label}${voices}${measured} · ${o.lines.length.toLocaleString()} ink paths · ${o.points.toLocaleString()} points${o.decimated ? ' · simplified preview' : ''}`;
+    text = `${label}${voices}${measured}${ownMeasure} · ${o.lines.length.toLocaleString()} ink paths · ${o.points.toLocaleString()} points${o.decimated ? ' · simplified preview' : ''}`;
   }
   $('process-status').textContent = text;
 }
@@ -1129,6 +1138,7 @@ export async function openGestureStudiesBench({ mod, params, contextKey, onKeep,
   delete input.voice;              // a chorus voice layer resumes the whole chorus
   delete input.show;               // a kept drawing / Measure layer resumes the whole measured study
   delete input.measure_device;     // a device member resumes all devices in the study
+  delete input.measure_role;       // a drawing / measurement member resumes the whole sheet
   const inputKey = JSON.stringify(input);
   const context = `${benchProjectEpoch()}:${contextKey || `new:${mod.id}`}`;
   let draft = drafts.get(context);
@@ -1203,7 +1213,7 @@ function installPresetControls() {
     mod: owner.mod,
     getParams: () => {
       const p = copy(owner.draft.params);
-      for (const k of ['library', 'pins', 'sampled', 'voice', 'show', 'measure_device']) delete p[k];
+      for (const k of ['library', 'pins', 'sampled', 'voice', 'show', 'measure_device', 'measure_role']) delete p[k];
       return p;
     },
     isBusy: () => active !== owner || owner.keeping || owner.savingGallery || owner.inFlight,
@@ -1336,18 +1346,20 @@ async function requestPreview() {
 
 async function keep() {
   if (!active || $('gesture-studies-keep').disabled) return;
-  const owner = active, exact = canonParams(owner.draft.params);
+  const owner = active, exact = canonParams(owner.draft.params), roles = measureRoles();
   owner.keeping = true; clearBenchError(); renderControls();
   try {
-    if (isVoices(exact.study) || exact.devices?.length) {
+    if (isVoices(exact.study) || exact.devices?.length || roles.length) {
       // one undo step on the server: a group named after the study, a layer per voice on its own pen,
-      // and with devices on, a named layer per device, pens chosen by ink
+      // a layer per kind of measurement the study draws, and with devices on, a named layer per
+      // device, pens chosen by ink
       const res = await benchTask('Keeping', task => api.post('/api/gesture-studies/keep', { params: exact }, task), { done: 'Kept' });
       await actions.refreshProject();
       await actions.refreshResolved();
       actions.setSelectionTargets([{ kind: 'group', id: res.group.id }]);
       const pens = new Set(res.layers.map(l => l.pen_id || '')).size;
-      const measure = res.layers.some(l => l.source?.params?.show === 'measure') ? ' (with Measure)' : '';
+      const measure = res.layers.some(l => l.source?.params?.show === 'measure'
+        || (l.source?.params?.measure_role || 'drawing') !== 'drawing') ? ' (with Measure)' : '';
       if (active === owner) $('gesture-studies-kept').textContent = `Kept · group ${res.group.name} · ${res.layers.length} layers on ${pens} pens${measure}`;
     } else {
       const layer = await benchTask('Keeping', task => owner.onKeep(exact, task), { done: 'Kept' });

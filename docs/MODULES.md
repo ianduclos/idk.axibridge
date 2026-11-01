@@ -636,6 +636,32 @@ study dropdown inside; each study shows only its own controls.
   `measure_device`) still draw all devices. Resuming any member clears the
   selector and opens the whole study. Slow: the hand-drawn ledger (~30 s on a
   busy study) and the misfit grid (1–15 s); the rest under 0.25 s.
+- **Measurements a study draws itself** (2026-11-01; Ian: "make separate
+  layers for the measurements … when using many measurements, make them
+  separate layers each"). The kit tags them, and the app reads the tags
+  without editing the kit (`engine.role_of`): `measure_wire` ink meta
+  `measure_role`, else the voice id `measure:<role>` (measure_pairs /
+  measure_next), else `annotate` (the voices_machine modulator, Drawing and its
+  measure) = chart. Roles and layer labels are in `engine.ROLE_LABELS`: chart
+  → "Measure · Chart", index → "Numbers", answer, shadow, rechain →
+  "Re-chain". When the sheet holds at least two kinds of ink
+  (`engine.split_roles`), the preview reports `measure_roles` and Keep
+  (`POST /api/gesture-studies/keep`, `keep_gesture_study_group`) makes a group:
+  the drawing (`measure_role: "drawing"`, every unmeasured mark; one layer per
+  voice for a voices study) plus one layer per kind present (`measure_role:
+  <role>`, every voice's measurement, no `voice`), with pens chosen like device
+  layers'. Each member filters the whole fitted sheet, so they stay in register
+  and their union is the unsplit sheet. Today that splits Specimen plate,
+  Numbered atlas, Dance atlas, Margin chart, Ledger straight, River taxonomy
+  (drawing + Chart + Numbers), Dance triptych (+ Re-chain), Drawing and its
+  measure (drawing + Chart) and any Sampler combination that draws the
+  `annotate` chart. A one-kind sheet keeps as one layer: Merged shadow is all
+  shadow, Re-chained is all drawing. Found ground's pasted plate is NOT split: its renderer
+  drops the role (the plate is found matter, kept with its blue ink layer).
+  With devices on, the role members sit on `show: "drawing"` and devices keep
+  their own layers; the stack reads under-devices, drawing, measurements,
+  other devices. Layers kept before (no `measure_role`) draw the whole sheet;
+  resuming a member clears the selector.
 - **Cost** (app venv, default values): Hand Drift 0.4 s, Drawing and its
   measure 0.3 s, Three voices 0.8 s, Conversation 1.6 s, Danced chain 4 s,
   Annotated page 4 s, Amazon zooming's relay of hands 8 s, Two voices 10 s, Shape atlas ~60 s (drawn by a hand;

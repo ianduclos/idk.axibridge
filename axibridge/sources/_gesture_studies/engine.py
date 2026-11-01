@@ -241,6 +241,60 @@ def _inks_to_tagged(inks, tag=None) -> list[tuple[int, Path]]:
     return [(part, p) for part, p, _ in _tagged(inks, tag)]
 
 
+# ---------------------------------------------------------------------------
+# measurement roles: a study whose recipe draws its own measurement beside the
+# drawing (Specimen plate, Dance atlas, Drawing and its measure, …) keeps each
+# kind of measurement on its own layer. Read from the frozen kit's ink meta,
+# never by editing the kit.
+# ---------------------------------------------------------------------------
+
+DRAWING = "drawing"
+#: measurement role → its layer's label ("Measure · Chart", …), in stack order
+ROLE_LABELS = {"chart": "Chart", "index": "Numbers", "answer": "Answer", "shadow": "Shadow", "rechain": "Re-chain"}
+
+
+def role_of(ink) -> str | None:
+    """The kind of measurement a kit ink draws, or None for the drawing.
+
+    `measure_wire` (kit/measure_pairs.py) writes meta "measure_role"; other
+    renderers keep only the mark's voice id, which measure_pairs /
+    measure_next give as "measure:<role>"; the `annotate` modulator's chart
+    (kit/voices_machine_diagram.py, Drawing and its measure) has voice id
+    "annotate". A role the app does not know draws with the drawing."""
+    role = ink.meta.get("measure_role")
+    if role in ROLE_LABELS:
+        return role
+    voice = str(ink.meta.get("voice") or "")
+    if voice.startswith("measure:") and voice[8:] in ROLE_LABELS:
+        return voice[8:]
+    if voice == "annotate":
+        return "chart"
+    return None
+
+
+def _role_keeps(ink, want: str | None) -> bool:
+    """Does an ink belong to the selected role (None = the whole sheet)?"""
+    if want is None:
+        return True
+    return role_of(ink) == (None if want == DRAWING else want)
+
+
+def sheet_roles(engine: str, recipe: dict, lib: FL.FrozenLibrary) -> list[str]:
+    """What the finished drawing (no devices) holds: DRAWING when it has
+    unmeasured ink, then each measurement role it draws, in ROLE_LABELS order."""
+    if engine == "hand_drift":
+        return [DRAWING]
+    have = {role_of(k) for k in run_kit(recipe, lib).inks if len(k.points) >= 2}
+    return ([DRAWING] if None in have else []) + [r for r in ROLE_LABELS if r in have]
+
+
+def split_roles(roles: list[str]) -> list[str]:
+    """The measurement roles kept as their own layers: all of them when the
+    sheet holds at least two kinds of ink (drawing + a measurement, or two
+    measurements), none when one layer would hold everything anyway."""
+    return [r for r in roles if r != DRAWING] if len(roles) >= 2 else []
+
+
 # The last few sheets, by recipe + library: the layers of one chorus resolve
 # the same recipe and each keeps its own voice, so they share one run.
 _SHEETS: "OrderedDict[str, object]" = OrderedDict()
@@ -340,9 +394,11 @@ def render_voices(recipe: dict, lib: FL.FrozenLibrary, inks: list[str] | None = 
     return {k: [p for p, _ in v] for k, v in render_voices_styled(recipe, lib, inks).items()}
 
 
-def render_voices_styled(recipe: dict, lib: FL.FrozenLibrary,
-                         inks: list[str] | None = None) -> dict[int, list[tuple[Path, tuple[str, float]]]]:
-    """render_voices with each path's (colour, pen width) — what the bench draws it in."""
+def render_voices_styled(recipe: dict, lib: FL.FrozenLibrary, inks: list[str] | None = None, *,
+                         measure_role: str | None = None) -> dict[int, list[tuple[Path, tuple[str, float]]]]:
+    """render_voices with each path's (colour, pen width) — what the bench draws it in.
+    `measure_role` keeps one kind of ink (DRAWING or a measurement role) after
+    the whole sheet is fitted, so the parts stay in register."""
     W, H = frame_of("kit", recipe)
     tag = None
     if inks:
@@ -355,7 +411,8 @@ def render_voices_styled(recipe: dict, lib: FL.FrozenLibrary,
     fitted = _fit_inside([p for _, p, _ in tagged], W, H)
     out: dict[int, list[tuple[Path, tuple[str, float]]]] = {}
     for (part, _, ink), p in zip(tagged, fitted):
-        out.setdefault(part, []).append((p, ink_style(ink)))
+        if _role_keeps(ink, measure_role):
+            out.setdefault(part, []).append((p, ink_style(ink)))
     return out
 
 
@@ -407,7 +464,8 @@ def measured_sheet(engine: str, recipe: dict, lib: FL.FrozenLibrary, devices: li
 
 
 def render_measured(engine: str, recipe: dict, lib: FL.FrozenLibrary, devices: list[dict],
-                    inks: list[str] | None = None, *, measure_device: str | None = None):
+                    inks: list[str] | None = None, *, measure_device: str | None = None,
+                    measure_role: str | None = None):
     """A study with devices → ((W, H) grown by any `beside` panel,
     [(tag, Path, (colour, width))] in pen order, the device notes). The tag is
     MEASURE for a device ink, else the part (or, with `inks`, the voice index).
@@ -448,7 +506,8 @@ def render_measured(engine: str, recipe: dict, lib: FL.FrozenLibrary, devices: l
     fitted = _fit_inside([p for _, p, _ in tagged], W, H)
     return (float(W), float(H)), [
         (t, p, s) for (t, _, ink), p, s in zip(tagged, fitted, styles)
-        if t != MEASURE or measure_device is None or ink.meta.get("device") == measure_device
+        if ((measure_device is None or ink.meta.get("device") == measure_device) if t == MEASURE
+            else _role_keeps(ink, measure_role))
     ], notes
 
 
@@ -457,12 +516,18 @@ def render(engine: str, recipe: dict, lib: FL.FrozenLibrary) -> list[Path]:
     return render_styled(engine, recipe, lib)[0]
 
 
-def render_styled(engine: str, recipe: dict, lib: FL.FrozenLibrary) -> tuple[list[Path], list[tuple[str, float]]]:
+def render_styled(engine: str, recipe: dict, lib: FL.FrozenLibrary, *,
+                  measure_role: str | None = None) -> tuple[list[Path], list[tuple[str, float]]]:
     """render() and each path's (colour, pen width): the bench draws every ink
-    in its pen colour at its width (bench v3). The paths are render()'s exactly."""
+    in its pen colour at its width (bench v3). The paths are render()'s exactly
+    (`measure_role`: only that kind of ink, filtered after fitting the sheet)."""
     if engine == "hand_drift":
+        if measure_role not in (None, DRAWING):
+            return [], []
         paths = run_hand_drift(recipe, lib)
         return paths, [(INK, float(recipe["pen"]))] * len(paths)
     W, H = frame_of(engine, recipe)
     tagged = _tagged(run_kit(recipe, lib).inks)
-    return (_fit_inside([p for _, p, _ in tagged], W, H), [ink_style(ink) for _, _, ink in tagged])
+    fitted = _fit_inside([p for _, p, _ in tagged], W, H)
+    keep = [(p, ink_style(ink)) for (_, _, ink), p in zip(tagged, fitted) if _role_keeps(ink, measure_role)]
+    return [p for p, _ in keep], [s for _, s in keep]

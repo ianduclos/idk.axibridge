@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 import pytest
-from test_acceptance_ui import _get, _post, frontend_mode, select_layer, server, ui  # noqa: F401
+from test_acceptance_ui import _get, _post, frontend_mode, select_layer, select_layer_named, server, ui  # noqa: F401
 
 
 def open_bench(page):
@@ -79,16 +79,25 @@ def test_study_dropdown_controls_preview_keep_and_save(ui, server):
     assert route.locator('option').count() >= 24
     shot(ui, 'drawing-and-measure')
 
-    # Keep makes a layer that carries the study snapshot and pins the library
+    # Keep: the drawing and its chart on layers of their own (2026-11-01), each
+    # carrying the study snapshot and pinning the library
     expected = recipe(ui)
+    assert ui.locator('#gesture-studies-keep').text_content() == 'Keep as group'
+    assert 'chart on its own layer' in ui.locator('#process-status').text_content()
     assert not _get(f'{server}/api/project')['layers']
     ui.click('#gesture-studies-keep')
     ui.wait_for_function("() => document.querySelector('#gesture-studies-kept').textContent.includes('Kept')")
-    layers = _get(f'{server}/api/project')['layers']
-    assert len(layers) == 1 and layers[0]['source']['generator'] == 'gesture_studies'
-    kept = layers[0]['source']['params']
-    assert kept['study'] == expected['study'] and kept['values'] == expected['values']
-    assert kept['library'] and {p['id'] for p in kept['pins']} >= {'matisse', 'shikasta', 'lichtenberg'}
+    assert 'with Measure' in ui.locator('#gesture-studies-kept').text_content()
+    proj = _get(f'{server}/api/project')
+    layers = proj['layers']
+    assert len(proj['groups']) == 1 and proj['groups'][0]['name'] == 'Drawing and its measure'
+    assert [layer['name'] for layer in layers] == ['Drawing and its measure', 'Measure · Chart']
+    assert [layer['source']['params']['measure_role'] for layer in layers] == ['drawing', 'chart']
+    for layer in layers:
+        kept = layer['source']['params']
+        assert layer['source']['generator'] == 'gesture_studies'
+        assert kept['study'] == expected['study'] and kept['values'] == expected['values']
+        assert kept['library'] and {p['id'] for p in kept['pins']} >= {'matisse', 'shikasta', 'lichtenberg'}
 
     # Save as new study appears in the dropdown (and in the store)
     advanced(ui, '#gs-save-group')
@@ -104,15 +113,16 @@ def test_study_dropdown_controls_preview_keep_and_save(ui, server):
     assert recipe(ui)['study']['id'] == saved[0]['id']
     shot(ui, 'saved')
 
-    # Resume a kept layer: its recipe (and pins) in a fresh draft. (Closing hands the
-    # draft back to the Generate panel, which live-edits the layer it last made.)
+    # Resume a kept member: the whole study's recipe (and pins) in a fresh draft
     ui.click('#process-close')
     ui.wait_for_timeout(500)
-    kept = _get(f'{server}/api/project')['layers'][0]['source']['params']
-    select_layer(ui)
+    kept = _get(f'{server}/api/project')['layers'][1]['source']['params']
+    ui.get_by_role('button', name='Enter Drawing and its measure', exact=True).click()
+    select_layer_named(ui, 'Measure · Chart')
     ui.click('#process-resume')
     ready(ui)
-    assert recipe(ui) == kept and kept['library'] and kept['pins']
+    whole = {k: v for k, v in kept.items() if k != 'measure_role'}
+    assert recipe(ui) == whole and kept['library'] and kept['pins']
     assert not ui.errors
 
 

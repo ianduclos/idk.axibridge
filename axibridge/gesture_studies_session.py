@@ -20,6 +20,24 @@ can be hidden, assigned a pen, deleted or plotted on its own. Every member
 carries the same pinned params and full device list (`show` and
 `measure_device` select its ink), so they resolve the same sheet and stay in
 register. One undo step, like the chorus.
+
+Measurements a study draws itself (2026-11-01; Ian: "for drawing+specimen
+plate or the other ones that have measurements like dance+atlas, make
+separate layers for the measurements … when using many measurements, make
+them separate layers each"): when the sheet holds the drawing and a
+measurement, or two kinds of measurement — Specimen plate, Numbered atlas,
+Dance atlas, Margin chart, Ledger straight, River taxonomy, Dance triptych,
+Drawing and its measure, a Sampler combination with the annotate chart —
+Keep makes a group: the drawing (`measure_role: "drawing"`, every unmeasured mark; one
+layer per voice for a voices study) plus one "Measure · Chart / Numbers /
+Answer / Shadow / Re-chain" layer per kind present (`measure_role: <role>`,
+the measurement of every voice, no `voice`). Roles come from the frozen kit's
+ink meta (engine.role_of), filtered after the whole sheet is fitted, so the
+members' union is exactly the unsplit sheet. A sheet of one kind of ink
+(Merged shadow is all shadow, Re-chained is all drawing) keeps as before.
+Role layers take pens like device layers (`measure_pen`); with devices on the
+role members sit on `show: "drawing"` and the devices keep their own layers,
+the stack reading under-devices, drawing, measurements, other devices.
 """
 from __future__ import annotations
 
@@ -65,82 +83,118 @@ def voice_pens(voices: list[dict]) -> list[str]:
     return out
 
 
+_SELECTORS = ("voice", "show", "measure_device", "measure_role")
+
+
 class GestureStudiesSessionMixin:
     def keep_gesture_study_voices(self, params: dict[str, Any]) -> tuple[LayerGroup, list[CanvasLayer]]:
         """Keep a voices study as a group with one layer per voice (one undo
         step). `params` are the bench's params (any `voice` is ignored: the
-        whole chorus is kept)."""
+        whole chorus is kept). Measurements the study draws beside its
+        drawing get their own layers too."""
         with self.render_work.mutation():          # obsolete preview readers stop first
-            return self._keep_voices(params)
+            return self._keep_group(params, need="voices")
 
     def keep_gesture_study_measured(self, params: dict[str, Any]) -> tuple[LayerGroup, list[CanvasLayer]]:
         """Keep a study with measuring devices as a group: the drawing (one
-        layer, or one per voice on its own pen) and a named layer per device
-        with ink — one undo step."""
+        layer, or one per voice on its own pen), a layer per measurement the
+        study draws itself, and a named layer per device with ink — one undo step."""
         with self.render_work.mutation():
-            return self._keep_measured(params)
+            return self._keep_group(params, need="devices")
 
-    def _keep_measured(self, params: dict[str, Any]) -> tuple[LayerGroup, list[CanvasLayer]]:
+    def keep_gesture_study_group(self, params: dict[str, Any]) -> tuple[LayerGroup, list[CanvasLayer]]:
+        """Keep any study that keeps as a group — a voices study, one with
+        measuring devices on, or one that draws its own measurement beside its
+        drawing (each kind on its own layer) — one undo step. A study that
+        keeps as one layer is refused (keep it through the normal path)."""
+        with self.render_work.mutation():
+            return self._keep_group(params)
+
+    def _keep_group(self, params: dict[str, Any], need: str | None = None) -> tuple[LayerGroup, list[CanvasLayer]]:
         from . import gencache  # noqa: PLC0415
         from .groups import validate_hierarchy  # noqa: PLC0415
         from .registry import get_source  # noqa: PLC0415
+        from .sources._gesture_studies import engine as EN  # noqa: PLC0415
         from .sources._gesture_studies import studies as ST  # noqa: PLC0415
         from .sources._gesture_studies.devices import CATALOGUE  # noqa: PLC0415
-        from .sources.gesture_studies import MEASURE_NAME  # noqa: PLC0415
+        from .sources.gesture_studies import MEASURE_NAME, _engine  # noqa: PLC0415
 
         src = get_source(SOURCE)
-        base = {k: v for k, v in params.items() if k not in ("voice", "show", "measure_device")}
+        base = {k: v for k, v in params.items() if k not in _SELECTORS}
         base = self._completed(src, base)                     # pin once: every member, the same sheet
         p = src.Params(**base)
-        if not p.devices:
-            raise ValueError("no measuring devices are on: keep the study as usual")
         label = p.study.label
         voices = ST.voices_of(p.study, p.run_recipe)
-        wanted = ([(f"{label} · {v['ink']}", {**base, "voice": v["index"], "show": "drawing"}, v) for v in voices]
-                  if voices else [(label, {**base, "show": "drawing"}, None)])
+        roles = EN.split_roles(EN.sheet_roles(_engine(p), p.run_recipe, p.frozen_library()))
+        if need == "devices" and not p.devices:
+            raise ValueError("no measuring devices are on: keep the study as usual")
+        if need == "voices" and not voices:
+            raise ValueError(f"{label} is not a voices study; keep it as one layer")
+        if not (voices or p.devices or roles):
+            raise ValueError(f"{label} keeps as one layer")
+
+        def drew(mp: dict) -> tuple[Any, list]:
+            doc = gencache.generate_cached(src, mp)
+            return doc, [q for layer in doc.layers for q in layer.paths]
+
+        own = {"show": "drawing"} if p.devices else {}        # the study's own ink, not the devices'
+        if roles:
+            own = {**own, "measure_role": EN.DRAWING}
+        wanted = ([(f"{label} · {v['ink']}", {**base, "voice": v["index"], **own}, v) for v in voices]
+                  if voices else [(label, {**base, **own}, None)])
         drawn = []
         for name, mp, v in wanted:
-            doc = gencache.generate_cached(src, mp)
-            paths = [q for layer in doc.layers for q in layer.paths]
-            if paths:                       # an ink this drawing does not use is no layer
+            doc, paths = drew(mp)
+            if paths:                       # an ink this drawing does not use is no layer (e.g. no tint cover)
                 drawn.append((name, mp, v, doc, paths))
-        mparams = {**base, "show": "measure"}
-        mdoc = gencache.generate_cached(src, mparams)
-        mpaths = [q for layer in mdoc.layers for q in layer.paths]
-        if not mpaths:
-            raise ValueError(f"the measuring devices found nothing to read in {label}; turn on another one")
-        if not drawn:
-            raise ValueError(f"{label} drew nothing to keep")
-        measured = []
-        for device in p.devices:
-            mp = {**mparams, "measure_device": device["id"]}
-            doc = gencache.generate_cached(src, mp)
-            paths = [q for layer in doc.layers for q in layer.paths]
+        roled = []
+        for role in roles:
+            mp = {**base, **own, "measure_role": role}
+            doc, paths = drew(mp)
             if paths:
-                measured.append((device, mp, doc, paths))
-        all_paths = [q for *_, paths in drawn for q in paths] + mpaths
-        transform = self._placement_transform(SOURCE, mparams, mdoc, all_paths)
+                roled.append((f"{MEASURE_NAME} · {EN.ROLE_LABELS[role]}", mp, doc, paths))
+        measured, mpaths = [], []
+        if p.devices:
+            mparams = {**base, "show": "measure"}
+            _, mpaths = drew(mparams)
+            if not mpaths:
+                raise ValueError(f"the measuring devices found nothing to read in {label}; turn on another one")
+            for device in p.devices:
+                mp = {**mparams, "measure_device": device["id"]}
+                doc, paths = drew(mp)
+                if paths:
+                    measured.append((device, mp, doc, paths))
+        if not drawn and not roled:
+            raise ValueError(f"{label} drew nothing to keep")
+        all_paths = [q for *_, paths in drawn for q in paths] + [q for *_, paths in roled for q in paths] + mpaths
+        first = (drawn[0][1], drawn[0][3]) if drawn else (roled[0][1], roled[0][2])
+        transform = self._placement_transform(SOURCE, *first, all_paths)
         pens = voice_pens([v for _, _, v, _, _ in drawn]) if voices else [None] * len(drawn)
-        mpens = [measure_pen(doc.layers[0].color, {x for x in pens if x}) for _, _, doc, _ in measured]
+        used = {x for x in pens if x}
+        rpens = [measure_pen(doc.layers[0].color, used) for _, _, doc, _ in roled]
+        mpens = [measure_pen(doc.layers[0].color, used) for _, _, doc, _ in measured]
+
+        def member(name: str, mp: dict, pen_id: str | None, group_id: str) -> CanvasLayer:
+            return CanvasLayer(name=name, group_id=group_id, pen_id=pen_id,
+                               source=LayerSource(type="generator", generator=SOURCE, params=mp),
+                               transform=transform.model_copy())
+
         with self._lock:
             candidate = self._hierarchy_candidate()
             group = LayerGroup(name=label)
             candidate.groups.append(group)
-            members = [(CanvasLayer(name=name, group_id=group.id, pen_id=pen_id,
-                                    source=LayerSource(type="generator", generator=SOURCE, params=mp),
-                                    transform=transform.model_copy()), paths)
+            members = [(member(name, mp, pen_id, group.id), paths)
                        for (name, mp, _v, _doc, paths), pen_id in zip(drawn, pens)]
+            members += [(member(name, mp, pen_id, group.id), paths)
+                        for (name, mp, _doc, paths), pen_id in zip(roled, rpens)]
             below, above = [], []
             for (device, mp, _doc, paths), pen_id in zip(measured, mpens):
-                measure = (CanvasLayer(name=f"{MEASURE_NAME} · {CATALOGUE[device['id']]['label']}",
-                                       group_id=group.id, pen_id=pen_id,
-                                       source=LayerSource(type="generator", generator=SOURCE, params=mp),
-                                       transform=transform.model_copy()), paths)
-                (below if device["place"] == "under" else above).append(measure)
+                layer = member(f"{MEASURE_NAME} · {CATALOGUE[device['id']]['label']}", mp, pen_id, group.id)
+                (below if device["place"] == "under" else above).append((layer, paths))
             members = [*below, *members, *above]
             candidate.layers.extend(layer for layer, _ in members)
             validate_hierarchy(candidate)
-            for pen_id in [*pens, *mpens]:
+            for pen_id in [*pens, *rpens, *mpens]:
                 pen = pen_library.get(pen_id) if pen_id else None
                 if pen:
                     candidate.pens_used[pen.id] = pen
@@ -149,51 +203,3 @@ class GestureStudiesSessionMixin:
             for layer, paths in members:
                 self.source_geometry[layer.id] = paths
         return group, [layer for layer, _ in members]
-
-    def _keep_voices(self, params: dict[str, Any]) -> tuple[LayerGroup, list[CanvasLayer]]:
-        from . import gencache  # noqa: PLC0415
-        from .groups import validate_hierarchy  # noqa: PLC0415
-        from .registry import get_source  # noqa: PLC0415
-        from .sources._gesture_studies import studies as ST  # noqa: PLC0415
-
-        src = get_source(SOURCE)
-        base = {k: v for k, v in params.items() if k != "voice"}
-        base = self._completed(src, base)                     # pin once: every voice, the same recipe
-        p = src.Params(**base)
-        voices = ST.voices_of(p.study, p.run_recipe)
-        if not voices:
-            raise ValueError(f"{p.study.label} is not a voices study; keep it as one layer")
-        made = []
-        for v in voices:
-            vp = {**base, "voice": v["index"]}
-            doc = gencache.generate_cached(src, vp)
-            paths = [q for layer in doc.layers for q in layer.paths]
-            if paths:                       # an ink this drawing does not use is no layer (e.g. no tint cover)
-                made.append((v, vp, doc, paths))
-        if not made:
-            raise ValueError(f"{p.study.label} drew nothing to keep")
-        voices = [v for v, *_ in made]
-        all_paths = [q for *_, paths in made for q in paths]
-        transform = self._placement_transform(SOURCE, made[0][1], made[0][2], all_paths)
-        pens = voice_pens(voices)
-        with self._lock:
-            candidate = self._hierarchy_candidate()
-            group = LayerGroup(name=p.study.label)
-            candidate.groups.append(group)
-            layers = []
-            for (v, vp, _doc, _paths), pen_id in zip(made, pens):
-                layers.append(CanvasLayer(
-                    name=f"{p.study.label} · {v['ink']}", group_id=group.id, pen_id=pen_id,
-                    source=LayerSource(type="generator", generator=SOURCE, params=vp),
-                    transform=transform.model_copy()))
-            candidate.layers.extend(layers)
-            validate_hierarchy(candidate)
-            for pen_id in pens:
-                pen = pen_library.get(pen_id)
-                if pen:
-                    candidate.pens_used[pen.id] = pen
-            self._checkpoint()
-            self.project = candidate
-            for layer, (*_, paths) in zip(layers, made):
-                self.source_geometry[layer.id] = paths
-        return group, layers
