@@ -3,16 +3,28 @@ project: idk.axibridge
 state: active
 updated: 2026-11-01
 machine: mac+pi
-summary: Draw release repaired and activated; Fill and Gesture Studies device layers ready for Ian's check.
+summary: Bench status bar, maximized window, Fill/Outline choice, Pi Stop return-home and the expanded-bench header fix are committed but not live yet; measurement-role layers are mid-build.
 next:
-  - Ian — retry freehand Draw in the reopened app
-  - Ian — try Fill with gaps, holes and Detail in the reopened native app
-  - Ian — Keep a study with multiple measuring devices and check its separate device layers
-  - Ian — Synthesis S4 and fresh-session MCP live-sync acceptance remain open
-handoff_for: Codex-hub
+  - Restart the app backend cleanly (the reopened window attached to the orphan pre-change server PID 89048), recovering Ian's draft first, then verify /api/state
+  - Finish, review and activate measurement-role layers for Gesture Studies (uncommitted work in progress)
+  - Ian — check the status bar, maximized window, Fill pick-before-click and Pi Stop return-home (hardware)
+  - Write the selection / eraser / scissor spec (ROADMAP "selection, eraser and scissor")
+handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**1 November features (unpushed, 3d15ee3…ef64794):** `pi_ssh` now has `goto`
+(axicli `walk_home` by EBB step counters), so Stop with return-home walks the
+Pi carriage home — tested with a fake ssh, not on hardware. The app window opens
+at the screen's visible frame. Fill takes `fill_effect` and `outline` before the
+click (both off = 422; one undo step). Every bench has a bottom status bar with
+a live timer and, for Gesture Studies, Synthesis, Hand Drift, Magnetic and
+line-art previews, real server progress (`X-Axb-Task` header → tagged `gen`
+SSE events); the standard for new benches is in docs/MODULES.md. Expanded
+benches leave the native traffic-light corner clear (a72a528). Not live: Ian's
+reopened window attached to the old orphan backend. Measurement-role layers
+(one layer per kit `measure_role` on Keep) are being built, uncommitted.
 
 **1 November Draw repair:** Releasing a freehand stroke called the obsolete
 `commitStroke` name after the shared committer had been renamed

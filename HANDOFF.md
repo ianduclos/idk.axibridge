@@ -1,8 +1,26 @@
 ---
 project: idk.axibridge
 updated: 2026-11-01
-entries: 34
+entries: 37
 ---
+
+### Bench status bar, maximize, Fill style, Pi Stop home: committed, NOT activated — opened 2026-11-01, owner: claude
+- done: 3d15ee3 (pi_ssh `goto` = axicli `walk_home` + relative walk; Stop return-home now works on the Pi), 29caf03 (window opens at `screen().visibleFrame()`), c681351 (Fill `fill_effect`/`outline` chosen before click; FillBody validator), 546bd02, 4692a8f (bench status bar + `X-Axb-Task` progress tagging; Gesture Studies/Synthesis stage progress via app-side wrappers, frozen kits untouched), a72a528 (expanded bench head clears the traffic lights; test fails without it). Focused tests green per commit; `npm run build` done. Full suite NOT rerun after 4692a8f. Nothing pushed.
+- next: Activate. Ian reopened the app at 03:49 and the shell attached to the orphaned pre-change backend PID 89048 (parent 1, started 01:47). With Ian's go: he quits the app; recover/checkpoint his draft from 89048 (it is untitled and possibly dirty — save a recovery first, never chain save+restart), retire 89048, relaunch via `launch/AxiBridge.app`, verify `/api/state`, a Fill with `fill_effect`, and a bench progress event against the live server. Then run the full suite.
+- blockers: Ian's go for the restart. Pi walk_home unverified on hardware (no USB plotter on idkpi now).
+- context: `axibridge/backends/pi_ssh.py`, `tests/test_pi_ssh.py`, `launch/axibridge_app.py` (`maximize_window`), `docs/FILL-TOOL.md`, `docs/MODULES.md` "Bench status bar", `tests/test_bench_status*.py`. Known limits: Mosca 2 and Territory benches not wired to the bar; a few kit stages sit on one percentage for 7–15 s.
+
+### Gesture Studies measurement roles as separate layers: in progress — opened 2026-11-01, owner: claude
+- done: Ian asked that studies with built-in measurements (Specimen plate, Dance atlas, Drawing and measure, Numbered atlas, Margin chart, …) keep each measurement on its own layer. The frozen kit already tags ink with `meta["measure_role"]` (chart/index/answer/shadow, rechain; `annotate` via voice_id). A background agent began the app-side split (engine.py, gesture_studies.py, gesture_studies_session.py, gesture_studies_api.py, gesture_studies_bench.js, docs/MODULES.md, new `tests/test_gesture_studies_measure_roles.py`) — uncommitted at wrapup time.
+- next: Review the diff (if the agent did not commit it), check conservation test (union of member layers == unsplit sheet) and backward compatibility of existing kept layers, run the gesture-studies tests + full suite, commit, activate with the restart above.
+- blockers: none known; frozen kit must not be edited.
+- context: `axibridge/sources/_gesture_studies/kit/measure_pairs.py` (role docstring), `axibridge/gesture_studies_session.py` (device-layer keep, the pattern to mirror).
+
+### Selection / eraser / scissor: design — opened 2026-11-01, owner: claude
+- done: Ian's decisions recorded in ROADMAP.md "Near term — selection, eraser and scissor": live masks plus a Bake button; cut exactly; brush eraser plus a Photoshop-style transient selection (marquee/lasso/polygon) with Delete / Crop / Cut to new layer / Copy to new layer, scope selected layer or all visible.
+- next: Write a short spec (docs/superpowers/specs/), confirm the action list and where the mask lives in the resolve order with Ian, then plan the build.
+- blockers: Ian's agreement on the proposed shape.
+- context: ROADMAP.md section above; existing pieces: `/api/layers/{id}/shape_op`, region layers (compose.py), Fill face finding (`docs/FILL-TOOL.md`).
 
 ### Draw pointer release: ready for Ian's check — opened 2026-11-01, owner: ian
 - done: Fixed the stale `commitStroke` call in `draw.js`'s pointer-release handler to use the shared `commitDrawStroke`. The function rename originated in the Shape-line integration; existing coverage exercised Shape lines but missed actual freehand release. A browser regression reproduced `commitStroke is not defined` before correction.
