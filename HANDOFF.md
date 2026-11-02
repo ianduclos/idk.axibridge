@@ -1,19 +1,25 @@
 ---
 project: idk.axibridge
-updated: 2026-11-01
-entries: 37
+updated: 2026-11-02
+entries: 38
 ---
 
-### Bench status bar, maximize, Fill style, Pi Stop home: committed, NOT activated — opened 2026-11-01, owner: claude
+### Sidebar review and brainstorm: awaiting response — opened 2026-11-02, owner: ian
+- done: Ian asked for a review/brainstorm because the sidebar is painful, and asked the lead to diagnose it first, then show mockups. Current native app inspected; isolated five-layer/three-effect fixture reviewed at 1440×900. Compose has 568 px usable height versus 1,634 px content (collapsed effects), 2,087 px with Hatch open. Six findings include competing creation/editing scope, lost target context, cramped layers, weak action hierarchy, duplicate discovery routes and keyboard/name gaps. Bounded Sol source review substantiated accessibility risks; no VoiceOver reproduction.
+- next: Ian responds to One sidebar / Split workspace / Bottom workbench; then refine real workflows, source-versus-creation drafts, complex effects and small-window behavior before any product implementation. Lead recommends starting with One sidebar; no choice is recorded as Ian's.
+- context: `docs/reviews/sidebar-2026-11-02/REVIEW.md` plus evidence PNGs. Inline interactive study: `/Users/ianduclos/.codex/visualizations/2026/11/02/01a19a3a-4679-7931-99a5-18a33408c642/axibridge-sidebar-options.html`. Mock interactions are local simulations, not the real resolver/undo system.
+
+### Bench status bar, maximize, Fill style, Pi Stop home: activated, full verification running — opened 2026-11-01, updated 2026-11-02, owner: claude
 - done: 3d15ee3 (pi_ssh `goto` = axicli `walk_home` + relative walk; Stop return-home now works on the Pi), 29caf03 (window opens at `screen().visibleFrame()`), c681351 (Fill `fill_effect`/`outline` chosen before click; FillBody validator), 546bd02, 4692a8f (bench status bar + `X-Axb-Task` progress tagging; Gesture Studies/Synthesis stage progress via app-side wrappers, frozen kits untouched), a72a528 (expanded bench head clears the traffic lights; test fails without it). Focused tests green per commit; `npm run build` done. Full suite NOT rerun after 4692a8f. Nothing pushed.
-- next: Activate. Ian reopened the app at 03:49 and the shell attached to the orphaned pre-change backend PID 89048 (parent 1, started 01:47). With Ian's go: he quits the app; recover/checkpoint his draft from 89048 (it is untitled and possibly dirty — save a recovery first, never chain save+restart), retire 89048, relaunch via `launch/AxiBridge.app`, verify `/api/state`, a Fill with `fill_effect`, and a bench progress event against the live server. Then run the full suite.
-- blockers: Ian's go for the restart. Pi walk_home unverified on hardware (no USB plotter on idkpi now).
+- activation: Ian authorized 2 November. No shell was open; orphan 89048 held empty clean untitled content. State/project/recovery metadata and a valid project ZIP backed up before SIGTERM. Normal launcher owns shell 25712 → backend 25921. Live state/OpenAPI and native Fill controls verified; a temporary Hatch-only face committed/resolved and two undos restored identical clean empty content. Tagged live generator SSE received. App left open in Select; no hardware action. Backup in STATUS.
+- next: Full suite running in bounded Sol support, log `/tmp/axibridge-activation-20261102-pytest-XXXXXX.log`; an early A/B collapse/scroll UI failure passed alone in 14.26 s, full-run traceback/cause pending. Typecheck follows. Ian checks native comfort and Pi Stop return-home on hardware.
+- blockers: Pi walk_home remains unverified on hardware. Full verification is not yet green.
 - context: `axibridge/backends/pi_ssh.py`, `tests/test_pi_ssh.py`, `launch/axibridge_app.py` (`maximize_window`), `docs/FILL-TOOL.md`, `docs/MODULES.md` "Bench status bar", `tests/test_bench_status*.py`. Known limits: Mosca 2 and Territory benches not wired to the bar; a few kit stages sit on one percentage for 7–15 s.
 
-### Gesture Studies measurement roles as separate layers: committed, NOT activated — opened 2026-11-01, owner: ian
+### Gesture Studies measurement roles as separate layers: activated, Ian's check pending — opened 2026-11-01, updated 2026-11-02, owner: ian
 - done: 99982d7. Keep splits a study's built-in measurement by kit `measure_role` into "Measure · Chart / Numbers / Answer / Shadow / Re-chain" layers beside the drawing (hidden selector `measure_role`; null = whole sheet, so older kept layers are unchanged). Splits: specimen_plate, numbered_atlas, dance_atlas, margin_chart, ledger_straight, river_taxonomy (chart+numbers), dance_triptych (+re-chain), drawing_and_measure and Sampler's annotate (chart). Not split: merged_shadow, rechain (one kind only); found_ground (its renderer drops the tag; the frozen kit was not edited). Composes with device layers (one per device) and voices. Full suite 2618 passed, 3 skipped (agent run); 14 role tests rerun green by the lead. Frozen kit diff empty.
-- next: Activate with the restart in the entry above; Ian keeps Specimen plate / Dance atlas and checks the layers. Voices + measurement path is validated but untested (no built-in study combines them). Scalebar marks stay with the drawing.
-- blockers: the restart.
+- next: Activated with the 2 November owned-server restart above; Ian keeps Specimen plate / Dance atlas and checks the layers. Voices + measurement path is validated but untested (no built-in study combines them). Scalebar marks stay with the drawing.
+- blockers: Ian's native check.
 - context: `tests/test_gesture_studies_measure_roles.py`, `axibridge/sources/_gesture_studies/engine.py` (`role_of`), `docs/MODULES.md` "Gesture Studies bench".
 
 ### Selection / eraser / scissor: design — opened 2026-11-01, owner: claude

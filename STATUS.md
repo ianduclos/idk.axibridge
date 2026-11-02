@@ -1,18 +1,37 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-11-01
+updated: 2026-11-02
 machine: mac+pi
-summary: Bench status bar, maximized window, Fill/Outline choice, Pi Stop return-home and the expanded-bench header fix are committed but not live yet; per-measurement study layers (99982d7) too.
+summary: Recent features activated through the normal owned-backend launcher; live Fill/progress smoke checks passed. Sidebar review and three layout studies await Ian's response; full-suite verification is running.
 next:
-  - Restart the app backend cleanly (the reopened window attached to the orphan pre-change server PID 89048), recovering Ian's draft first, then verify /api/state
+  - Finish the 2 November full-suite verification; one early UI failure passed in isolation, full-run cause still unknown
   - Ian — keep Specimen plate / Dance atlas and check the new per-measurement layers (99982d7)
   - Ian — check the status bar, maximized window, Fill pick-before-click and Pi Stop return-home (hardware)
   - Write the selection / eraser / scissor spec (ROADMAP "selection, eraser and scissor")
+  - Ian — respond to the sidebar review and One sidebar / Split workspace / Bottom workbench studies
 handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**2 November activation and sidebar review:** Ian authorized activation. The
+old orphan backend (89048) held an empty, clean untitled project; state,
+project ZIP (including retained undo states) and recovery metadata were backed
+up before it was retired. Normal launcher now owns backend 25921 via shell
+25712. Live OpenAPI exposes Fill style fields; a temporary Hatch-only face
+committed and resolved, and two undos returned identical empty clean content.
+Tagged generator progress was received from the live server. Native maximized
+window and Fill controls inspected; app left in Select. No hardware motion.
+Backup: `/var/folders/5m/fcghkvmx6zs4c2lmlgm4y3g00000gn/T/axibridge-activation-20261102-83fxm0rl`.
+Full suite is running; an early A/B collapse/scroll test failure passed alone
+(1 passed, 14.26 s); its full-run cause is not yet known.
+
+The [sidebar review](docs/reviews/sidebar-2026-11-02/REVIEW.md) records current
+native inspection, isolated five-layer browser evidence, six findings and three
+layout proposals. Recommendation for discussion: stable layers plus one selected
+inspector, with creation opened explicitly. Inline mockups are simulations;
+no layout implementation or selection/eraser/scissor build is approved here.
 
 **1 November features (unpushed, 3d15ee3…ef64794):** `pi_ssh` now has `goto`
 (axicli `walk_home` by EBB step counters), so Stop with return-home walks the
