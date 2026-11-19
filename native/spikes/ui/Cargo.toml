@@ -12,7 +12,7 @@ publish = false
 [dependencies]
 # Path dependency on a local checkout of storytold/craft-libs at 18ffc07 (branch `next`).
 # Set CRAFT_LIBS or edit these paths; the checkout is not vendored here.
-craft = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/crates/craft", features = ["ui", "ui-app", "layers"] }
+craft = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/crates/craft", features = ["ui", "ui-app", "layers", "menu", "window"] }
 craft-behavior = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/crates/behavior" }
 eframe = { version = "0.37", default-features = false }
 egui = { version = "0.37", default-features = false }

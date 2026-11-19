@@ -243,6 +243,46 @@ across `main.rs`, `layers.rs` and `server.rs`.
    reads rotated (the canvas view has a rotation that would fix it); effect
    eyes and the footer buttons do nothing; no menus, undo or save.
 
+### UI spike, third pass: the shell
+
+Ian on the second pass: "very very rough but it is what it is." This pass adds
+what makes a window read as an app. About 900 lines in total.
+
+1. **Title bar:** `AppSpec::frame(decide_for(.., TitleBarPref::Integrated))`
+   gives macOS an inset frame (traffic lights over the app's own bar);
+   `AppShell::title_bar_if` with `TitleBar::show_titled` centres the project
+   name.
+2. **Native menus are the app's job.** The shell does nothing for the system
+   menu bar, and on macOS the in-window `MenuBar` draws nothing unless the
+   frame is fully integrated. The spike builds one `craft::menu::MenuBar` from
+   command ids, lays it out with `mac_layout`, installs it with
+   `mac::install`, and each frame polls clicks and re-syncs. macOS reports
+   File, Edit (Undo, Redo, Cut, Copy, Paste) and View (zoom and rotate) in the
+   system bar. It re-syncs every frame, which a real build would key on state.
+3. **Commands:** `#[derive(CommandSet)]` on an enum registers itself. App
+   commands and `EditCommands::Undo` / `Redo` arrive in
+   `ShellApp::output().fired`; the canvas applies its own zoom commands.
+4. **Status bar:** `StatusReadout` is an editable zoom field bound to the
+   view. It reads in device pixels per millimetre (a fitted A4 bed shows about
+   500%), and there is no setting to make 100% mean real size.
+5. **Orientation:** `project.view == "portrait"` opens the canvas with
+   `CanvasView::rotation(90.0)`; the fit and the Hand tool respect it.
+6. **Edits follow the web frontend's contract:** while a control moves, the
+   candidate effect stack goes to `POST /api/layers/{id}/effects/preview`
+   and only that layer's lines are replaced; when the pointer lets go, one
+   `PATCH` stores it, so a drag is one undo step. `ParamRows` gives no
+   commit signal, so "pointer released" stands in for it, and a typed value
+   is stored per keystroke. Undo and redo call the server's `/api/undo` and
+   `/api/redo`. Layer eyes patch `visible`, so hidden layers now get
+   geometry.
+7. **Verified:** the window's own screenshot (title, upright portrait plot,
+   status bar, full Freehand form) and the system menu bar's contents as
+   macOS reports them. **Not verified:** every interaction (dragging, undo,
+   eyes, menu clicks, pan and pinch). That is Ian's check.
+8. **Still missing:** rulers in millimetres, a tool rail, save, the Layers
+   footer problem from the second pass, and an app bundle (the menu bar shows
+   the binary's name).
+
 ### Geometry spike (`native/spikes/pathops-occlusion`)
 
 Profiled cold resolves of eight real projects, captured the occlusion step's

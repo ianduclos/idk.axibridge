@@ -1,9 +1,9 @@
-//! The layers panel: the framework's `LayersPanel` over the project's flat layer list. Eyes are
-//! local to this window (nothing is sent to the server); selection drives the inspector.
+//! The layers panel: the framework's `LayersPanel` over the project's flat layer list. An eye
+//! changes the layer's visibility on the server; selection drives the inspector.
 
 use crate::Scene;
-use crate::server::{EffectModule, ProjectLayer};
-use craft::behavior::SelectionChange;
+use crate::server::{Change, EffectModule, ProjectLayer};
+use craft::behavior::{EditEvent, SelectionChange};
 use craft::layers::ui::panel::{LayerColumn, LayersEvent, LayersPanel};
 use craft::layers::ui::tree::{
     LayerInfo, LayerKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, LayersFooterState, SubRow, SubRowGroup, SubRows,
@@ -97,11 +97,11 @@ fn srgba(color: Color32) -> Srgba {
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let events = {
         let tree = Tree { layers: &scene.layers, selected: &scene.selected, modules: &scene.modules, fx_open: &scene.fx_open };
-        let (layers, colors) = (&scene.layers, &scene.colors);
+        let (layers, pens) = (&scene.layers, &scene.pens);
         // Each row ends with its pen colour.
         let pen = |id: &String, _: &LayerInfo| {
             let at = layers.iter().position(|layer| layer.id == *id);
-            Swatch::new("Pen", srgba(at.and_then(|at| colors.get(at)).copied().unwrap_or(Color32::GRAY)))
+            Swatch::new("Pen", srgba(at.and_then(|at| pens.get(at)).map_or(Color32::GRAY, |pen| pen.0)))
         };
         LayersPanel::new(&tree).settings(&scene.layers_settings).blend_rows(false).filter_bar(false).trailing(pen, |_, _| {}).show(ui).events
     };
@@ -124,11 +124,16 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             },
             LayersEvent::Toggle(toggle) if toggle.column == LayerColumn::Visibility => {
                 let Some(&on) = toggle.edit.landed() else { continue };
+                // A sweep down the column updates as it goes and is stored when it ends.
+                let stored = matches!(toggle.edit, EditEvent::Set { .. } | EditEvent::Commit { .. });
                 for row in &toggle.rows {
                     if let LayerRowKey::Layer(id) = row
                         && let Some(layer) = at(id)
                     {
                         scene.layers[layer].visible = on;
+                        if stored {
+                            scene.worker.change(Change::Patch { layer: id.clone(), patch: serde_json::json!({ "visible": on }) });
+                        }
                     }
                 }
             }

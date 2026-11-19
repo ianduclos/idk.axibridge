@@ -1,11 +1,15 @@
-//! The spike's view of an axibridge server: what it reads once at start, and a worker thread that
-//! sends an effect edit and fetches the re-resolved geometry, so the UI thread never waits.
+//! The spike's view of an axibridge server: what it reads at start, and a worker thread that
+//! sends previews, edits, undo and redo and fetches the result, so the UI thread never waits.
+//!
+//! It follows the web frontend's contract for an effect drag: while a control moves, the
+//! candidate stack goes to the read-only preview endpoint; when the drag ends, one PATCH stores
+//! it, which is one undo step on the server.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Instant;
 
 #[derive(Deserialize)]
@@ -52,10 +56,14 @@ pub struct ProjectLayer {
     pub effects: Vec<EffectStep>,
 }
 
+/// The parts of the project the spike reads.
 #[derive(Deserialize)]
-struct ProjectBody {
-    name: String,
-    layers: Vec<ProjectLayer>,
+pub struct Project {
+    pub name: String,
+    pub layers: Vec<ProjectLayer>,
+    /// "portrait" or "landscape": a display-only choice, the geometry stays in the machine frame.
+    #[serde(default)]
+    pub view: Option<String>,
 }
 
 /// An effect module as `/api/state` describes it: its label and the JSON Schema of its params.
@@ -67,105 +75,170 @@ pub struct EffectModule {
 }
 
 pub struct Loaded {
-    pub name: String,
-    pub layers: Vec<ProjectLayer>,
+    pub project: Project,
     pub effects: HashMap<String, EffectModule>,
     pub resolved: Resolved,
 }
 
-fn get(url: &str) -> Result<Value, String> {
-    let body = ureq::get(url).call().map_err(|e| format!("GET {url}: {e}"))?.into_string().map_err(|e| e.to_string())?;
-    serde_json::from_str(&body).map_err(|e| format!("GET {url}: {e}"))
+fn parse(url: &str, response: Result<ureq::Response, ureq::Error>) -> Result<Value, String> {
+    let response = match response {
+        Ok(response) => response,
+        // The server explains a refusal in the body ("nothing to undo").
+        Err(ureq::Error::Status(code, response)) => {
+            let body = response.into_string().unwrap_or_default();
+            let detail = serde_json::from_str::<Value>(&body).ok().and_then(|v| v.get("detail").and_then(Value::as_str).map(str::to_owned));
+            return Err(detail.unwrap_or_else(|| format!("{url}: status {code}")));
+        }
+        Err(error) => return Err(format!("{url}: {error}")),
+    };
+    let body = response.into_string().map_err(|e| e.to_string())?;
+    serde_json::from_str(&body).map_err(|e| format!("{url}: {e}"))
 }
 
-pub fn resolved(base: &str) -> Result<Resolved, String> {
+fn get(url: &str) -> Result<Value, String> {
+    parse(url, ureq::get(url).call())
+}
+
+fn send(method: &str, url: &str, body: Value) -> Result<Value, String> {
+    parse(url, ureq::request(method, url).send_json(body))
+}
+
+fn resolved(base: &str) -> Result<Resolved, String> {
     let value = get(&format!("{base}/api/compose/resolved?stats=false"))?;
     serde_json::from_value(value).map_err(|e| format!("resolved: {e}"))
 }
 
+fn project(base: &str) -> Result<Project, String> {
+    let value = get(&format!("{base}/api/project"))?;
+    serde_json::from_value(value).map_err(|e| format!("project: {e}"))
+}
+
 pub fn load(base: &str) -> Result<Loaded, String> {
-    let project = get(&format!("{base}/api/project"))?;
-    // Older payloads nest the project under "project"; this server returns it at the top level.
-    let project = project.get("project").cloned().unwrap_or(project);
-    let project: ProjectBody = serde_json::from_value(project).map_err(|e| format!("project: {e}"))?;
     let state = get(&format!("{base}/api/state"))?;
     let modules: Vec<EffectModule> =
         serde_json::from_value(state["modules"]["effects"].clone()).map_err(|e| format!("effect modules: {e}"))?;
     Ok(Loaded {
-        name: project.name,
-        layers: project.layers,
+        project: project(base)?,
         effects: modules.into_iter().map(|module| (module.id.clone(), module)).collect(),
         resolved: resolved(base)?,
     })
 }
 
-/// An effect-stack edit of one layer.
-pub struct Edit {
+/// A change the server stores, each one undo step there.
+pub enum Change {
+    /// A layer patch: `{"effects": [...]}` or `{"visible": bool}`.
+    Patch { layer: String, patch: Value },
+    Undo,
+    Redo,
+    /// No change: read the project again.
+    Reload,
+}
+
+/// A candidate effect stack to preview, read-only.
+pub struct Preview {
     pub layer: String,
     pub effects: Vec<EffectStep>,
 }
 
-/// What the worker reports after an edit: the new geometry, or why it failed, and how long the
-/// round trip (patch, then resolve and download) took.
-pub struct Outcome {
-    pub result: Result<Resolved, String>,
-    pub seconds: f64,
+pub enum Outcome {
+    /// One layer's lines under a candidate stack, in paper space before occlusion.
+    Preview { layer: String, lines: Vec<Vec<[f64; 2]>>, seconds: f64 },
+    /// The project and its resolved geometry after a change.
+    Project { project: Project, resolved: Resolved, what: &'static str, seconds: f64 },
+    Failed(String),
 }
 
-/// Sends edits to the server off the UI thread. Only the newest edit waits: an edit that arrives
-/// while one is in flight replaces any other still waiting, as a slider drag wants.
+#[derive(Default)]
+struct Queue {
+    /// Changes in order; none is dropped.
+    changes: VecDeque<Change>,
+    /// Only the newest preview waits: a drag wants the latest value, not every one on the way.
+    preview: Option<Preview>,
+}
+
 pub struct Worker {
-    slot: Arc<(Mutex<Option<Edit>>, Condvar)>,
+    queue: Arc<(Mutex<Queue>, Condvar)>,
     done: Receiver<Outcome>,
-    pub busy: bool,
+    /// Requests sent and not yet answered.
+    pub pending: usize,
 }
 
 impl Worker {
     pub fn start(base: String, wake: impl Fn() + Send + 'static) -> Self {
-        let slot = Arc::new((Mutex::new(None::<Edit>), Condvar::new()));
-        let (send, done): (Sender<Outcome>, Receiver<Outcome>) = channel();
-        let shared = Arc::clone(&slot);
+        let queue = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
+        let (report, done): (Sender<Outcome>, Receiver<Outcome>) = channel();
+        let shared = Arc::clone(&queue);
         std::thread::spawn(move || {
             loop {
-                let edit = {
+                let (change, preview) = {
                     let (lock, ready) = &*shared;
-                    let mut waiting = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    while waiting.is_none() {
-                        waiting = ready.wait(waiting).unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                    while queue.changes.is_empty() && queue.preview.is_none() {
+                        queue = ready.wait(queue).unwrap_or_else(PoisonError::into_inner);
                     }
-                    waiting.take()
+                    // A stored change makes a waiting preview stale.
+                    match queue.changes.pop_front() {
+                        Some(change) => (Some(change), None),
+                        None => (None, queue.preview.take()),
+                    }
                 };
-                let Some(edit) = edit else { continue };
                 let start = Instant::now();
-                let url = format!("{base}/api/layers/{}", edit.layer);
-                let patched = ureq::request("PATCH", &url).send_json(json!({ "effects": edit.effects })).map_err(|e| format!("PATCH {url}: {e}"));
-                let result = patched.and_then(|_| resolved(&base));
-                if send.send(Outcome { result, seconds: start.elapsed().as_secs_f64() }).is_err() {
+                let outcome = if let Some(change) = change {
+                    let (sent, what) = match change {
+                        Change::Patch { layer, patch } => (send("PATCH", &format!("{base}/api/layers/{layer}"), patch).map(drop), "saved"),
+                        Change::Undo => (send("POST", &format!("{base}/api/undo"), json!({})).map(drop), "undo"),
+                        Change::Redo => (send("POST", &format!("{base}/api/redo"), json!({})).map(drop), "redo"),
+                        Change::Reload => (Ok(()), "reloaded"),
+                    };
+                    let read = sent.and_then(|()| Ok((project(&base)?, resolved(&base)?)));
+                    match read {
+                        Ok((project, resolved)) => Outcome::Project { project, resolved, what, seconds: start.elapsed().as_secs_f64() },
+                        Err(error) => Outcome::Failed(error),
+                    }
+                } else if let Some(preview) = preview {
+                    let url = format!("{base}/api/layers/{}/effects/preview", preview.layer);
+                    let lines = send("POST", &url, json!({ "effects": preview.effects }))
+                        .and_then(|value| serde_json::from_value::<Vec<Vec<[f64; 2]>>>(value["lines"].clone()).map_err(|e| format!("preview: {e}")));
+                    match lines {
+                        Ok(lines) => Outcome::Preview { layer: preview.layer, lines, seconds: start.elapsed().as_secs_f64() },
+                        Err(error) => Outcome::Failed(error),
+                    }
+                } else {
+                    continue;
+                };
+                if report.send(outcome).is_err() {
                     return;
                 }
                 wake();
             }
         });
-        Worker { slot, done, busy: false }
+        Worker { queue, done, pending: 0 }
     }
 
-    pub fn send(&mut self, edit: Edit) {
-        let (lock, ready) = &*self.slot;
-        *lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(edit);
+    pub fn change(&mut self, change: Change) {
+        let (lock, ready) = &*self.queue;
+        let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if queue.preview.take().is_some() {
+            self.pending -= 1;
+        }
+        queue.changes.push_back(change);
+        self.pending += 1;
         ready.notify_one();
-        self.busy = true;
     }
 
-    /// The newest finished round trip, if any finished since the last call.
-    pub fn poll(&mut self) -> Option<Outcome> {
-        let mut newest = None;
-        while let Ok(outcome) = self.done.try_recv() {
-            newest = Some(outcome);
+    pub fn preview(&mut self, preview: Preview) {
+        let (lock, ready) = &*self.queue;
+        let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if queue.preview.replace(preview).is_none() {
+            self.pending += 1;
         }
-        if newest.is_some() {
-            let (lock, _) = &*self.slot;
-            self.busy = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_some();
-        }
-        newest
+        ready.notify_one();
+    }
+
+    /// The outcomes that arrived since the last call, in order.
+    pub fn poll(&mut self) -> Vec<Outcome> {
+        let outcomes: Vec<Outcome> = self.done.try_iter().collect();
+        self.pending = self.pending.saturating_sub(outcomes.len());
+        outcomes
     }
 }
