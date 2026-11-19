@@ -92,10 +92,10 @@ fn line(layer: usize, points: Vec<Point>, color: Color32, width_mm: f64) -> Line
 /// pen (colour, width in mm) of each layer.
 fn plot_of(resolved: &Resolved, layers: &[ProjectLayer]) -> (Plot, Vec<(Color32, f64)>) {
     let mut lines = Vec::new();
-    let mut pens = vec![(Color32::GRAY, 0.3); layers.len()];
+    let mut pens = vec![(Color32::GRAY, 0.2); layers.len()];
     for layer in &resolved.layers {
         let Some(at) = layers.iter().position(|known| known.id == layer.id) else { continue };
-        let pen = (hex(layer.color.as_deref()), layer.line_diameter_mm.unwrap_or(0.3));
+        let pen = (hex(layer.color.as_deref()), layer.line_diameter_mm.unwrap_or(0.2));
         pens[at] = pen;
         for path in layer.paths.iter().filter(|path| path.points.len() > 1) {
             lines.push(line(at, path.points.iter().map(|p| Point::new(p[0], p[1])).collect(), pen.0, pen.1));

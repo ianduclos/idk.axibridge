@@ -280,7 +280,7 @@ class EffectContext(BaseModel):
     translation: tuple[float, float] = (0.0, 0.0)
     seed: int = 0
     page: tuple[float, float, float, float] | None = None
-    line_diameter_mm: float = 0.5
+    line_diameter_mm: float = 0.2
 
 
 class EffectModule(ABC):

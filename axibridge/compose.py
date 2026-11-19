@@ -58,8 +58,10 @@ from .stores import Pen
 BED_WIDTH = 300.0
 BED_HEIGHT = 218.0
 
-#: Mask band width for stroke-only occluder paths when no pen is assigned.
-DEFAULT_LINE_DIAMETER_MM = 0.5
+#: Line width of a layer with no pen assigned: what the canvas draws it at, what
+#: its effects read as the pen width, and the mask band of its stroke-only
+#: occluder paths. 0.2 mm since 2026-11-19 (was 0.5).
+DEFAULT_LINE_DIAMETER_MM = 0.2
 
 INK = "#26241f"  # default ink colour when a layer has no pen
 
