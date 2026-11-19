@@ -821,6 +821,28 @@ layers under it change (needs a visible "recapture" affordance, like A/B), and
 several such layers plus undo history multiply the figure — the existing undo
 geometry budget already accounts for retained geometry, so check it holds.
 
+## Far / undecided — a native frontend in Rust (2026-11-19, exploring)
+
+Ian: "i just dont want a packaged web app." After trying PhotoCraft (Rust,
+egui, no webview): "not only does it feel like a real app, i think theres a
+lot of stuff here we could benefit from." **Not committed to.** Surveyed
+PhotoCraft, VectorCraft, CADCraft and their shared `craft-libs` framework;
+findings, file pointers and risks are in
+[the survey](docs/research/native-frontend-survey-2026-11-19.md).
+
+Settled so far: the web axibridge stays intact and keeps moving (checkpoint
+tag `web-v0.2.0` plus a frozen runnable copy, see the survey); any Rust work
+lives in a `native/` Cargo workspace in this repo, following the API in the
+same commit; the Python server keeps geometry, the serial port and the API.
+Leading option: build the UI on `craft-libs` `next`, and take Rust geometry
+from VectorCraft's `pathops` with Python as the reference.
+
+**Revisit when:** Ian wants to try it. First steps are two throwaway spikes
+(UI: does `next` build outside its workspace and draw a dense plot fast
+enough; geometry: does `pathops` occlusion match shapely and beat it). This
+is an open architecture question: do not settle it as a side effect of
+other work.
+
 ## Far / undecided — the node question
 
 Intuition: modules are already pure functions; a node editor is "just" UI
