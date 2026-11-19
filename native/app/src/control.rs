@@ -4,8 +4,19 @@
 //!
 //!   ui.click  ui.move  ui.wheel  ui.key  ui.release  ui.type   injected input, in egui points
 //!   ui.screenshot {path?, focus?}                               the window as a PNG
+//!   ui.inspect                                                  what the last pass painted and the app's state
+//!   app.command {id, params?}                                   fires a command as the native menu does
 //!   app.quit                                                    asks the window to close
 //!   methods                                                     this list
+//!
+//! `ui.inspect` answers `{texts, selected, project, status, pending, window}`: every text the last
+//! finished pass painted with its rect in egui points (`{text, x, y, w, h, layer}`, texts wholly
+//! outside their clip left out), the ids of the selected layers, the project's name, the status
+//! bar's text, the engine requests still in flight and the window's size. It is the pass before
+//! the request, so poll it rather than read it once after an edit. `app.command` is for the
+//! commands that live in the macOS menu bar, which synthetic input cannot click: `edit.undo`,
+//! `edit.redo`, `axibridge.reload`, `axibridge.open` with `{"name": …}`. An unknown id, or a
+//! command that is disabled, is an error reply.
 //!
 //! One JSON object per line each way; the first line authenticates with the token
 //! (`{"method": "auth", "params": {"token": …}}`). The token is `--control-token`, the content of
@@ -22,14 +33,29 @@ use craft::automation::control::{ControlChannel, ControlRequest, Reply};
 use craft::automation::screenshot::{Finished, settle_ms};
 use craft::automation::server::{Listening, listen};
 use craft::automation::synthetic::input_method;
+use craft::ui::runtime::commands::{self, CommandRef, FireSource};
 use craft::ui::runtime::motion;
 use craft::ui::runtime::windows::{WindowAction, WindowHost};
-use egui::{Context, ViewportId};
+use egui::emath::TSTransform;
+use egui::{Context, Rect, Shape, ViewportId};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Every method the channel answers; anything else is an error reply that names these.
-const METHODS: [&str; 9] = ["app.quit", "methods", "ui.click", "ui.key", "ui.move", "ui.release", "ui.screenshot", "ui.type", "ui.wheel"];
+const METHODS: [&str; 11] =
+    ["app.command", "app.quit", "methods", "ui.click", "ui.inspect", "ui.key", "ui.move", "ui.release", "ui.screenshot", "ui.type", "ui.wheel"];
+
+/// What the app tells the channel about itself once a pass, for `ui.inspect`.
+#[derive(Clone, Default)]
+pub struct AppState {
+    /// The ids of the selected layers, the lead last.
+    pub selected: Vec<String>,
+    pub project: String,
+    /// The status bar's text.
+    pub status: String,
+    /// Engine requests sent and not yet answered.
+    pub pending: usize,
+}
 
 /// The flags as this app spells them, for usage errors.
 fn flag_names() -> FlagNames {
@@ -65,6 +91,11 @@ pub struct Control {
     _server: Listening,
     /// The id of the next picture; the queue wants one per pending request.
     next_capture: u64,
+    /// The app's state as of the last pass.
+    state: AppState,
+    /// The texts the last finished pass painted, and the window's size then, in points.
+    texts: Vec<Value>,
+    window: (f32, f32),
 }
 
 impl Control {
@@ -78,7 +109,7 @@ impl Control {
         let (requests, server) = listen(port, token.clone(), WindowHost::of(ctx)).unwrap_or_else(|error| usage(format!("cannot listen on 127.0.0.1:{port}: {error}")));
         eprintln!("axibridge-native: {}", options.token_notice(&token));
         eprintln!("axibridge-native: control server listening on {}", server.addr);
-        Some(Self { channel: ControlChannel::new(requests), _server: server, next_capture: 0 })
+        Some(Self { channel: ControlChannel::new(requests), _server: server, next_capture: 0, state: AppState::default(), texts: Vec::new(), window: (0.0, 0.0) })
     }
 
     /// Before each pass, also while the window is hidden: collects the pictures that arrived, then
@@ -112,15 +143,23 @@ impl Control {
         self.channel.captures.note_pass();
     }
 
+    /// The app's state this pass, for `ui.inspect`. Called once a pass, before `pass_ended`.
+    pub fn note(&mut self, state: AppState) {
+        self.state = state;
+    }
+
     /// At the end of a pass, after the whole UI ran: answers the requests whose injected input
-    /// this pass consumed, and issues the pictures that are due. A pass egui will run again shows
-    /// nothing, so it issues none.
+    /// this pass consumed, keeps what the pass painted for `ui.inspect`, and issues the pictures
+    /// that are due. A pass egui will run again shows nothing, so it is not kept and issues none.
     pub fn pass_ended(&mut self, ctx: &Context) {
         let host = WindowHost::of(ctx);
         self.channel.poll_input(&host);
         if ctx.will_discard() {
             return;
         }
+        self.texts = painted_texts(ctx);
+        let window = ctx.content_rect();
+        self.window = (window.width(), window.height());
         let finished = self.channel.captures.issue(&host, motion::now(), None);
         self.finish(finished);
     }
@@ -145,6 +184,21 @@ impl Control {
                 Reply::from_result(Ok(Value::Null))
             }
             "ui.screenshot" => self.screenshot(ctx, &request.params),
+            "ui.inspect" => {
+                // The answer is the last pass; ask for another so a script that polls sees the next.
+                ctx.request_repaint();
+                let state = &self.state;
+                let window = json!({ "w": self.window.0, "h": self.window.1 });
+                Reply::from_result(Ok(json!({
+                    "texts": self.texts,
+                    "selected": state.selected,
+                    "project": state.project,
+                    "status": state.status,
+                    "pending": state.pending,
+                    "window": window,
+                })))
+            }
+            "app.command" => Reply::from_result(command(ctx, &request.params)),
             // No document coordinates: every point is a screen point, in egui points.
             _ => match input_method(method, &request.params, &WindowHost::of(ctx), ViewportId::ROOT, &|_| None) {
                 Some(Ok(())) => Reply::AfterInput,
@@ -178,5 +232,66 @@ impl Control {
         self.next_capture += 1;
         ctx.request_repaint();
         Reply::screenshot(self.next_capture, path, ViewportId::ROOT)
+    }
+}
+
+/// `app.command {id, params?}`: fires the command `id` the way a native menu row does. An id no
+/// linked command set defines, and a command that does not fire (disabled, or scoped with no live
+/// instance), are errors.
+fn command(ctx: &Context, params: &Value) -> Result<Value, String> {
+    let fields = params.as_object().cloned().unwrap_or_default();
+    if let Some(unknown) = fields.keys().find(|key| !["id", "params"].contains(&key.as_str())) {
+        return Err(format!("unknown field `{unknown}` (fields: id, params)"));
+    }
+    let id = fields.get("id").and_then(Value::as_str).ok_or("missing `id`, a string")?;
+    let known = commands::sets().iter().filter_map(|set| (set.defs)().ok()).flatten().any(|def| def.command.id == id);
+    if !known {
+        return Err(format!("unknown command `{id}`"));
+    }
+    let with = fields.get("params").cloned().unwrap_or(Value::Null);
+    if !commands::fire(ctx, CommandRef::with_params(id, with), FireSource::Menu) {
+        return Err(format!("`{id}` did not fire: it is disabled here"));
+    }
+    ctx.request_repaint();
+    Ok(json!({ "fired": id }))
+}
+
+/// Every text shape painted so far this pass, with its rect in screen points, back to front.
+fn painted_texts(ctx: &Context) -> Vec<Value> {
+    let layers: Vec<egui::LayerId> = ctx.memory(|memory| memory.layer_ids().collect());
+    let mut texts = Vec::new();
+    for layer in layers {
+        let to_screen = ctx.layer_transform_to_global(layer).unwrap_or_default();
+        let name = format!("{:?}", layer.order);
+        ctx.graphics(|graphics| {
+            let Some(list) = graphics.get(layer) else { return };
+            for clipped in list.all_entries() {
+                let transform = to_screen * clipped.transform_after_tessellation;
+                collect_texts(&clipped.shape, clipped.clip_rect, transform, &name, &mut texts);
+            }
+        });
+    }
+    texts
+}
+
+/// The texts in `shape`, recursing into nested lists; a text wholly outside `clip` is not shown.
+fn collect_texts(shape: &Shape, clip: Rect, to_screen: TSTransform, layer: &str, out: &mut Vec<Value>) {
+    match shape {
+        Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect_texts(shape, clip, to_screen, layer, out);
+            }
+        }
+        Shape::Text(text) => {
+            let words = text.galley.text();
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            if words.trim().is_empty() || !clip.intersects(rect) {
+                return;
+            }
+            let rect = to_screen.mul_rect(rect);
+            let round = |v: f32| (f64::from(v) * 10.0).round() / 10.0;
+            out.push(json!({ "text": words, "x": round(rect.min.x), "y": round(rect.min.y), "w": round(rect.width()), "h": round(rect.height()), "layer": layer }));
+        }
+        _ => {}
     }
 }

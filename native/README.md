@@ -54,9 +54,31 @@ ctl key Z --command                   # a key by name, with modifiers
 ctl type 123                          # text into the focused field
 ctl wheel 600 400 0 -80 --command     # scroll (dx, dy) with the pointer there
 ctl call ui.move '{"x": 1161, "y": 124, "rest": 1.5}'   # any method, raw JSON params
+ctl inspect                           # painted texts with rects, selection, project, status
+ctl command edit.undo                 # a command by id, as the native menu fires it
+ctl command axibridge.open '{"name": "angels"}'
 ctl methods                           # what the app serves
 ctl quit                              # the window's own close path
 ```
+
+- **Find things, don't hard-code them.** `ui.inspect` returns every text the last finished pass
+  painted, `{text, x, y, w, h, layer}` in points, plus `selected` (layer ids), `project`,
+  `status` (the status bar), `pending` (engine requests in flight) and `window`. It describes the
+  pass before the request, so poll it until what you wait for shows and `pending` is 0. A row is
+  found by its name; a control by its label (a slider sits on the line under its label, a number
+  field on the label's own line).
+- **Menu commands.** The File and Edit menus live in the macOS menu bar, which synthetic input
+  cannot click. `app.command {"id", "params"?}` fires a command exactly as a menu row does:
+  `edit.undo`, `edit.redo`, `axibridge.reload`, `axibridge.open` with `{"name": …}`. An unknown
+  id, or a command that is disabled, is an error reply.
+- **The scripted check** is `app/tools/check.py [--shots DIR] [--keep]`: it starts the release
+  binary on free ports with an isolated config and projects folder, builds its own project
+  through the engine, runs the scenarios (layers listed, select, eye, slider drag as one undo
+  step, undo and redo, typed number, open a second project, quit), saves a screenshot per
+  scenario and stops everything it started. Look at the pictures, not only at the PASS lines.
+- **Typing into a number field:** one click enters edit with the text selected; type, then
+  Enter or Tab commits. A second click on a field already in edit leaves edit, so a double click
+  followed by typing changes nothing.
 
 - **Points, not pixels.** Positions are egui points: the window is 1440 × 900 of them by default,
   while a screenshot on a Retina display is 2880 × 1800. Halve a screenshot's coordinates.

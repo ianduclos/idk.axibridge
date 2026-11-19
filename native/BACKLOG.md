@@ -68,6 +68,11 @@ PhotoCraft implements it, this app does not yet).
 - Drawing very large projects: the spike held 60 fps to about 240k vertices and crashed near 2.5M
   (egui's index buffer). Ian's largest project has 1.36M. Needs a real line renderer or level of
   detail before the app is used on those.
+- The scripted check's typed-number-field scenario failed once in five runs (2026-11-19): the
+  typed seed never reached the engine. Cause unknown. A second click on a field already in edit
+  leaves edit, which may be related.
+- Reload keeps an empty selection instead of picking a default layer; the status bar says "saved"
+  after an eye toggle.
 - A force-killed app (SIGTERM) leaves an engine it started running.
 - The Craft libraries are pinned to an unreleased branch; record anything that breaks when the pin
   moves.

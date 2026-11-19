@@ -480,6 +480,15 @@ impl ShellApp for App {
         }
         // Last, once everything this pass draws has run: its injected input counts as consumed.
         if let Some(control) = self.control.as_mut() {
+            if let Phase::Ready(state) = &self.phase {
+                let scene = &state.scene;
+                control.note(control::AppState {
+                    selected: scene.selected.iter().filter_map(|at| scene.layers.get(*at)).map(|layer| layer.id.clone()).collect(),
+                    project: scene.name.clone(),
+                    status: scene.status.clone(),
+                    pending: scene.worker.pending,
+                });
+            }
             control.pass_ended(ui.ctx());
         }
     }

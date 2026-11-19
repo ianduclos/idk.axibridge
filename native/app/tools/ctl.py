@@ -15,6 +15,8 @@ by default), not the pixels of a screenshot, which on a Retina display has twice
     ctl.py --port N release
     ctl.py --port N type TEXT
     ctl.py --port N screenshot /absolute/out.png [--focus]
+    ctl.py --port N inspect
+    ctl.py --port N command ID ['{"name": "angels"}']
     ctl.py --port N quit
     ctl.py --port N call ui.click '{"x": 1230, "y": 205}'
 
@@ -81,11 +83,18 @@ def held(args):
 def requests_of(args):
     """The (method, params) pairs one command line stands for; only `drag` is more than one."""
     # Not `command`: that name is the Command modifier flag.
-    command = args.action
+    command = "fire" if args.action == "command" else args.action
     if command == "methods":
         return [("methods", {})]
     if command == "quit":
         return [("app.quit", {})]
+    if command == "inspect":
+        return [("ui.inspect", {})]
+    if command == "fire":
+        params = {"id": args.id}
+        if args.params is not None:
+            params["params"] = json.loads(args.params)
+        return [("app.command", params)]
     if command == "call":
         return [(args.method, json.loads(args.params))]
     if command == "click":
@@ -138,6 +147,11 @@ def parser():
 
     commands.add_parser("methods", help="list the methods the app serves")
     commands.add_parser("quit", help="ask the window to close, as its close button does")
+    commands.add_parser("inspect", help="the texts the last pass painted, with rects, and the app's state")
+    # Parsed under another name: `command` is the Command modifier flag's attribute.
+    fire = commands.add_parser("command", help="fire a command by id, as the native menu does (edit.undo, axibridge.open, ...)")
+    fire.add_argument("id")
+    fire.add_argument("params", nargs="?", help="the command's parameters as JSON")
     call = commands.add_parser("call", help="send any method with raw JSON params")
     call.add_argument("method")
     call.add_argument("params", nargs="?", default="{}")
