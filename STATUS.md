@@ -1,19 +1,36 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-11-02
+updated: 2026-11-19
 machine: mac+pi
-summary: Recent features activated through the normal owned-backend launcher; live Fill/progress smoke checks passed. Sidebar review and three layout studies await Ian's response; full-suite verification is running.
+summary: The web app is tagged web-v0.2.0 with a frozen runnable copy; a native Rust frontend on the Craft libraries is being explored in native/ through two throwaway spikes; the occlusion clip is vectorised (1.1x to 2.9x faster, identical output); the 2 November sidebar and selection-tools work is still open.
 next:
-  - Finish the 2 November full-suite verification; one early UI failure passed in isolation, full-run cause still unknown
-  - Ian — keep Specimen plate / Dance atlas and check the new per-measurement layers (99982d7)
-  - Ian — check the status bar, maximized window, Fill pick-before-click and Pi Stop return-home (hardware)
-  - Write the selection / eraser / scissor spec (ROADMAP "selection, eraser and scissor")
-  - Ian — respond to the sidebar review and One sidebar / Split workspace / Bottom workbench studies
+  - Ian — decide the fix for the stale shaped cache after an asset is replaced (asset version in the key, or clear on upload); the region-step memo waits on it
+  - Ian — open the frozen copy's AxiBridge.app once, and say whether to push tag web-v0.2.0 and the 8 local commits
+  - Native frontend, if continued — check undo/redo in the UI spike, then pick the next step from the survey note's "Still not known"
+  - Diagnose the 2 November full-suite UI failures; 19 November's run had one different fill-tool UI failure that passed on rerun
+  - Ian — review the selection/eraser/scissor spec's three proposed decisions before implementation
 handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**19 November, native frontend exploration:** Ian does not want a packaged web
+app and asked what a Rust frontend would take; he is exploring, not committed.
+The web app is the checkpoint: tag `web-v0.2.0` on `87f4a54` (local only) and a
+frozen runnable copy at
+`~/Applications/idk.axibridge-checkpoints/AxiBridge-2026-11-19-87f4a54/`. Rust
+work lives in `native/` and develops in parallel; the Python engine stays the
+single resolve path. The record is
+[the survey note](docs/research/native-frontend-survey-2026-11-19.md): what the
+storytold Craft libraries offer (branch `next` only), two spikes
+(`native/spikes/ui`, `native/spikes/pathops-occlusion`) and their results. Ian
+ran the UI spike against a temporary server: "this is absurdly faster", and
+"very very rough". Undo and redo in the spike were not exercised. From the
+geometry spike came one shipped change, the vectorised `clip_paths`
+(`c2a66bd`; full suite 2622 passed, 2 skipped, 1 fill-tool UI failure that
+passed on three reruns), and two debts recorded in ROADMAP.md: a stale shaped
+cache after replacing an asset, and no memo on the region step.
 
 **2 November activation and sidebar review:** Ian authorized activation. The
 old orphan backend (89048) held an empty, clean untitled project; state,

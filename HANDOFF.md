@@ -1,8 +1,14 @@
 ---
 project: idk.axibridge
-updated: 2026-11-02
-entries: 38
+updated: 2026-11-19
+entries: 39
 ---
+
+### Native Rust frontend: explored through two spikes, direction open — opened 2026-11-19, owner: ian
+- done: Web app tagged `web-v0.2.0` (local) with a frozen copy in `~/Applications/idk.axibridge-checkpoints/`. Craft libraries surveyed. UI spike (dock, dark theme, Layers panel, live inspector, title bar, native menus, status bar) runs against a live server; Ian ran it. Geometry spike measured; `clip_paths` vectorised and committed (`c2a66bd`).
+- next: Ian decides whether to continue. If yes: check undo/redo in the UI spike, then choose from the survey note's "Still not known".
+- blockers: The UI spike's `Cargo.toml` points at a craft-libs checkout in a session scratchpad that will not survive; to rebuild, clone storytold/craft-libs at `18ffc07` (branch `next`) and correct the `craft` and `craft-behavior` paths and the vendored `[patch.crates-io]` paths. Needs Rust 1.100 (`PATH="/opt/homebrew/opt/rustup/bin:$PATH"`). Nothing is pushed: tag and 8 commits wait for Ian's word. About 2.6 GB of ignored build output sits under `native/spikes/`.
+- context: `docs/research/native-frontend-survey-2026-11-19.md`; ROADMAP.md "Far / undecided — a native frontend in Rust" and the two new entries under "Documentation / robustness debts"; `native/spikes/`.
 
 ### Sidebar review and brainstorm: awaiting response — opened 2026-11-02, owner: ian
 - done: Ian asked for a review/brainstorm because the sidebar is painful, and asked the lead to diagnose it first, then show mockups. Current native app inspected; isolated five-layer/three-effect fixture reviewed at 1440×900. Compose has 568 px usable height versus 1,634 px content (collapsed effects), 2,087 px with Hatch open. Six findings include competing creation/editing scope, lost target context, cramped layers, weak action hierarchy, duplicate discovery routes and keyboard/name gaps. Bounded Sol source review substantiated accessibility risks; no VoiceOver reproduction.
