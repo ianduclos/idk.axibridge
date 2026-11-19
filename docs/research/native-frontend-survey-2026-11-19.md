@@ -2,8 +2,10 @@
 
 A read-only survey of four open-source repositories, to judge whether axibridge
 could get a native (non-webview) frontend in Rust, and whether any Rust geometry
-is worth adopting. **Nothing was built or run, and no code has been written.**
-This note exists so the findings outlive the scratch clones they came from.
+is worth adopting, followed by two throwaway spikes run the same day. The survey
+sections describe what was read; **"Spike results" at the end is what was
+measured, and it overturns finding C.** This note exists so the findings outlive
+the scratch clones they came from.
 
 ## Why this was looked at
 
@@ -99,7 +101,7 @@ list built off the UI thread, uploaded to wgpu once with f32 vertices relative
 to an origin, redrawn by changing one view uniform, rebuilt on a worker when
 zoom crosses a band. Its world is y-up.
 
-### C. Geometry: VectorCraft's `pathops`
+### C. Geometry: VectorCraft's `pathops` (superseded for occlusion, see Spike results)
 
 1. `crates/pathops` has exact booleans on cubic curves (the `linesweeper`
    crate, described upstream as beta), offsetting, stroke outlining,
@@ -163,22 +165,93 @@ zoom crosses a band. Its world is y-up.
 5. Footprint: roughly 300k lines for the minimal UI set, about 240 dependency
    crates, Rust 1.95.
 
-## Not yet known
+## Spike results (2026-11-19)
 
-- Whether `next` builds outside its own workspace.
-- How fast its canvas draws tens of thousands of polylines.
-- Whether a `pathops`-based occlusion matches shapely on real projects, and
-  whether it is faster. Shapely is already compiled code (GEOS), so profile
-  the resolve pipeline before assuming occlusion is the slow part.
+Both spikes live in `native/spikes/` and are throwaway. Toolchain: Rust 1.100
+through Homebrew's keg-only `rustup` (`PATH="/opt/homebrew/opt/rustup/bin:$PATH"`);
+the default `rustc` on this Mac is 1.87 and too old for these crates.
 
-## If this goes ahead
+### UI spike (`native/spikes/ui`)
 
-Two independent throwaway spikes, each answering one unknown:
+A `craft-libs` `next` window (rev `18ffc07`) whose canvas draws the resolved
+polylines fetched from `/api/compose/resolved?stats=false`, panned with the
+framework's Hand tool. About 200 lines.
 
-- **UI spike:** a window with dock and canvas on `next`, drawing a real
-  project's resolved polylines fetched from the running server, with one
-  inspector built from a module's JSON Schema.
-- **Geometry spike:** bind `pathops` into Python, run occlusion on a real
-  project, compare with shapely for equality and time.
+1. **It builds outside its own workspace.** First attempt, 2 min 7 s release
+   build, as a path dependency on a local checkout with the framework's
+   `[patch.crates-io]` block (egui family, winit, and its vendored PDF crates)
+   repeated in our manifest. Not tried as a git dependency. Build folder 2.5 GB.
+2. **Draw speed**, every polyline rebuilt as an `egui::Shape` and tessellated
+   on the CPU each frame, M-series Mac, plot "nibblepop" multiplied:
 
-Neither has been started.
+   | Vertices | Frame rate |
+   |---|---|
+   | 39k (the real plot) | 310 fps |
+   | 157k | 98 fps |
+   | 313k | 45 fps |
+   | 627k | 21 fps |
+   | 2.5M | 9 fps, then a crash |
+
+   Roughly 65 to 70 ns per vertex, so 60 fps holds to about 240k vertices.
+   The crash is hard: egui's index buffer exceeded wgpu's 256 MB buffer limit.
+3. **Our projects:** of 38 that loaded on the test server, the median is 12k
+   resolved vertices, the 90th percentile 111k, and two exceed 200k (205k and
+   1.36M). Three failed to load; not investigated.
+4. **Consequence:** the plain canvas is enough for most work but a real build
+   needs either a retained GPU mesh (finding B) or simplifying lines to screen
+   resolution, plus a vertex cap so a dense project cannot crash the window.
+5. **Not verified:** the picture's correctness and how pan and pinch feel.
+   Nobody has looked at the window; that is Ian's to judge. The dock, layers
+   panel and schema-built inspector were not attempted.
+
+### Geometry spike (`native/spikes/pathops-occlusion`)
+
+Profiled cold resolves of eight real projects, captured the occlusion step's
+real inputs, and ran them through `vectorcraft-pathops` and through a small
+hand-written Rust clipper, both bound with PyO3 and loaded without installing.
+
+1. **`pathops` is the wrong engine for occlusion.** It returns the same ink
+   but ran from 1.5x faster to 15x slower than shapely (slower on four of the
+   six projects with real clipping). About 99% of its time is in
+   `crossings_on`, which has no spatial index and also computes self-crossings
+   occlusion does not need. It did work unmodified as a git dependency (full
+   history clone, about 600 MB; 13 s build).
+2. **A hand-written Rust clipper is faster:** 1.5 to 12x end to end, 14 to
+   50x inside the kernel. Once the kernel is fast, 60 to 80% of what remains
+   is converting data across the Python boundary and building pydantic `Path`
+   objects. Mask building and union stay in shapely.
+3. **It would change output.** GEOS splits surviving lines at their own
+   self-crossings and at a closed ring's first vertex; the Rust versions do
+   not, so they produce fewer pieces (fewer pen lifts). Rust keeps retraced
+   ink that GEOS merges. Drawn length otherwise matches to 1e-16 relative.
+4. **A possible bug in today's output:** in one project, 17 fragments of cut
+   filled outlines come back from shapely's clip as `filled=True`, against the
+   "only if it survived intact" rule. Impact not assessed.
+5. **Where cold-resolve time goes:** occlusion is 5 to 64% where it is used,
+   but the largest costs are pure-Python per-point and per-pixel loops
+   (`_lineart.near` / `grow`, `apply_image_processing_value` / `_clamp01`,
+   `image_threshold.bilinear`, `_fm_threading.walk`, the freehand effect's
+   `_hash01` / `_noise1`). Try numpy before Rust.
+6. **Cheaper wins that need no Rust:** calling shapely on whole arrays gave
+   identical output up to 1.8x faster; and one project's warm resolve takes
+   1.15 s because of the known region-layer cache miss.
+
+Rerun commands are in the spike's `build.sh` and scripts; `out/` holds capture
+pickles derived from real projects and is gitignored.
+
+## What this changes
+
+- **UI:** still `craft-libs` `next`, now known to build for us. Plan a
+  retained or simplified canvas from the start.
+- **Geometry:** drop `pathops` for occlusion. Rust occlusion only pays as a
+  larger move (own clipper, mask building, array-backed paths) and alters
+  output; it is not a first step. The profile points at numpy work in Python
+  first.
+
+## Still not known
+
+- Whether `next` builds as a git dependency, and how its API churn feels
+  across a few weeks of updates.
+- How the dock, layers panel and runtime-built inspector behave with our data.
+- Whether `pathops` is useful for mask building, offsetting or simplifying
+  (not measured).

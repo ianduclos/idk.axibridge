@@ -1,0 +1,51 @@
+# THROWAWAY SPIKE (2026-11-19). See docs/research/native-frontend-survey-2026-11-19.md.
+# Question: does craft-libs `next` (rev 18ffc07) build outside its own workspace,
+# and how fast does its canvas draw real axibridge polylines?
+[package]
+name = "axibridge-ui-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# Path dependency on a local checkout of storytold/craft-libs at 18ffc07 (branch `next`).
+# Set CRAFT_LIBS or edit these paths; the checkout is not vendored here.
+craft = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/crates/craft", features = ["ui", "ui-app"] }
+craft-behavior = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/crates/behavior" }
+eframe = { version = "0.37", default-features = false }
+egui = { version = "0.37", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", default-features = false }
+
+[profile.release]
+debug = 1
+
+# The framework is built against forks of egui and winit; [patch] only applies at the
+# workspace root, so a consumer has to repeat the framework's own patch block.
+[patch.crates-io]
+krilla = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/vendor/krilla" }
+hayro = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/vendor/hayro" }
+hayro-interpret = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/vendor/hayro-interpret" }
+hayro-syntax = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/vendor/hayro-syntax" }
+hayro-jbig2 = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/vendor/hayro-jbig2" }
+hayro-cmap = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/vendor/hayro-cmap" }
+hayro-postscript = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/vendor/hayro-postscript" }
+linesweeper = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/vendor/linesweeper" }
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+egui_extras = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+egui_kittest = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+egui_system_font_provider = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+egui_demo_lib = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+egui_inspection = { git = "https://github.com/storytold/egui.git", rev = "e9711ca9b69772f875ae0d1cef1977ff8c16234d" }
+winit = { git = "https://github.com/storytold/winit.git", rev = "a517b3846ee8457d84ee4975110bfda6797c44dc" }

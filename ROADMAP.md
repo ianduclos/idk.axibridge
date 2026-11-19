@@ -837,11 +837,15 @@ same commit; the Python server keeps geometry, the serial port and the API.
 Leading option: build the UI on `craft-libs` `next`, and take Rust geometry
 from VectorCraft's `pathops` with Python as the reference.
 
-**Revisit when:** Ian wants to try it. First steps are two throwaway spikes
-(UI: does `next` build outside its workspace and draw a dense plot fast
-enough; geometry: does `pathops` occlusion match shapely and beat it). This
-is an open architecture question: do not settle it as a side effect of
-other work.
+**Spikes run 19 Nov** (`native/spikes/`, results in the survey): `next`
+builds outside its workspace and its canvas holds 60 fps to about 240k
+vertices, then degrades and crashes near 2.5M, so a real build needs a
+retained or simplified canvas. `pathops` is the wrong engine for occlusion
+(up to 15x slower than shapely); the profile points at numpy work on
+pure-Python loops before any Rust. Ian has not yet looked at the spike window.
+
+**Revisit when:** Ian wants to continue. This is an open architecture
+question: do not settle it as a side effect of other work.
 
 ## Far / undecided — the node question
 

@@ -1,0 +1,22 @@
+[package]
+name = "occlspike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# standalone: not part of any workspace
+[workspace]
+
+[lib]
+name = "occlspike"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.25", features = ["extension-module"] }
+vectorcraft-pathops = { git = "https://github.com/storytold/vectorcraft", rev = "2bc41aeb86026e5881b472d1ff58a2b95a8cf670" }
+vectorcraft-geom = { git = "https://github.com/storytold/vectorcraft", rev = "2bc41aeb86026e5881b472d1ff58a2b95a8cf670" }
+kurbo = "0.13"
+
+[profile.release]
+opt-level = 3
+debug = false
