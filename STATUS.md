@@ -32,6 +32,30 @@ geometry spike came one shipped change, the vectorised `clip_paths`
 passed on three reruns), and two debts recorded in ROADMAP.md: a stale shaped
 cache after replacing an asset, and no memo on the region step.
 
+**2 November planning handoff:** Ian found the sidebar studies “much better”
+but is unsure how they translate to the real app, and requested documentation
+for later. [Direction](docs/reviews/sidebar-2026-11-02/DIRECTION.md),
+[focused handoff](docs/reviews/sidebar-2026-11-02/HANDOFF.md) and portable
+working studies preserve the reasoning and uncertainties. Ian has now supplied
+the notebook answers: **B Split workspace**, **A separate inspector views**,
+YES to WS4–6 and WS8–10; WS2 and WS7 remain MAYBE. The
+[round-one record](docs/reviews/sidebar-2026-11-02/ROUND-ONE.md) supersedes the
+earlier One sidebar starting hypothesis. Ian then agreed to try inspector
+creation controls with a live preview over the work and optional benches; final
+WS2 acceptance remains open. Ian requires animation/tray compatibility; the
+round-one record includes AT1–AT7 for the real prototype. No product layout
+code changed.
+Ian subsequently proposed his `brainstorm-artifact` workflow for reviewing
+features and leaving comments/questions. A [page brief](docs/reviews/sidebar-2026-11-02/BRAINSTORM-BRIEF.md)
+prepared Sidebar and Selection/retouching topics. The UI/UX-only notebook is
+now built and locally checked, with ten interactive proposals and D1 autosave;
+published owner-private after Ian authorized the source push: https://axibridge-ui-notebook.bright-toast-2286.chatgpt.site. See
+[UI-NOTEBOOK.md](docs/reviews/sidebar-2026-11-02/UI-NOTEBOOK.md).
+The [selection/eraser/scissor spec](docs/superpowers/specs/2026-11-02-selection-eraser-scissor.md)
+and [task plan](docs/superpowers/plans/2026-11-02-selection-eraser-scissor.md)
+are drafted. The proposed live scope, post-region retouch stage, object-following
+masks, animation exclusions and Bake semantics need review before execution.
+
 **2 November activation and sidebar review:** Ian authorized activation. The
 old orphan backend (89048) held an empty, clean untitled project; state,
 project ZIP (including retained undo states) and recovery metadata were backed
@@ -41,8 +65,21 @@ committed and resolved, and two undos returned identical empty clean content.
 Tagged generator progress was received from the live server. Native maximized
 window and Fill controls inspected; app left in Select. No hardware motion.
 Backup: `/var/folders/5m/fcghkvmx6zs4c2lmlgm4y3g00000gn/T/axibridge-activation-20261102-83fxm0rl`.
-Full suite is running; an early A/B collapse/scroll test failure passed alone
-(1 passed, 14.26 s); its full-run cause is not yet known.
+Full suite completed: **2,616 passed, two failed, three skipped** in 2101.13 s.
+Failures: A/B collapse/scroll test finished its state assertions but recorded
+an HTTP 409 resolved-response body that Chromium could not retrieve; its cause
+cannot be established from the missing body (isolated probe: 1 passed, 14.26 s).
+Knife Shift snap expected 15° increments within 0.001° but measured 0.123505°.
+It also passed alone (1 passed, 5.93 s); this does not establish the full-run
+cause. Durable full/probe logs are under
+`docs/reviews/sidebar-2026-11-02/verification/`.
+Typecheck passed. No product/test fixes were attempted in this documentation
+session. Full log: `/tmp/axibridge-activation-20261102-pytest-XXXXXX.log`.
+
+The latest planning/handoff files are left uncommitted: the project wrapup
+skill requires stopping before commit when verification fails. The earlier
+activation/review checkpoint is committed as 87f4a54. Document link/frontmatter,
+mockup script syntax and diff checks passed; no new product code was built.
 
 The [sidebar review](docs/reviews/sidebar-2026-11-02/REVIEW.md) records current
 native inspection, isolated five-layer browser evidence, six findings and three

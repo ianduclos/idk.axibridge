@@ -1,0 +1,126 @@
+.............................F.......................................... [  2%]
+........................................................................ [  5%]
+..................s..................................................... [  8%]
+........................................................................ [ 10%]
+........................................................................ [ 13%]
+........................................................................ [ 16%]
+........................................................................ [ 19%]
+........................................................................ [ 21%]
+........................................................................ [ 24%]
+........................................................................ [ 27%]
+........................................................................ [ 30%]
+................................................................s....... [ 32%]
+..s..................................................................... [ 35%]
+........................................................................ [ 38%]
+........................................................................ [ 41%]
+........................................................................ [ 43%]
+........................................................................ [ 46%]
+........................................................................ [ 49%]
+........................................................................ [ 52%]
+........................................................................ [ 54%]
+........................................................................ [ 57%]
+........................................................................ [ 60%]
+........................................................................ [ 63%]
+........................................................................ [ 65%]
+........................................................................ [ 68%]
+........................................................................ [ 71%]
+.....F.................................................................. [ 74%]
+........................................................................ [ 76%]
+........................................................................ [ 79%]
+........................................................................ [ 82%]
+........................................................................ [ 85%]
+........................................................................ [ 87%]
+........................................................................ [ 90%]
+........................................................................ [ 93%]
+........................................................................ [ 96%]
+........................................................................ [ 98%]
+.............................                                            [100%]
+=================================== FAILURES ===================================
+_____ test_keyframe_sublayers_share_collapse_state_and_scroll_on_ab_switch _____
+
+ui = <Page url='http://127.0.0.1:55596/'>
+
+    def test_keyframe_sublayers_share_collapse_state_and_scroll_on_ab_switch(ui):
+        """E5: an "⏱ Animate" A/B pair reads as ONE editable thing — expand a
+        param subsection and scroll on A, switch to B, and both must already
+        match. Sets the same effect on the layer BEFORE animating so A and B
+        start with an identical effects list at the same index (the family-keyed
+        state — compose.js's familyKey() — is exercised the same way either
+        keyframe is picked first)."""
+        layer_id = add_layer(ui, "polygon", {"sides": 5, "radius": 20, "filled": True})
+        effect_mod = next(m for m in _get(f"{ui.base}/api/state")["modules"]["effects"]
+                           if m["id"] == "smoothen")
+        _patch(f"{ui.base}/api/layers/{layer_id}",
+               {"effects": [{"effect": "smoothen", "enabled": True, "params": effect_mod["defaults"]}]})
+        _post(f"{ui.base}/api/layers/{layer_id}/animate")
+        reload_app(ui)
+        ui.wait_for_selector("#layer-list .layer-row", timeout=15_000)
+    
+        select_layer_named(ui, "▸ A")
+        ui.wait_for_selector("#fx-steps .step", timeout=10_000)
+        ui.locator("#fx-steps .step .name").first.click()  # expand the smoothen step
+        ui.wait_for_selector("#fx-steps .form-group summary", timeout=10_000)
+        ui.locator("#fx-steps .form-group summary").first.click()  # expand "Fine tuning"
+        ui.wait_for_function(
+            "() => document.querySelector('#fx-steps .form-group')?.open === true", timeout=5_000)
+    
+        ui.evaluate("() => { document.getElementById('tab-compose').scrollTop = 600; }")
+        scroll_pos = ui.evaluate("() => document.getElementById('tab-compose').scrollTop")
+        assert scroll_pos > 0, "the panel isn't tall enough to scroll — test doesn't prove anything"
+    
+        select_layer_named(ui, "▸ B")
+        ui.wait_for_selector("#fx-steps .step", timeout=10_000)
+        # same family, different layer id: both must already match — no clicks
+        ui.wait_for_function(
+            "() => document.querySelector('#fx-steps .form-group')?.open === true", timeout=5_000)
+        ui.wait_for_function(
+            "(want) => document.getElementById('tab-compose').scrollTop === want",
+            arg=scroll_pos, timeout=5_000)
+>       assert not ui.errors
+E       AssertionError: assert not ['HTTP 409 http://127.0.0.1:55596/api/compose/resolved: Error: Response.json: Protocol error (Network.getResponseBody): No resource with given identifier found']
+E        +  where ['HTTP 409 http://127.0.0.1:55596/api/compose/resolved: Error: Response.json: Protocol error (Network.getResponseBody): No resource with given identifier found'] = <Page url='http://127.0.0.1:55596/'>.errors
+
+tests/test_acceptance_ui.py:1191: AssertionError
+_________________ test_knife_shift_snaps_the_cut_to_15_degrees _________________
+
+ui = <Page url='http://127.0.0.1:60645/'>
+
+    def test_knife_shift_snaps_the_cut_to_15_degrees(ui):
+        _straight_line(ui)
+        _knife_mode(ui)
+        a, b = _canvas_point(ui, 10, -40), _canvas_point(ui, 17, 40)   # ~5° off square
+        ui.keyboard.down("Shift")
+        _drag(ui, a, b)
+        ui.keyboard.up("Shift")
+        sps = _wait_api(ui, lambda s: len(s) == 2, "cut in two")
+        am = _screen_to_mm(ui, *a)
+        cut = sps[0]["anchors"][-1]
+        ang = _angle_deg(cut["x"] - am[0], cut["y"] - am[1])
+>       assert abs(ang / 15 - round(ang / 15)) * 15 < 1e-3, ang
+E       AssertionError: 0.12350539599930188
+E       assert (0.008233693066620125 * 15) < 0.001
+E        +  where 0.008233693066620125 = abs(((0.12350539599930188 / 15) - 0))
+E        +    where 0 = round((0.12350539599930188 / 15))
+
+tests/test_pen_v2_ui.py:1446: AssertionError
+=============================== warnings summary ===============================
+tests/test_linedraw_reference_light.py: 365 warnings
+  /Users/ianduclos/_SecondBrain/02_Areas/_Coding/idk.axibridge/axibridge/linedraw/reference_light.py:74: DeprecationWarning: Arrays of 2-dimensional vectors are deprecated. Use arrays of 3-dimensional vectors instead. (deprecated in NumPy 2.0)
+    if abs(np.cross(b - a, c - b)) > 1e-7 or np.dot(b - a, c - b) < 0:
+
+tests/test_linedraw_regional_form.py: 514 warnings
+  /Users/ianduclos/_SecondBrain/02_Areas/_Coding/idk.axibridge/axibridge/linedraw/regional_allocation.py:174: DeprecationWarning: Arrays of 2-dimensional vectors are deprecated. Use arrays of 3-dimensional vectors instead. (deprecated in NumPy 2.0)
+    if abs(np.cross(b-a, c-b)) > 1e-7 or np.dot(b-a, c-b) < 0:
+
+tests/test_linedraw_research_allocation.py: 228 warnings
+  /Users/ianduclos/_SecondBrain/02_Areas/_Coding/idk.axibridge/tools/linedraw_research/allocation.py:171: DeprecationWarning: Arrays of 2-dimensional vectors are deprecated. Use arrays of 3-dimensional vectors instead. (deprecated in NumPy 2.0)
+    if abs(np.cross(b-a, c-b)) > 1e-7 or np.dot(b-a, c-b) < 0:
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_acceptance_ui.py::test_keyframe_sublayers_share_collapse_state_and_scroll_on_ab_switch
+FAILED tests/test_pen_v2_ui.py::test_knife_shift_snaps_the_cut_to_15_degrees
+2 failed, 2616 passed, 3 skipped, 1107 warnings in 2101.13s (0:35:01)
+real 2103.57
+user 2123.61
+sys 337.04

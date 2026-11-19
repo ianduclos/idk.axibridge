@@ -222,6 +222,14 @@ No paper test yet; no general aesthetic success claim. Current controls:
 
 ## Near term — selection, eraser and scissor (2026-11-01, designing)
 
+**2 November: design and implementation plan drafted at Ian's request.**
+[Spec](docs/superpowers/specs/2026-11-02-selection-eraser-scissor.md) ·
+[task plan](docs/superpowers/plans/2026-11-02-selection-eraser-scissor.md).
+Planning only. The draft distinguishes settled live-mask/exact-cut decisions
+from proposed All visible semantics, mask placement/resolve insertion,
+bounded animation support and Bake behavior. Review those explicit choices
+before implementation; sidebar redesign is not a prerequisite.
+
 Ian: a scissor tool to divide a layer into separate layers and an eraser to
 erase lines from the selected layer or from all, "for retouching and whatnot".
 Decided (2026-11-01): **live, with a Bake button** — the cut is a stored mask
@@ -243,6 +251,26 @@ effects; keep Path.filled + closure, and occlusion masks must still see the
 erased geometry correctly.
 
 ## Near term — make what exists comfortable
+
+**2 November sidebar direction:** Ian: “that sidebar is kind of a huge pain
+to use.” Current [review](docs/reviews/sidebar-2026-11-02/REVIEW.md),
+[direction record](docs/reviews/sidebar-2026-11-02/DIRECTION.md),
+[working layout studies](docs/reviews/sidebar-2026-11-02/layout-studies.html)
+and [focused handoff](docs/reviews/sidebar-2026-11-02/HANDOFF.md) are preserved.
+His response: “not sure how these would reflect on the app but it feels much
+better.” His later [notebook answers](docs/reviews/sidebar-2026-11-02/ROUND-ONE.md)
+choose **B Split workspace** provisionally and **A separate inspector views**,
+superseding the older One sidebar carousel selection. Direct effect access,
+per-target memory, readable rows, search, last-good preview and gesture undo
+are endorsed. WS2 was MAYBE; Ian then agreed to try inspector creation controls with an
+over-the-work preview and optional benches before final acceptance. Presets
+(WS7) remain MAYBE. Test real
+forms/projects, sheet width and draft/selection behavior before implementation.
+Ian explicitly requires no interference with animations or trays: preserve
+keyframe/family state, timeline access, live/frozen sheet semantics, capture and
+interpolation, re-bake/undo and plot routing; acceptance checks AT1–AT7 are in
+the round-one record.
+The issue is competing creation, layer navigation and editing, not just density.
 
 - **Collapsible panels** (`<details>`/`<summary>` needs ~no JS) and
   collapsed-by-default effect steps showing a one-line param summary.

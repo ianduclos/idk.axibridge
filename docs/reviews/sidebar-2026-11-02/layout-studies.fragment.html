@@ -1,0 +1,172 @@
+<div id="axb-sidebar-study">
+  <div class="viz-carousel" aria-label="AxiBridge workspace alternatives">
+    <section data-variant="One sidebar" aria-label="One sidebar layout">
+      <div class="axb-mock one" aria-label="One sidebar workspace"></div>
+    </section>
+    <section data-variant="Split workspace" aria-label="Split workspace layout" hidden>
+      <div class="axb-mock split" aria-label="Split workspace"></div>
+    </section>
+    <section data-variant="Bottom workbench" aria-label="Bottom workbench layout" hidden>
+      <div class="axb-mock bottom" aria-label="Bottom workbench workspace"></div>
+    </section>
+  </div>
+  <template class="axb-shell-template">
+    <div class="axb-top"><span>AxiBridge</span><span class="axb-project">Gesture composition</span><span class="axb-note">Simulator · disconnected</span></div>
+    <div class="axb-toolbar"><div class="axb-tools"><span>Select</span><span>Draw</span><span>Pen</span><span>Brush</span><span>Shape</span><span>Fill</span></div><button class="axb-new cursor-interaction">＋ New material</button></div>
+    <div class="axb-workspace">
+      <div class="axb-bed">
+        <div class="axb-paper"><svg class="axb-drawing" viewBox="0 0 400 460" role="img" aria-label="Illustrative layered line drawing"><g class="axb-ground" fill="none"></g><g class="axb-hatch" fill="none"></g><path class="axb-contour" d="M76 320 C35 255 103 100 155 142 C205 180 185 268 237 242 C320 202 333 327 268 354 C204 381 179 301 137 337 C98 370 70 341 76 320Z" fill="none"/><path class="axb-answer" d="M85 123 C285 55 295 230 132 217 C80 212 188 361 322 301" fill="none"/></svg></div>
+        <div class="axb-bed-status"><span class="axb-selection-status">Contour · selected</span><span>Fit sheet</span></div>
+      </div>
+      <aside class="axb-layers" aria-label="Layer navigation">
+        <div class="axb-section-head"><strong>Layers</strong><button class="axb-layer-menu cursor-interaction" aria-label="Layer actions" aria-expanded="false">Actions</button></div>
+        <div class="axb-layer-actions" hidden><button class="cursor-interaction" data-act="duplicate">Duplicate</button><button class="cursor-interaction" data-act="group">Group selection</button></div>
+        <div class="axb-layer-tree" role="group" aria-label="Composition layers">
+          <div class="axb-group-label">Gesture study</div>
+          <button class="axb-layer cursor-interaction" data-layer="Accent" aria-pressed="false"><span class="axb-dot"></span><span>Accent</span><span class="axb-layer-kind">Pen</span></button>
+          <button class="axb-layer cursor-interaction" data-layer="Contour" aria-pressed="true"><span class="axb-dot"></span><span>Contour</span><span class="axb-layer-kind">3 fx</span></button>
+          <button class="axb-layer cursor-interaction" data-layer="Answer" aria-pressed="false"><span class="axb-dot"></span><span>Answer</span><span class="axb-layer-kind">Hand</span></button>
+          <button class="axb-layer cursor-interaction" data-layer="Shadow" aria-pressed="false"><span class="axb-dot"></span><span>Shadow</span><span class="axb-layer-kind">Hatch</span></button>
+          <button class="axb-layer cursor-interaction" data-layer="Ground" aria-pressed="false"><span class="axb-dot"></span><span>Ground</span><span class="axb-layer-kind">Study</span></button>
+        </div>
+      </aside>
+      <aside class="axb-inspector" aria-label="Selected layer inspector">
+        <div class="axb-target"><strong class="axb-target-name">Contour</strong><label>Pen <select class="axb-pen"><option>Graphite</option><option>Blue</option><option>Red</option></select></label></div>
+        <div class="axb-inspector-tabs" role="group" aria-label="Inspector section"><button class="cursor-interaction" data-panel="Source" aria-pressed="false">Source</button><button class="cursor-interaction" data-panel="Effects" aria-pressed="true">Effects</button><button class="cursor-interaction" data-panel="Arrange" aria-pressed="false">Arrange</button></div>
+        <div class="axb-editor"></div>
+      </aside>
+    </div>
+    <div class="axb-footer"><span class="axb-feedback" aria-live="polite">Contour · Effects</span><span>Layout study</span></div>
+    <div class="axb-library" hidden>
+      <div class="axb-library-head"><strong>New material</strong><button class="axb-library-close cursor-interaction" aria-label="Close material browser">Close</button></div>
+      <label>Find a source <input class="axb-search" type="search" placeholder="Name or tag"></label>
+      <div class="axb-library-items"><button class="cursor-interaction" data-source="Gesture Studies">Gesture Studies <span>Saved pieces and hands</span></button><button class="cursor-interaction" data-source="Flow field">Flow field <span>Streamlines through noise</span></button><button class="cursor-interaction" data-source="Pen">Pen <span>Editable anchors and curves</span></button></div>
+    </div>
+  </template>
+</div>
+<style>
+#axb-sidebar-study{--axb-bg:light-dark(#FFFCF0,#1C1B1A);--axb-raised:light-dark(#F2F0E5,#282726);--axb-deep:light-dark(#E6E4D9,#100F0F);--axb-line:light-dark(#CECDC3,#403E3C);--axb-text:light-dark(#1C1B1A,#CECDC3);--axb-muted:light-dark(#575653,#9F9D96);--axb-active:light-dark(#C6DDE8,#133051);--axb-blue:light-dark(#205EA6,#92BFDB);--axb-paper:#FFFCF0;--axb-ink:#343331;--axb-rule:#E6E4D9;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.5;color:var(--axb-text)}
+#axb-sidebar-study *{box-sizing:border-box}
+#axb-sidebar-study .axb-mock{background:var(--axb-bg);border:1px solid var(--axb-line);border-radius:7px;overflow:hidden;position:relative;height:684px;display:flex;flex-direction:column;--axb-inspector:300px}
+#axb-sidebar-study button,#axb-sidebar-study input,#axb-sidebar-study select{font:inherit;color:var(--axb-text);background:var(--axb-raised);border:1px solid var(--axb-line);border-radius:3px;min-height:28px;padding:4px 8px}
+#axb-sidebar-study button:hover{background:var(--axb-active)}
+#axb-sidebar-study button[aria-pressed=true]{background:var(--axb-active);color:var(--axb-blue)}
+#axb-sidebar-study [hidden]{display:none!important}
+#axb-sidebar-study strong{font-weight:500}
+#axb-sidebar-study .axb-top{display:flex;align-items:center;gap:18px;padding:10px 14px;border-bottom:1px solid var(--axb-line)}
+#axb-sidebar-study .axb-project{margin-left:auto}
+#axb-sidebar-study .axb-note,#axb-sidebar-study .axb-tree-note,#axb-sidebar-study .axb-layer-kind{color:var(--axb-muted)}
+#axb-sidebar-study .axb-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-bottom:1px solid var(--axb-line)}
+#axb-sidebar-study .axb-tools{display:flex;gap:14px;flex-wrap:wrap;color:var(--axb-muted)}
+#axb-sidebar-study .axb-tools span:first-child{color:var(--axb-blue)}
+#axb-sidebar-study .axb-new{white-space:nowrap}
+#axb-sidebar-study .axb-workspace{display:grid;flex:1;min-height:0;grid-template-columns:minmax(0,1fr) var(--axb-inspector);grid-template-rows:220px minmax(0,1fr);grid-template-areas:'bed layers' 'bed inspector'}
+#axb-sidebar-study .axb-bed{grid-area:bed;display:flex;flex-direction:column;align-items:center;justify-content:center;background:var(--axb-deep);padding:24px 16px 8px;min-width:0}
+#axb-sidebar-study .axb-paper{background:var(--axb-paper);height:100%;max-height:470px;width:auto;max-width:100%;aspect-ratio:400/460;box-shadow:0 1px 10px #100f0f33;overflow:hidden;border:1px solid var(--axb-rule)}
+#axb-sidebar-study .axb-drawing{height:100%;width:100%;display:block}
+#axb-sidebar-study .axb-drawing g,#axb-sidebar-study .axb-contour{stroke:var(--axb-ink);stroke-width:1.15}
+#axb-sidebar-study .axb-answer{stroke:#205EA6;stroke-width:1.5}
+#axb-sidebar-study .axb-bed-status{width:100%;display:flex;justify-content:space-between;gap:12px;color:var(--axb-muted);padding-top:10px}
+#axb-sidebar-study .axb-layers{grid-area:layers;border-left:1px solid var(--axb-line);padding:9px 12px;min-width:0;position:relative}
+#axb-sidebar-study .axb-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px}
+#axb-sidebar-study .axb-group-label{color:var(--axb-muted);padding:2px 6px}
+#axb-sidebar-study .axb-layer-tree{display:grid;gap:2px}
+#axb-sidebar-study .axb-layer{display:grid;grid-template-columns:8px minmax(0,1fr) auto;gap:9px;align-items:center;text-align:left;border:0;border-radius:2px;padding:4px 6px;min-height:26px;background:transparent;width:100%}
+#axb-sidebar-study .axb-dot{height:5px;width:5px;border-radius:50%;background:currentColor}
+#axb-sidebar-study .axb-layer-kind{font-size:11px}
+#axb-sidebar-study .axb-tree-note{font-size:11px;padding-top:5px}
+#axb-sidebar-study .axb-inspector{grid-area:inspector;min-width:0;border-left:1px solid var(--axb-line);border-top:1px solid var(--axb-line);background:var(--axb-bg)}
+#axb-sidebar-study .axb-target{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;border-bottom:1px solid var(--axb-line)}
+#axb-sidebar-study .axb-target label{color:var(--axb-muted);display:flex;gap:5px;align-items:center}
+#axb-sidebar-study .axb-target select{max-width:115px;padding:3px}
+#axb-sidebar-study .axb-inspector-tabs{display:flex;padding:6px 12px;gap:4px;border-bottom:1px solid var(--axb-line)}
+#axb-sidebar-study .axb-inspector-tabs button{flex:1;border:0;background:transparent}
+#axb-sidebar-study .axb-inspector-tabs button[aria-pressed=true]{background:var(--axb-active);color:var(--axb-blue)}
+#axb-sidebar-study .axb-editor{padding:10px 12px;display:grid;gap:8px}
+#axb-sidebar-study .axb-effect-list{display:grid;gap:3px}
+#axb-sidebar-study .axb-effect{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#axb-sidebar-study .axb-effect button{border:0;background:transparent;flex:1;text-align:left}
+#axb-sidebar-study .axb-effect label{display:flex;align-items:center;gap:4px}
+#axb-sidebar-study input[type=checkbox]{min-height:auto;margin:0}
+#axb-sidebar-study .axb-property{display:grid;grid-template-columns:1fr auto;gap:3px 9px;align-items:center}
+#axb-sidebar-study .axb-property input[type=range]{grid-column:1/-1;width:100%;padding:0;border:0;accent-color:var(--axb-blue)}
+#axb-sidebar-study .axb-property input[type=number]{width:75px;min-height:26px}
+#axb-sidebar-study .axb-inline-check{display:flex;gap:7px;align-items:center}
+#axb-sidebar-study .axb-editor-note{color:var(--axb-muted);font-size:11px}
+#axb-sidebar-study .axb-footer{display:flex;justify-content:space-between;gap:14px;padding:8px 12px;border-top:1px solid var(--axb-line);color:var(--axb-muted)}
+#axb-sidebar-study .split .axb-workspace{grid-template-columns:182px minmax(0,1fr) var(--axb-inspector);grid-template-rows:1fr;grid-template-areas:'layers bed inspector'}
+#axb-sidebar-study .split .axb-layers{border-left:0;border-right:1px solid var(--axb-line)}
+#axb-sidebar-study .split .axb-inspector{border-top:0}
+#axb-sidebar-study .split .axb-paper{max-height:470px}
+#axb-sidebar-study .bottom .axb-workspace{grid-template-columns:minmax(0,1fr) 220px;grid-template-rows:minmax(0,1fr) 232px;grid-template-areas:'bed layers' 'inspector inspector'}
+#axb-sidebar-study .bottom .axb-inspector{display:grid;grid-template-columns:205px minmax(0,1fr);grid-template-rows:auto 1fr;border-left:0}
+#axb-sidebar-study .bottom .axb-target{grid-column:1/-1}
+#axb-sidebar-study .bottom .axb-inspector-tabs{flex-direction:column;justify-content:flex-start;border-right:1px solid var(--axb-line);border-bottom:0}
+#axb-sidebar-study .bottom .axb-inspector-tabs button{flex:none;text-align:left}
+#axb-sidebar-study .bottom .axb-editor{grid-template-columns:190px minmax(0,1fr);align-content:start}
+#axb-sidebar-study .bottom .axb-effect-list{grid-row:1/5}
+#axb-sidebar-study .bottom .axb-paper{max-height:260px}
+#axb-sidebar-study .axb-layer-actions{display:flex;gap:4px;flex-wrap:wrap;position:absolute;right:12px;top:44px;background:var(--axb-bg);border:1px solid var(--axb-line);padding:8px;z-index:2}
+#axb-sidebar-study .axb-library{position:absolute;inset:65px 16px auto auto;width:340px;max-width:calc(100% - 32px);padding:16px;background:var(--axb-bg);border:1px solid var(--axb-line);border-radius:5px;box-shadow:0 12px 30px #100f0f44;z-index:3}
+#axb-sidebar-study .axb-library-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+#axb-sidebar-study .axb-library label{display:grid;gap:5px}
+#axb-sidebar-study .axb-library-items{display:grid;gap:6px;margin-top:12px}
+#axb-sidebar-study .axb-library-items button{text-align:left;display:grid;gap:3px}
+#axb-sidebar-study .axb-library-items span{font-size:11px;color:var(--axb-muted)}
+@media(max-width:760px){#axb-sidebar-study .axb-note{display:none}#axb-sidebar-study .axb-tools{gap:8px}#axb-sidebar-study .axb-mock{height:auto;min-height:920px}#axb-sidebar-study .axb-workspace,#axb-sidebar-study .split .axb-workspace,#axb-sidebar-study .bottom .axb-workspace{grid-template-columns:1fr;grid-template-rows:300px auto auto;grid-template-areas:'bed' 'layers' 'inspector'}#axb-sidebar-study .axb-paper{height:250px!important}#axb-sidebar-study .axb-layers{border-left:0;border-top:1px solid var(--axb-line)}#axb-sidebar-study .bottom .axb-inspector{display:block}#axb-sidebar-study .bottom .axb-inspector-tabs{flex-direction:row}#axb-sidebar-study .bottom .axb-editor{grid-template-columns:1fr}#axb-sidebar-study .bottom .axb-effect-list{grid-row:auto}#axb-sidebar-study .axb-top{gap:8px}#axb-sidebar-study .axb-tools span:nth-child(n+4){display:none}}
+</style>
+<script>
+(() => {
+  const root=document.getElementById('axb-sidebar-study');
+  const tpl=root.querySelector('.axb-shell-template');
+  root.querySelectorAll('.axb-mock').forEach((shell,index)=>{
+    shell.append(tpl.content.cloneNode(true));
+    const state={layer:'Contour',panel:'Effects',effect:'Hatch',spacing:6,angle:135,enabled:true,inspectorWidth:300};
+    const editor=shell.querySelector('.axb-editor');
+    const feedback=shell.querySelector('.axb-feedback');
+    const hatch=shell.querySelector('.axb-hatch');
+    const ground=shell.querySelector('.axb-ground');
+    function ink(){
+      let lines='';for(let y=150;y<345;y+=state.spacing)lines+=`<path d="M90 ${y} Q190 ${y-40} 285 ${y+9}"/>`;
+      hatch.innerHTML=lines;hatch.style.opacity=state.enabled?'.65':'0';
+      shell.querySelector('.axb-contour').style.stroke=shell.querySelector('.axb-pen').value==='Blue'?'#205EA6':shell.querySelector('.axb-pen').value==='Red'?'#AF3029':'#343331';
+    }
+    for(let i=0;i<7;i++){const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',`M${70+i*12} 350 C${40+i*10} 245 ${160+i*10} 130 ${310-i*8} 115`);p.style.opacity='.22';ground.append(p);}
+    function target(){
+      shell.querySelector('.axb-target-name').textContent=state.layer;
+      shell.querySelector('.axb-selection-status').textContent=state.layer+' · selected';
+      shell.querySelectorAll('.axb-layer').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.layer===state.layer)));
+      shell.querySelectorAll('[data-panel]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.panel===state.panel)));
+      feedback.textContent=state.layer+' · '+state.panel;
+    }
+    function renderEditor(){
+      target();
+      if(state.panel==='Effects'){
+        editor.innerHTML=`<div class="axb-effect-list"><div class="axb-effect"><button class="cursor-interaction" data-effect="Hand" aria-pressed="${state.effect==='Hand'}">Hand <span class="axb-editor-note">wander 0.3</span></button></div><div class="axb-effect"><button class="cursor-interaction" data-effect="Hatch" aria-pressed="${state.effect==='Hatch'}">Hatch</button><label><input class="axb-enable" type="checkbox" ${state.enabled?'checked':''} aria-label="Enable Hatch"></label></div><div class="axb-effect"><button class="cursor-interaction" data-effect="Ribbon" aria-pressed="${state.effect==='Ribbon'}">Ribbon <span class="axb-editor-note">width 2 mm</span></button></div></div><label class="axb-property">${state.effect==='Hatch'?'Spacing':state.effect==='Hand'?'Wander':'Width'} (mm)<output class="axb-value">${state.spacing}</output><input class="axb-range" aria-label="${state.effect} amount" type="range" min="2" max="14" value="${state.spacing}"></label><label class="axb-inline-check"><input class="axb-outline" type="checkbox" checked> Keep outline</label><div class="axb-editor-note">${state.effect} · ${state.layer}</div>`;
+        editor.querySelectorAll('[data-effect]').forEach(b=>b.onclick=()=>{state.effect=b.dataset.effect;renderEditor();});
+        editor.querySelector('.axb-range').oninput=e=>{state.spacing=+e.target.value;editor.querySelector('.axb-value').textContent=state.spacing;ink();};
+        editor.querySelector('.axb-enable').onchange=e=>{state.enabled=e.target.checked;ink();};
+        editor.querySelector('.axb-outline').onchange=e=>{shell.querySelector('.axb-contour').style.opacity=e.target.checked?'1':'0';};
+      }else if(state.panel==='Source'){
+        editor.innerHTML=`<strong>${state.layer==='Ground'?'Gesture Studies':'Pen shapes'}</strong><div class="axb-editor-note">Editing ${state.layer}</div><label class="axb-property">Curve detail<output class="axb-value">0.05 mm</output><input class="axb-detail" aria-label="Curve detail" type="range" min="1" max="10" value="1"></label><details><summary>Starting presets</summary><label>Preset <select><option>Current settings</option><option>Loose</option><option>Precise</option></select></label></details>`;
+        editor.querySelector('.axb-detail').oninput=e=>{editor.querySelector('.axb-value').textContent=(+e.target.value*.05).toFixed(2)+' mm';shell.querySelector('.axb-contour').style.strokeWidth=1+(+e.target.value/10);};
+      }else{
+        editor.innerHTML=`<label class="axb-property">x (mm)<input class="axb-x" type="number" value="48" step="1"></label><label class="axb-property">y (mm)<input class="axb-y" type="number" value="40" step="1"></label><label class="axb-property">Rotation °<input class="axb-rot" type="number" value="0" step="1"></label><details><summary>Occlusion and masks</summary><label class="axb-inline-check"><input type="checkbox"> Masks layers below</label><label class="axb-inline-check"><input type="checkbox" checked> Receives occlusion</label></details>`;
+        for(const cls of ['axb-x','axb-y','axb-rot'])editor.querySelector('.'+cls).oninput=()=>{shell.querySelector('.axb-drawing').style.transform=`translate(${(+editor.querySelector('.axb-x').value-48)/3}px,${(+editor.querySelector('.axb-y').value-40)/3}px) rotate(${+editor.querySelector('.axb-rot').value}deg)`;};
+      }
+    }
+    shell.querySelectorAll('[data-layer]').forEach(b=>b.onclick=()=>{state.layer=b.dataset.layer;target();renderEditor();});
+    shell.querySelectorAll('[data-panel]').forEach(b=>b.onclick=()=>{state.panel=b.dataset.panel;renderEditor();});
+    shell.querySelector('.axb-pen').onchange=ink;
+    const library=shell.querySelector('.axb-library');
+    shell.querySelector('.axb-new').onclick=()=>{library.hidden=false;shell.querySelector('.axb-search').focus();};
+    shell.querySelector('.axb-library-close').onclick=()=>{library.hidden=true;shell.querySelector('.axb-new').focus();};
+    shell.querySelector('.axb-search').oninput=e=>{shell.querySelectorAll('[data-source]').forEach(b=>b.hidden=!b.textContent.toLowerCase().includes(e.target.value.toLowerCase()));};
+    shell.querySelectorAll('[data-source]').forEach(b=>b.onclick=()=>{library.hidden=true;feedback.textContent=b.dataset.source+' selected · creation preview';});
+    shell.querySelector('.axb-layer-menu').onclick=e=>{const pane=shell.querySelector('.axb-layer-actions');pane.hidden=!pane.hidden;e.target.setAttribute('aria-expanded',String(!pane.hidden));};
+    shell.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{feedback.textContent=(b.dataset.act==='duplicate'?'Duplicate ':'Group ')+state.layer+' · preview only';});
+    ink();renderEditor();
+    if(globalThis.Tweak){const tweak=new Tweak({container:shell,onChange:()=>shell.style.setProperty('--axb-inspector',state.inspectorWidth+'px')});tweak.addSlider(state,'inspectorWidth',{label:'Inspector width',min:250,max:360,step:10,unit:'px'});}
+  });
+})();
+</script>
