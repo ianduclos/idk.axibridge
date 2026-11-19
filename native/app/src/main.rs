@@ -312,6 +312,10 @@ struct App {
     native_menu: Option<craft::menu::NativeMenu>,
     /// Where to save a picture of the window, and the frames shown since the project appeared.
     screenshot: Option<(String, u32)>,
+    /// The frame the picture is taken on.
+    settle: u32,
+    /// A saved project to open as soon as the window is ready (`--open`).
+    open: Option<String>,
     /// Frames left before the window asks itself to close.
     close_after: Option<u32>,
     /// A close was refused once because the recovery checkpoint failed; the next one goes through.
@@ -410,6 +414,9 @@ impl ShellApp for App {
         let ready = match &mut self.phase {
             Phase::Ready(state) => {
                 state.scene.receive();
+                if let Some(name) = self.open.take() {
+                    state.scene.worker.change(Change::Open(name));
+                }
                 AppShell::new(WindowKey::main())
                     .title_bar_if(true, |ui, _, state: &mut State| title_bar(ui, state))
                     .status(true, |ui, _, state: &mut State| status_bar(ui, state))
@@ -443,7 +450,7 @@ impl ShellApp for App {
         }
         if let Some((path, frames)) = self.screenshot.as_mut().filter(|_| ready) {
             *frames += 1;
-            if *frames == 40 {
+            if *frames == self.settle {
                 let path = path.clone();
                 let callback = egui::ScreenshotCallback::new(move |image: std::sync::Arc<egui::ColorImage>| {
                     let [width, height] = image.size;
@@ -707,6 +714,8 @@ fn main() -> eframe::Result {
     let screenshot = value("--screenshot").map(|path| (path, 0));
     let close_after = value("--close-after").and_then(|frames| frames.parse().ok());
     let select = value("--select");
+    let open = value("--open");
+    let settle = value("--screenshot-after").and_then(|frames| frames.parse().ok()).unwrap_or(40u32);
     // The window draws its own title bar; on macOS the traffic lights stay and sit over its start.
     let decision = decide_for(Prefix::new("AXIBRIDGE"), Backend::from_env(), TitleBarPref::Integrated);
     let spec = AppSpec::new("axibridge-native", "AxiBridge", Defaults::new([1440.0, 900.0], [800.0, 520.0])).frame(decision);
@@ -731,6 +740,8 @@ fn main() -> eframe::Result {
             // PhotoCraft's desktop default: the suite theme (craft.artcraft) in dark mode.
             env: RootEnv::new().mode(ModeChoice::Dark),
             screenshot,
+            settle,
+            open,
             close_after,
             close_warned: false,
         }
