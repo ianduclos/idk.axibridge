@@ -5,8 +5,8 @@ updated: 2026-11-19
 machine: mac+pi
 summary: The web app is tagged web-v0.2.0 with a frozen runnable copy; a native Rust frontend on the Craft libraries is being explored in native/ through two throwaway spikes; the occlusion clip is vectorised (1.1x to 2.9x faster, identical output); the 2 November sidebar and selection-tools work is still open.
 next:
-  - Ian — decide the fix for the stale shaped cache after an asset is replaced (asset version in the key, or clear on upload); the region-step memo waits on it
-  - Ian — open the frozen copy's AxiBridge.app once, and say whether to push tag web-v0.2.0 and the 8 local commits
+  - Region-step memo (about 950 ms per resolve on "teste"); the shaped-cache asset fix it waited on is in
+  - Ian — open the frozen copy's AxiBridge.app once, and say whether to push tag web-v0.2.0 and the local commits (the push was blocked for the agent; run it yourself)
   - Native frontend, if continued — check undo/redo in the UI spike, then pick the next step from the survey note's "Still not known"
   - Diagnose the 2 November full-suite UI failures; 19 November's run had one different fill-tool UI failure that passed on rerun
   - Ian — review the selection/eraser/scissor spec's three proposed decisions before implementation
@@ -29,8 +29,10 @@ ran the UI spike against a temporary server: "this is absurdly faster", and
 "very very rough". Undo and redo in the spike were not exercised. From the
 geometry spike came one shipped change, the vectorised `clip_paths`
 (`c2a66bd`; full suite 2622 passed, 2 skipped, 1 fill-tool UI failure that
-passed on three reruns), and two debts recorded in ROADMAP.md: a stale shaped
-cache after replacing an asset, and no memo on the region step.
+passed on three reruns), a fix for a stale shaped cache after replacing an
+asset (the asset version is now in the shaped-cache key), and one debt
+recorded in ROADMAP.md: no memo on the region step. The 2 November session's
+uncommitted docs were committed the same day.
 
 **2 November planning handoff:** Ian found the sidebar studies “much better”
 but is unsure how they translate to the real app, and requested documentation

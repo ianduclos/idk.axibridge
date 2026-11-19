@@ -47,6 +47,7 @@ from shapely.geometry import LineString, Point as ShPoint, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
+from .assets import asset_store
 from .render_work import checkpoint
 from .gencache import cache_budget_multiplier
 from .model import Layer, Path, PathDocument, is_closed
@@ -1151,6 +1152,10 @@ def _shape_key(layer: CanvasLayer, src: list[Path],
     if any(s.enabled for s in layer.effects):
         key_data["d"] = line_diameter_mm
         key_data["seed"] = layer_effect_seed(layer)
+        # An effect may read an image asset by name (depth_displace, bitmap…);
+        # new bytes under the same name must re-run it. Same counter gencache
+        # keys on. Any asset change re-shapes every layer with effects once.
+        key_data["a"] = asset_store.version()
     h.update(json.dumps(key_data, sort_keys=True).encode())
     return h.hexdigest()
 
