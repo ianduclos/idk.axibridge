@@ -12,13 +12,14 @@ publish = false
 [dependencies]
 # Path dependency on a local checkout of storytold/craft-libs at 18ffc07 (branch `next`).
 # Set CRAFT_LIBS or edit these paths; the checkout is not vendored here.
-craft = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/crates/craft", features = ["ui", "ui-app"] }
+craft = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/crates/craft", features = ["ui", "ui-app", "layers"] }
 craft-behavior = { path = "/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/ffc53489-7a7e-4aee-b4e7-12c66b9ce0ad/scratchpad/craft-libs/pinned/crates/behavior" }
 eframe = { version = "0.37", default-features = false }
 egui = { version = "0.37", default-features = false }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-ureq = { version = "2", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+ureq = { version = "2", default-features = false, features = ["json"] }
 
 [profile.release]
 debug = 1

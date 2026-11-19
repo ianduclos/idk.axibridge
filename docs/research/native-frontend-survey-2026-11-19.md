@@ -204,6 +204,45 @@ framework's Hand tool. About 200 lines.
    Nobody has looked at the window; that is Ian's to judge. The dock, layers
    panel and schema-built inspector were not attempted.
 
+### UI spike, second pass: dock, theme, Layers panel, live inspector
+
+Ian, after trying all three apps: "photocraft is the prettiest one ui-wise,
+really similar to vectorcraft in that sense, and has the layers thing." The
+spike was extended to show that look around his own project. About 650 lines
+across `main.rs`, `layers.rs` and `server.rs`.
+
+1. **PhotoCraft's look is two lines for us:** its desktop default is the
+   framework's suite theme (`craft.artcraft`) in dark mode, set with
+   `RootEnv::new().mode(ModeChoice::Dark)`.
+2. **Dock:** implement `DockPanels<Panel>` (`spec`, `body`, and `group_view`
+   for the canvas) and bind a `Workspace<Panel>`. No macros or registration.
+3. **Layers panel:** the framework's `LayersPanel` over a `LayerTree`
+   implemented on our flat layer list, with effect sub-rows and the pen colour
+   as a trailing swatch. Blend rows, filter bar and thumbnails are switched
+   off. **The footer cannot be hidden:** its link, fx, mask, adjustment,
+   group, new and delete buttons always draw (three can be greyed), and the
+   label colour is a fixed 11-colour palette, so a real build would fork or
+   wrap this panel.
+4. **Inspector from JSON Schema at runtime:** each effect's `properties`
+   become `Param`s (number with both bounds: slider; other number or integer:
+   field; boolean; enum: select; plain string: text) shown with `ParamRows`
+   inside an `Inspector`. Keys and labels are runtime strings. `ParamRows`
+   reports that a value changed but not whether a drag is still in progress,
+   so there is no commit signal to hang an undo step on; the spike sends every
+   change and a worker thread keeps only the newest.
+5. **Round trip:** a change patches the layer's effect stack
+   (`PATCH /api/layers/{id}`) and refetches the resolved geometry off the UI
+   thread. The same patch sent by script took 241 ms on "angels".
+6. **Verified by the window's own screenshot** (`--screenshot FILE`): the dark
+   theme, dock, layer rows with eyes, fx badges and effect sub-rows, and the
+   freehand effect's sliders render. **Not verified:** any interaction.
+   Nobody has dragged a slider, toggled an eye or panned; that is Ian's check.
+7. **Known gaps in the spike:** eyes are local, and the server sends no
+   geometry for layers hidden in the project, so turning one on shows
+   nothing; the plot is drawn in the machine frame, so a portrait project
+   reads rotated (the canvas view has a rotation that would fix it); effect
+   eyes and the footer buttons do nothing; no menus, undo or save.
+
 ### Geometry spike (`native/spikes/pathops-occlusion`)
 
 Profiled cold resolves of eight real projects, captured the occlusion step's
