@@ -9,8 +9,10 @@
 //! close (`engine.rs`). `--port N` does the same on another port; `--url` only attaches.
 //! `--screenshot FILE` saves the window's own picture as a PNG once it has settled, then exits;
 //! `--close-after N` asks the window to close after N frames. Both are for checking the app
-//! without a person at the screen.
+//! without a person at the screen. `--control-port N` lets a script click, type and take pictures
+//! while the window runs (`control.rs`).
 
+mod control;
 mod engine;
 mod layers;
 mod server;
@@ -256,6 +258,11 @@ impl Scene {
                         self.view = self.view.rotation(turn_of(portrait));
                     }
                     self.selected = selected.iter().filter_map(|id| project.layers.iter().position(|layer| layer.id == *id)).collect();
+                    // Another project has none of the old layers: start on its default layer.
+                    if what == "opened" {
+                        self.selected = default_selection(&project.layers, None);
+                        self.fx_open = self.selected.iter().map(|at| project.layers[*at].id.clone()).collect();
+                    }
                     self.layers = project.layers;
                     self.name = project.name;
                     self.preview = None;
@@ -320,6 +327,8 @@ struct App {
     close_after: Option<u32>,
     /// A close was refused once because the recovery checkpoint failed; the next one goes through.
     close_warned: bool,
+    /// The control channel a script drives the window through (`--control-port`).
+    control: Option<control::Control>,
 }
 
 impl App {
@@ -408,9 +417,15 @@ impl ShellApp for App {
             }
         }
         self.begin(ctx);
+        if let Some(control) = self.control.as_mut() {
+            control.logic(ctx);
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui) {
+        if let Some(control) = self.control.as_mut() {
+            control.pass_started(ui.ctx());
+        }
         let ready = match &mut self.phase {
             Phase::Ready(state) => {
                 state.scene.receive();
@@ -462,6 +477,10 @@ impl ShellApp for App {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Screenshot(callback));
             }
             ui.ctx().request_repaint();
+        }
+        // Last, once everything this pass draws has run: its injected input counts as consumed.
+        if let Some(control) = self.control.as_mut() {
+            control.pass_ended(ui.ctx());
         }
     }
 }
@@ -661,6 +680,14 @@ fn workspace() -> Workspace<Panel> {
     Workspace::new(Layout::new(Some(root), Vec::new()))
 }
 
+/// The layer a project starts on: the one `named`, else the topmost visible layer with effects,
+/// else the topmost.
+fn default_selection(layers: &[ProjectLayer], named: Option<String>) -> Vec<usize> {
+    let named = named.and_then(|id| layers.iter().position(|layer| layer.id == id));
+    let with_effects = layers.iter().rposition(|layer| layer.visible && !layer.effects.is_empty());
+    named.or(with_effects).or(layers.len().checked_sub(1)).into_iter().collect()
+}
+
 /// The project's window, from the engine's first answer.
 fn state_of(url: String, loaded: Loaded, select: Option<String>, ctx: &egui::Context) -> State {
     let project = loaded.project;
@@ -669,10 +696,7 @@ fn state_of(url: String, loaded: Loaded, select: Option<String>, ctx: &egui::Con
     let center = Point::new(plot.bed.width / 2.0, plot.bed.height / 2.0);
     let portrait = project.view.as_deref() == Some("portrait");
     let wake = ctx.clone();
-    // Starts on the layer `--select` names, else the topmost layer with effects, else the topmost.
-    let named = select.and_then(|id| project.layers.iter().position(|layer| layer.id == id));
-    let with_effects = project.layers.iter().rposition(|layer| layer.visible && !layer.effects.is_empty());
-    let selected: Vec<usize> = named.or(with_effects).or(project.layers.len().checked_sub(1)).into_iter().collect();
+    let selected = default_selection(&project.layers, select);
     let fx_open: HashSet<String> = selected.iter().map(|at| project.layers[*at].id.clone()).collect();
     // No thumbnails: the layers are line work the panel has no pictures of.
     let mut layers_settings = LayersSettings::default();
@@ -716,6 +740,7 @@ fn main() -> eframe::Result {
     let select = value("--select");
     let open = value("--open");
     let settle = value("--screenshot-after").and_then(|frames| frames.parse().ok()).unwrap_or(40u32);
+    let control = control::options(&value);
     // The window draws its own title bar; on macOS the traffic lights stay and sit over its start.
     let decision = decide_for(Prefix::new("AXIBRIDGE"), Backend::from_env(), TitleBarPref::Integrated);
     let spec = AppSpec::new("axibridge-native", "AxiBridge", Defaults::new([1440.0, 900.0], [800.0, 520.0])).frame(decision);
@@ -744,6 +769,7 @@ fn main() -> eframe::Result {
             open,
             close_after,
             close_warned: false,
+            control: control::Control::start(ctx, &control),
         }
     });
     // However the window ended, an engine this process started does not outlive it.

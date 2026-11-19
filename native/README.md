@@ -37,6 +37,46 @@ AXIBRIDGE_CONFIG_DIR=$(mktemp -d) native/app/target/release/axibridge-native --p
 `--url` attaches to a given server without ever starting one. `--screenshot FILE` and
 `--close-after N` let a script check the window without a person at the screen.
 
+## Driving the app from a script
+
+`--control-port N` opens the framework's control channel (`craft::automation`) on 127.0.0.1:N, so
+a script can click, drag, type and take pictures while the window runs. Without the flag nothing
+listens. `app/tools/ctl.py` (Python 3, no dependencies) sends one command and prints the reply:
+
+```bash
+native/app/target/release/axibridge-native --port 29873 --open angels \
+    --control-port 29874 --control-token-file /tmp/axi-token &
+ctl() { python3 native/app/tools/ctl.py --port 29874 --token-file /tmp/axi-token "$@"; }
+ctl screenshot /tmp/before.png        # the window as a PNG
+ctl click 1206 196                    # a layer row
+ctl drag 1176 585 1260 585            # a slider: press, move in steps, release
+ctl key Z --command                   # a key by name, with modifiers
+ctl type 123                          # text into the focused field
+ctl wheel 600 400 0 -80 --command     # scroll (dx, dy) with the pointer there
+ctl call ui.move '{"x": 1161, "y": 124, "rest": 1.5}'   # any method, raw JSON params
+ctl methods                           # what the app serves
+ctl quit                              # the window's own close path
+```
+
+- **Points, not pixels.** Positions are egui points: the window is 1440 × 900 of them by default,
+  while a screenshot on a Retina display is 2880 × 1800. Halve a screenshot's coordinates.
+- **The token.** Every connection authenticates first. `--control-token-file PATH` reads the
+  token from the file, creating it (mode 0600) when missing; `--control-token HEX` gives it
+  inline (64 hex characters); with neither, a fresh one is printed to stderr as
+  `axibridge-native: control token: …`. `AXIBRIDGE_CONTROL_PORT`, `AXIBRIDGE_CONTROL_TOKEN` and
+  `AXIBRIDGE_CONTROL_TOKEN_FILE` stand in for the flags, and `ctl.py` reads the last two as well.
+- **A reply means it happened.** An input command answers once the window has run the input, so
+  the next screenshot shows its effect; what the engine then does (a resolve after an edit) still
+  takes its own time.
+- **Held input ends with the connection.** Each `ctl.py` call is one connection, and the app lets
+  go of everything held when it closes. That is why `drag` is one command; `click --hold` followed
+  by a separate `move` does not drag.
+- **A covered window is not drawn** by macOS, and its screenshot times out after 8 s;
+  `screenshot --focus` brings the window forward first.
+- The protocol is one JSON object per line: `{"id": 1, "method": "auth", "params": {"token": …}}`
+  first, then `{"id": 2, "method": "ui.click", "params": {"x": 10, "y": 20}}`, each answered by
+  `{"id", "ok", "result" | "error"}`. The method table is `app/src/control.rs`.
+
 ## Dependencies
 
 The UI is storytold's Craft libraries (`craft-libs`, branch `next`, MIT/Apache), pinned by commit

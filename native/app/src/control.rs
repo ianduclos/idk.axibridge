@@ -1,0 +1,182 @@
+//! The control channel: with `--control-port N` a script drives the running window over a loopback
+//! socket (`tools/ctl.py`). It is the framework's own channel (`craft::automation`), wired the way
+//! PhotoCraft wires it, with a method table of only the window's input and its picture:
+//!
+//!   ui.click  ui.move  ui.wheel  ui.key  ui.release  ui.type   injected input, in egui points
+//!   ui.screenshot {path?, focus?}                               the window as a PNG
+//!   app.quit                                                    asks the window to close
+//!   methods                                                     this list
+//!
+//! One JSON object per line each way; the first line authenticates with the token
+//! (`{"method": "auth", "params": {"token": …}}`). The token is `--control-token`, the content of
+//! `--control-token-file` (created, mode 0600, when missing), or a fresh one printed to stderr.
+//! Without `--control-port` nothing listens.
+//!
+//! Where each call sits in a frame is the framework's contract, not a choice: requests are run and
+//! finished pictures collected in `logic`, before the pass; a pass counts toward a picture's
+//! settling when it starts; and at its end the replies waiting on injected input are answered and
+//! the pictures that are due are issued.
+
+use craft::automation::args::{ControlOptions, EnvNames, FlagNames, Source, Sources, USAGE_EXIT_CODE};
+use craft::automation::control::{ControlChannel, ControlRequest, Reply};
+use craft::automation::screenshot::{Finished, settle_ms};
+use craft::automation::server::{Listening, listen};
+use craft::automation::synthetic::input_method;
+use craft::ui::runtime::motion;
+use craft::ui::runtime::windows::{WindowAction, WindowHost};
+use egui::{Context, ViewportId};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// Every method the channel answers; anything else is an error reply that names these.
+const METHODS: [&str; 9] = ["app.quit", "methods", "ui.click", "ui.key", "ui.move", "ui.release", "ui.screenshot", "ui.type", "ui.wheel"];
+
+/// The flags as this app spells them, for usage errors.
+fn flag_names() -> FlagNames {
+    FlagNames { port: "--control-port".into(), token: "--control-token".into(), token_file: "--control-token-file".into() }
+}
+
+/// Prints a usage error the way the framework's apps do and exits with their status.
+fn usage(error: impl std::fmt::Display) -> ! {
+    eprintln!("error: {error}");
+    std::process::exit(USAGE_EXIT_CODE)
+}
+
+/// The control values of the command line, each falling back to its `AXIBRIDGE_CONTROL_*`
+/// variable. `value` reads one flag's value. A bad value ends the process with a usage error.
+pub fn options(value: impl Fn(&str) -> Option<String>) -> ControlOptions {
+    let names = flag_names();
+    let env = EnvNames::for_app("AXIBRIDGE");
+    let port = value(&names.port).map(|given| given.trim().parse::<u16>().unwrap_or_else(|_| usage(format!("invalid value '{given}' for '{} <PORT>': expected a port, 0-65535", names.port))));
+    let token = value(&names.token);
+    let token_file = value(&names.token_file).map(std::path::PathBuf::from);
+    let from_flag = Some(Source::Flag);
+    let sources = Sources { port: port.and(from_flag), token: token.as_ref().and(from_flag), token_file: token_file.as_ref().and(from_flag) };
+    let resolved = ControlOptions::resolve(ControlOptions { port, token, token_file, sources }, &env).unwrap_or_else(|error| usage(error));
+    if let Err(error) = resolved.check(&names, &env) {
+        usage(error);
+    }
+    resolved
+}
+
+/// A listening control channel and the server thread behind it; dropping it frees the port.
+pub struct Control {
+    channel: ControlChannel,
+    _server: Listening,
+    /// The id of the next picture; the queue wants one per pending request.
+    next_capture: u64,
+}
+
+impl Control {
+    /// Starts listening when `options` names a port; `None` otherwise. Says where and with which
+    /// token on stderr, in the framework's wording, so a script can read both. A port that cannot
+    /// be bound or a token that cannot be set up ends the process: a script asked for the channel
+    /// and would otherwise wait on nothing.
+    pub fn start(ctx: &Context, options: &ControlOptions) -> Option<Self> {
+        let port = options.port?;
+        let token = options.server_token().unwrap_or_else(|error| usage(format!("cannot configure control authentication: {error}")));
+        let (requests, server) = listen(port, token.clone(), WindowHost::of(ctx)).unwrap_or_else(|error| usage(format!("cannot listen on 127.0.0.1:{port}: {error}")));
+        eprintln!("axibridge-native: {}", options.token_notice(&token));
+        eprintln!("axibridge-native: control server listening on {}", server.addr);
+        Some(Self { channel: ControlChannel::new(requests), _server: server, next_capture: 0 })
+    }
+
+    /// Before each pass, also while the window is hidden: collects the pictures that arrived, then
+    /// runs the requests that came in since the last frame.
+    pub fn logic(&mut self, ctx: &Context) {
+        let host = WindowHost::of(ctx);
+        // The window is measured before a finished picture is taken, so one from an older layout
+        // is retried, not saved.
+        self.channel.captures.note_windows(&host, None);
+        let finished = self.channel.captures.drain(motion::now(), None);
+        self.finish(finished);
+        let settle = settle_ms(ctx.global_style().animation_time);
+        while let Some(request) = self.channel.next_request() {
+            let reply = self.handle(ctx, &request);
+            self.channel.settle(request, reply, None, settle);
+        }
+        // Nothing else wakes the window while a picture is on its way.
+        if self.channel.captures.any_pending() {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+        // A hidden window runs no pass, and both a queued picture and queued input wait for one.
+        if self.channel.captures.any_unissued() || !host.injected_idle() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        }
+    }
+
+    /// At the start of a real pass: the window's measure, and one more pass a waiting picture has
+    /// settled for.
+    pub fn pass_started(&mut self, ctx: &Context) {
+        self.channel.captures.note_windows(&WindowHost::of(ctx), None);
+        self.channel.captures.note_pass();
+    }
+
+    /// At the end of a pass, after the whole UI ran: answers the requests whose injected input
+    /// this pass consumed, and issues the pictures that are due. A pass egui will run again shows
+    /// nothing, so it issues none.
+    pub fn pass_ended(&mut self, ctx: &Context) {
+        let host = WindowHost::of(ctx);
+        self.channel.poll_input(&host);
+        if ctx.will_discard() {
+            return;
+        }
+        let finished = self.channel.captures.issue(&host, motion::now(), None);
+        self.finish(finished);
+    }
+
+    /// Answers the finished pictures, writing each PNG where its request asked.
+    fn finish(&mut self, finished: Vec<Finished>) {
+        self.channel.finish_captures(finished, &mut |path: &str, bytes: &[u8]| std::fs::write(path, bytes).map_err(|error| format!("{path}: {error}")));
+    }
+
+    /// The method table.
+    fn handle(&mut self, ctx: &Context, request: &ControlRequest) -> Reply {
+        let method = request.method.as_str();
+        // Only the methods listed are served, though the framework's input table knows a few more.
+        if !METHODS.contains(&method) {
+            return Reply::from_result(Err(format!("unknown method `{method}` (methods: {})", METHODS.join(", "))));
+        }
+        match method {
+            "methods" => Reply::from_result(Ok(json!(METHODS))),
+            // The window's own close path, so the project is checkpointed and an owned engine stopped.
+            "app.quit" => {
+                WindowHost::of(ctx).act(ViewportId::ROOT, WindowAction::Close);
+                Reply::from_result(Ok(Value::Null))
+            }
+            "ui.screenshot" => self.screenshot(ctx, &request.params),
+            // No document coordinates: every point is a screen point, in egui points.
+            _ => match input_method(method, &request.params, &WindowHost::of(ctx), ViewportId::ROOT, &|_| None) {
+                Some(Ok(())) => Reply::AfterInput,
+                Some(Err(error)) => Reply::from_result(Err(error)),
+                None => Reply::from_result(Err(format!("`{method}` is not an input method"))),
+            },
+        }
+    }
+
+    /// `ui.screenshot {path?, focus?}`: the window's picture, written to `path` or returned as
+    /// base64 without one. `focus` brings the window forward first; macOS does not draw a window
+    /// that is fully covered, and its picture would time out.
+    fn screenshot(&mut self, ctx: &Context, params: &Value) -> Reply {
+        let fields = params.as_object().cloned().unwrap_or_default();
+        if let Some(unknown) = fields.keys().find(|key| !["path", "focus"].contains(&key.as_str())) {
+            return Reply::from_result(Err(format!("unknown field `{unknown}` (fields: path, focus)")));
+        }
+        let path = match fields.get("path") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(path)) => Some(path.clone()),
+            Some(_) => return Reply::from_result(Err("path must be a string".into())),
+        };
+        let focus = match fields.get("focus") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(focus)) => *focus,
+            Some(_) => return Reply::from_result(Err("focus must be a boolean".into())),
+        };
+        if focus {
+            WindowHost::of(ctx).act(ViewportId::ROOT, WindowAction::Focus);
+        }
+        self.next_capture += 1;
+        ctx.request_repaint();
+        Reply::screenshot(self.next_capture, path, ViewportId::ROOT)
+    }
+}
