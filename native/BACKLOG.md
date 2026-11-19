@@ -1,0 +1,74 @@
+# Native app: the basics, built in a loop
+
+Ian's rulings (2026-11-19): build the basic parts of the native app in an automated loop,
+**in batches of two or three items**, then stop and show him screenshots and what to try. Order
+of the first items is his. He judges feel; scripted checks only prove behaviour.
+
+Read first: `native/README.md` (build, engine contract, driving the app from a script) and
+`docs/research/native-frontend-survey-2026-11-19.md` (why, and what the framework offers).
+
+## The loop
+
+For each item, in order:
+
+1. Build it in `native/app`. The engine is the single resolve path: the app reads and edits
+   through the HTTP API and adds no geometry of its own. Look at how the web frontend does the same
+   thing (`axibridge/static/js/`) for the exact endpoints and the edit contract (preview while
+   dragging, one stored change on release, so one undo step).
+2. Extend the scripted check (step 0 below) with a scenario for it, and run the whole check.
+3. Look at the screenshots yourself. A check that passes with a picture that looks wrong is a fail.
+4. Commit (conventional style). Do not push without Ian asking.
+5. After two or three items: stop. Report what was built, what the check covers, what only a hand
+   on the mouse can judge, with screenshot paths. Rebuild the bundle (`native/app/bundle.sh`) so
+   he can open it.
+
+Stop early and ask when an item forces a design choice that is Ian's (layout, naming, what a
+gesture does), or when the framework cannot do something without a workaround worth more than a
+day.
+
+Constraints that do not bend: never use port 2942 or the real config for checks (temporary ports,
+`AXIBRIDGE_CONFIG_DIR` isolated); never save, modify or delete projects in `~/AxidrawProjects`
+from a check (open only, or work on projects created inside the isolated run); no emoji in the UI;
+the web app and its tests stay untouched and green.
+
+## Step 0: the scripted check (do this before item 1)
+
+`native/app/tools/check.py`, plain Python: starts the app with `--port`, `--control-port` and an
+isolated config, runs scenarios through `ctl.py`'s protocol, asserts against the engine's API
+(`/api/project`, `/api/compose/resolved`), saves a screenshot per scenario to a given directory,
+quits the app, and fails if anything is left listening. First scenarios, all already known to work
+by hand: open a project; click a layer row and see it selected; toggle an eye; drag an effect
+slider and see one stored change; type a value into a number field; undo and redo (never yet
+exercised by anyone: verify it); close. Screen positions should come from something sturdier than
+hard-coded points where the framework allows it (`ui.inspect` exists in the automation crate;
+PhotoCraft implements it, this app does not yet).
+
+## Items, in Ian's order
+
+1. **Full inspector.** Every parameter kind the web inspector renders from a module's JSON
+   Schema (`axibridge/static/js/forms.js` is the reference): asset pickers
+   (`json_schema_extra.format == "asset"`), colours, grouped and collapsed fields, view-dependent
+   fields (`viewAxis`, `viewRotate`, `viewAngle`, `viewSize`), enums, bounded and unbounded
+   numbers. Then the layer's own properties: name, pen, transform, visibility, effect enable,
+   add, remove and reorder effects. The source's own parameters (generator layers) with
+   regenerate.
+2. **Layer operations.** Add a generator layer (module browser can be a plain list at first),
+   delete, duplicate, reorder by drag in the Layers panel, rename. Groups if the panel's tree
+   makes them cheap; otherwise note it and move on.
+3. **File basics.** New, Save, Save As, Open with the engine's unkept-work flow (the load
+   endpoints take a `recovery_action`; see `_guard_replacement` in `axibridge/api.py`), the
+   recovery offer at start, and live sync: follow the engine's `project` SSE event and `edit_rev`
+   so the native and web apps track each other.
+4. **Canvas selection.** Click the drawing to select its layer, with a visible highlight;
+   shift-click to add; click empty paper to clear. Then move and scale the selection on the
+   canvas with the same preview-then-store contract.
+
+## Known gaps to keep in view (not items yet)
+
+- Drawing very large projects: the spike held 60 fps to about 240k vertices and crashed near 2.5M
+  (egui's index buffer). Ian's largest project has 1.36M. Needs a real line renderer or level of
+  detail before the app is used on those.
+- A force-killed app (SIGTERM) leaves an engine it started running.
+- The Craft libraries are pinned to an unreleased branch; record anything that breaks when the pin
+  moves.
+- Plot tab, timeline, benches, the module library and the gallery are all later than this list.

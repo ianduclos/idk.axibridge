@@ -3,17 +3,32 @@ project: idk.axibridge
 state: active
 updated: 2026-11-19
 machine: mac+pi
-summary: The web app is tagged web-v0.2.0 with a frozen runnable copy; a native Rust frontend on the Craft libraries is being explored in native/ through two throwaway spikes; the occlusion clip is vectorised (1.1x to 2.9x faster, identical output); the 2 November sidebar and selection-tools work is still open.
+summary: The web app is tagged web-v0.2.0 with a frozen runnable copy; a native Rust app (native/app) now owns its engine, opens projects and can be driven by script; its basics are to be built in an automated loop, in batches, from native/BACKLOG.md; the 2 November sidebar and selection-tools work is still open.
 next:
+  - Fresh session — follow native/BACKLOG.md: write the scripted check (step 0), then the first batch (full inspector, layer operations), then stop and show Ian
+  - Ian — say what "could not select anything" was in the native app (canvas click is not built; row selection passes the scripted check)
   - Region-step memo (about 950 ms per resolve on "teste"); the shaped-cache asset fix it waited on is in
-  - Ian — open the frozen copy's AxiBridge.app once, and say whether to push tag web-v0.2.0 and the local commits (the push was blocked for the agent; run it yourself)
-  - Native frontend, if continued — check undo/redo in the UI spike, then pick the next step from the survey note's "Still not known"
-  - Diagnose the 2 November full-suite UI failures; 19 November's run had one different fill-tool UI failure that passed on rerun
+  - Diagnose test_fill_tool_ui quick_click_with_gap [built]: fails in every full-suite run since 2 November, passes with its own file
   - Ian — review the selection/eraser/scissor spec's three proposed decisions before implementation
 handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**19 November, later, the native app:** Ian chose to go on. `native/app` is the
+real app ("AxiBridge Native.app" via `native/app/bundle.sh`): it follows the web
+shell's engine contract (attach on 2942, else start and own an engine), opens
+saved projects from File > Open Project, and has a scriptable control channel
+(`--control-port`, `native/app/tools/ctl.py`) for clicks, drags, typing and
+screenshots. Ian tried it: "super raw, doesnt really work", "but im digging
+this project", and "theres a huge difference in feel between the web version
+an a native app". He could not select anything; a scripted check found row
+selection working, so the likely cause is that canvas selection is not built
+(unconfirmed). He then asked for the basics to be automated:
+[native/BACKLOG.md](native/BACKLOG.md) holds the loop, his batch size (two or
+three items) and his item order. Also that day: the engine's no-pen fallback
+line width went from 0.5 to 0.2 mm at his request, `main` and `web-v0.2.0`
+were pushed (later commits are local).
 
 **19 November, native frontend exploration:** Ian does not want a packaged web
 app and asked what a Rust frontend would take; he is exploring, not committed.
