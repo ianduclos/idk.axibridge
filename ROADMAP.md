@@ -872,6 +872,24 @@ deliberately:
 
 ## Documentation / robustness debts
 
+- **Stale shaped cache after an asset is replaced (found 2026-11-19, not
+  fixed).** `_shape_key` in `compose.py` does not include
+  `asset_store.version()` (`gencache` does), so uploading new bytes under an
+  existing asset name leaves the old geometry in the shaped cache: a
+  `depth_displace` layer kept its pre-upload result in an engine-level
+  reproduction. Not exercised through the upload endpoint. The fix changes
+  the shaped-cache key, which a comment there deliberately preserves, so it is
+  a decision: add the asset version to the key, or clear the shaped cache on
+  asset put. **Revisit before** adding any cache downstream of effects.
+- **Region step has no memo (measured 2026-11-19).** Every resolve rebuilds
+  each region's mask, clips and effect stack and hands occlusion a new list,
+  so occlusion's caches miss too: about 950 ms per warm resolve on "teste"
+  against under 1 ms with the region hidden. Already noted as "slow, never
+  wrong" in ARCHITECTURE.md. A per (region, layer below) memo in a
+  session-owned cache is the proposed shape; it inherits the asset hole
+  above, so settle that first. Key inputs and test list are in
+  `docs/research/native-frontend-survey-2026-11-19.md`.
+
 - The IPR has no hole representation; holes are separate filled loops,
   nesting-derived (a closed `filled=True` loop inside another is a hole by
   depth parity, no explicit flag). Both `hatch_fill` AND occlusion

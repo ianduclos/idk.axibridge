@@ -40,6 +40,7 @@ import uuid
 from collections import OrderedDict
 from typing import Any, Literal, NamedTuple
 
+import numpy as np
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 import shapely
 from shapely.geometry import LineString, Point as ShPoint, Polygon
@@ -478,7 +479,11 @@ def build_mask(
     return None if mask.is_empty else mask
 
 
-def _dedupe(pts: list[tuple[float, float]], eps: float = 1e-7) -> list[tuple[float, float]]:
+#: Vertices closer than this on both axes collapse in ``_dedupe``.
+_DEDUPE_EPS = 1e-7
+
+
+def _dedupe(pts: list[tuple[float, float]], eps: float = _DEDUPE_EPS) -> list[tuple[float, float]]:
     """Drop degenerate (sub-eps) segments — shapely's difference can emit
     near-coincident trailing vertices that break exact reproducibility."""
     out = [pts[0]]
@@ -486,6 +491,13 @@ def _dedupe(pts: list[tuple[float, float]], eps: float = 1e-7) -> list[tuple[flo
         if abs(p[0] - out[-1][0]) > eps or abs(p[1] - out[-1][1]) > eps:
             out.append(p)
     return out
+
+
+#: Lines per vectorised GEOS call in ``clip_paths``. Output does not depend
+#: on it; it only bounds how long a superseded preview runs before the next
+#: ``checkpoint()`` can cancel it (32 kept the worst gap on real projects
+#: near 20-40 ms at no measurable speed cost; 256 let it reach ~165 ms).
+_CLIP_CHUNK = 32
 
 
 def clip_paths(shaped: list[Path], mask: BaseGeometry) -> list[Path]:
@@ -499,42 +511,98 @@ def clip_paths(shaped: list[Path], mask: BaseGeometry) -> list[Path]:
     touch the mask at all. A bounds check skips those for free, and a prepared
     ``intersects`` catches the ones inside the mask's bounding box but not its
     geometry. Both are pure filters: a path that cannot intersect the mask
-    survives whole, which is exactly what ``difference`` would have returned.
+    survives whole (as the same object), which is exactly what ``difference``
+    would have returned.
+
+    Vectorised (2026-11-19): building LineStrings one at a time and reading
+    coordinates back cost more than GEOS itself, so every step runs on whole
+    shapely/numpy arrays. Same GEOS calls on the same coordinates as the old
+    per-path loop, so the output is identical piece for piece, bit for bit;
+    ``tests/test_clip_paths_vectorised.py`` pins that.
     """
     if mask.is_empty:
         return list(shaped)
     # prepare() builds an index on the mask once; every later predicate call
     # against it is then much cheaper (Shapely 2 uses it implicitly).
     shapely.prepare(mask)
+    n = len(shaped)
+    if n == 0:
+        return []
     mnx, mny, mxx, mxy = mask.bounds
+    lens = np.fromiter((len(p.points) for p in shaped), dtype=np.intp, count=n)
+    if not lens.all():
+        raise ValueError("clip_paths: a path has no points")
+    starts = np.zeros(n, dtype=np.intp)
+    np.cumsum(lens[:-1], out=starts[1:])
+    xy = np.fromiter(
+        itertools.chain.from_iterable(
+            itertools.chain.from_iterable(p.points for p in shaped)),
+        dtype=np.float64, count=int(lens.sum()) * 2).reshape(-1, 2)
+
+    # bounds reject, per path: exact min/max, same comparisons as before
+    lo = np.minimum.reduceat(xy, starts, axis=0)
+    hi = np.maximum.reduceat(xy, starts, axis=0)
+    in_box = ~((hi[:, 0] < mnx) | (lo[:, 0] > mxx)
+               | (hi[:, 1] < mny) | (lo[:, 1] > mxy))
+
+    #: per source path: None = untouched (kept as the same object), else the
+    #: list of pieces that replace it (empty = entirely hidden)
+    fate: list[list[Path] | None] = [None] * n
+
+    dots = np.flatnonzero(in_box & (lens == 1))
+    if len(dots):
+        covered = shapely.covers(mask, shapely.points(xy[starts[dots]]))
+        for i in dots[covered]:
+            fate[i] = []
+
+    cand = np.flatnonzero(in_box & (lens >= 2))
+    if len(cand):
+        point_sel = np.repeat(in_box & (lens >= 2), lens)
+        lines = shapely.linestrings(
+            xy[point_sel], indices=np.repeat(np.arange(len(cand)), lens[cand]))
+        for c0 in range(0, len(cand), _CLIP_CHUNK):
+            checkpoint()
+            chunk = lines[c0:c0 + _CLIP_CHUNK]
+            src = cand[c0:c0 + _CLIP_CHUNK]
+            hit = shapely.intersects(mask, chunk)
+            if not hit.any():
+                continue
+            src = src[hit]
+            for i in src:
+                fate[i] = []
+            parts, owner = shapely.get_parts(
+                shapely.difference(chunk[hit], mask), return_index=True)
+            ncoord = shapely.get_num_coordinates(parts)
+            keep = (shapely.get_type_id(parts) == 1) & (ncoord >= 2)  # LineString
+            parts, owner, ncoord = parts[keep], owner[keep], ncoord[keep]
+            if not len(parts):
+                continue
+            coords = shapely.get_coordinates(parts)
+            ends = np.cumsum(ncoord)
+            begins = ends - ncoord
+            # a piece needs _dedupe only if some consecutive pair would be
+            # dropped by it (the exact negation of its keep test); otherwise
+            # _dedupe is the identity and the Python loop can be skipped
+            step = np.abs(np.diff(coords, axis=0))
+            near = ~((step[:, 0] > _DEDUPE_EPS) | (step[:, 1] > _DEDUPE_EPS))
+            cum = np.concatenate(([0], np.cumsum(near)))
+            needs = (cum[ends - 1] - cum[begins]) > 0
+            all_pts = list(map(tuple, coords.tolist()))
+            for k in range(len(parts)):
+                pts = all_pts[begins[k]:ends[k]]
+                if needs[k]:
+                    pts = _dedupe(pts)
+                    if len(pts) < 2:
+                        continue
+                i = src[owner[k]]
+                fate[i].append(Path(points=pts, filled=shaped[i].filled and is_closed(pts)))
+
     out: list[Path] = []
-    for p in shaped:
-        checkpoint()
-        xs = [q[0] for q in p.points]
-        ys = [q[1] for q in p.points]
-        if max(xs) < mnx or min(xs) > mxx or max(ys) < mny or min(ys) > mxy:
-            out.append(p)          # bounds can't overlap -> untouched
-            continue
-        if len(p.points) == 1:
-            if not mask.covers(ShPoint(p.points[0])):
-                out.append(p)
-            continue
-        line = LineString(p.points)
-        if not mask.intersects(line):
-            out.append(p)          # inside the bbox, but misses the geometry
-            continue
-        diff = line.difference(mask)
-        if diff.is_empty:
-            continue
-        pieces = getattr(diff, "geoms", [diff])
-        for g in pieces:
-            if g.geom_type != "LineString" or len(g.coords) < 2:
-                continue
-            pts = _dedupe([(float(x), float(y)) for x, y in g.coords])
-            if len(pts) < 2:
-                continue
-            survived_closed = is_closed(pts)
-            out.append(Path(points=pts, filled=p.filled and survived_closed))
+    for p, f in zip(shaped, fate):
+        if f is None:
+            out.append(p)
+        else:
+            out.extend(f)
     return out
 
 

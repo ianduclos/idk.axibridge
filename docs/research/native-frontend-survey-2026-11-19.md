@@ -283,6 +283,14 @@ what makes a window read as an app. About 900 lines in total.
    footer problem from the second pass, and an app bundle (the menu bar shows
    the binary's name).
 
+9. **Ian tried it** (19 Nov, "angels", 15 previews and 5 stored edits in the
+   server log, no errors): "this is absurdly faster. good stuff". The server
+   does the same work as for the web frontend, so the difference is the front
+   end: lines go to the GPU instead of being rebuilt as SVG nodes, and
+   requests run off the UI thread. The spike skips the per-layer stats and
+   estimates the web frontend also fetches, and "angels" is 51k vertices, well
+   under the canvas's limit. Undo and redo were not exercised.
+
 ### Geometry spike (`native/spikes/pathops-occlusion`)
 
 Profiled cold resolves of eight real projects, captured the occlusion step's
@@ -314,6 +322,15 @@ hand-written Rust clipper, both bound with PyO3 and loaded without installing.
 6. **Cheaper wins that need no Rust:** calling shapely on whole arrays gave
    identical output up to 1.8x faster; and one project's warm resolve takes
    1.15 s because of the known region-layer cache miss.
+
+**Follow-up the same day:** item 6's whole-array clip is in
+`compose.clip_paths` (identical output on all captures, 8 full resolves and
+1,500 fuzz cases; 1.1x to 2.9x on the clip step). The region cache miss was
+investigated and not fixed: the region step has no memo, so everything
+downstream misses (about 950 ms per warm resolve on "teste"). A memo cannot be
+proven safe until a stale-cache bug found on the way is settled: the shaped
+cache key omits the asset store's version, so replacing an asset under the
+same name leaves old geometry cached. Both are in ROADMAP's robustness debts.
 
 Rerun commands are in the spike's `build.sh` and scripts; `out/` holds capture
 pickles derived from real projects and is gitignored.
