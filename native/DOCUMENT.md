@@ -948,3 +948,94 @@ above where they differ.
   not asked for; export covers that (D10).
 - **D1, D2, D5, D6, D7, D9, D10:** the recommended options stand unless he objects (he was shown
   the list and did not).
+
+## K. Second-stage task list (the file)
+
+Written 2026-11-20 at the start of stage 2. Three phases; each ends green and is reported to the
+main session, which reviews and commits before the next starts. The design is section D with the
+Rulings; where they differ, the Rulings win. Stage 1's code is the base: `native/document`
+(`ops.rs` `Document`, `history.rs`, `host.rs`, `import.rs`) and `native/app` (`local.rs`,
+`file.rs`, `control.rs`).
+
+Scope line against stage 3: stage 2 writes the versions index (undo, redo, a `saves` entry per
+Save) so a round trip keeps the undo stack, and reads it back on open. Browsing versions, named
+snapshots, thinning the dated list, the size cap of D5 and garbage collection are stage 3. Until
+then unreferenced pieces stay in the package; nothing deletes a piece in stage 2 except Discard of
+a never-saved untitled document, which removes its whole package.
+
+### Phase A: the format, as a library
+
+1. `src/pieces.rs`: the content-addressed store. `put(bytes, ext) -> Hash` (tmp file, fsync,
+   rename; an existing name is skipped), `get(hash) -> bytes` with the hash checked, the geometry
+   codec of D3 (`encode(&Block) -> Vec<u8>`, `decode`), JSON pieces. SHA-256 from the engine
+   (`engine/src/sha256.rs`); measure it on `anand`'s largest block (H9) and replace it with a
+   faster implementation only if a save would wait on it.
+2. `src/package.rs`: the layout of D1. `write(dir, &Document, resolved: Option<&Drawing>)` in the
+   order of D5 (pieces, manifest and versions index, `F_FULLFSYNC`, `document.json.tmp`, rename,
+   fsync the folder) and `read(dir) -> Document` (state, undo and redo stacks, asset table, the
+   last resolved drawing, `made_with`). `document.json` as D2: pretty, arrays of numbers on one
+   line, unknown keys kept. A higher `format_version` is refused with a plain message. `.lock`
+   (advisory; a locked package opens read-only), `window.json`.
+3. `made_with` on blocks (C2): imported layers get `rev: 0` and `imported_from`; layers generated
+   in Rust get `engine: "rust"`, the module and `rev: 1` (the REV trait constant and the golden
+   file of C2 are stage 3; write 1 for now).
+4. `axdoc`: `save FOLDER PACKAGE` (import an old folder, write a package), `info`, `verify`
+   (every hash, every reference), `cat PIECE --json|--svg`, `export-state PACKAGE` (the state as
+   Python-shaped JSON plus per-layer coordinate hashes, for the tests below).
+5. Tests. Round trip: for a scratch copy of each real project that imports, import, apply a
+   short edit script (so undo and redo are not empty), write, read, and compare every field of
+   the state, every coordinate as raw bits, both stacks, the asset table and the resolved
+   drawing. Kill loop (`parity/killloop.py`): a child process saves version B over version A and
+   is `kill -9`ed at a random moment, a few hundred times; every reopen passes `verify` and
+   equals A or B exactly. Run it on the scratch dir and once on the real projects' volume in a
+   new temporary folder outside `~/AxidrawProjects`. Sizes and times: a table for the 26 projects
+   (old folder size, package size, save time, open time to state, open time to first drawing),
+   written to `native/document/parity/RESULTS-stage2.md`.
+
+### Phase B: the document's file life
+
+6. `Document` gains a file: `open(package)`, `save()`, `save_as(path)`, `dirty()` by content id
+   against the saved state (undoing back to the saved state is clean, B5), the lock. Save writes
+   the latest exact resolve the host has; if it is older than the state, the save records that
+   and the host rewrites the resolved part when the exact resolve lands (H6). A save never waits
+   on a resolve.
+7. Open shows the stored drawing first: the host publishes the last resolved drawing at once,
+   then resolves in the background; identical is silent, different follows D6 (a): keep the saved
+   drawing for the layers that would change, mark them, update when Ian edits them or asks.
+8. Recovery (D7): a recovery point every 30 s while dirty and on SIGTERM, SIGINT, SIGHUP
+   (`recovery.json` plus pieces; `document.json` untouched); the offer on open (Restore, Discard);
+   Save removes it. A document never saved lives in `CONFIG_DIR/untitled/<id>.axibridge` and is
+   offered at the next start. `CONFIG_DIR` honours `AXIBRIDGE_CONFIG_DIR`, as Python's does.
+9. Old projects (D8): opening an old folder imports it as a new untitled document named after
+   it, including its stored `history/undo_*.json` (parsed after the drawing is shown) and
+   staging; the first Save proposes `<name>.axibridge` beside the old folder; the old folder is
+   never written.
+10. Host: `Command::{Save, SaveAs, Open, New, RestoreRecovery, DiscardRecovery}` and the matching
+    events, with `dirty`, the file path and the recovery offer in what it publishes. File work
+    runs on the host thread, never the UI thread.
+
+### Phase C: the app, agents, the check
+
+11. Spike first, one sitting (H5): does the Craft winit fork deliver macOS's open-file event?
+    Record the answer in this note. If not, File > Open is the only way in and that is fine.
+12. File menu in document mode: New, Open, Save, Save As, the unkept-work question with its four
+    answers, the recovery offer, Open Recent. Open lists `.axibridge` documents and old project
+    folders of the projects folder (default `~/AxidrawProjects`, D2 (a)), with "Other location…"
+    for the macOS panel. The title bar shows the name and the unkept mark. Remove the "this
+    build does not save" lines (`main.rs`, `local.rs`).
+13. `bundle.sh`: the document type in `Info.plist` (D10; extension `.axibridge`, kind "AxiBridge
+    Project", D1 (a)).
+14. Agents (ruling D11): control methods `doc.save`, `doc.save_as`, `doc.open`, `doc.new`,
+    `doc.file` (path, dirty, recovery offer); the MCP's `native` target (`axibridge_mcp/native.py`)
+    maps `save_project` and project load onto them; `docs/MCP.md` and `tests/test_mcp_*` follow in
+    the same change.
+15. `check.py`: the file scenario rewritten for documents in document mode: open the fixture
+    (an old folder), edit, Save As into the isolated folder, quit, start again, open the document,
+    compare `doc.state` and `doc.resolved` with what was saved, undo past the reopen; then edit,
+    kill the app, start again and take the recovery offer. One broad path, not one per control.
+16. Docs: `native/README.md`, `native/BACKLOG.md` (a "stage two: state after the build" section
+    with choices made and what is unverified), this note's stage list.
+
+Stage 2 is done when the round trip and the kill loop are green, `check.py` passes in document
+mode with the new file scenario, `docops.py` and the MCP tests still pass, and Ian has saved and
+reopened a real project by hand.
