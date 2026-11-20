@@ -338,6 +338,8 @@ impl Worker {
                     self.picks.remove(&tag);
                     out.push(Outcome::Failed(error));
                 }
+                // File work (stage 2): this build sends no file commands yet.
+                Event::File { .. } => {}
             }
         }
         out

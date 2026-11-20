@@ -24,6 +24,10 @@ axibridge-engine = { path = "../engine" }
 # crate is tested the way the app links it (DOCUMENT.md H2), and Python-shaped JSON keeps
 # Python's field order.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+# Already in the build through serde_json (no new crate, no derive): its `Deserializer`
+# traits read an old folder's history files (up to 164 MB) straight into paths, without a
+# JSON tree of every coordinate in memory (src/import.rs `folder_history`).
+serde = "1"
 
 [profile.release]
 opt-level = 3

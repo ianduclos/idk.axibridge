@@ -11,11 +11,14 @@
 //! * [`catalog`]: every module's form, generated from the Python registry;
 //! * [`pieces`], [`package`]: the file (stage 2): the content-addressed store and the package
 //!   folder, written atomically;
+//! * [`file`]: the document's file life: open, save, dirty, the lock, recovery points, the
+//!   untitled store;
 //! * [`host`]: the document host and resolver threads the app talks to;
 //! * [`replay`]: the edit-script runner the parity harness drives (`axdoc replay`).
 
 pub mod affine;
 pub mod catalog;
+pub mod file;
 pub mod groups;
 pub mod history;
 pub mod host;

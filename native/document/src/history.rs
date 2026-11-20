@@ -109,6 +109,19 @@ impl History {
         self.coalesce = None;
     }
 
+    /// Undo states older than every one held (an old folder's stored history, parsed after
+    /// the document opened), oldest first; then trimmed by count and budget as a checkpoint
+    /// trims, so the oldest go first.
+    pub fn prepend(&mut self, older: Vec<State>) {
+        for st in older.into_iter().rev() {
+            self.undo.push_front(st);
+        }
+        while self.undo.len() > UNDO_DEPTH {
+            self.undo.pop_front();
+        }
+        self.trim();
+    }
+
     pub fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();

@@ -1,25 +1,28 @@
 //! `axdoc`: the document crate's command line.
 //!
-//!   axdoc replay SCRIPT FOLDER [--pens PENS_JSON] [--resolve] [--pin] [--budget-points N]
+//!   axdoc replay SCRIPT FOLDER [--pens PENS_JSON] [--resolve] [--pin] [--budget-points N] [--with-history]
 //!       Imports the old project FOLDER (read only), replays the edit script SCRIPT (a JSON
 //!       list of operations, `replay::apply`'s vocabulary), and prints one JSON line per step,
 //!       step 0 being the import: `{step, op, ok, error, rev, can_undo, can_redo, project,
 //!       geometry: {id: sha}, resolved: {id: sha} | {"unsupported": [...]} | null}`.
 //!       `--pin` uses the parity harness's id and seed sequences; `--budget-points` measures the
-//!       undo budget in points as Python does. Driven by `parity/docops.py`.
+//!       undo budget in points as Python does; `--with-history` puts the folder's stored
+//!       `history/undo_*.json` below the undo stack first, as Python's load does. Driven by
+//!       `parity/docops.py` and `parity/oldhistory.py`.
 //!   axdoc resolve FOLDER [--fast] [--pens PENS_JSON]
 //!       Imports and resolves once through the document: per layer, points and sha.
 //!
 //! The file (DOCUMENT.md D, stage 2):
 //!
 //!   axdoc save SRC PACKAGE [--script S] [--pens F] [--no-resolve] [--fast] [--keep-resolved]
-//!              [--export-before FILE] [--announce]
+//!              [--export-before FILE] [--announce] [--with-history]
 //!       SRC is an old project folder (imported, read only) or a package (read). Applies the
 //!       edit script S, resolves (exact unless --fast; --no-resolve keeps no drawing,
 //!       --keep-resolved keeps the drawing SRC's package holds), writes PACKAGE (created or
 //!       saved over). --export-before writes `export-state` of the document as it is before
 //!       the write; --announce prints `writing` and flushes just before the write starts (the
-//!       kill loop times its kill from that line). Prints one JSON line of timings.
+//!       kill loop times its kill from that line); --with-history puts an old folder's stored
+//!       history below the undo stack first. Prints one JSON line of timings.
 //!   axdoc info PACKAGE         layers, sizes, versions
 //!   axdoc verify PACKAGE       every piece against its name, every reference; exit 1 on a problem
 //!   axdoc cat PIECE_FILE [--json|--svg] | axdoc cat PACKAGE HASH [--json|--svg]
@@ -28,6 +31,18 @@
 //!                               (`package::export_state`), for the tests
 //!   axdoc open PACKAGE          reads it and prints the read's timings
 //!   axdoc hash FILE             times the engine's SHA-256 on FILE (risk H9)
+//!
+//! The document's file life through the host (DOCUMENT.md K phase B):
+//!
+//!   axdoc session [--open PATH] [--pens F] [--recovery-every SECONDS]
+//!       Runs the document host over an empty untitled document (or PATH opened) and takes one
+//!       JSON command per stdin line: {"cmd": "open", "path"} | "new" | "save" |
+//!       {"cmd": "save_as", "path", "replace"?} | "restore" | "discard" |
+//!       {"cmd": "refresh", "layers"?} | {"cmd": "apply", "op"} | "checkpoint" | "state" |
+//!       {"cmd": "wait", "exact"?: true, "timeout"?} | "untitled" | "quit". Prints one JSON
+//!       line per host event (`{"event": ...}`) and per reply (`{"reply": cmd, ...}`).
+//!       SIGTERM, SIGINT and SIGHUP write a recovery point (`Remote::checkpoint`), print
+//!       `{"signal": n, ...}` and exit with 128 + n. `CONFIG_DIR` is `AXIBRIDGE_CONFIG_DIR`.
 
 use std::path::Path;
 
@@ -47,7 +62,10 @@ fn main() {
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
     let pens = value("--pens").map(|p| read_pens(Path::new(&p))).unwrap_or_default();
     let result = match args.get(1).map(String::as_str) {
-        Some("replay") if args.len() >= 4 => replay(&args[2], &args[3], pens, flag("--resolve"), flag("--pin"), value("--budget-points")),
+        Some("replay") if args.len() >= 4 => {
+            replay(&args[2], &args[3], pens, flag("--resolve"), flag("--pin"), value("--budget-points"), flag("--with-history"))
+        }
+        Some("session") => session::run(pens, value("--open"), value("--recovery-every")),
         Some("resolve") if args.len() >= 3 => resolve_once(&args[2], pens, flag("--fast")),
         Some("save") if args.len() >= 4 => save(&args[2], &args[3], pens, &flag, &value),
         Some("info") if args.len() >= 3 => package::info(Path::new(&args[2])).map(|v| println!("{}", package::pretty(&v).trim_end())),
@@ -120,7 +138,7 @@ fn step_json(doc: &Document, step: usize, op: &str, error: Option<String>, resol
     }))
 }
 
-fn replay(script: &str, folder: &str, pens: Vec<Value>, with_resolve: bool, pinned: bool, budget: Option<String>) -> Result<(), String> {
+fn replay(script: &str, folder: &str, pens: Vec<Value>, with_resolve: bool, pinned: bool, budget: Option<String>, history: bool) -> Result<(), String> {
     let text = std::fs::read_to_string(script).map_err(|e| format!("{script}: {e}"))?;
     let ops: Vec<Value> = serde_json::from_str(&text).map_err(|e| format!("{script}: {e}"))?;
     let mut doc = import_folder(Path::new(folder), pens)?;
@@ -129,6 +147,10 @@ fn replay(script: &str, folder: &str, pens: Vec<Value>, with_resolve: bool, pinn
     }
     if let Some(n) = budget {
         doc.set_budget(Budget::Points(n.parse().map_err(|_| "--budget-points: a number")?));
+    }
+    if history {
+        let older = axibridge_document::import::folder_history(Path::new(folder), doc.state())?;
+        doc.prepend_history(older);
     }
     let mut resolver = if with_resolve { Some(Resolver::new(ResolveOptions::default())?) } else { None };
     println!("{}", step_json(&doc, 0, "import", None, resolver.as_mut())?);
@@ -173,6 +195,12 @@ fn save(src: &str, dst: &str, pens: Vec<Value>, flag: &dyn Fn(&str) -> bool, val
     let (mut doc, kind) = load(Path::new(src))?;
     doc.pens = pens;
     let load_s = t0.elapsed().as_secs_f64();
+    let t_hist = std::time::Instant::now();
+    if flag("--with-history") && kind == "folder" {
+        let older = axibridge_document::import::folder_history(Path::new(src), doc.state())?;
+        doc.prepend_history(older);
+    }
+    let history_s = t_hist.elapsed().as_secs_f64();
     let mut steps = Vec::new();
     if let Some(script) = value("--script") {
         let text = std::fs::read_to_string(&script).map_err(|e| format!("{script}: {e}"))?;
@@ -220,7 +248,7 @@ fn save(src: &str, dst: &str, pens: Vec<Value>, flag: &dyn Fn(&str) -> bool, val
     println!(
         "{}",
         json!({
-            "source": kind, "load_s": load_s, "script": steps, "resolve_s": resolve_s,
+            "source": kind, "load_s": load_s, "history_s": history_s, "script": steps, "resolve_s": resolve_s,
             "resolved": drawing.is_some(), "unsupported": unsupported,
             "write": {"written": rep.written, "skipped": rep.skipped, "bytes": rep.bytes, "document_bytes": rep.document_bytes,
                       "hash_s": rep.hash_s, "pieces_s": rep.pieces_s, "commit_s": rep.commit_s, "total_s": rep.total_s,
@@ -346,4 +374,184 @@ fn hash_speed(file: &str) -> Result<(), String> {
     let mb = bytes.len() as f64 / 1e6;
     println!("{}", json!({"bytes": bytes.len(), "seconds": best, "mb_per_s": mb / best, "sha256": pieces::hex(&h)}));
     Ok(())
+}
+
+/// `axdoc session`: the host driven by JSON lines (the phase B tests use it).
+mod session {
+    use std::io::{BufRead, Read, Write};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicI32, Ordering};
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::time::{Duration, Instant};
+
+    use axibridge_document::host::{describe, Command, Event, Handle, HostOptions};
+    use axibridge_document::replay::paths_sha;
+    use axibridge_document::Document;
+    use serde_json::{json, Value};
+
+    fn out(v: Value) {
+        let mut o = std::io::stdout().lock();
+        let _ = writeln!(o, "{v}");
+        let _ = o.flush();
+    }
+
+    static SIGNAL_FD: AtomicI32 = AtomicI32::new(-1);
+
+    extern "C" {
+        fn signal(sig: i32, handler: usize) -> usize;
+        fn write(fd: i32, buf: *const std::ffi::c_void, n: usize) -> isize;
+    }
+
+    extern "C" fn on_signal(sig: i32) {
+        let b = sig as u8;
+        let fd = SIGNAL_FD.load(Ordering::Relaxed);
+        if fd >= 0 {
+            // SAFETY: write(2) is async-signal-safe; the descriptor stays open for the process's life.
+            unsafe {
+                write(fd, &b as *const u8 as *const std::ffi::c_void, 1);
+            }
+        }
+    }
+
+    /// SIGTERM, SIGINT, SIGHUP: a recovery point, then exit 128 + n. The handler only writes
+    /// a byte to a socket; a thread does the rest (as the app's `engine::stop_on_signals`).
+    fn on_signals(remote: axibridge_document::host::Remote) -> Result<(), String> {
+        use std::os::unix::io::AsRawFd;
+        let (tx, mut rx) = std::os::unix::net::UnixStream::pair().map_err(|e| e.to_string())?;
+        SIGNAL_FD.store(tx.as_raw_fd(), Ordering::SeqCst);
+        std::mem::forget(tx);
+        std::thread::spawn(move || {
+            let mut b = [0u8; 1];
+            if rx.read_exact(&mut b).is_ok() {
+                let r = remote.checkpoint(Duration::from_secs(60));
+                out(json!({"signal": b[0], "checkpoint": match r { Ok(v) => v, Err(e) => json!({"error": e}) }}));
+                std::process::exit(128 + b[0] as i32);
+            }
+        });
+        for sig in [15, 2, 1] {
+            // SAFETY: installs a handler that only calls write(2).
+            unsafe {
+                signal(sig, on_signal as extern "C" fn(i32) as usize);
+            }
+        }
+        Ok(())
+    }
+
+    fn drawing_json(p: &axibridge_document::host::Published) -> Value {
+        match &p.drawing {
+            None => Value::Null,
+            Some((rev, exact, d)) => json!({"rev": rev, "exact": exact,
+                "layers": d.layers.iter().map(|(id, paths)| json!([id, paths_sha(paths)])).collect::<Vec<_>>()}),
+        }
+    }
+
+    pub fn run(pens: Vec<Value>, open: Option<String>, every: Option<String>) -> Result<(), String> {
+        let every = match every {
+            Some(s) => Some(Duration::from_secs_f64(s.parse().map_err(|_| "--recovery-every: seconds")?)),
+            None => HostOptions::default().recovery_every,
+        };
+        let doc = match &open {
+            Some(p) => Document::open(std::path::Path::new(p), pens)?,
+            None => Document::untitled(pens)?,
+        };
+        let mut handle = Handle::start_with(doc, || {}, HostOptions { recovery_every: every });
+        on_signals(handle.remote())?;
+        let (lines, inbox) = channel::<String>();
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                match line {
+                    Ok(l) => {
+                        if lines.send(l).is_err() {
+                            return;
+                        }
+                    }
+                    Err(_) => return,
+                }
+            }
+        });
+        let mut waiting: Option<(Value, Instant)> = None;
+        loop {
+            for e in handle.poll() {
+                let mut d = describe(&e);
+                if let Event::Changed { file, .. } = &e {
+                    d["file"] = file.clone();
+                }
+                out(d);
+            }
+            if let Some((w, deadline)) = &waiting {
+                let p = handle.published();
+                let exact_wanted = w.get("exact").and_then(Value::as_bool).unwrap_or(false);
+                let drawn = p.drawing.as_ref().is_some_and(|(rev, exact, _)| *rev == p.rev && (*exact || !exact_wanted));
+                let done = handle.pending == 0 && (drawn || p.unsupported.as_ref().is_some_and(|(rev, _)| *rev == p.rev));
+                if done || Instant::now() > *deadline {
+                    out(json!({"reply": "wait", "ok": done, "rev": p.rev, "pending": handle.pending}));
+                    waiting = None;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            let line = match inbox.recv_timeout(Duration::from_millis(10)) {
+                Ok(l) => l,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            };
+            let c: Value = match serde_json::from_str(&line) {
+                Ok(v) => v,
+                Err(e) => {
+                    out(json!({"reply": "?", "error": e.to_string()}));
+                    continue;
+                }
+            };
+            let cmd = c.get("cmd").and_then(Value::as_str).unwrap_or("").to_string();
+            let path = || c.get("path").and_then(Value::as_str).map(PathBuf::from).unwrap_or_default();
+            match cmd.as_str() {
+                "open" => {
+                    handle.send(Command::Open { path: path(), tag: 0 });
+                }
+                "new" => {
+                    handle.send(Command::New { tag: 0 });
+                }
+                "save" => {
+                    handle.send(Command::Save { tag: 0 });
+                }
+                "save_as" => {
+                    let replace = c.get("replace").and_then(Value::as_bool).unwrap_or(false);
+                    handle.send(Command::SaveAs { path: path(), replace, tag: 0 });
+                }
+                "restore" => {
+                    handle.send(Command::RestoreRecovery { tag: 0 });
+                }
+                "discard" => {
+                    handle.send(Command::DiscardRecovery { tag: 0 });
+                }
+                "refresh" => {
+                    let layers = c.get("layers").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect());
+                    handle.send(Command::Refresh { layers, tag: 0 });
+                }
+                "apply" => {
+                    handle.apply(c.get("op").cloned().unwrap_or(Value::Null));
+                }
+                "checkpoint" => {
+                    let r = handle.remote().checkpoint(Duration::from_secs(60));
+                    out(json!({"reply": "checkpoint", "result": match r { Ok(v) => v, Err(e) => json!({"error": e}) }}));
+                }
+                "state" => {
+                    let p = handle.published();
+                    out(json!({"reply": "state", "rev": p.rev, "dirty": p.dirty, "can_undo": p.can_undo, "can_redo": p.can_redo,
+                               "file": p.file, "held": p.held, "drawing": drawing_json(&p), "pending": handle.pending,
+                               "project": p.state.to_python_json(),
+                               "geometry": p.state.geometry.iter().map(|(k, g)| (k.clone(), json!(paths_sha(&g.paths)))).collect::<serde_json::Map<_, _>>()}));
+                }
+                "wait" => {
+                    let t = c.get("timeout").and_then(Value::as_f64).unwrap_or(60.0);
+                    waiting = Some((c.clone(), Instant::now() + Duration::from_secs_f64(t)));
+                }
+                "untitled" => {
+                    out(json!({"reply": "untitled", "offers": axibridge_document::file::untitled_offers().iter().map(|o| o.to_json()).collect::<Vec<_>>()}));
+                }
+                "quit" => return Ok(()),
+                other => out(json!({"reply": other, "error": "unknown command"})),
+            }
+        }
+    }
 }

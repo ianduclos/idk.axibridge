@@ -203,3 +203,243 @@ D and the Rulings do not settle these. In each case I took the conservative read
 - **`native/app`** was only type-checked (`cargo check --release`), not run or bundled.
 - **Asset hashing** is redone on every save (about 0.1 s for `anan`'s 20 MB) and the resolved
   drawing is re-encoded and re-hashed on every save. Neither is cached.
+
+# Stage 2, phase B: the document's file life (results, 2026-11-20)
+
+`native/DOCUMENT.md` section K, tasks 6 to 10, plus the lead's `put_hashed` fix. Nothing was
+committed. `axibridge/` and `native/engine/` were not changed. `native/app` got one match arm
+(below) and nothing else.
+
+## What was built, file by file
+
+- `src/pieces.rs`: **the lead's fix.** `put_hashed` skips an existing piece only when its length
+  equals the bytes'. Otherwise it writes the piece again (temporary file, rename) and counts it
+  in `Store::rewritten`. New `has_len` and `encoded_len` let the writer check a geometry piece's
+  length without encoding it. New unit test: `a_short_piece_left_by_a_power_cut_is_written_again`
+  (a short file is rewritten, an empty file is rewritten, a correct length is trusted).
+- `src/file.rs` (new): the file life on `Document` (task 6, 8, 9).
+  - `config_dir()` honours `AXIBRIDGE_CONFIG_DIR`; `untitled_dir()` is `CONFIG_DIR/untitled`.
+  - `FileState` holds the path, the saved content id, `read_only`, the untitled package, the
+    recovery offer, the last point's id, and the locks.
+  - `Document::untitled` (New, clean).
+  - `Document::open` opens three kinds of path:
+    - a package: locked, or read-only when another app holds it, with the recovery offer when
+      `recovery.json` differs from the saved state;
+    - an old folder: D8, a new untitled document named after it, clean, its first Save proposed
+      beside it;
+    - an untitled package (`open_untitled`).
+  - `dirty()` compares content ids. `save`, `save_as` (rename as one undo step, `replace`, the
+    lock moved, the untitled package moved), `proposed_path`, `title`.
+  - `write_recovery_point`, `restore_recovery`, `discard_recovery`, `untitled_offers`,
+    `file_json`.
+  - Three unit tests.
+- `src/package.rs`:
+  - The writer has a dry mode: `content_id(doc)` is the name the current state's manifest would
+    have. It includes the asset table, as Python's fingerprint includes its asset store.
+  - `write_saved` takes `Resolved { drawing, exactness, current, held }`: a stale drawing is
+    recorded as `stale: true, inputs: null` (H6), held layers as `held`.
+  - `rewrite_resolved` replaces only the drawing, atomically, and is refused when the package no
+    longer describes that state.
+  - Recovery points: `write_recovery`, `recovery_info`, `read_recovery` and
+    `remove_recovery`, with `recovery.json` (`format: "axibridge-recovery"`) committed by rename
+    after a full flush.
+  - Staged documents are written and read as `staging.documents` pieces. `verify` follows a
+    recovery point's references too.
+  - Asset pieces skip re-reading when present (`Asset::hash` is computed once).
+  - Three unit tests.
+- `src/host.rs` (task 7, 8, 10):
+  - New commands: `Open`, `New`, `Save`, `SaveAs`, `RestoreRecovery`, `DiscardRecovery`,
+    `Refresh`, `Checkpoint`, plus the internal `Landed` and `History`. `Remote::checkpoint` is
+    the call a signal handler makes.
+  - Events: `Changed` carries `file` (the file facts). A single new variant,
+    `Event::File { what, info, tag }`, covers `saved`, `drawing`, `recovery point`, `recovery
+    discarded`, `history` and `held`.
+  - `Published` gains `file`, `held`, `drawn` and `exact`.
+  - `HostOptions { recovery_every }`; `start_with`.
+  - Open publishes the stored drawing at once, then runs the exact resolve directly. Identical
+    is silent. Layers that differ keep their saved geometry and are marked (D6 (a)) until edited
+    or until `Refresh` asks.
+  - Save writes the newest exact drawing: current when it is of the saved state (or of one that
+    differs only in name), else stale, rewritten when the exact one lands.
+  - A recovery point is written on the timer while dirty, and on `Checkpoint`.
+  - An old folder's `history/` is parsed on its own thread after the document is shown and put
+    below the undo stack.
+- `src/import.rs`:
+  - Staged documents (`staging[].sheets[].file`) are read verbatim.
+  - New `folder_history(dir, current)` reads `history/undo_*.json` through serde's `Deserializer`
+    traits straight into paths, so no JSON tree is built for 164 MB files. Each entry goes
+    through the engine's `project::normalize` and Python's defaults, and its geometry shares
+    blocks equal to the current state's or an earlier entry's.
+- `src/model.rs`: `State::staged`.
+- `src/history.rs`: `prepend` (older states below, then trimmed by count and budget).
+- `src/ops.rs`: `Asset` becomes a struct with a cached hash (`held`, `stored`, `file`,
+  `bytes`, `hash`), plus `Document::disk`, `replace_contents` and `prepend_history`.
+- `src/bin/axdoc.rs`:
+  - `axdoc session [--open PATH] [--recovery-every S]` runs the host, driven by JSON lines on
+    stdin, one event per line on stdout. SIGTERM, SIGINT and SIGHUP write a recovery point and
+    exit 128 + n, through a socket written by the handler.
+  - `replay --with-history` and `save --with-history`.
+- `Cargo.toml`: `serde = "1"` as a direct dependency, with no derive. It was already in the
+  build through serde_json; both lockfiles gain only that edge, no new package. It is there for
+  `folder_history`.
+- `native/app/src/local.rs`: `Event::File { .. } => {}`, the one arm needed to compile.
+- New tests: `parity/filelife.py` (the host scenarios) and `parity/oldhistory.py` (old history
+  against Python). `parity/roundtrip.py` gains `--with-history` and the History s / Undo columns.
+
+## Commands run and their results
+
+| # | Command | Result |
+|---|---|---|
+| 1 | `cargo test --release` | 18 passed (11 from phase A, 7 new) |
+| 2 | first full `filelife.py` | **failed 2 of 5 scenarios, both real bugs.** (a) A save right after an edit kept *no* drawing: the host looked only at the newest published drawing, which was by then fast; it now keeps the newest exact one apart (`Published::exact`). (b) The "held" release came before the edit's `Changed`; it now follows it. |
+| 3 | `filelife.py` (final) | **26 checks passed, all 5 scenarios** |
+| 4 | `docops.py` | **17 PASS, "all scripts identical"** |
+| 5 | first `oldhistory.py` | 23 identical, **2 failed** (anan, mudra1): the trimming difference below, flagged by a comparison that also compared `can_undo` at the step where it differs by construction; the check was corrected |
+| 6 | `oldhistory.py anan mudra1` (after the fix) | 2 "trimmed differently"; the one entry Python keeps is identical |
+| 7 | `roundtrip.py --table` (26 projects) | 26/26 equal |
+| 8 | `roundtrip.py --with-history --table` | **26/26 equal**, with every folder's stored Python history in the stacks |
+| 9 | `killloop.py --n 300` (angels) | **0 failures**; kept A 166, kept B 31, became A 28, became B 75 (87 finished) |
+| 10 | `killloop.py --n 200 --project anand` | **0 failures**; kept A 125, kept B 26, became A 8, became B 41 (49 finished) |
+| 11 | `killloop.py --n 100 --home` | **0 failures**; kept A 64, kept B 5, became A 9, became B 22 (28 finished); temp folder removed |
+| 12 | `cargo check --release` in `native/app` | compiles |
+
+The scenarios in `filelife.py`, each with a fresh `AXIBRIDGE_CONFIG_DIR` under
+`<scratch>/stage2/filelife/`:
+
+- **open-save.** angels' old folder opens untitled, clean, with Save As proposed at
+  `<folder>.axibridge`. Its 4 stored entries attach after the drawing. Save is refused without a
+  file. Save As renames the project (one undo step) and keeps a current drawing. An edit dirties;
+  undo back is clean; redo is dirty. Save is clean again. A save right after an edit keeps a
+  stale drawing, and a `drawing` event rewrites it. Reopen shows the stored drawing in 0 ms,
+  with no further resolve event and no held layer, and an equal state. Undo works past the
+  reopen. The old folder's file manifest is unchanged.
+- **recovery.** A checkpoint leaves `document.json` byte-identical. kill -9, then reopen: the
+  offer. Restore gives the edited state, dirty; Save removes `recovery.json`. The same with
+  Discard keeps the saved state. A 0.3 s timer writes a point by itself and no second point
+  without new work. SIGTERM writes a point and exits 143, and that point restores.
+- **untitled.** A new document's checkpoint goes to `CONFIG_DIR/untitled/<id>.axibridge`. After a
+  kill it is offered at the next start, restores equal and dirty, and Save As moves it out of the
+  store. A second one is discarded: its package is removed and nothing is offered. The real
+  `~/.axibridge/untitled` listing was the same before and after.
+- **lock.** Two `axdoc session` processes on one package. The second is read-only (and `axdoc
+  info` says the package is held). Its Save is refused; Save As to another file works and takes
+  that file's lock. Save As over a file the other process holds is refused. Once the holder
+  quits, the package opens writable.
+- **held.** A package whose stored drawing of one layer was pointed at another valid piece. Its
+  stored drawing is shown and today's exact resolve marks that layer `held`. Refresh shows
+  today's drawing. In a new session, editing the held layer releases it.
+
+## Old history against Python (`oldhistory.py`, 25 projects with `history/`)
+
+23 projects are identical at every step: project JSON with types, every source block's bits,
+`can_undo`/`can_redo`, refusals and rev deltas. The walk is undo through every stored entry and
+one more (refused on both sides), redo, undo. **anan and mudra1** are "trimmed differently": with
+the 500,000-point budget, Python keeps 1 of 4 entries and the document keeps 4. The kept entry is
+identical. The cause: Python loads each entry's geometry as separate lists, so its budget counts
+every copy. The document shares equal geometry, as Python's own in-session history shares it by
+reference. That is a deliberate difference. The document's 3 older entries on those two projects
+are not checked against anything.
+
+## Sizes and times with the stored history (26 projects)
+
+Same columns as phase A, plus "History s" (parsing `history/`) and "Undo" (undo/redo kept after
+the edit script). Packages total 289 MB with history, against 193 MB without. anand grows from
+50.7 to 81.0 MB, because its one stored entry's geometry differs from the current state's. Its
+156 MB history parses in 0.20 s.
+
+| # | Project | Old folder MB | Old w/o history MB | Package MB | Import s | History s | Undo | Resolve s | Save s | Resave s | Open: drawing s | Open: state s | Open: all s | Round trip |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | Mosca 2 _ first encounter | 3.1 | 3.1 | 4.1 | 0.01 | 0.00 | 3/1 | 0.00 | 0.039 | 0.032 | 0.004 | 0.007 | 0.035 | equal |
+| 2 | alar3 | 81.4 | 33.8 | 30.5 | 0.05 | 0.06 | 3/1 | 0.01 | 0.103 | 0.016 | 0.005 | 0.097 | 0.136 | equal |
+| 3 | anan | 153.7 | 29.2 | 29.0 | 0.03 | 0.15 | 6/1 | 2.16 | 0.144 | 0.020 | 0.006 | 0.115 | 0.135 | equal |
+| 4 | anand | 204.6 | 40.6 | 81.0 | 0.11 | 0.20 | 3/1 | 0.04 | 0.403 | 0.109 | 0.098 | 0.229 | 0.367 | equal |
+| 5 | angels | 14.1 | 3.4 | 6.0 | 0.01 | 0.02 | 6/1 | 0.00 | 0.046 | 0.040 | 0.006 | 0.015 | 0.050 | equal |
+| 6 | anim test | 7.1 | 7.1 | 5.5 | 0.02 | 0.00 | 2/1 | 0.07 | 0.057 | 0.027 | 0.015 | 0.040 | 0.041 | equal |
+| 7 | earlobe | 5.0 | 2.1 | 2.7 | 0.00 | 0.01 | 6/1 | 0.00 | 0.027 | 0.022 | 0.001 | 0.009 | 0.021 | equal |
+| 8 | ester | 12.6 | 2.0 | 3.5 | 0.01 | 0.02 | 6/1 | 0.00 | 0.041 | 0.036 | 0.003 | 0.006 | 0.046 | equal |
+| 9 | first-compo-grammar | 3.4 | 0.4 | 0.6 | 0.00 | 0.01 | 6/1 | 0.00 | 0.022 | 0.014 | 0.001 | 0.002 | 0.005 | equal |
+| 10 | firstcohen | 7.4 | 0.5 | 2.2 | 0.00 | 0.01 | 6/1 | 0.00 | 0.025 | 0.040 | 0.008 | 0.009 | 0.011 | equal |
+| 11 | flat | 135.0 | 37.0 | 48.3 | 0.08 | 0.12 | 3/1 | 0.00 | 0.242 | 0.038 | 0.000 | 0.131 | 0.224 | equal, no drawing (not resolvable in Rust) |
+| 12 | gest-3-incomplete | 4.8 | 0.5 | 0.6 | 0.00 | 0.01 | 6/1 | 0.00 | 0.031 | 0.017 | 0.001 | 0.002 | 0.006 | equal |
+| 13 | mudra1 | 100.6 | 6.7 | 10.9 | 0.02 | 0.13 | 6/1 | 0.09 | 0.078 | 0.026 | 0.011 | 0.032 | 0.054 | equal |
+| 14 | nibblepop | 9.4 | 1.6 | 2.2 | 0.00 | 0.01 | 6/1 | 0.00 | 0.025 | 0.013 | 0.003 | 0.006 | 0.011 | equal |
+| 15 | pr0nch | 1.9 | 1.5 | 1.6 | 0.00 | 0.00 | 6/1 | 0.00 | 0.016 | 0.011 | 0.000 | 0.008 | 0.009 | equal |
+| 16 | regimes-ce-A4 | 5.6 | 0.5 | 1.0 | 0.00 | 0.01 | 5/1 | 0.00 | 0.033 | 0.028 | 0.003 | 0.007 | 0.008 | equal |
+| 17 | sentinel | 149.1 | 36.2 | 48.1 | 0.09 | 0.14 | 3/1 | 0.03 | 0.247 | 0.017 | 0.000 | 0.116 | 0.221 | equal, no drawing (not resolvable in Rust) |
+| 18 | sketchywa | 0.6 | 0.2 | 0.3 | 0.00 | 0.00 | 4/1 | 0.00 | 0.055 | 0.016 | 0.001 | 0.001 | 0.003 | equal |
+| 19 | stone | 6.6 | 3.7 | 4.2 | 0.00 | 0.00 | 6/1 | 0.45 | 0.023 | 0.016 | 0.002 | 0.019 | 0.020 | equal |
+| 20 | study-morpho-1 | 2.2 | 0.2 | 0.3 | 0.00 | 0.00 | 6/1 | 0.00 | 0.021 | 0.011 | 0.001 | 0.001 | 0.003 | equal |
+| 21 | t1 | 0.0 | 0.0 | 0.0 | 0.00 | 0.00 | 3/1 | 0.00 | 0.014 | 0.012 | 0.000 | 0.000 | 0.001 | equal |
+| 22 | t2 | 0.0 | 0.0 | 0.0 | 0.00 | 0.00 | 3/1 | 0.00 | 0.015 | 0.012 | 0.000 | 0.000 | 0.001 | equal |
+| 23 | t3 | 0.0 | 0.0 | 0.0 | 0.00 | 0.00 | 3/1 | 0.00 | 0.014 | 0.014 | 0.000 | 0.000 | 0.001 | equal |
+| 24 | teste | 18.6 | 2.4 | 4.2 | 0.00 | 0.02 | 6/1 | 0.52 | 0.038 | 0.022 | 0.007 | 0.016 | 0.021 | equal |
+| 25 | untitled | 2.5 | 0.3 | 0.4 | 0.00 | 0.00 | 6/1 | 0.00 | 0.036 | 0.019 | 0.001 | 0.003 | 0.006 | equal |
+| 26 | yoyomah | 1.9 | 1.5 | 1.6 | 0.00 | 0.00 | 6/1 | 0.00 | 0.020 | 0.011 | 0.000 | 0.007 | 0.009 | equal |
+
+## Choices made (phase B)
+
+1. **`dirty` is a content id**: the state manifest's name, with assets and unreadable layers in
+   it. It is computed after every committed command on the host thread. Blocks and assets hash
+   once (cached), so the cost per edit is the project JSON plus capture snapshots.
+2. **The app keeps stage 1's behaviour.** `Handle::start` (what the app calls) runs with no
+   recovery timer, and `Replace` (the app's own import) attaches no stored history. Only
+   `start_with(HostOptions::default())` (30 s) and `Command::Open` turn them on. Phase C opts the
+   app in. Otherwise today's app would start writing unoffered packages into
+   `~/.axibridge/untitled`.
+3. **One new event variant** (`Event::File`), so the app needed one arm. `Event::Resolved`'s
+   fields are unchanged (the app destructures it exhaustively).
+4. **Save As renames the project to the file's stem** when they differ, as one undo step (B3 row
+   20, as Python). The drawing then still counts as current (`same_drawing`: same layers,
+   groups and geometry; only the name differs).
+5. **Save As over an existing path** needs `replace`, refuses anything that is not a document,
+   and refuses a document another app holds. **Save As carries the `saves` list** to the new
+   file (data kept rather than dropped).
+6. **The untitled package moves on Save As** by rename, keeping its recovery pieces. When a
+   rename is impossible (the target exists, or another volume), a fresh package is written and
+   the untitled package removed. Removing it on Save As or Discard is the one deletion besides
+   `recovery.json`.
+7. **Recovery-point placement.** Points go into the document's own package, or into the untitled
+   store when it has none or is read-only. A point is skipped when the content equals the saved
+   state or the last point. Restore keeps `recovery.json` until Save (D7: "Save removes it").
+   An untitled package is locked while open, so a second app does not offer it.
+8. **D6 (a).**
+   - The check is the exact resolve of the opened state, compared layer by layer with the stored
+     drawing; the fast pass is skipped while the stored drawing shows.
+   - Previews never hold the layer being dragged.
+   - "Edited" means the layer object or its geometry block is another object after the command,
+     undo and redo included.
+   - An edit made before the check finishes cancels it (the check's resolve goes stale): nothing
+     is held.
+   - A save while layers are held writes the held composite, which is what the canvas shows,
+     and records `held`.
+9. **H6.** A save with no exact drawing, or one of an earlier state, writes the newest exact
+   drawing as `stale`, or none at all. The host rewrites the drawing when the exact one of the
+   saved state lands, only while the document is still exactly that saved state. An edit before
+   then leaves it stale, and the next save writes a fresh one.
+10. **Old history.**
+    - Staged documents in the stored entries are parsed documents, not SVG, so each history state
+      gets the current state's staged documents.
+    - Uploads come from the entry, shared when equal.
+    - Equal geometry is shared across entries and with the current state.
+    - The read runs after the drawing is shown and goes below any undo steps made meanwhile; a
+      read for a document no longer open is dropped.
+11. **Signals in `axdoc session`** use `signal(2)` and a socket pair, declared directly against
+    the C library, as phase A did for `fsync`. The app keeps its own `engine::stop_on_signals`;
+    phase C calls `Remote::checkpoint` from it.
+
+## What is unverified (phase B)
+
+- **The app** was only type-checked. None of this is wired to its UI (phase C), and nothing was
+  tried by hand.
+- **Power loss** remains out of reach, as in phase A. The `put_hashed` length check is unit
+  tested with simulated short and empty files, not real cut power. A piece with the right
+  length but wrong bytes is still skipped on save (`verify` and every read catch it).
+- **D6 (a) on real module drift.** No module has changed since the packages were written, so the
+  held path was tested only with a doctored stored drawing.
+- **anan's and mudra1's 3 older stored entries** have nothing to compare against (Python trims
+  them).
+- **Recovery on SIGINT and SIGHUP** goes through the same handler and code as SIGTERM, but only
+  SIGTERM was sent in the test.
+- **The 30 s default timer** was tested at 0.3 s. Writing a point for `anand` costs about a save
+  (0.1 to 0.4 s, on the host thread).
+- **Opening from Finder (H5)** is phase C's spike.

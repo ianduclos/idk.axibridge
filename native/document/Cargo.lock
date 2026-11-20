@@ -13,6 +13,7 @@ name = "axibridge-document"
 version = "0.1.0"
 dependencies = [
  "axibridge-engine",
+ "serde",
  "serde_json",
 ]
 

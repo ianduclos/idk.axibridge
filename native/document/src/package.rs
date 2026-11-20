@@ -83,6 +83,10 @@ pub struct SavedDrawing {
     pub compositor: u64,
     /// Effect module -> REV it ran with.
     pub modules: Obj,
+    /// The drawing is of an earlier state than the one saved (H6).
+    pub stale: bool,
+    /// Layers whose saved geometry was kept over today's when it was saved (D6 (a)).
+    pub held: Vec<String>,
 }
 
 fn exactness_word(e: Exactness) -> &'static str {
@@ -215,23 +219,55 @@ pub struct WriteReport {
     pub state: String,
 }
 
+/// Writes pieces into a package's store, or only names them (`store: None`): the content id
+/// of a state is the name its manifest would have, computed the same way without writing.
 struct Writer {
-    store: Store,
+    store: Option<Store>,
     done: HashSet<(Hash, &'static str)>,
     hash_s: f64,
 }
 
 impl Writer {
+    fn new(dir: &FsPath) -> Writer {
+        Writer { store: Some(Store::new(dir)), done: HashSet::new(), hash_s: 0.0 }
+    }
+
+    fn dry() -> Writer {
+        Writer { store: None, done: HashSet::new(), hash_s: 0.0 }
+    }
+
+    fn store(&mut self) -> &mut Store {
+        self.store.as_mut().expect("a writing Writer")
+    }
+
     fn put(&mut self, bytes: &[u8], ext: &str) -> Result<Hash, String> {
         let t = Instant::now();
         let h = pieces::hash(bytes);
         self.hash_s += t.elapsed().as_secs_f64();
-        self.store.put_hashed(&h, bytes, ext)?;
+        if let Some(store) = self.store.as_mut() {
+            store.put_hashed(&h, bytes, ext)?;
+        }
         Ok(h)
     }
 
     fn put_json(&mut self, v: &Value) -> Result<Hash, String> {
         self.put(&json_bytes(v), "json")
+    }
+
+    /// An asset: hashed once (`Asset::hash`), its bytes read only when the package lacks it.
+    fn put_asset(&mut self, a: &Asset, ext: &str) -> Result<Hash, String> {
+        let t = Instant::now();
+        let h = a.hash()?;
+        self.hash_s += t.elapsed().as_secs_f64();
+        if let Some(store) = self.store.as_mut() {
+            let bytes = a.bytes()?;
+            if store.has_len(&h, ext, bytes.len() as u64) {
+                store.skipped += 1;
+            } else {
+                store.put_hashed(&h, &bytes, ext)?;
+            }
+        }
+        Ok(h)
     }
 
     /// A block's geometry piece: hashed once per block, written when this package lacks it.
@@ -242,14 +278,17 @@ impl Writer {
         if self.done.contains(&(h, "geom")) {
             return Ok(h);
         }
-        if self.store.has(&h, "geom") {
-            self.store.skipped += 1;
-        } else {
-            let bytes = match bytes {
-                Some(b) => b,
-                None => pieces::encode(&g.paths)?,
-            };
-            self.store.put_hashed(&h, &bytes, "geom")?;
+        if let Some(store) = self.store.as_mut() {
+            // The encoded length is known without encoding: header, counts, bitset, padding, xy.
+            if store.has_len(&h, "geom", pieces::encoded_len(&g.paths) as u64) {
+                store.skipped += 1;
+            } else {
+                let bytes = match bytes {
+                    Some(b) => b,
+                    None => pieces::encode(&g.paths)?,
+                };
+                store.put_hashed(&h, &bytes, "geom")?;
+            }
         }
         self.done.insert((h, "geom"));
         Ok(h)
@@ -261,13 +300,16 @@ impl Writer {
         let h = pieces::hash(&bytes);
         self.hash_s += t.elapsed().as_secs_f64();
         if self.done.insert((h, "geom")) {
-            self.store.put_hashed(&h, &bytes, "geom")?;
+            if let Some(store) = self.store.as_mut() {
+                store.put_hashed(&h, &bytes, "geom")?;
+            }
         }
         Ok(h)
     }
 
     /// The state fields of a manifest (and of `document.json`): the project with capture
-    /// snapshots moved into pieces, geometry, uploads, assets, staging, unreadable layers.
+    /// snapshots moved into pieces, geometry, uploads, assets, staging (snapshots and staged
+    /// documents), unreadable layers.
     fn state_fields(&mut self, st: &State, assets: &Value, unreadable: &Value) -> Result<Obj, String> {
         let mut project = st.to_python_json();
         let mut snapshots = Map::new();
@@ -294,14 +336,15 @@ impl Writer {
         }
         let mut geometry = Map::new();
         let mut ids: Vec<&String> = Vec::new();
+        let mut listed: HashSet<&String> = HashSet::new();
         for l in &st.layers {
             if let Some((k, _)) = st.geometry.get_key_value(id_of(l)) {
-                if !ids.contains(&k) {
+                if listed.insert(k) {
                     ids.push(k);
                 }
             }
         }
-        let mut rest: Vec<&String> = st.geometry.keys().filter(|k| !ids.contains(k)).collect();
+        let mut rest: Vec<&String> = st.geometry.keys().filter(|k| !listed.contains(k)).collect();
         rest.sort();
         ids.extend(rest);
         for id in ids {
@@ -317,12 +360,17 @@ impl Writer {
             let h = self.put(bytes, &ext_of(name))?;
             svg.insert(name.clone(), json!(hex(&h)));
         }
+        let mut documents = Map::new();
+        for (name, bytes) in st.staged.iter() {
+            let h = self.put(bytes, &ext_of(name))?;
+            documents.insert(name.clone(), json!(hex(&h)));
+        }
         let mut out = Obj::new();
         out.insert("project".into(), project);
         out.insert("geometry".into(), Value::Object(geometry));
         out.insert("svg_files".into(), Value::Object(svg));
         out.insert("assets".into(), assets.clone());
-        out.insert("staging".into(), json!({"snapshots": snapshots, "documents": {}}));
+        out.insert("staging".into(), json!({"snapshots": snapshots, "documents": documents}));
         out.insert("unreadable".into(), unreadable.clone());
         Ok(out)
     }
@@ -334,13 +382,105 @@ impl Writer {
         m.extend(self.state_fields(st, assets, unreadable)?);
         self.put_json(&Value::Object(m))
     }
+
+    /// The asset table and the unreadable layers as every manifest records them.
+    fn tables(&mut self, doc: &Document) -> Result<(Value, Value), String> {
+        let mut assets = Map::new();
+        for (name, a) in &doc.assets {
+            let h = self.put_asset(a, &ext_of(name))?;
+            assets.insert(name.clone(), json!(hex(&h)));
+        }
+        let mut unreadable = Map::new();
+        for (id, why) in &doc.unreadable {
+            unreadable.insert(id.clone(), json!(why));
+        }
+        Ok((Value::Object(assets), Value::Object(unreadable)))
+    }
+
+    /// Manifests of both stacks (oldest first) and of the current state.
+    fn all_states(&mut self, doc: &Document, assets: &Value, unreadable: &Value) -> Result<(Vec<Value>, Vec<Value>, Hash), String> {
+        let (undo, redo) = doc.stacks();
+        let mut undo_names = Vec::new();
+        for st in undo {
+            undo_names.push(json!(hex(&self.manifest(st, assets, unreadable)?)));
+        }
+        let mut redo_names = Vec::new();
+        for st in redo {
+            redo_names.push(json!(hex(&self.manifest(st, assets, unreadable)?)));
+        }
+        let current = self.manifest(doc.state(), assets, unreadable)?;
+        Ok((undo_names, redo_names, current))
+    }
+
+    /// The `resolved` object of `document.json` (C3), its pieces written.
+    fn resolved(&mut self, r: &Resolved, state: &Hash, doc: &Document) -> Result<Value, String> {
+        let mut layers = Map::new();
+        for (id, paths) in &r.drawing.layers {
+            layers.insert(id.clone(), json!(hex(&self.put_paths(paths)?)));
+        }
+        let diameters: BTreeMap<String, f64> = doc.diameters().into_iter().collect();
+        let inputs = pieces::hash(&json_bytes(&json!({"state": hex(state), "diameters": diameters})));
+        let mut modules = BTreeMap::new();
+        for l in &doc.state().layers {
+            for step in l.get("effects").and_then(Value::as_array).into_iter().flatten() {
+                if step.get("enabled").and_then(Value::as_bool).unwrap_or(true) {
+                    if let Some(e) = step.get("effect").and_then(Value::as_str) {
+                        modules.insert(e.to_string(), json!(1));
+                    }
+                }
+            }
+        }
+        let mut out = Obj::new();
+        out.insert("exactness".into(), json!(exactness_word(r.exactness)));
+        // A drawing of an earlier state (H6): kept, marked, and rewritten when the exact
+        // resolve of the saved state lands (`rewrite_resolved`).
+        out.insert("inputs".into(), if r.current { json!(hex(&inputs)) } else { Value::Null });
+        if !r.current {
+            out.insert("stale".into(), json!(true));
+        }
+        if !r.held.is_empty() {
+            out.insert("held".into(), json!(r.held));
+        }
+        out.insert("compositor".into(), json!(COMPOSITOR_REV));
+        out.insert("modules".into(), json!(modules));
+        out.insert("layers".into(), Value::Object(layers));
+        Ok(Value::Object(out))
+    }
 }
 
-/// Writes `doc` as the package `dir` (created when missing), in the order of D5. `resolved`
-/// is the drawing to keep as the last resolved one (C3) and how exactly it was resolved;
-/// without it the package keeps none. Pieces already in the package are not written again.
-pub fn write(dir: &FsPath, doc: &Document, resolved: Option<(&Drawing, Exactness)>) -> Result<WriteReport, String> {
-    let t0 = Instant::now();
+/// The drawing a save keeps as the last resolved one (C3).
+pub struct Resolved<'a> {
+    pub drawing: &'a Drawing,
+    pub exactness: Exactness,
+    /// The drawing is of the state being saved; false records it as stale (H6).
+    pub current: bool,
+    /// Layers whose saved geometry is kept over today's (D6 (a)).
+    pub held: Vec<String>,
+}
+
+/// The content id of the document's current state: the name its state manifest has in a
+/// package (assets and unreadable layers included, as Python's fingerprint includes its
+/// asset store). Equal ids, equal states; nothing is written.
+pub fn content_id(doc: &Document) -> Result<Hash, String> {
+    let mut w = Writer::dry();
+    let (assets, unreadable) = w.tables(doc)?;
+    w.manifest(doc.state(), &assets, &unreadable)
+}
+
+/// The description's text, written as D5 step 4: a temporary file, full flush, rename over
+/// `name`, folder sync.
+fn commit_file(dir: &FsPath, name: &str, text: &str) -> Result<(), String> {
+    let tmp = dir.join(format!("{name}.tmp"));
+    {
+        let mut f = File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        f.write_all(text.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        full_sync(&f)?;
+    }
+    fs::rename(&tmp, dir.join(name)).map_err(|e| format!("{}: {e}", dir.display()))?;
+    sync_dir(dir)
+}
+
+fn create_package(dir: &FsPath) -> Result<(), String> {
     let fresh = !dir.exists();
     fs::create_dir_all(dir.join("pieces")).map_err(|e| format!("{}: {e}", dir.display()))?;
     if fresh {
@@ -348,55 +488,29 @@ pub fn write(dir: &FsPath, doc: &Document, resolved: Option<(&Drawing, Exactness
             sync_dir(parent)?;
         }
     }
-    let mut w = Writer { store: Store::new(dir), done: HashSet::new(), hash_s: 0.0 };
+    Ok(())
+}
+
+/// Writes `doc` as the package `dir` (created when missing), in the order of D5. `resolved`
+/// is the drawing to keep as the last resolved one (C3) and how exactly it was resolved;
+/// without it the package keeps none. Pieces already in the package are not written again.
+pub fn write(dir: &FsPath, doc: &Document, resolved: Option<(&Drawing, Exactness)>) -> Result<WriteReport, String> {
+    write_saved(dir, doc, resolved.map(|(drawing, exactness)| Resolved { drawing, exactness, current: true, held: Vec::new() }))
+}
+
+/// [`write`] with a drawing that may be of an earlier state, or hold saved layers.
+pub fn write_saved(dir: &FsPath, doc: &Document, resolved: Option<Resolved>) -> Result<WriteReport, String> {
+    let t0 = Instant::now();
+    create_package(dir)?;
+    let mut w = Writer::new(dir);
 
     // 1. Assets and uploads, then every state's pieces and its manifest (2).
-    let mut assets = Map::new();
-    for (name, a) in &doc.assets {
-        let bytes = a.bytes()?;
-        let h = w.put(&bytes, &ext_of(name))?;
-        assets.insert(name.clone(), json!(hex(&h)));
-    }
-    let assets = Value::Object(assets);
-    let mut unreadable = Map::new();
-    for (id, why) in &doc.unreadable {
-        unreadable.insert(id.clone(), json!(why));
-    }
-    let unreadable = Value::Object(unreadable);
-    let (undo, redo) = doc.stacks();
-    let mut undo_names = Vec::new();
-    for st in undo {
-        undo_names.push(json!(hex(&w.manifest(st, &assets, &unreadable)?)));
-    }
-    let mut redo_names = Vec::new();
-    for st in redo {
-        redo_names.push(json!(hex(&w.manifest(st, &assets, &unreadable)?)));
-    }
-    let current = w.manifest(doc.state(), &assets, &unreadable)?;
+    let (assets, unreadable) = w.tables(doc)?;
+    let (undo_names, redo_names, current) = w.all_states(doc, &assets, &unreadable)?;
     let fields = w.state_fields(doc.state(), &assets, &unreadable)?;
-
-    let resolved_json = match resolved {
+    let resolved_json = match &resolved {
         None => Value::Null,
-        Some((drawing, exactness)) => {
-            let mut layers = Map::new();
-            for (id, paths) in &drawing.layers {
-                layers.insert(id.clone(), json!(hex(&w.put_paths(paths)?)));
-            }
-            let diameters: BTreeMap<String, f64> = doc.diameters().into_iter().collect();
-            let inputs = pieces::hash(&json_bytes(&json!({"state": hex(&current), "diameters": diameters})));
-            let mut modules = BTreeMap::new();
-            for l in &doc.state().layers {
-                for step in l.get("effects").and_then(Value::as_array).into_iter().flatten() {
-                    if step.get("enabled").and_then(Value::as_bool).unwrap_or(true) {
-                        if let Some(e) = step.get("effect").and_then(Value::as_str) {
-                            modules.insert(e.to_string(), json!(1));
-                        }
-                    }
-                }
-            }
-            json!({"exactness": exactness_word(exactness), "inputs": hex(&inputs), "compositor": COMPOSITOR_REV,
-                   "modules": modules, "layers": layers})
-        }
+        Some(r) => w.resolved(r, &current, doc)?,
     };
 
     let saved_at = now_utc();
@@ -419,7 +533,7 @@ pub fn write(dir: &FsPath, doc: &Document, resolved: Option<(&Drawing, Exactness
 
     // 3. One full flush: the commit must not reach the disk before the pieces it names.
     let t1 = Instant::now();
-    w.store.flush()?;
+    w.store().flush()?;
 
     // 4. The description, then the rename that commits it.
     let mut d = Obj::new();
@@ -440,20 +554,13 @@ pub fn write(dir: &FsPath, doc: &Document, resolved: Option<(&Drawing, Exactness
         }
     }
     let text = pretty(&Value::Object(d));
-    let tmp = dir.join("document.json.tmp");
-    {
-        let mut f = File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        f.write_all(text.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        full_sync(&f)?;
-    }
-    fs::rename(&tmp, dir.join("document.json")).map_err(|e| format!("{}: {e}", dir.display()))?;
-    sync_dir(dir)?;
+    commit_file(dir, "document.json", &text)?;
     let commit_s = t1.elapsed().as_secs_f64();
-
+    let store = w.store();
     Ok(WriteReport {
-        written: w.store.written,
-        skipped: w.store.skipped,
-        bytes: w.store.bytes,
+        written: store.written,
+        skipped: store.skipped,
+        bytes: store.bytes,
         document_bytes: text.len() as u64,
         hash_s: w.hash_s,
         pieces_s,
@@ -463,6 +570,154 @@ pub fn write(dir: &FsPath, doc: &Document, resolved: Option<(&Drawing, Exactness
         saved_at,
         state: hex(&current),
     })
+}
+
+/// The state manifest `document.json` describes: the last `saves` entry of its versions index.
+fn saved_state_of(dir: &FsPath, d: &Value) -> Result<String, String> {
+    let store = Store::new(dir);
+    let index = json_of(&store.get(&hash_field(d.get("versions"), "versions")?, "json")?, "versions index")?;
+    let saves = index.get("saves").and_then(Value::as_array).ok_or("versions index: no saves")?;
+    let last = saves.last().and_then(|s| s.get("state")).and_then(Value::as_str).ok_or("versions index: no saves")?;
+    Ok(last.to_string())
+}
+
+/// Replaces only the last resolved drawing of the package `dir` (H6: a save that wrote an
+/// older drawing gets the exact one when it lands). Refused when the package no longer
+/// describes `state` (saved again since, by this app or another). Atomic as a save: pieces,
+/// flush, then the description by rename.
+pub fn rewrite_resolved(dir: &FsPath, state: &str, doc: &Document, resolved: Resolved) -> Result<(), String> {
+    let path = dir.join("document.json");
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut d: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    check_format(&d, FORMAT, &format!("{}", dir.display()))?;
+    if saved_state_of(dir, &d)? != state {
+        return Err("the package was saved again since; its drawing is left as it is".into());
+    }
+    let mut w = Writer::new(dir);
+    let state = parse_hex(state)?;
+    let r = w.resolved(&resolved, &state, doc)?;
+    w.store().flush()?;
+    d.as_object_mut().ok_or("document.json: an object")?.insert("resolved".into(), r);
+    commit_file(dir, "document.json", &pretty(&d))
+}
+
+// -- recovery points (D7) ---------------------------------------------------------------------
+
+pub const RECOVERY: &str = "recovery.json";
+const RECOVERY_FORMAT: &str = "axibridge-recovery";
+
+/// What `recovery.json` says, without reading the states it names.
+#[derive(Clone, Debug)]
+pub struct RecoveryInfo {
+    /// The recovered state's manifest.
+    pub state: String,
+    pub at: String,
+    /// The content id of the saved state the work started from, if it was ever saved.
+    pub base: Option<String>,
+    pub name: String,
+    pub imported_from: Option<String>,
+    pub undo: usize,
+    pub redo: usize,
+}
+
+impl RecoveryInfo {
+    pub fn to_json(&self) -> Value {
+        json!({"state": self.state, "at": self.at, "base": self.base, "name": self.name,
+               "imported_from": self.imported_from, "undo": self.undo, "redo": self.redo})
+    }
+}
+
+/// Writes a recovery point into the package `dir` (created when missing: an untitled
+/// document's package holds only recovery points): the current state's and both stacks'
+/// pieces and manifests, a full flush, then `recovery.json` by rename. `document.json` is not
+/// touched, so what opens as saved does not change.
+pub fn write_recovery(dir: &FsPath, doc: &Document, base: Option<&Hash>) -> Result<RecoveryInfo, String> {
+    create_package(dir)?;
+    let mut w = Writer::new(dir);
+    let (assets, unreadable) = w.tables(doc)?;
+    let (undo, redo, current) = w.all_states(doc, &assets, &unreadable)?;
+    w.store().flush()?;
+    let info = RecoveryInfo {
+        state: hex(&current),
+        at: now_utc(),
+        base: base.map(hex),
+        name: doc.state().meta.get("name").and_then(Value::as_str).unwrap_or("untitled").to_string(),
+        imported_from: doc.imported_from.as_ref().map(|p| p.display().to_string()),
+        undo: undo.len(),
+        redo: redo.len(),
+    };
+    let mut v = info.to_json();
+    let o = v.as_object_mut().expect("an object");
+    o.insert("format".into(), json!(RECOVERY_FORMAT));
+    o.insert("format_version".into(), json!(FORMAT_VERSION));
+    o.insert("undo".into(), Value::Array(undo));
+    o.insert("redo".into(), Value::Array(redo));
+    o.insert("note".into(), json!(doc.file.note));
+    commit_file(dir, RECOVERY, &pretty(&v))?;
+    Ok(info)
+}
+
+/// `recovery.json`, if the package has a readable one.
+pub fn recovery_info(dir: &FsPath) -> Option<RecoveryInfo> {
+    let v: Value = serde_json::from_str(&fs::read_to_string(dir.join(RECOVERY)).ok()?).ok()?;
+    check_format(&v, RECOVERY_FORMAT, "recovery.json").ok()?;
+    let s = |k: &str| v.get(k).and_then(Value::as_str).map(String::from);
+    let n = |k: &str| v.get(k).and_then(Value::as_array).map_or(0, Vec::len);
+    Some(RecoveryInfo {
+        state: s("state")?,
+        at: s("at").unwrap_or_default(),
+        base: s("base"),
+        name: s("name").unwrap_or_else(|| "untitled".into()),
+        imported_from: s("imported_from"),
+        undo: n("undo"),
+        redo: n("redo"),
+    })
+}
+
+/// What a recovery point restores: the state, both stacks, the asset table (also put into
+/// the engine's store), unreadable layers, the note.
+pub struct Recovered {
+    pub state: State,
+    pub undo: Vec<State>,
+    pub redo: Vec<State>,
+    pub assets: AssetTable,
+    pub unreadable: Vec<(String, String)>,
+    pub note: String,
+}
+
+pub fn read_recovery(dir: &FsPath) -> Result<Recovered, String> {
+    let path = dir.join(RECOVERY);
+    let v: Value = serde_json::from_str(&fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    check_format(&v, RECOVERY_FORMAT, "recovery.json")?;
+    let mut r = Reader::new(dir);
+    let m = r.json(&hash_field(v.get("state"), "recovery.state")?)?;
+    check_format(&m, STATE_FORMAT, "a state manifest")?;
+    let state = r.state(&m)?;
+    let (assets, store_assets) = r.assets(&m)?;
+    let unreadable = unreadable_of(&m);
+    let undo = r.stack(&v, "undo")?;
+    let redo = r.stack(&v, "redo")?;
+    axibridge_engine::image::assets::store().replace_all(store_assets);
+    Ok(Recovered { state, undo, redo, assets, unreadable, note: v.get("note").and_then(Value::as_str).unwrap_or("").to_string() })
+}
+
+/// Removes `recovery.json` (its pieces stay for the GC of stage 3).
+pub fn remove_recovery(dir: &FsPath) -> Result<(), String> {
+    match fs::remove_file(dir.join(RECOVERY)) {
+        Ok(()) => sync_dir(dir),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", dir.display())),
+    }
+}
+
+fn unreadable_of(m: &Value) -> Vec<(String, String)> {
+    m.get("unreadable")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(k, why)| (k.clone(), why.as_str().unwrap_or("").to_string()))
+        .collect()
 }
 
 // -- reading -----------------------------------------------------------------------------
@@ -489,6 +744,10 @@ fn hash_field(v: Option<&Value>, what: &str) -> Result<Hash, String> {
 }
 
 impl Reader {
+    fn new(dir: &FsPath) -> Reader {
+        Reader { store: Store::new(dir), blocks: HashMap::new(), json: HashMap::new(), bytes: HashMap::new() }
+    }
+
     fn json(&mut self, h: &Hash) -> Result<Value, String> {
         if let Some(v) = self.json.get(h) {
             return Ok(v.clone());
@@ -530,6 +789,19 @@ impl Reader {
         Ok(g)
     }
 
+    fn named_bytes(&mut self, m: &Value, field: &str) -> Result<BTreeMap<String, Arc<Vec<u8>>>, String> {
+        let mut out = BTreeMap::new();
+        let table = match field {
+            "documents" => m.get("staging").and_then(|s| s.get("documents")),
+            other => m.get(other),
+        };
+        for (name, h) in table.and_then(Value::as_object).into_iter().flatten() {
+            let h = hash_field(Some(h), &format!("{field}.{name}"))?;
+            out.insert(name.clone(), self.bytes(&h, &ext_of(name))?);
+        }
+        Ok(out)
+    }
+
     /// A state from a manifest or from `document.json` (the same fields).
     fn state(&mut self, m: &Value) -> Result<State, String> {
         let mut project = m.get("project").cloned().ok_or("project: missing")?;
@@ -551,13 +823,33 @@ impl Reader {
             let g = self.block(entry, id)?;
             st.geometry.insert(id.clone(), g);
         }
-        let mut svg = BTreeMap::new();
-        for (name, h) in m.get("svg_files").and_then(Value::as_object).into_iter().flatten() {
-            let h = hash_field(Some(h), &format!("svg_files.{name}"))?;
-            svg.insert(name.clone(), self.bytes(&h, &ext_of(name))?);
-        }
-        st.svg_files = Arc::new(svg);
+        st.svg_files = Arc::new(self.named_bytes(m, "svg_files")?);
+        st.staged = Arc::new(self.named_bytes(m, "documents")?);
         Ok(st)
+    }
+
+    /// The asset table a manifest records, and the same as (name, bytes) for the engine.
+    fn assets(&mut self, m: &Value) -> Result<(AssetTable, Vec<(String, Vec<u8>)>), String> {
+        let mut assets = AssetTable::new();
+        let mut store_assets = Vec::new();
+        for (name, h) in m.get("assets").and_then(Value::as_object).into_iter().flatten() {
+            let h = hash_field(Some(h), &format!("assets.{name}"))?;
+            let b = self.bytes(&h, &ext_of(name))?;
+            store_assets.push((name.clone(), (*b).clone()));
+            assets.insert(name.clone(), Asset::stored(b, h));
+        }
+        Ok((assets, store_assets))
+    }
+
+    /// The states a list of manifest names (`k` of `v`) names, oldest first.
+    fn stack(&mut self, v: &Value, k: &str) -> Result<Vec<State>, String> {
+        let mut out = Vec::new();
+        for h in v.get(k).and_then(Value::as_array).into_iter().flatten() {
+            let m = self.json(&hash_field(Some(h), &format!("{k}"))?)?;
+            check_format(&m, STATE_FORMAT, "a state manifest")?;
+            out.push(self.state(&m)?);
+        }
+        Ok(out)
     }
 }
 
@@ -574,7 +866,7 @@ pub fn read_timed(dir: &FsPath) -> Result<(Document, ReadTimes), String> {
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     check_format(&v, FORMAT, &format!("{}", dir.display()))?;
-    let mut r = Reader { store: Store::new(dir), blocks: HashMap::new(), json: HashMap::new(), bytes: HashMap::new() };
+    let mut r = Reader::new(dir);
     let mut times = ReadTimes::default();
 
     let last_resolved = match v.get("resolved") {
@@ -591,42 +883,22 @@ pub fn read_timed(dir: &FsPath) -> Result<(Document, ReadTimes), String> {
                 inputs: res.get("inputs").and_then(Value::as_str).unwrap_or("").to_string(),
                 compositor: res.get("compositor").and_then(Value::as_u64).unwrap_or(0),
                 modules: res.get("modules").and_then(Value::as_object).cloned().unwrap_or_default(),
+                stale: res.get("stale").and_then(Value::as_bool).unwrap_or(false),
+                held: res.get("held").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
             })
         }
     };
     times.drawing_s = t0.elapsed().as_secs_f64();
 
-    let mut assets = AssetTable::new();
-    let mut store_assets = Vec::new();
-    for (name, h) in v.get("assets").and_then(Value::as_object).into_iter().flatten() {
-        let h = hash_field(Some(h), &format!("assets.{name}"))?;
-        let b = r.bytes(&h, &ext_of(name))?;
-        store_assets.push((name.clone(), (*b).clone()));
-        assets.insert(name.clone(), Asset::Bytes(b));
-    }
+    let (assets, store_assets) = r.assets(&v)?;
     let state = r.state(&v)?;
-    let unreadable: Vec<(String, String)> = v
-        .get("unreadable")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .map(|(k, why)| (k.clone(), why.as_str().unwrap_or("").to_string()))
-        .collect();
+    let unreadable = unreadable_of(&v);
     times.state_s = t0.elapsed().as_secs_f64();
 
     let versions = r.json(&hash_field(v.get("versions"), "versions")?)?;
     check_format(&versions, VERSIONS_FORMAT, "the versions index")?;
-    let mut stack = |k: &str| -> Result<Vec<State>, String> {
-        let mut out = Vec::new();
-        for h in versions.get(k).and_then(Value::as_array).into_iter().flatten() {
-            let m = r.json(&hash_field(Some(h), &format!("versions.{k}"))?)?;
-            check_format(&m, STATE_FORMAT, "a state manifest")?;
-            out.push(r.state(&m)?);
-        }
-        Ok(out)
-    };
-    let undo = stack("undo")?;
-    let redo = stack("redo")?;
+    let undo = r.stack(&versions, "undo")?;
+    let redo = r.stack(&versions, "redo")?;
     times.history_s = t0.elapsed().as_secs_f64();
 
     let mut doc = Document::restored(state, undo, redo);
@@ -719,6 +991,9 @@ fn state_refs(m: &Value, out: &mut Vec<(String, String, Option<(u64, u64)>)>) {
     }
     for (_, h) in m.get("staging").and_then(|s| s.get("snapshots")).and_then(Value::as_object).into_iter().flatten() {
         out.push((h.as_str().unwrap_or("").to_string(), "json".into(), None));
+    }
+    for (name, h) in m.get("staging").and_then(|s| s.get("documents")).and_then(Value::as_object).into_iter().flatten() {
+        out.push((h.as_str().unwrap_or("").to_string(), ext_of(name), None));
     }
 }
 
@@ -820,6 +1095,29 @@ pub fn verify(dir: &FsPath) -> Result<Verify, String> {
             }
         }
     }
+    // A recovery point's manifests (D7) are references too.
+    if let Ok(text) = fs::read_to_string(dir.join(RECOVERY)) {
+        match serde_json::from_str::<Value>(&text) {
+            Ok(rv) => {
+                let mut names: Vec<String> = vec![rv.get("state").and_then(Value::as_str).unwrap_or("").to_string()];
+                for k in ["undo", "redo"] {
+                    for h in rv.get(k).and_then(Value::as_array).into_iter().flatten() {
+                        names.push(h.as_str().unwrap_or("").to_string());
+                    }
+                }
+                for m in names {
+                    refs.push((m.clone(), "json".into(), None));
+                    if let Some(mv) = json_pieces.get(&m) {
+                        state_refs(mv, &mut refs);
+                    }
+                }
+            }
+            Err(e) => out.problems.push(format!("recovery.json: {e}")),
+        }
+    }
+    if dir.join(format!("{RECOVERY}.tmp")).exists() {
+        out.stray += 1;
+    }
     let mut seen = HashSet::new();
     for (h, ext, counts) in refs {
         let key = (h.clone(), ext.clone());
@@ -893,7 +1191,8 @@ fn export_one(st: &State) -> Value {
         geometry.insert(id.clone(), json!({"sha": crate::replay::paths_sha(&g.paths), "points": g.points, "made_with": g.made_with}));
     }
     let svg: Map<String, Value> = st.svg_files.iter().map(|(k, b)| (k.clone(), json!(hex(&pieces::hash(b))))).collect();
-    json!({"project": st.to_python_json(), "geometry": geometry, "svg_files": svg})
+    let staged: Map<String, Value> = st.staged.iter().map(|(k, b)| (k.clone(), json!(hex(&pieces::hash(b))))).collect();
+    json!({"project": st.to_python_json(), "geometry": geometry, "svg_files": svg, "staged": staged})
 }
 
 /// The document as the round trip and the kill loop compare it: the current state and both
@@ -905,7 +1204,7 @@ pub fn export_state(doc: &Document, resolved: Option<(&Drawing, &str)>) -> Resul
     let (undo, redo) = doc.stacks();
     let mut assets = Map::new();
     for (name, a) in &doc.assets {
-        assets.insert(name.clone(), json!(hex(&pieces::hash(&a.bytes()?))));
+        assets.insert(name.clone(), json!(hex(&a.hash()?)));
     }
     let resolved = resolved.map(|(d, exactness)| {
         json!({"exactness": exactness, "layers": d.layers.iter().map(|(id, p)| json!([id, crate::replay::paths_sha(p), p.iter().map(|x| x.points.len()).sum::<usize>()])).collect::<Vec<_>>()})
@@ -944,7 +1243,7 @@ mod tests {
         st.geometry.insert("aaaaaaaa".into(), Block::made(vec![P { points: vec![(0.1, 0.2), (1.0, 3.0), (0.1, 0.2)], filled: true }], Some(json!({"engine": "python", "rev": 0}))));
         st.geometry.insert("bbbbbbbb".into(), Block::new(vec![P { points: vec![(5.0, 5.0)], filled: false }]));
         let mut doc = Document::new(st);
-        doc.assets.insert("clip#0000.png".into(), Asset::Bytes(Arc::new(vec![1, 2, 3])));
+        doc.assets.insert("clip#0000.png".into(), Asset::held(Arc::new(vec![1, 2, 3])));
         doc
     }
 
@@ -1049,6 +1348,71 @@ mod tests {
         assert!(lock(&dir).unwrap().is_some());
         write_window(&dir, &json!({"zoom": 2.0})).unwrap();
         assert_eq!(read_window(&dir), Some(json!({"zoom": 2.0})));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_recovery_point_leaves_the_description_and_restores_exactly() {
+        let mut doc = sample_doc();
+        let dir = scratch("recovery");
+        write(&dir, &doc, None).unwrap();
+        let saved_text = fs::read(dir.join("document.json")).unwrap();
+        let saved_id = content_id(&doc).unwrap();
+        let patch: Obj = serde_json::from_value(json!({"name": "unkept"})).unwrap();
+        doc.patch_layer("aaaaaaaa", &patch).unwrap();
+        assert_ne!(content_id(&doc).unwrap(), saved_id);
+        let info = write_recovery(&dir, &doc, Some(&saved_id)).unwrap();
+        assert_eq!(fs::read(dir.join("document.json")).unwrap(), saved_text);
+        assert_eq!(info.state, hex(&content_id(&doc).unwrap()));
+        assert_eq!(recovery_info(&dir).unwrap().base.as_deref(), Some(hex(&saved_id).as_str()));
+        let r = read_recovery(&dir).unwrap();
+        let back = Document::restored(r.state, r.undo, r.redo);
+        let mut back = back;
+        back.assets = r.assets;
+        assert_eq!(export_state(&back, None).unwrap(), export_state(&doc, None).unwrap());
+        let v = verify(&dir).unwrap();
+        assert!(v.problems.is_empty(), "{:?}", v.problems);
+        remove_recovery(&dir).unwrap();
+        assert!(recovery_info(&dir).is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_stale_drawing_is_rewritten_only_while_the_package_still_holds_that_state() {
+        let mut doc = sample_doc();
+        let dir = scratch("rewrite");
+        let old = Drawing { layers: vec![("aaaaaaaa".into(), Arc::new(vec![P { points: vec![(1.0, 1.0)], filled: false }]))] };
+        let rep = write_saved(&dir, &doc, Some(Resolved { drawing: &old, exactness: Exactness::Exact, current: false, held: vec![] })).unwrap();
+        assert_eq!(read(&dir).unwrap().last_resolved.unwrap().stale, true);
+        let new = Drawing { layers: vec![("aaaaaaaa".into(), Arc::new(vec![P { points: vec![(2.0, 2.0)], filled: false }]))] };
+        rewrite_resolved(&dir, &rep.state, &doc, Resolved { drawing: &new, exactness: Exactness::Exact, current: true, held: vec![] }).unwrap();
+        let back = read(&dir).unwrap().last_resolved.unwrap();
+        assert!(!back.stale && !back.inputs.is_empty());
+        assert_eq!(back.drawing.layers[0].1[0].points, vec![(2.0, 2.0)]);
+        // Saved again with another state: a late rewrite for the first one is refused.
+        let patch: Obj = serde_json::from_value(json!({"name": "again"})).unwrap();
+        doc.patch_layer("aaaaaaaa", &patch).unwrap();
+        write(&dir, &doc, None).unwrap();
+        assert!(rewrite_resolved(&dir, &rep.state, &doc, Resolved { drawing: &new, exactness: Exactness::Exact, current: true, held: vec![] }).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn content_id_follows_content_and_assets() {
+        let mut doc = sample_doc();
+        let a = content_id(&doc).unwrap();
+        let patch: Obj = serde_json::from_value(json!({"name": "x"})).unwrap();
+        doc.patch_layer("aaaaaaaa", &patch).unwrap();
+        let b = content_id(&doc).unwrap();
+        assert_ne!(a, b);
+        doc.undo().unwrap();
+        assert_eq!(content_id(&doc).unwrap(), a);
+        doc.assets.insert("new.png".into(), Asset::held(Arc::new(vec![9])));
+        assert_ne!(content_id(&doc).unwrap(), a);
+        // The content id is the manifest a save writes.
+        let dir = scratch("cid");
+        let rep = write(&dir, &doc, None).unwrap();
+        assert_eq!(rep.state, hex(&content_id(&doc).unwrap()));
         fs::remove_dir_all(&dir).unwrap();
     }
 

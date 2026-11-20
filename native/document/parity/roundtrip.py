@@ -13,6 +13,7 @@ there) and opened with timings.
     .venv/bin/python native/document/parity/roundtrip.py              # every project
     .venv/bin/python native/document/parity/roundtrip.py angels teste # some
     .venv/bin/python native/document/parity/roundtrip.py --table FILE # also write the table (markdown)
+    .venv/bin/python native/document/parity/roundtrip.py --with-history # with the stored history
 
 Packages go to <scratch>/stage2/packages; they are rewritten from scratch on every run.
 """
@@ -34,8 +35,14 @@ import common  # noqa: E402  (isolated config dir; scratch copies only)
 AXDOC = DOCUMENT / "target" / "release" / "axdoc"
 OUT = common.SCRATCH / "stage2"
 PACKAGES = OUT / "packages"
+#: `--with-history`: the folder's stored `history/undo_*.json` goes below the undo stack
+#: first (phase B, task 9), so the round trip carries real Python history too.
+WITH_HISTORY = "--with-history" in sys.argv
+if WITH_HISTORY:
+    PACKAGES = OUT / "packages-history"
 
-#: Both stacks non-empty after it: undo holds the import and the added layer, redo the rename.
+#: Both stacks non-empty after it: undo holds the import and the added layer, redo the rename
+#: (with `--with-history`, the stored entries sit below them).
 SCRIPT = [
     {"op": "add_generator_layer", "module": "lissajous", "params": {}},
     {"op": "patch_layer", "id": "@-1", "patch": {"transform": {"a": 1, "b": 0, "c": 0, "d": 1, "e": 12.5, "f": 3}}},
@@ -101,7 +108,9 @@ def one(src: P) -> dict:
     row = {"project": name, "old": du(copy) - (copy / common._MANIFEST).stat().st_size,
            "old_no_history": du(copy, skip_history=True) - (copy / common._MANIFEST).stat().st_size}
     t = time.perf_counter()
-    saved = json.loads(run("save", copy, pkg, "--script", script, "--export-before", before_f).stdout)
+    extra = ["--with-history"] if WITH_HISTORY else []
+    saved = json.loads(run("save", copy, pkg, "--script", script, "--export-before", before_f, *extra).stdout)
+    row["history_s"] = saved.get("history_s", 0.0)
     row["save_wall_s"] = time.perf_counter() - t
     row["import_s"] = saved["load_s"]
     row["resolve_s"] = saved["resolve_s"]
@@ -139,24 +148,25 @@ def mb(n: int) -> str:
 
 
 def table(rows: list[dict]) -> str:
-    head = ("| # | Project | Old folder MB | Old w/o history MB | Package MB | Import s | Resolve s | Save s | "
+    head = ("| # | Project | Old folder MB | Old w/o history MB | Package MB | Import s | History s | Undo | Resolve s | Save s | "
             "Resave s | Open: drawing s | Open: state s | Open: all s | Round trip |")
-    lines = [head, "|" + "---|" * 13]
+    lines = [head, "|" + "---|" * 15]
     for i, r in enumerate(rows, 1):
         if "error" in r:
-            lines.append(f"| {i} | {r['project']} | | | | | | | | | | | error: {r['error'][:80]} |")
+            lines.append(f"| {i} | {r['project']} | | | | | | | | | | | | | error: {r['error'][:80]} |")
             continue
         ok = "equal" if r["equal"] and r["equal_after_resave"] and r["verify"] else "DIFFERS"
         if not r["resolved"]:
             ok += ", no drawing (not resolvable in Rust)"
         lines.append(
             f"| {i} | {r['project']} | {mb(r['old'])} | {mb(r['old_no_history'])} | {mb(r['package'])} | "
-            f"{r['import_s']:.2f} | {r['resolve_s']:.2f} | {r['save_s']:.3f} | {r['resave_s']:.3f} | "
+            f"{r['import_s']:.2f} | {r['history_s']:.2f} | {r['undo']}/{r['redo']} | {r['resolve_s']:.2f} | {r['save_s']:.3f} | {r['resave_s']:.3f} | "
             f"{r['open_drawing_s']:.3f} | {r['open_state_s']:.3f} | {r['open_all_s']:.3f} | {ok} |")
     return "\n".join(lines) + "\n"
 
 
 def main(argv: list[str]) -> int:
+    argv = [a for a in argv if a != "--with-history"]
     table_file = None
     if "--table" in argv:
         i = argv.index("--table")

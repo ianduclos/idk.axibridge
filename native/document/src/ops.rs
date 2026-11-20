@@ -81,20 +81,50 @@ impl Coalesce {
 
 pub type IdSource = Box<dyn FnMut() -> String + Send>;
 
-/// One asset's bytes: held, or the file of an imported folder they are read from when needed
-/// (a folder's `assets/` can hold whole frame sequences).
+/// One asset: its bytes, held or read from the imported folder's file when needed (a folder's
+/// `assets/` can hold whole frame sequences), and its SHA-256, computed once.
 #[derive(Clone, Debug)]
-pub enum Asset {
+pub struct Asset {
+    src: AssetSrc,
+    hash: Arc<std::sync::OnceLock<crate::pieces::Hash>>,
+}
+
+#[derive(Clone, Debug)]
+enum AssetSrc {
     Bytes(Arc<Vec<u8>>),
     File(std::path::PathBuf),
 }
 
 impl Asset {
+    pub fn held(bytes: Arc<Vec<u8>>) -> Asset {
+        Asset { src: AssetSrc::Bytes(bytes), hash: Default::default() }
+    }
+
+    /// Bytes read back from a package piece, whose name is their hash (already checked).
+    pub fn stored(bytes: Arc<Vec<u8>>, hash: crate::pieces::Hash) -> Asset {
+        let cell = std::sync::OnceLock::new();
+        let _ = cell.set(hash);
+        Asset { src: AssetSrc::Bytes(bytes), hash: Arc::new(cell) }
+    }
+
+    pub fn file(path: std::path::PathBuf) -> Asset {
+        Asset { src: AssetSrc::File(path), hash: Default::default() }
+    }
+
     pub fn bytes(&self) -> Result<Arc<Vec<u8>>, String> {
-        match self {
-            Asset::Bytes(b) => Ok(b.clone()),
-            Asset::File(p) => std::fs::read(p).map(Arc::new).map_err(|e| format!("{}: {e}", p.display())),
+        match &self.src {
+            AssetSrc::Bytes(b) => Ok(b.clone()),
+            AssetSrc::File(p) => std::fs::read(p).map(Arc::new).map_err(|e| format!("{}: {e}", p.display())),
         }
+    }
+
+    pub fn hash(&self) -> Result<crate::pieces::Hash, String> {
+        if let Some(h) = self.hash.get() {
+            return Ok(*h);
+        }
+        let h = crate::pieces::hash(&self.bytes()?);
+        let _ = self.hash.set(h);
+        Ok(h)
     }
 }
 
@@ -135,6 +165,8 @@ pub struct Document {
     /// What the package this document was read from holds beyond the state: its saves, note
     /// and keys this build does not know (written back unchanged).
     pub file: crate::package::FileMeta,
+    /// Its package, the saved state's id, the lock, recovery points (`file.rs`).
+    pub disk: crate::file::FileState,
     ids: IdSource,
     seeds: SeedSource,
 }
@@ -151,6 +183,7 @@ impl Document {
             assets: AssetTable::new(),
             last_resolved: None,
             file: Default::default(),
+            disk: Default::default(),
             ids: Box::new(random_id),
             seeds: Box::new(|a, b| a + (random_u64() % ((b - a + 1).max(1) as u64)) as i64),
         }
@@ -221,6 +254,23 @@ impl Document {
         self.state = forward;
         self.rev += 1;
         Ok(Applied { what: "redo", select: None, answer: json!({"ok": true}) })
+    }
+
+    /// The whole contents replaced (a recovery point restored): one revision, the stacks
+    /// given, no coalesced run open. The engine's asset store is the caller's to fill.
+    pub fn replace_contents(&mut self, state: State, undo: Vec<State>, redo: Vec<State>, assets: AssetTable, unreadable: Vec<(String, String)>) {
+        self.state = state;
+        self.history.restore(undo, redo);
+        self.assets = assets;
+        self.unreadable = unreadable;
+        self.rev += 1;
+    }
+
+    /// An old folder's stored history (`history/undo_*.json`, oldest first) put below the
+    /// undo states this document already has, as Python's `restore_history` restores it on
+    /// load; trimmed by count and budget. The revision does not change (the state did not).
+    pub fn prepend_history(&mut self, older: Vec<State>) {
+        self.history.prepend(older);
     }
 
     fn new_id(&mut self) -> String {
@@ -986,7 +1036,7 @@ impl Document {
     /// process-wide (risk H4): callers serialise this against running resolves.
     pub fn put_asset(&mut self, name: &str, bytes: Vec<u8>) {
         let bytes = Arc::new(bytes);
-        self.assets.insert(name.to_string(), Asset::Bytes(bytes.clone()));
+        self.assets.insert(name.to_string(), Asset::held(bytes.clone()));
         axibridge_engine::image::assets::store().put(name, (*bytes).clone());
     }
 }

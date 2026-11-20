@@ -9,8 +9,21 @@
 //! Interactive resolves run `Fast`; once nothing has changed for [`EXACT_AFTER`] the
 //! resolver runs `Exact` on the same state and that drawing replaces the fast one
 //! (decision 8: the two differ by under 0.05 mm on polygon work only).
+//!
+//! File work runs here too, never on the UI thread (DOCUMENT.md K task 10): Open, New, Save,
+//! Save As, the recovery offer's Restore and Discard, a recovery point every
+//! [`HostOptions::recovery_every`] while dirty (and on request: [`Remote::checkpoint`], for a
+//! signal handler). Opening a package publishes its stored drawing at once, then resolves it
+//! exactly in the background: identical is silent; layers that come out different keep their
+//! saved geometry and are marked (D6 (a), `Event::File { what: "held" }`) until they are
+//! edited or [`Command::Refresh`] asks. A save writes the newest exact drawing the resolver
+//! has; when that is of an earlier state the package records it as stale and the host
+//! rewrites it once the exact drawing of the saved state lands (H6). An old folder's stored
+//! undo history is parsed on its own thread after the document is shown, then put below the
+//! document's undo steps.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -44,6 +57,30 @@ pub enum Command {
     /// One operation from another client (an agent on the control channel): applied in order
     /// with the app's own, answered on `reply`; its `Changed` carries `external: true`.
     Remote { op: Value, reply: Sender<Result<Value, String>> },
+    /// Opens a package, an old project folder (a new untitled document named after it) or an
+    /// untitled package; answered by `Changed { what: "opened" }` or `Failed`.
+    Open { path: PathBuf, tag: u64 },
+    /// A new empty document.
+    New { tag: u64 },
+    /// Saves over the document's package; answered by `File { what: "saved" }` or `Failed`.
+    Save { tag: u64 },
+    /// Saves as the package `path` (replacing an existing document only with `replace`).
+    SaveAs { path: PathBuf, replace: bool, tag: u64 },
+    /// The recovery offer's answers (D7).
+    RestoreRecovery { tag: u64 },
+    DiscardRecovery { tag: u64 },
+    /// Lets held layers (D6 (a)) show today's drawing: those named, or all.
+    Refresh { layers: Option<Vec<String>>, tag: u64 },
+    /// Writes a recovery point now if there is unkept work (a signal handler's call);
+    /// answered on `reply` when given.
+    Checkpoint { reply: Option<Sender<Result<Value, String>>> },
+    /// From the resolver: an exact drawing of `rev` is published.
+    #[doc(hidden)]
+    Landed { rev: u64 },
+    /// From the history reader: an old folder's stored undo states, for the document opened
+    /// as `serial`.
+    #[doc(hidden)]
+    History { serial: u64, result: Result<Vec<State>, String> },
 }
 
 pub enum Event {
@@ -60,7 +97,15 @@ pub enum Event {
         tag: u64,
         /// Made by another client (an agent), not by this window.
         external: bool,
+        /// The document's file facts (`Document::file_json`): path, title, dirty, read-only,
+        /// untitled package, proposed path, recovery offer.
+        file: Value,
     },
+    /// File work done: `what` is `saved`, `drawing` (a stale save's drawing rewritten),
+    /// `recovery point`, `recovery discarded`, `history` (an old folder's undo states
+    /// attached), `held` (layers keeping their saved geometry); `info` says more and carries
+    /// the file facts. `tag` answers the command that asked, 0 for the host's own.
+    File { what: &'static str, info: Value, tag: u64 },
     /// A resolved drawing of `rev` (or of a drag's candidate when `preview`).
     Resolved { rev: u64, drawing: Drawing, exact: bool, preview: bool, seconds: f64 },
     /// `rev` needs modules the Rust engine lacks.
@@ -69,10 +114,21 @@ pub enum Event {
     Failed { error: String, tag: u64 },
 }
 
+/// One state to resolve: committed or a drag's candidate (`preview`), exact at once
+/// (`exact_first`: an opened package's check, D6 (a)), and the layer a drag moves, which a
+/// hold never covers.
+struct Next {
+    rev: u64,
+    state: State,
+    preview: bool,
+    exact_first: bool,
+    unheld: Option<String>,
+}
+
 /// The newest state waiting to be resolved.
 #[derive(Default)]
 struct Job {
-    next: Option<(u64, State, bool)>,
+    next: Option<Next>,
     /// When the last state was posted, for the idle exact pass.
     posted: Option<Instant>,
     /// The committed state last resolved fast and not yet exactly.
@@ -103,6 +159,29 @@ pub struct Published {
     pub unsupported: Option<(u64, Vec<String>)>,
     /// Every operation committed since the import, as applied (ids bound), in order.
     pub log: Vec<Value>,
+    /// The document's file facts (`Document::file_json`).
+    pub file: Value,
+    /// Layers showing their saved geometry instead of today's (D6 (a)).
+    pub held: Vec<String>,
+    /// The state `drawing` was resolved from.
+    pub drawn: Option<State>,
+    /// The newest exact drawing (a newer fast one may be in `drawing`), its revision and the
+    /// state it was resolved from: what a save writes (H6).
+    pub exact: Option<(u64, Drawing, State)>,
+}
+
+/// How the host runs.
+#[derive(Clone, Debug)]
+pub struct HostOptions {
+    /// A recovery point is written this often while the document is dirty (D7: 30 s); `None`
+    /// writes them only on request ([`Remote::checkpoint`]).
+    pub recovery_every: Option<Duration>,
+}
+
+impl Default for HostOptions {
+    fn default() -> Self {
+        HostOptions { recovery_every: Some(Duration::from_secs(30)) }
+    }
 }
 
 /// A handle for another thread: reads what the host published, sends operations and waits
@@ -124,6 +203,14 @@ impl Remote {
         self.commands.send(Command::Remote { op, reply }).map_err(|_| "the document host has stopped".to_string())?;
         answer.recv_timeout(Duration::from_secs(120)).map_err(|_| "the document host did not answer".to_string())?
     }
+
+    /// A recovery point now, if there is unkept work; blocks until it is on disk (a signal
+    /// handler calls this before the process ends).
+    pub fn checkpoint(&self, timeout: Duration) -> Result<Value, String> {
+        let (reply, answer) = channel();
+        self.commands.send(Command::Checkpoint { reply: Some(reply) }).map_err(|_| "the document host has stopped".to_string())?;
+        answer.recv_timeout(timeout).map_err(|_| "the document host did not answer".to_string())?
+    }
 }
 
 struct Shared {
@@ -135,11 +222,29 @@ struct Shared {
     preview_serial: AtomicU64,
     context: Mutex<(Vec<Value>, Vec<(String, String)>)>,
     published: Mutex<Published>,
+    hold: Mutex<Hold>,
+    /// The host's own inbox, for the resolver's `Landed`.
+    to_host: Mutex<Sender<Command>>,
+}
+
+/// D6 (a): the saved drawing of the package last opened, the revision whose exact resolve
+/// is compared with it, and the layers that came out different and keep their saved geometry.
+#[derive(Default)]
+struct Hold {
+    saved: HashMap<String, Arc<Vec<axibridge_engine::Path>>>,
+    checking: Option<u64>,
+    held: BTreeSet<String>,
 }
 
 impl Handle {
     /// Starts the host and resolver threads over `doc`; `wake` is called after every event.
+    /// The host as stage 1's app runs it: no recovery-point timer (the app wires recovery in
+    /// stage 2 phase C, through [`Handle::start_with`] and `HostOptions::default()`).
     pub fn start(doc: Document, wake: impl Fn() + Send + Sync + 'static) -> Handle {
+        Handle::start_with(doc, wake, HostOptions { recovery_every: None })
+    }
+
+    pub fn start_with(doc: Document, wake: impl Fn() + Send + Sync + 'static, options: HostOptions) -> Handle {
         let (commands, inbox) = channel::<Command>();
         let (report, events) = channel::<Event>();
         let shared = Arc::new(Shared {
@@ -149,6 +254,8 @@ impl Handle {
             preview_serial: AtomicU64::new(0),
             context: Mutex::new((doc.pens.clone(), doc.unreadable.clone())),
             published: Mutex::new(Published::default()),
+            hold: Mutex::new(Hold::default()),
+            to_host: Mutex::new(commands.clone()),
         });
         let wake = Arc::new(wake);
         // The resolver.
@@ -161,7 +268,7 @@ impl Handle {
         // The host.
         {
             let shared = Arc::clone(&shared);
-            std::thread::Builder::new().name("axdoc-host".into()).spawn(move || host_loop(doc, inbox, report, shared, wake)).expect("host thread");
+            std::thread::Builder::new().name("axdoc-host".into()).spawn(move || host_loop(doc, inbox, report, shared, wake, options)).expect("host thread");
         }
         Handle { commands, events, pending: 0, next_tag: 1, shared }
     }
@@ -178,14 +285,21 @@ impl Handle {
     pub fn send(&mut self, command: Command) -> u64 {
         let tag = self.next_tag;
         self.next_tag += 1;
-        let command = match command {
-            Command::Apply { op, .. } => Command::Apply { op, tag },
-            Command::PutAsset { name, bytes, .. } => Command::PutAsset { name, bytes, tag },
-            Command::Replace { doc, .. } => Command::Replace { doc, tag },
-            Command::Reload { .. } => Command::Reload { tag },
-            other => other,
+        let (command, answered) = match command {
+            Command::Apply { op, .. } => (Command::Apply { op, tag }, true),
+            Command::PutAsset { name, bytes, .. } => (Command::PutAsset { name, bytes, tag }, true),
+            Command::Replace { doc, .. } => (Command::Replace { doc, tag }, true),
+            Command::Reload { .. } => (Command::Reload { tag }, true),
+            Command::Open { path, .. } => (Command::Open { path, tag }, true),
+            Command::New { .. } => (Command::New { tag }, true),
+            Command::Save { .. } => (Command::Save { tag }, true),
+            Command::SaveAs { path, replace, .. } => (Command::SaveAs { path, replace, tag }, true),
+            Command::RestoreRecovery { .. } => (Command::RestoreRecovery { tag }, true),
+            Command::DiscardRecovery { .. } => (Command::DiscardRecovery { tag }, true),
+            Command::Refresh { layers, .. } => (Command::Refresh { layers, tag }, true),
+            other => (other, false),
         };
-        if matches!(command, Command::Apply { .. } | Command::PutAsset { .. } | Command::Replace { .. } | Command::Reload { .. }) {
+        if answered {
             self.pending += 1;
         }
         let _ = self.commands.send(command);
@@ -201,7 +315,7 @@ impl Handle {
         let events: Vec<Event> = self.events.try_iter().collect();
         for e in &events {
             let tag = match e {
-                Event::Changed { tag, .. } | Event::Failed { tag, .. } | Event::Uploaded { tag, .. } => *tag,
+                Event::Changed { tag, .. } | Event::Failed { tag, .. } | Event::Uploaded { tag, .. } | Event::File { tag, .. } => *tag,
                 _ => 0,
             };
             if tag != 0 {
@@ -213,9 +327,13 @@ impl Handle {
 }
 
 fn post(shared: &Shared, rev: u64, state: State, preview: bool) {
+    post_job(shared, Next { rev, state, preview, exact_first: false, unheld: None });
+}
+
+fn post_job(shared: &Shared, next: Next) {
     let mut job = shared.job.lock().unwrap_or_else(PoisonError::into_inner);
-    shared.wanted.store(rev, Ordering::SeqCst);
-    job.next = Some((rev, state, preview));
+    shared.wanted.store(next.rev, Ordering::SeqCst);
+    job.next = Some(next);
     job.posted = Some(Instant::now());
     job.exact_due = None;
     shared.ready.notify_all();
@@ -225,27 +343,6 @@ fn post(shared: &Shared, rev: u64, state: State, preview: bool) {
 /// always "newer" than the drag's last candidate only through `wanted` (set on each post).
 fn preview_rev(shared: &Shared) -> u64 {
     (1u64 << 62) + shared.preview_serial.fetch_add(1, Ordering::SeqCst)
-}
-
-/// The state the document was opened in, to tell whether it has changed since (undoing back
-/// to it makes it clean again, as Python's fingerprint does).
-struct Clean {
-    json: Value,
-    geometry: Vec<(String, usize)>,
-}
-
-impl Clean {
-    fn of(doc: &Document) -> Clean {
-        let st = doc.state();
-        let mut geometry: Vec<(String, usize)> = st.geometry.iter().map(|(k, g)| (k.clone(), Arc::as_ptr(g) as usize)).collect();
-        geometry.sort();
-        Clean { json: st.to_python_json(), geometry }
-    }
-
-    fn dirty(&self, doc: &Document) -> bool {
-        let now = Clean::of(doc);
-        now.geometry != self.geometry || now.json != self.json
-    }
 }
 
 /// Every layer id, then every group id, in their lists' order.
@@ -263,73 +360,331 @@ fn logged(mut op: Value, before: &[String], after: &State) -> Value {
     op
 }
 
-fn publish(shared: &Shared, doc: &Document, clean: &Clean, logged: Option<Value>) -> bool {
-    let dirty = clean.dirty(doc);
+/// Layers an edit touched: their layer or their geometry is another object (or gone).
+fn touched(before: &State, after: &State) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for l in &before.layers {
+        let id = crate::model::id_of(l);
+        let now = after.layer_index(id).map(|i| &after.layers[i]);
+        let same_layer = now.is_some_and(|n| Arc::ptr_eq(n, l));
+        let same_geo = match (before.geometry.get(id), after.geometry.get(id)) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !(same_layer && same_geo) {
+            out.insert(id.to_string());
+        }
+    }
+    out
+}
+
+/// Two states that resolve to the same drawing for certain: the same layers, groups and
+/// geometry objects, and the same project fields apart from its name (Save As renames).
+fn same_drawing(a: &State, b: &State) -> bool {
+    let ptrs = |x: &[Arc<crate::model::Obj>], y: &[Arc<crate::model::Obj>]| x.len() == y.len() && x.iter().zip(y).all(|(p, q)| Arc::ptr_eq(p, q) || p == q);
+    let geo = a.geometry.len() == b.geometry.len() && a.geometry.iter().all(|(k, g)| b.geometry.get(k).is_some_and(|h| Arc::ptr_eq(g, h)));
+    let meta = a.meta.len() == b.meta.len() && a.meta.iter().all(|(k, v)| k == "name" || b.meta.get(k) == Some(v));
+    ptrs(&a.layers, &b.layers) && ptrs(&a.groups, &b.groups) && geo && meta
+}
+
+fn file_info(doc: &Document) -> Value {
+    doc.file_json()
+}
+
+fn publish(shared: &Shared, doc: &Document, logged: Option<Value>) -> (bool, Value) {
+    let file = file_info(doc);
+    let dirty = file.get("dirty").and_then(Value::as_bool).unwrap_or(true);
     let mut p = shared.published.lock().unwrap_or_else(PoisonError::into_inner);
     p.rev = doc.rev();
     p.state = doc.state().clone();
     p.can_undo = doc.can_undo();
     p.can_redo = doc.can_redo();
     p.dirty = dirty;
+    p.file = file.clone();
+    p.held = shared.hold.lock().unwrap_or_else(PoisonError::into_inner).held.iter().cloned().collect();
     if let Some(op) = logged {
         p.log.push(op);
     }
-    dirty
+    (dirty, file)
 }
 
-fn host_loop(mut doc: Document, inbox: Receiver<Command>, report: Sender<Event>, shared: Arc<Shared>, wake: Arc<dyn Fn() + Send + Sync>) {
-    let mut clean = Clean::of(&doc);
-    let changed = |doc: &Document, dirty: bool, what, select, answer, tag, external| Event::Changed {
-        rev: doc.rev(),
-        state: doc.state().clone(),
-        what,
-        select,
-        answer,
-        can_undo: doc.can_undo(),
-        can_redo: doc.can_redo(),
-        dirty,
-        tag,
-        external,
-    };
-    let dirty = publish(&shared, &doc, &clean, None);
-    post(&shared, doc.rev(), doc.state().clone(), false);
-    let _ = report.send(changed(&doc, dirty, "opened", None, Value::Null, 0, false));
-    wake();
+/// The drawing a save writes (H6): the newest exact one the resolver published, current when
+/// it is of this state (or of one that draws the same), else stale; none when there is none.
+fn drawing_to_save(shared: &Shared, doc: &Document) -> (Option<(Drawing, bool, Vec<String>)>, bool) {
+    let p = shared.published.lock().unwrap_or_else(PoisonError::into_inner);
+    match &p.exact {
+        Some((rev, d, drawn)) => {
+            let current = *rev == doc.rev() || same_drawing(drawn, doc.state());
+            (Some((d.clone(), current, p.held.clone())), current)
+        }
+        None => (None, false),
+    }
+}
+
+/// Where a stale save's drawing is to be rewritten: the package, the saved manifest.
+struct Rewrite {
+    path: PathBuf,
+    state: String,
+}
+
+struct Host {
+    doc: Document,
+    report: Sender<Event>,
+    shared: Arc<Shared>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    /// Bumped whenever another document is installed: a history read for an earlier one is
+    /// dropped.
+    serial: u64,
+    rewrite: Option<Rewrite>,
+}
+
+impl Host {
+    fn send(&self, event: Event) -> bool {
+        if self.report.send(event).is_err() {
+            return false;
+        }
+        (self.wake)();
+        true
+    }
+
+    fn changed(&self, what: &'static str, select: Option<Vec<String>>, answer: Value, tag: u64, external: bool, logged: Option<Value>) -> Event {
+        let (dirty, file) = publish(&self.shared, &self.doc, logged);
+        Event::Changed {
+            rev: self.doc.rev(),
+            state: self.doc.state().clone(),
+            what,
+            select,
+            answer,
+            can_undo: self.doc.can_undo(),
+            can_redo: self.doc.can_redo(),
+            dirty,
+            tag,
+            external,
+            file,
+        }
+    }
+
+    fn file_event(&self, what: &'static str, mut info: Value, tag: u64) -> Event {
+        let (_, file) = publish(&self.shared, &self.doc, None);
+        if let Some(o) = info.as_object_mut() {
+            o.insert("file".into(), file);
+        }
+        Event::File { what, info, tag }
+    }
+
+    /// Edits after which held layers that the edit touched show today's drawing again.
+    fn release_touched(&self, before: &State) -> Option<Event> {
+        let t = touched(before, self.doc.state());
+        let mut hold = self.shared.hold.lock().unwrap_or_else(PoisonError::into_inner);
+        let n = hold.held.len();
+        hold.held.retain(|id| !t.contains(id));
+        if hold.held.len() == n {
+            return None;
+        }
+        let left: Vec<String> = hold.held.iter().cloned().collect();
+        drop(hold);
+        Some(self.file_event("held", json!({"rev": self.doc.rev(), "layers": left}), 0))
+    }
+
+    /// Makes `doc` the open document: baseline, context, log and hold reset, then `Changed`,
+    /// its stored drawing at once (a package), the background resolve, and for an old folder
+    /// the read of its stored history.
+    fn install(&mut self, mut doc: Document, what: &'static str, tag: u64, attach_history: bool) {
+        let pens = self.doc.pens.clone();
+        if doc.pens.is_empty() {
+            doc.pens = pens;
+        }
+        if doc.disk.saved.is_none() && doc.disk.untitled.is_none() {
+            // A document handed over without a baseline (an import): clean as it is.
+            doc.disk.saved = crate::package::content_id(&doc).ok();
+        }
+        self.doc = doc;
+        self.serial += 1;
+        self.rewrite = None;
+        *self.shared.context.lock().unwrap_or_else(PoisonError::into_inner) = (self.doc.pens.clone(), self.doc.unreadable.clone());
+        {
+            let mut p = self.shared.published.lock().unwrap_or_else(PoisonError::into_inner);
+            p.log.clear();
+            p.drawing = None;
+            p.drawn = None;
+            p.exact = None;
+            p.unsupported = None;
+        }
+        *self.shared.hold.lock().unwrap_or_else(PoisonError::into_inner) = Hold::default();
+        let rev = self.doc.rev();
+        let stored = self.doc.last_resolved.clone();
+        let event = self.changed(what, None, Value::Null, tag, false, None);
+        self.send(event);
+        match stored {
+            Some(saved) => {
+                let exact = saved.exactness == "exact";
+                {
+                    let mut p = self.shared.published.lock().unwrap_or_else(PoisonError::into_inner);
+                    p.drawing = Some((rev, exact, saved.drawing.clone()));
+                    p.drawn = Some(self.doc.state().clone());
+                    if exact && !saved.stale {
+                        p.exact = Some((rev, saved.drawing.clone(), self.doc.state().clone()));
+                    }
+                }
+                self.send(Event::Resolved { rev, drawing: saved.drawing.clone(), exact, preview: false, seconds: 0.0 });
+                if !saved.stale {
+                    let mut hold = self.shared.hold.lock().unwrap_or_else(PoisonError::into_inner);
+                    hold.saved = saved.drawing.layers.iter().cloned().collect();
+                    hold.checking = Some(rev);
+                }
+                post_job(&self.shared, Next { rev, state: self.doc.state().clone(), preview: false, exact_first: !saved.stale, unheld: None });
+            }
+            None => post(&self.shared, rev, self.doc.state().clone(), false),
+        }
+        if let (Some(dir), true) = (self.doc.imported_from.clone(), self.doc.path().is_none() && self.doc.disk.untitled.is_none()) {
+            if attach_history && dir.join("history").is_dir() {
+                let serial = self.serial;
+                let current = self.doc.state().clone();
+                let to_host = self.shared.to_host.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                std::thread::Builder::new()
+                    .name("axdoc-history".into())
+                    .spawn(move || {
+                        let result = crate::import::folder_history(&dir, &current);
+                        let _ = to_host.send(Command::History { serial, result });
+                    })
+                    .expect("history thread");
+            }
+        }
+    }
+
+    fn save(&mut self, path: Option<PathBuf>, replace: bool, tag: u64) -> Event {
+        let rev_before = self.doc.rev();
+        let (chosen, current) = drawing_to_save(&self.shared, &self.doc);
+        let resolved = chosen.as_ref().map(|(d, current, held)| crate::package::Resolved {
+            drawing: d,
+            exactness: Exactness::Exact,
+            current: *current,
+            held: held.clone(),
+        });
+        let result = match path {
+            None => self.doc.save(resolved),
+            Some(p) => self.doc.save_as(&p, replace, resolved),
+        };
+        match result {
+            Ok(report) => {
+                if self.doc.rev() != rev_before {
+                    // Save As renamed the project: one undo step, shown as any edit.
+                    let event = self.changed("renamed", None, Value::Null, 0, false, Some(json!({"op": "update_project", "patch": {"name": self.doc.title()}})));
+                    self.send(event);
+                    post(&self.shared, self.doc.rev(), self.doc.state().clone(), false);
+                }
+                let path = self.doc.path().map(PathBuf::from).unwrap_or_default();
+                self.rewrite = if current { None } else { Some(Rewrite { path: path.clone(), state: report.state.clone() }) };
+                self.file_event(
+                    "saved",
+                    json!({"path": path, "written": report.written, "skipped": report.skipped, "seconds": report.total_s,
+                           "state": report.state, "drawing": if chosen.is_none() { "none" } else if current { "current" } else { "stale" }}),
+                    tag,
+                )
+            }
+            Err(error) => Event::Failed { error, tag },
+        }
+    }
+
+    /// An exact drawing landed: a stale save of this very state gets it (H6).
+    fn landed(&mut self, rev: u64) -> Option<Event> {
+        let rw = self.rewrite.as_ref()?;
+        if rev != self.doc.rev() || self.doc.path() != Some(rw.path.as_path()) || self.doc.dirty() {
+            if self.doc.dirty() {
+                // Edited since: the next save writes a newer drawing.
+                self.rewrite = None;
+            }
+            return None;
+        }
+        let (chosen, current) = drawing_to_save(&self.shared, &self.doc);
+        let (drawing, _, held) = chosen.filter(|_| current)?;
+        let rw = self.rewrite.take()?;
+        let r = crate::package::Resolved { drawing: &drawing, exactness: Exactness::Exact, current: true, held };
+        Some(match crate::package::rewrite_resolved(&rw.path, &rw.state, &self.doc, r) {
+            Ok(()) => self.file_event("drawing", json!({"path": rw.path, "rev": rev}), 0),
+            Err(error) => Event::Failed { error, tag: 0 },
+        })
+    }
+
+    fn checkpoint(&mut self) -> Result<Value, String> {
+        match self.doc.write_recovery_point()? {
+            Some(dir) => {
+                let event = self.file_event("recovery point", json!({"path": dir}), 0);
+                self.send(event);
+                Ok(json!({"written": true, "path": dir}))
+            }
+            None => Ok(json!({"written": false})),
+        }
+    }
+}
+
+fn host_loop(doc: Document, inbox: Receiver<Command>, report: Sender<Event>, shared: Arc<Shared>, wake: Arc<dyn Fn() + Send + Sync>, options: HostOptions) {
+    let mut host = Host { doc: Document::new(State::default()), report, shared, wake, serial: 0, rewrite: None };
+    host.install(doc, "opened", 0, false);
     let mut pending: VecDeque<Command> = VecDeque::new();
+    let every = options.recovery_every.unwrap_or(Duration::from_secs(365 * 86_400));
+    let mut next_point = Instant::now() + every;
     loop {
         let command = match pending.pop_front() {
             Some(c) => c,
-            None => match inbox.recv() {
-                Ok(c) => c,
-                Err(_) => return,
-            },
+            None => {
+                let wait = next_point.saturating_duration_since(Instant::now());
+                match inbox.recv_timeout(wait) {
+                    Ok(c) => c,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        next_point = Instant::now() + every;
+                        if let Err(error) = host.checkpoint() {
+                            if !host.send(Event::Failed { error: format!("recovery point: {error}"), tag: 0 }) {
+                                return;
+                            }
+                        }
+                        continue;
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
         };
+        let shared = Arc::clone(&host.shared);
         let event = match command {
             Command::Apply { op, tag } => {
-                let bound = crate::replay::bind(&doc, &op);
-                let before = ids_of(doc.state());
-                match crate::replay::apply(&mut doc, &bound) {
+                let bound = crate::replay::bind(&host.doc, &op);
+                let before_state = host.doc.state().clone();
+                let before = ids_of(&before_state);
+                match crate::replay::apply(&mut host.doc, &bound) {
                     Ok(applied) => {
-                        let dirty = publish(&shared, &doc, &clean, Some(logged(bound, &before, doc.state())));
-                        post(&shared, doc.rev(), doc.state().clone(), false);
-                        Some(changed(&doc, dirty, applied.what, applied.select, applied.answer, tag, false))
+                        let logged = logged(bound, &before, host.doc.state());
+                        let held = host.release_touched(&before_state);
+                        let event = host.changed(applied.what, applied.select, applied.answer, tag, false, Some(logged));
+                        post(&shared, host.doc.rev(), host.doc.state().clone(), false);
+                        // The release of held layers follows the change that caused it.
+                        if !host.send(event) {
+                            return;
+                        }
+                        held
                     }
                     Err(error) => {
                         // A drag's candidate may be showing: go back to the committed drawing.
-                        post(&shared, doc.rev(), doc.state().clone(), false);
+                        post(&shared, host.doc.rev(), host.doc.state().clone(), false);
                         Some(Event::Failed { error, tag })
                     }
                 }
             }
             Command::Remote { op, reply } => {
-                let bound = crate::replay::bind(&doc, &op);
-                let before = ids_of(doc.state());
-                match crate::replay::apply(&mut doc, &bound) {
+                let bound = crate::replay::bind(&host.doc, &op);
+                let before_state = host.doc.state().clone();
+                let before = ids_of(&before_state);
+                match crate::replay::apply(&mut host.doc, &bound) {
                     Ok(applied) => {
-                        let dirty = publish(&shared, &doc, &clean, Some(logged(bound, &before, doc.state())));
-                        post(&shared, doc.rev(), doc.state().clone(), false);
-                        let _ = reply.send(Ok(json!({ "what": applied.what, "rev": doc.rev(), "answer": applied.answer })));
-                        Some(changed(&doc, dirty, applied.what, None, Value::Null, 0, true))
+                        let logged = logged(bound, &before, host.doc.state());
+                        let held = host.release_touched(&before_state);
+                        let event = host.changed(applied.what, None, Value::Null, 0, true, Some(logged));
+                        post(&shared, host.doc.rev(), host.doc.state().clone(), false);
+                        let _ = reply.send(Ok(json!({ "what": applied.what, "rev": host.doc.rev(), "answer": applied.answer })));
+                        if !host.send(event) {
+                            return;
+                        }
+                        held
                     }
                     Err(error) => {
                         let _ = reply.send(Err(error));
@@ -348,17 +703,17 @@ fn host_loop(mut doc: Document, inbox: Receiver<Command>, report: Sender<Event>,
                     }
                 }
                 pending.extend(rest);
-                match candidate(&doc, &latest.0, &latest.1) {
+                match candidate(&host.doc, &latest.0, &latest.1) {
                     Ok(state) => {
                         let rev = preview_rev(&shared);
-                        post(&shared, rev, state, true);
+                        post_job(&shared, Next { rev, state, preview: true, exact_first: false, unheld: Some(latest.0.clone()) });
                         None
                     }
                     Err(error) => Some(Event::Failed { error, tag: 0 }),
                 }
             }
             Command::EndPreview => {
-                post(&shared, doc.rev(), doc.state().clone(), false);
+                post(&shared, host.doc.rev(), host.doc.state().clone(), false);
                 None
             }
             Command::PutAsset { name, bytes, tag } => {
@@ -367,31 +722,96 @@ fn host_loop(mut doc: Document, inbox: Receiver<Command>, report: Sender<Event>,
                 while job.busy {
                     job = shared.ready.wait(job).unwrap_or_else(PoisonError::into_inner);
                 }
-                doc.put_asset(&name, bytes);
+                host.doc.put_asset(&name, bytes);
                 drop(job);
-                publish(&shared, &doc, &clean, Some(json!({ "op": "put_asset", "name": name })));
-                post(&shared, doc.rev(), doc.state().clone(), false);
+                publish(&shared, &host.doc, Some(json!({ "op": "put_asset", "name": name })));
+                post(&shared, host.doc.rev(), host.doc.state().clone(), false);
                 Some(Event::Uploaded { name, tag })
             }
             Command::Replace { doc: new, tag } => {
-                doc = *new;
-                clean = Clean::of(&doc);
-                *shared.context.lock().unwrap_or_else(PoisonError::into_inner) = (doc.pens.clone(), doc.unreadable.clone());
-                shared.published.lock().unwrap_or_else(PoisonError::into_inner).log.clear();
-                let dirty = publish(&shared, &doc, &clean, None);
-                post(&shared, doc.rev(), doc.state().clone(), false);
-                Some(changed(&doc, dirty, "opened", None, Value::Null, tag, false))
+                // As stage 1: the app's own import, without the folder's stored history.
+                host.install(*new, "opened", tag, false);
+                None
             }
-            Command::Reload { tag } => {
-                let dirty = clean.dirty(&doc);
-                Some(changed(&doc, dirty, "reloaded", None, Value::Null, tag, false))
+            Command::Reload { tag } => Some(host.changed("reloaded", None, Value::Null, tag, false, None)),
+            Command::Open { path, tag } => {
+                let pens = host.doc.pens.clone();
+                match Document::open(&path, pens) {
+                    Ok(new) => {
+                        host.install(new, "opened", tag, true);
+                        next_point = Instant::now() + every;
+                        None
+                    }
+                    Err(error) => Some(Event::Failed { error, tag }),
+                }
+            }
+            Command::New { tag } => match Document::untitled(host.doc.pens.clone()) {
+                Ok(new) => {
+                    host.install(new, "opened", tag, false);
+                    None
+                }
+                Err(error) => Some(Event::Failed { error, tag }),
+            },
+            Command::Save { tag } => Some(host.save(None, false, tag)),
+            Command::SaveAs { path, replace, tag } => Some(host.save(Some(path), replace, tag)),
+            Command::RestoreRecovery { tag } => match host.doc.restore_recovery() {
+                Ok(()) => {
+                    *shared.context.lock().unwrap_or_else(PoisonError::into_inner) = (host.doc.pens.clone(), host.doc.unreadable.clone());
+                    *shared.hold.lock().unwrap_or_else(PoisonError::into_inner) = Hold::default();
+                    host.rewrite = None;
+                    let event = host.changed("recovered", None, Value::Null, tag, false, None);
+                    post(&shared, host.doc.rev(), host.doc.state().clone(), false);
+                    Some(event)
+                }
+                Err(error) => Some(Event::Failed { error, tag }),
+            },
+            Command::DiscardRecovery { tag } => match host.doc.discard_recovery() {
+                Ok(()) => Some(host.file_event("recovery discarded", json!({}), tag)),
+                Err(error) => Some(Event::Failed { error, tag }),
+            },
+            Command::Refresh { layers, tag } => {
+                {
+                    let mut hold = shared.hold.lock().unwrap_or_else(PoisonError::into_inner);
+                    match &layers {
+                        Some(ids) => hold.held.retain(|id| !ids.contains(id)),
+                        None => hold.held.clear(),
+                    }
+                }
+                post(&shared, host.doc.rev(), host.doc.state().clone(), false);
+                let left: Vec<String> = shared.hold.lock().unwrap_or_else(PoisonError::into_inner).held.iter().cloned().collect();
+                Some(host.file_event("held", json!({"rev": host.doc.rev(), "layers": left}), tag))
+            }
+            Command::Checkpoint { reply } => {
+                let r = host.checkpoint();
+                next_point = Instant::now() + every;
+                match reply {
+                    Some(reply) => {
+                        let _ = reply.send(r);
+                        None
+                    }
+                    None => r.err().map(|error| Event::Failed { error: format!("recovery point: {error}"), tag: 0 }),
+                }
+            }
+            Command::Landed { rev } => host.landed(rev),
+            Command::History { serial, result } => {
+                if serial != host.serial {
+                    None
+                } else {
+                    match result {
+                        Ok(states) => {
+                            let n = states.len();
+                            host.doc.prepend_history(states);
+                            Some(host.file_event("history", json!({"entries": n, "can_undo": host.doc.can_undo()}), 0))
+                        }
+                        Err(error) => Some(Event::Failed { error: format!("stored history: {error}"), tag: 0 }),
+                    }
+                }
             }
         };
         if let Some(event) = event {
-            if report.send(event).is_err() {
+            if !host.send(event) {
                 return;
             }
-            wake();
         }
     }
 }
@@ -413,6 +833,24 @@ fn candidate(doc: &Document, layer: &str, patch: &Value) -> Result<State, String
     Ok(state)
 }
 
+/// D6 (a) on one resolved drawing: held layers keep their saved geometry (a drag's own layer
+/// excepted).
+fn apply_hold(hold: &Hold, drawing: Drawing, unheld: Option<&str>) -> Drawing {
+    if hold.held.is_empty() {
+        return drawing;
+    }
+    Drawing {
+        layers: drawing
+            .layers
+            .into_iter()
+            .map(|(id, paths)| match hold.saved.get(&id) {
+                Some(saved) if hold.held.contains(&id) && unheld != Some(id.as_str()) => (id, saved.clone()),
+                _ => (id, paths),
+            })
+            .collect(),
+    }
+}
+
 fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() + Send + Sync>) {
     let mut resolver = match Resolver::new(ResolveOptions::fast()) {
         Ok(r) => r,
@@ -422,23 +860,24 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
         }
     };
     loop {
-        let (rev, state, preview, exact) = {
+        let (next, exact) = {
             let mut job = shared.job.lock().unwrap_or_else(PoisonError::into_inner);
             job.busy = false;
             shared.ready.notify_all();
             loop {
-                if let Some((rev, state, preview)) = job.next.take() {
-                    if !preview {
-                        job.exact_due = Some((rev, state.clone()));
+                if let Some(next) = job.next.take() {
+                    if !next.preview && !next.exact_first {
+                        job.exact_due = Some((next.rev, next.state.clone()));
                     }
-                    break (rev, state, preview, false);
+                    let exact = next.exact_first;
+                    break (next, exact);
                 }
                 if let Some(posted) = job.posted {
                     let idle = posted.elapsed();
                     if let Some((rev, state)) = job.exact_due.clone() {
                         if idle >= EXACT_AFTER {
                             job.exact_due = None;
-                            break (rev, state, false, true);
+                            break (Next { rev, state, preview: false, exact_first: true, unheld: None }, true);
                         }
                         let (j, _) = shared.ready.wait_timeout(job, EXACT_AFTER - idle).unwrap_or_else(PoisonError::into_inner);
                         job = j;
@@ -448,6 +887,7 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
                 job = shared.ready.wait(job).unwrap_or_else(PoisonError::into_inner);
             }
         };
+        let Next { rev, state, preview, unheld, .. } = next;
         shared.job.lock().unwrap_or_else(PoisonError::into_inner).busy = true;
         resolver.opts.exactness = if exact { Exactness::Exact } else { Exactness::Fast };
         let (pens, unreadable) = shared.context.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -457,24 +897,63 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
         if shared.wanted.load(Ordering::SeqCst) != rev {
             continue;
         }
-        if !preview {
-            let mut p = shared.published.lock().unwrap_or_else(PoisonError::into_inner);
-            match &result {
-                Ok(Ok(drawing)) => {
-                    p.drawing = Some((rev, exact, drawing.clone()));
-                    p.unsupported = None;
+        let mut events = Vec::new();
+        match result {
+            Ok(Ok(drawing)) => {
+                let mut hold = shared.hold.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut silent = false;
+                if !preview && exact && hold.checking == Some(rev) {
+                    // The opened package's saved drawing against today's exact one (D6 (a)).
+                    hold.checking = None;
+                    let differ: BTreeSet<String> = drawing
+                        .layers
+                        .iter()
+                        .filter(|(id, paths)| hold.saved.get(id).is_some_and(|s| **s != **paths))
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    hold.held = differ;
+                    let same_layers = drawing.layers.len() == hold.saved.len() && drawing.layers.iter().all(|(id, _)| hold.saved.contains_key(id));
+                    silent = same_layers;
+                    if !hold.held.is_empty() {
+                        events.push(Event::File {
+                            what: "held",
+                            info: json!({"rev": rev, "layers": hold.held.iter().collect::<Vec<_>>()}),
+                            tag: 0,
+                        });
+                    }
                 }
-                Ok(Err(what)) => p.unsupported = Some((rev, what.clone())),
-                Err(_) => {}
+                let drawing = apply_hold(&hold, drawing, unheld.as_deref());
+                let held: Vec<String> = hold.held.iter().cloned().collect();
+                drop(hold);
+                if !preview {
+                    let mut p = shared.published.lock().unwrap_or_else(PoisonError::into_inner);
+                    p.drawing = Some((rev, exact, drawing.clone()));
+                    p.drawn = Some(state.clone());
+                    if exact {
+                        p.exact = Some((rev, drawing.clone(), state.clone()));
+                    }
+                    p.unsupported = None;
+                    p.held = held;
+                }
+                if !silent {
+                    events.insert(0, Event::Resolved { rev, drawing, exact, preview, seconds: start.elapsed().as_secs_f64() });
+                }
+                if exact && !preview {
+                    let _ = shared.to_host.lock().unwrap_or_else(PoisonError::into_inner).send(Command::Landed { rev });
+                }
             }
+            Ok(Err(what)) => {
+                if !preview {
+                    shared.published.lock().unwrap_or_else(PoisonError::into_inner).unsupported = Some((rev, what.clone()));
+                }
+                events.push(Event::Unsupported { rev, what });
+            }
+            Err(error) => events.push(Event::Failed { error: format!("resolve: {error}"), tag: 0 }),
         }
-        let event = match result {
-            Ok(Ok(drawing)) => Event::Resolved { rev, drawing, exact, preview, seconds: start.elapsed().as_secs_f64() },
-            Ok(Err(what)) => Event::Unsupported { rev, what },
-            Err(error) => Event::Failed { error: format!("resolve: {error}"), tag: 0 },
-        };
-        if report.send(event).is_err() {
-            return;
+        for event in events {
+            if report.send(event).is_err() {
+                return;
+            }
         }
         wake();
     }
@@ -483,12 +962,15 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
 /// A short JSON summary of an event, for logs and the control channel.
 pub fn describe(e: &Event) -> Value {
     match e {
-        Event::Changed { rev, what, .. } => json!({"event": "changed", "rev": rev, "what": what}),
+        Event::Changed { rev, what, dirty, can_undo, can_redo, .. } => {
+            json!({"event": "changed", "rev": rev, "what": what, "dirty": dirty, "can_undo": can_undo, "can_redo": can_redo})
+        }
         Event::Resolved { rev, exact, preview, seconds, drawing } => {
             json!({"event": "resolved", "rev": rev, "exact": exact, "preview": preview, "ms": seconds * 1000.0, "layers": drawing.layers.len()})
         }
         Event::Unsupported { rev, what } => json!({"event": "unsupported", "rev": rev, "what": what}),
         Event::Uploaded { name, .. } => json!({"event": "uploaded", "name": name}),
         Event::Failed { error, .. } => json!({"event": "failed", "error": error}),
+        Event::File { what, info, .. } => json!({"event": "file", "what": what, "info": info}),
     }
 }

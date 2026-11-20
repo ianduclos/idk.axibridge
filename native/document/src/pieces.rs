@@ -162,16 +162,18 @@ pub struct Store {
     dir: PathBuf,
     /// Two-hex-digit folders a rename went into since the last [`Store::flush`].
     touched: BTreeSet<PathBuf>,
-    /// Pieces written and skipped (already present), bytes written.
+    /// Pieces written and skipped (already present), bytes written; `rewritten` counts
+    /// pieces that were present with the wrong length and were written again.
     pub written: usize,
     pub skipped: usize,
+    pub rewritten: usize,
     pub bytes: u64,
 }
 
 impl Store {
     /// The store of the package at `package` (its `pieces/` need not exist yet).
     pub fn new(package: &FsPath) -> Store {
-        Store { dir: package.join("pieces"), touched: BTreeSet::new(), written: 0, skipped: 0, bytes: 0 }
+        Store { dir: package.join("pieces"), touched: BTreeSet::new(), written: 0, skipped: 0, rewritten: 0, bytes: 0 }
     }
 
     pub fn dir(&self) -> &FsPath {
@@ -196,11 +198,19 @@ impl Store {
     }
 
     /// [`Store::put`] with the hash already known (a block's hash is computed once).
+    ///
+    /// A piece already present is skipped only when its length is right. Its rename followed
+    /// a plain `fsync`, so after a power cut the name can be on disk with short or missing
+    /// content, and every later save would keep skipping it; such a file is written again
+    /// (the same temporary-file-and-rename way, which replaces it atomically).
     pub fn put_hashed(&mut self, h: &Hash, bytes: &[u8], ext: &str) -> Result<(), String> {
         let target = self.path(h, ext);
-        if target.is_file() {
-            self.skipped += 1;
-            return Ok(());
+        if let Ok(meta) = fs::metadata(&target) {
+            if meta.is_file() && meta.len() == bytes.len() as u64 {
+                self.skipped += 1;
+                return Ok(());
+            }
+            self.rewritten += 1;
         }
         let sub = target.parent().expect("a piece has a folder").to_path_buf();
         fs::create_dir_all(&sub).map_err(|e| format!("{}: {e}", sub.display()))?;
@@ -229,6 +239,12 @@ impl Store {
             return Err(format!("piece {}.{ext} is damaged: its bytes no longer match its name", hex(h)));
         }
         Ok(bytes)
+    }
+
+    /// Whether the piece is present with `len` bytes (a cheaper [`Store::has`] for callers
+    /// that know the length without encoding).
+    pub fn has_len(&self, h: &Hash, ext: &str, len: u64) -> bool {
+        fs::metadata(self.path(h, ext)).is_ok_and(|m| m.is_file() && m.len() == len)
     }
 
     /// Every folder a piece was renamed into gets an `fsync`, then one full flush of the
@@ -301,6 +317,13 @@ pub fn encode(paths: &[Path]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// The length [`encode`] gives `paths`, without encoding them.
+pub fn encoded_len(paths: &[Path]) -> usize {
+    let n = paths.len();
+    let head = 28 + 4 * n + n.div_ceil(8);
+    head + (8 - head % 8) % 8 + 16 * paths.iter().map(|p| p.points.len()).sum::<usize>()
+}
+
 /// The inverse of [`encode`]; every length is checked against the header.
 pub fn decode(bytes: &[u8]) -> Result<Vec<Path>, String> {
     let bad = |why: &str| format!("geometry piece: {why}");
@@ -361,6 +384,7 @@ mod tests {
     fn codec_round_trip_is_bit_exact() {
         for paths in [Vec::new(), sample()] {
             let bytes = encode(&paths).unwrap();
+            assert_eq!(bytes.len(), encoded_len(&paths));
             let back = decode(&bytes).unwrap();
             assert_eq!(back.len(), paths.len());
             for (a, b) in paths.iter().zip(&back) {
@@ -409,6 +433,29 @@ mod tests {
         assert!(s.get(&h, "json").unwrap_err().contains("damaged"));
         assert_eq!(parse_hex(&hex(&h)).unwrap(), h);
         assert!(fs::read_dir(s.dir()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("tmp-")));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_short_piece_left_by_a_power_cut_is_written_again() {
+        let dir = std::env::temp_dir().join(format!("axdoc-pieces-short-{}", random_name()));
+        let mut s = Store::new(&dir);
+        let h = s.put(b"0123456789", "geom").unwrap();
+        // What a power cut after the rename can leave: the name, with its content cut short.
+        fs::write(s.path(&h, "geom"), b"01234").unwrap();
+        let mut again = Store::new(&dir);
+        assert_eq!(again.put(b"0123456789", "geom").unwrap(), h);
+        assert_eq!((again.written, again.skipped, again.rewritten), (1, 0, 1));
+        assert_eq!(again.get(&h, "geom").unwrap(), b"0123456789");
+        // An empty file with the name, likewise.
+        fs::write(s.path(&h, "geom"), b"").unwrap();
+        let mut third = Store::new(&dir);
+        third.put(b"0123456789", "geom").unwrap();
+        assert_eq!(third.rewritten, 1);
+        // The right length is trusted (a full check is `verify`'s job).
+        let mut fourth = Store::new(&dir);
+        fourth.put(b"0123456789", "geom").unwrap();
+        assert_eq!((fourth.written, fourth.skipped), (0, 1));
         fs::remove_dir_all(&dir).unwrap();
     }
 
