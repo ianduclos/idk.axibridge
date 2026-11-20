@@ -15,7 +15,10 @@
 //! * [`io`]        the binary request format of the parity CLI
 //! * [`image`]     PIL-exact decoding, resampling, blur and the asset store
 //! * [`marching`]  marching squares (`axibridge/marching.py`)
+//! * [`geom::poly`] GEOS 3.13.1 (static), called exactly as shapely 2.1.2 calls it
+//! * [`compose`]   the compositor (`compose.resolve_project`), uncached
 
+pub mod compose;
 pub mod context;
 pub mod fasthash;
 pub mod geom;
@@ -28,6 +31,7 @@ pub mod params;
 pub mod pyfloat;
 pub mod pyrandom;
 pub mod registry;
+pub mod sha256;
 
 pub use context::EffectContext;
 pub use geom::{Layer, Path, PathDocument, Pt};

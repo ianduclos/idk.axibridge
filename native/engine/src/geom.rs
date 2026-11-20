@@ -5,6 +5,8 @@
 //! `filled` is compose-side metadata (a solid occlusion mask) that every
 //! effect must carry through unchanged.
 
+pub mod poly;
+
 pub type Pt = (f64, f64);
 
 /// `axibridge.model.Path`: one pen-down polyline (Python requires >= 1 point).

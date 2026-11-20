@@ -275,6 +275,37 @@ def bases(mid: str) -> list[tuple[str, dict]]:
                 ("extra key (raises)", {"parts": [part(0)], "bogus": 1}),
                 ("off-bed point (raises)", {"parts": [{"id": "a", "label": "", "kind": "flowing",
                                                        "strokes": [[[1, 2], [300.5, 3]]]}]})]
+    if mid == "brush":
+        def stroke(n, mode="paint"):
+            pts = _walk(rng, n, rng.uniform(0, 300), rng.uniform(0, 218), 2.5, (-5, -5), (305, 223), with_t=True)
+            return {"points": pts, "mode": mode, "radius": rng.choice([0.3, 1.0, 3.5, 12.0])}
+        strokes = [stroke(rng.choice([1, 2, 8, 60]), rng.choice(["paint", "paint", "erase"])) for _ in range(25)]
+        return [("25 strokes, paint + erase", {"strokes": strokes}),
+                ("grow + no simplify", {"strokes": strokes, "grow": 1.5, "simplify": 0.0, "smooth": 3}),
+                ("shrink", {"strokes": strokes, "grow": -2.0}),
+                ("erase first, empty strokes", {"strokes": [stroke(10, "erase"), {"points": []}, stroke(5)]}),
+                ("all erased", {"strokes": [stroke(1), {"points": [[150, 100, 0]], "mode": "erase", "radius": 50}]}),
+                ("too dense (raises)", {"strokes": [{"points": [[1, 1, 0]] * 30_001}]}),
+                ("bad radius (raises)", {"strokes": [{"points": [[1, 1, 0]], "radius": 0.1}]}),
+                ("bad mode (raises)", {"strokes": [{"points": [[1, 1, 0]], "mode": "smear"}]})]
+    if mid == "shape":
+        def bop(n, mode):
+            return {"kind": "brush", "mode": mode, "radius": rng.choice([0.5, 2.0, 8.0]),
+                    "points": _walk(rng, n, rng.uniform(0, 300), rng.uniform(0, 218), 3.0, with_t=True)}
+        def pop(mode, k=None):
+            sp = _pen_subpaths(rng, 1)[0]
+            return {"kind": "pen", "mode": mode, "anchors": sp["anchors"][:k] if k else sp["anchors"],
+                    "closed": rng.random() < 0.5}
+        ops = [rng.choice([bop(rng.choice([1, 5, 40]), "add"), pop("add")]) for _ in range(8)]
+        ops += [bop(20, "subtract"), pop("subtract"), bop(3, "add"), pop("add", 2), pop("add", 1)]
+        return [("13 ops, add + subtract", {"ops": ops}),
+                ("grow, fine curves", {"ops": ops, "grow": 2.0, "flatten_tol": 0.05, "simplify": 0.0}),
+                ("subtract first", {"ops": [pop("subtract"), bop(4, "add")]}),
+                ("empty brush op", {"ops": [{"kind": "brush", "points": []}, pop("add")]}),
+                ("no kind (raises)", {"ops": [{"points": [[1, 1, 0]]}]}),
+                ("bad kind (raises)", {"ops": [{"kind": "lasso"}]}),
+                ("too dense pen (raises)", {"ops": [{"kind": "pen", "anchors": [{"x": i % 300, "y": 5}
+                                                                                 for i in range(2001)]}]})]
     if mid == "drawing":
         strokes = [_walk(rng, rng.randint(1, 300), rng.uniform(0, 300), rng.uniform(0, 218), 3.0, with_t=True)
                    for _ in range(20)] + [[]]

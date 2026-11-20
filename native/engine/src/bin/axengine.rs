@@ -7,6 +7,8 @@
 //!
 //!   axengine image SPEC OUT           the image foundation alone (parity/image.py):
 //!                                      SPEC is JSON, see `image_cmd`
+//!   axengine poly SPEC OUT            GEOS operations alone (parity/poly.py): see `poly_cmd`
+//!   axengine compose REQ OUT [ITERS [given]]  resolve a whole project (parity/compose.py): see `compose_cmd`
 //!
 //! `run` times the module body only (params are parsed once, before timing),
 //! single-threaded, ITERS times (default 1).
@@ -48,7 +50,12 @@ fn main() {
             run(&args[2], &args[3], iters)
         }
         Some("image") if args.len() >= 4 => image_cmd(&args[2], &args[3]),
-        _ => Err("usage: axengine list | schema | run REQ OUT [ITERS] | image SPEC OUT".to_string()),
+        Some("poly") if args.len() >= 4 => poly_cmd(&args[2], &args[3]),
+        Some("compose") if args.len() >= 4 => {
+            let iters: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
+            compose_cmd(&args[2], &args[3], iters, args.get(5).map(String::as_str) == Some("given"))
+        }
+        _ => Err("usage: axengine list | schema | run REQ OUT [ITERS] | image SPEC OUT | poly SPEC OUT | compose REQ OUT [ITERS]".to_string()),
     };
     if let Err(e) = res {
         eprintln!("axengine: {e}");
@@ -194,5 +201,177 @@ fn image_cmd(spec_path: &str, out_path: &str) -> Result<(), String> {
     }
     std::fs::write(out_path, &img.data).map_err(|e| e.to_string())?;
     println!("{}", json!({"mode": img.mode.name(), "w": img.w, "h": img.h}));
+    Ok(())
+}
+
+/// GEOS operations on their own, for operation-level parity against shapely.
+///
+/// SPEC (JSON): {"cases": [[STEP, ...], ...]}. Each case is a little register
+/// program: every STEP pushes one value, the case's result is the last one.
+///   ["polygon", PTS] | ["polygon_holes", PTS, [PTS...]] | ["line", PTS]
+///   | ["point", X, Y] | ["box", X0, Y0, X1, Y1]
+///   | ["buffer", I, D, QUAD_SEGS, CAP 1..3, JOIN 1..3, MITRE] | ["buffer_method", I, D] (`g.buffer(d)`)
+///   | ["union" | "difference" | "intersection" | "symmetric_difference", I, J] | ["unary_union", [I...]]
+///   | ["simplify" | "simplify_dp", I, TOL] (preserve_topology True / False)
+///   | ["prepare", I] (in place; pushes true) | ["covers" | "contains" | "intersects", I, J]
+///   | ["is_valid" | "is_empty" | "area" | "length", I] | ["repr_point", I]
+///   | ["project", I, J] | ["interpolate", I, T] | ["part", I, K] | ["ring", I, K] (0 = exterior)
+///   | ["bounds", I] | ["build_mask", [[PTS, FILLED]...], DIAMETER, MARGIN] (`compose.build_mask`; None = false)
+/// OUT: JSON list, per case {"wkb": hex} | {"bool": b} | {"f64": [bits...]} | {"err": msg}
+fn poly_cmd(spec_path: &str, out_path: &str) -> Result<(), String> {
+    use axibridge_engine::geom::poly::{self, Buffer, Cap, Geom, GeomLike, GeomOps, Join};
+    enum V { G(Geom), B(bool), F(Vec<f64>) }
+    let spec: Value = serde_json::from_str(&std::fs::read_to_string(spec_path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let num = |v: &Value| v.as_f64().ok_or_else(|| format!("not a number: {v}"));
+    let pts = |v: &Value| -> Result<Vec<(f64, f64)>, String> {
+        v.as_array().ok_or("pts")?.iter().map(|p| Ok((num(&p[0])?, num(&p[1])?))).collect()
+    };
+    let run_case = |steps: &Vec<Value>| -> Result<V, String> {
+        let mut regs: Vec<V> = Vec::new();
+        for st in steps {
+            let s = st.as_array().ok_or("step")?;
+            let op = s[0].as_str().ok_or("op")?;
+            let ix = |k: usize| -> Result<usize, String> { Ok(num(&s[k])? as usize) };
+            macro_rules! g { ($i:expr) => { match &regs[$i] { V::G(g) => g, _ => return Err("not a geometry".into()) } } }
+            let v = match op {
+                "polygon" => V::G(Geom::polygon(&pts(&s[1])?)?),
+                "polygon_holes" => {
+                    let holes = s[2].as_array().ok_or("holes")?.iter().map(&pts).collect::<Result<Vec<_>, _>>()?;
+                    V::G(Geom::polygon_with_holes(&pts(&s[1])?, &holes)?)
+                }
+                "line" => V::G(Geom::line_string(&pts(&s[1])?)?),
+                "build_mask" => {
+                    let mut paths = Vec::new();
+                    for pf in s[1].as_array().ok_or("paths")? {
+                        paths.push(axibridge_engine::Path::new(pts(&pf[0])?, pf[1].as_bool().unwrap_or(false)));
+                    }
+                    match axibridge_engine::compose::build_mask(&paths, num(&s[2])?, num(&s[3])?)? {
+                        Some(m) => V::G(m),
+                        None => V::B(false),
+                    }
+                }
+                "point" => V::G(Geom::point(num(&s[1])?, num(&s[2])?)),
+                "box" => V::G(Geom::rect(num(&s[1])?, num(&s[2])?, num(&s[3])?, num(&s[4])?)),
+                "buffer" => {
+                    let cap = match num(&s[4])? as i64 { 1 => Cap::Round, 2 => Cap::Flat, _ => Cap::Square };
+                    let join = match num(&s[5])? as i64 { 1 => Join::Round, 2 => Join::Mitre, _ => Join::Bevel };
+                    let b = Buffer { quad_segs: num(&s[3])? as i32, cap, join, mitre_limit: num(&s[6])?, single_sided: false };
+                    V::G(g!(ix(1)?).buffer(num(&s[2])?, &b)?)
+                }
+                "buffer_method" => V::G(g!(ix(1)?).buffer(num(&s[2])?, &Buffer::METHOD)?),
+                "union" => V::G(g!(ix(1)?).union(g!(ix(2)?))?),
+                "difference" => V::G(g!(ix(1)?).difference(g!(ix(2)?))?),
+                "intersection" => V::G(g!(ix(1)?).intersection(g!(ix(2)?))?),
+                "symmetric_difference" => V::G(g!(ix(1)?).symmetric_difference(g!(ix(2)?))?),
+                "simplify" => V::G(g!(ix(1)?).simplify(num(&s[2])?)?),
+                "simplify_dp" => V::G(g!(ix(1)?).simplify_dp(num(&s[2])?)?),
+                "unary_union" => {
+                    let mut gs = Vec::new();
+                    for i in s[1].as_array().ok_or("list")? {
+                        gs.push(g!(num(i)? as usize));
+                    }
+                    V::G(poly::unary_union(gs)?)
+                }
+                "prepare" => {
+                    let i = ix(1)?;
+                    if let V::G(g) = &mut regs[i] { g.prepare(); }
+                    V::B(true)
+                }
+                "covers" => V::B(g!(ix(1)?).covers(g!(ix(2)?))?),
+                "contains" => V::B(g!(ix(1)?).contains(g!(ix(2)?))?),
+                "intersects" => V::B(g!(ix(1)?).intersects(g!(ix(2)?))?),
+                "is_valid" => V::B(g!(ix(1)?).is_valid()?),
+                "is_empty" => V::B(g!(ix(1)?).is_empty()),
+                "area" => V::F(vec![g!(ix(1)?).area()]),
+                "length" => V::F(vec![g!(ix(1)?).length()]),
+                "bounds" => { let b = g!(ix(1)?).bounds(); V::F(vec![b.0, b.1, b.2, b.3]) }
+                "repr_point" => V::G(g!(ix(1)?).representative_point()?),
+                "project" => V::F(vec![g!(ix(1)?).project(g!(ix(2)?))?]),
+                "interpolate" => V::G(g!(ix(1)?).interpolate_normalized(num(&s[2])?)?),
+                "part" => V::G(g!(ix(1)?).parts()[ix(2)?].to_owned_geom()),
+                "ring" => {
+                    let gg = g!(ix(1)?);
+                    let k = ix(2)?;
+                    V::G(if k == 0 { gg.exterior().to_owned_geom() } else { gg.interiors()[k - 1].to_owned_geom() })
+                }
+                other => return Err(format!("unknown op {other:?}")),
+            };
+            regs.push(v);
+        }
+        regs.pop().ok_or_else(|| "empty case".to_string())
+    };
+    let mut out = Vec::new();
+    for case in spec["cases"].as_array().ok_or("cases")? {
+        let r = match run_case(case.as_array().ok_or("case")?) {
+            Ok(V::G(g)) => json!({"wkb": g.wkb().iter().map(|b| format!("{b:02x}")).collect::<String>()}),
+            Ok(V::B(b)) => json!({"bool": b}),
+            Ok(V::F(v)) => json!({"f64": v.iter().map(|x| x.to_bits().to_string()).collect::<Vec<_>>()}),
+            Err(e) => json!({"err": e}),
+        };
+        out.push(r);
+    }
+    std::fs::write(out_path, Value::Array(out).to_string()).map_err(|e| e.to_string())?;
+    println!("{}", json!({"geos": poly::geos_version()}));
+    Ok(())
+}
+
+/// A whole-project resolve (`compose::resolve_project`), timed ITERS times;
+/// a trailing `given` treats generator layers' geometry as supplied (only
+/// effects and tweens can block: compositor-only parity).
+///
+/// REQ: b"AXCP0001" | str project JSON (`Project.model_dump(mode="json")`)
+///      | str pen diameters JSON ({pen_id: mm}) | u32 n | n * (str layer id, paths)
+///      | optional str assets dir.   (`io` encodings)
+/// OUT: u32 n | n * (str layer id, paths), in Python's dict order.
+/// stdout: {"unsupported": [ids]} (OUT not written) or {"times_s", "min_s"}.
+fn compose_cmd(req_path: &str, out_path: &str, iters: usize, given: bool) -> Result<(), String> {
+    use axibridge_engine::compose::{self, Resolve};
+    use std::collections::HashMap;
+    let buf = std::fs::read(req_path).map_err(|e| e.to_string())?;
+    let mut r = io::Reader::new(&buf);
+    if r.bytes(8)? != b"AXCP0001" {
+        return Err("bad magic".into());
+    }
+    let pj: Value = serde_json::from_str(&r.str()?).map_err(|e| format!("project JSON: {e}"))?;
+    let dj: Value = serde_json::from_str(&r.str()?).map_err(|e| format!("pens JSON: {e}"))?;
+    let diameters: HashMap<String, f64> = dj.as_object().ok_or("pens: object")?.iter()
+        .filter_map(|(k, v)| v.as_f64().map(|d| (k.clone(), d))).collect();
+    let n = r.u32()? as usize;
+    let mut source = HashMap::new();
+    for _ in 0..n {
+        let id = r.str()?;
+        source.insert(id, io::read_paths(&mut r)?);
+    }
+    let assets = r.str().unwrap_or_default();
+    if !assets.is_empty() {
+        axibridge_engine::image::assets::store().load_dir(std::path::Path::new(&assets))?;
+    }
+    let project = compose::Project::from_json(&pj)?;
+    let mut times = Vec::new();
+    let mut last = None;
+    for _ in 0..iters {
+        let t0 = Instant::now();
+        let res = compose::resolve_project(&project, &source, &diameters, given)?;
+        times.push(t0.elapsed().as_secs_f64());
+        match res {
+            Resolve::Unsupported(ids) => {
+                println!("{}", json!({"unsupported": ids}));
+                return Ok(());
+            }
+            Resolve::Done(layers) => last = Some(layers),
+        }
+    }
+    let layers = last.unwrap();
+    let mut out = Vec::new();
+    out.extend_from_slice(&(layers.len() as u32).to_le_bytes());
+    for (id, paths) in &layers {
+        out.extend_from_slice(&(id.len() as u32).to_le_bytes());
+        out.extend_from_slice(id.as_bytes());
+        io::write_paths(&mut out, paths);
+    }
+    std::fs::write(out_path, out).map_err(|e| e.to_string())?;
+    let min = times.iter().cloned().fold(f64::INFINITY, f64::min);
+    println!("{}", json!({"times_s": times, "min_s": min}));
     Ok(())
 }

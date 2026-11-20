@@ -2,6 +2,8 @@
 
     .venv/bin/python native/engine/parity/parity.py [MODULE_ID ...] [--no-real] [-v]
     .venv/bin/python native/engine/parity/parity.py --image [-v]   # the image foundation (image.py)
+    .venv/bin/python native/engine/parity/parity.py --poly [-v]    # GEOS operations vs shapely (poly.py)
+    .venv/bin/python native/engine/parity/parity.py --compose [-v] # whole-project resolves (compose.py)
 
 Builds the release CLI first. For each module: checks the Rust field
 declarations against the Python params model (names, order, defaults,
@@ -238,6 +240,12 @@ def run_module(kind, mid, real=True, verbose=False) -> dict:
 
 
 def main(argv) -> int:
+    if "--compose" in argv:
+        import compose
+        return compose.main([a for a in argv if a != "--compose"])
+    if "--poly" in argv:
+        import poly
+        return poly.main([a for a in argv if a != "--poly"])
     if "--image" in argv:
         import image
         return image.main([a for a in argv if a != "--image"])

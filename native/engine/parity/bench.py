@@ -24,6 +24,10 @@ import parity
 BENCH: dict[str, list[tuple[str, dict | None, str | None]]] = {
     "freehand": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],
     "coherent_jitter": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],
+    "fat_tube": [("synthetic 200k, defaults", {}, "syn200k"), ("synthetic 200k, solid", {"solid": True}, "syn200k"),
+                 ("largest real call", None, "real")],
+    "offset_fill": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],
+    "invert": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],
     "multipass": [("synthetic 200k, count 4", {"count": 4}, "syn200k")],
     "perspective": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],
     "smoothen": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],
@@ -40,6 +44,8 @@ BENCH: dict[str, list[tuple[str, dict | None, str | None]]] = {
     "territory": [("2 x 130k-point strokes", None, "base:1"), ("largest stored", None, "stored")],
     "mosca2": [("4 parts + history", None, "base"), ("largest stored", None, "stored")],
     # (the drawing layers stored in the owner's projects have no strokes)
+    "brush": [("25 strokes, paint + erase", None, "base:0"), ("stored (angels)", None, "stored")],
+    "shape": [("13 ops, add + subtract", None, "base:0"), ("stored (earlobe)", None, "stored")],
     "drawing": [("20 strokes, centreline", None, "base:0"), ("20 strokes, velocity tube", None, "base:1")],
     "two_hands": [("60 rounds", {"rounds": 60}, None), ("largest stored", None, "stored")],
     "grammar": [("branching x8, budget 16", {"iterations": 8, "budget": 16}, None),

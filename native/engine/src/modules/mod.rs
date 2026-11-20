@@ -4,24 +4,29 @@
 
 use crate::registry::{erase_effect, erase_source, DynEffect, DynSource};
 
+pub mod brush;
 pub mod coherent_jitter;
 pub mod continue_strokes;
 pub mod depth_displace;
 pub mod drawing;
 pub mod eyelets;
+pub mod fat_tube;
 pub mod flowfield;
 pub mod freehand;
 pub mod frozen;
 pub mod grammar;
 pub mod image_threshold;
+pub mod invert;
 pub mod linedraw;
 pub mod misremembered;
 pub mod multipass;
+pub mod offset_fill;
 pub mod parasite_line;
 pub mod pen;
 pub mod pixelgen;
 pub mod plotterfun;
 pub mod perspective;
+pub mod shape;
 pub mod shapes;
 pub mod smoothen;
 pub mod two_hands;
@@ -37,6 +42,9 @@ pub fn effects() -> Vec<DynEffect> {
         erase_effect::<eyelets::Eyelets>(),
         erase_effect::<parasite_line::ParasiteLine>(),
         erase_effect::<depth_displace::DepthDisplace>(),
+        erase_effect::<fat_tube::FatTube>(),
+        erase_effect::<offset_fill::OffsetFill>(),
+        erase_effect::<invert::Invert>(),
     ]
 }
 
@@ -65,5 +73,7 @@ pub fn sources() -> Vec<DynSource> {
         erase_source::<plotterfun::Dots>(),
         erase_source::<linedraw::Linedraw>(),
         erase_source::<misremembered::Misremembered>(),
+        erase_source::<brush::Brush>(),
+        erase_source::<shape::Shape>(),
     ]
 }

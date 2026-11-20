@@ -6,19 +6,26 @@ output **bit for bit** on synthetic inputs, a params grid, and inputs captured f
 of real projects. This file is the map: what is registered, how hard each module is to port,
 what has been ported, and what the rest needs.
 
-State on 2026-11-20: **32 of 64 registered modules ported, all bit-identical.** That is every
+State on 2026-11-20: **37 of 64 registered modules ported, all bit-identical.** That is every
 module in the pure-loop class, plus the image foundation (`src/image/`: PIL-exact decoding,
 resampling, blur, plates, the asset store) and the 13 image modules it turned into loops,
-including `image_threshold`, the most used generator.
+including `image_threshold`, the most used generator; plus the polygon foundation
+(`src/geom/poly.rs`: GEOS 3.13.1, statically linked, called as shapely calls it) and the first
+five shapely modules on it (`fat_tube`, `offset_fill`, `invert`, `brush`, `shape`); plus **the compositor**
+(`src/compose.rs`: `resolve_project`, uncached), identical on every real project it can
+resolve (see "The compositor").
 
 ## Commands
 
 ```bash
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
-(cd native/engine && cargo test --release)              # Rust unit tests (51)
+(cd native/engine && cargo test --release)              # Rust unit tests (56)
 .venv/bin/python native/engine/parity/parity.py         # parity for every ported module (~12 min)
 .venv/bin/python native/engine/parity/parity.py freehand -v   # one module, one line per case
 .venv/bin/python native/engine/parity/parity.py --image       # the image foundation vs PIL (~70 s)
+.venv/bin/python native/engine/parity/parity.py --poly        # GEOS operations vs shapely (~3 s)
+.venv/bin/python native/engine/parity/parity.py --compose     # whole-project resolves, real + synthetic (~2 min)
+native/engine/geos/fetch.sh                                   # once per machine: the GEOS 3.13.1 source (build.rs compiles it)
 .venv/bin/python native/engine/parity/bench.py          # Python vs Rust, min of 5, single thread (~70 s)
 .venv/bin/python native/engine/parity/survey.py --md    # regenerate the table below
 .venv/bin/python native/engine/parity/capture.py ID...  # (re)capture real effect inputs
@@ -44,11 +51,15 @@ COPIES of `~/AxidrawProjects` (into `$TMPDIR/axengine-parity/`, override with
 | `src/image/` | the image foundation: `decode` (PNG via `png`, EXIF orientation), `jpeg` (libjpeg-turbo-exact baseline decoder), `pil` (Pillow's convert / transpose / LANCZOS resize / Gaussian and box blur), `assets` (`AssetStore`, `sample_rows`), `tone` (`image_processing`, CMYK/HSL plates) |
 | `src/marching.rs` | marching squares (`axibridge/marching.py`) |
 | `src/modules/pixelgen.rs` | `_pixelgen.py`: the plotterfun params, `working_dims`, `luma_grid`, `ImageSampler`, tone LUT, `pixel_doc`, `circle` |
+| `src/geom/poly.rs` | GEOS through its C API: one function per shapely call the engine makes (see "GEOS") |
+| `src/compose.rs` | the compositor (`compose.resolve_project`, `build_mask`, `clip_paths`, regions, groups) |
+| `src/sha256.rs` | SHA-256 for `compose._layer_seed` |
+| `build.rs`, `geos/fetch.sh` | fetch (checksum-verified) and build GEOS 3.13.1 statically, cached in `target/geos/` |
 | `src/io.rs`, `src/bin/axengine.rs` | binary request format and the CLI the harness drives |
 | `src/modules/` | one file per ported module (or small family) |
-| `parity/` | `survey.py`, `capture.py`, `cases.py`, `parity.py`, `bench.py`, `common.py` |
+| `parity/` | `survey.py`, `capture.py`, `cases.py`, `parity.py`, `bench.py`, `common.py`, `image.py`, `poly.py` (GEOS ops), `compose.py` (whole resolves) |
 
-Two dependencies: `serde_json` with `float_roundtrip` (see Cargo.toml for why that feature is
+Two crate dependencies plus GEOS (C++, static, see "GEOS"): `serde_json` with `float_roundtrip` (see Cargo.toml for why that feature is
 load-bearing), and `png` for PNG decoding (lossless, so any correct decoder gives Pillow's
 samples; raw samples are unpacked the way Pillow's `PngImagePlugin` does). JPEG is decoded
 in-crate: no Rust JPEG decoder reproduces libjpeg-turbo's pixels (`zune-jpeg` 0.5 measured up
@@ -164,6 +175,34 @@ PIL itself, before any module):
     the CMYK / HSL plate maths in double), and the `ImageSampler` LUT index is
     `int(v * 255 + 0.5)` on them.
 
+Polygon rules (`src/geom/poly.rs`, checked by `parity.py --poly` on geometry, against shapely
+itself, before any module):
+
+21. **Same library, same version, same flags.** Results are GEOS's vertex for vertex, so the
+    engine links GEOS 3.13.1, the one inside the shapely 2.1.2 wheel (`shapely.geos_version`,
+    `.dylibs/libgeos.3.13.1.dylib`). GEOS's own CMakeLists compiles with `-ffp-contract=off`
+    (Apple clang otherwise fuses `a*b+c` by default: measured), and the wheel's dylib has no
+    `fmadd` at all (`otool -tv | grep -c fmadd` = 0), so a source build with GEOS's flags is the
+    same arithmetic. A diagnostic build against the wheel's dylib (`AXENGINE_GEOS_DYLIB_DIR`,
+    see `build.rs`) gave the same results as the static build on the compositor case that
+    first failed, which is how the cause (rule 22) was found to be in the calls, not the build.
+22. **`geom.buffer(d)` (the METHOD) defaults to `quad_segs=16`; `shapely.buffer(g, d)` (the
+    FUNCTION) to 8.** Every bare `.buffer(d)` in the engine is the method. `poly::Buffer` has no
+    `Default`: `Buffer::METHOD` / `Buffer::FUNCTION`. Explicit keywords override per field
+    (`fat_tube`'s `quad_segs=smooth` keeps the method's other defaults).
+23. **Shapely builds rings its own way**: fewer than 3 points raise; the first point is
+    appended when it is not already last AND always for exactly 3 points (`[A, B, A]` becomes
+    4 coordinates). `LineString` of 1 point raises.
+24. **`shapely.prepare` is state on the object**, and every later predicate with that object
+    first uses the prepared engine. `clip_paths` prepares the mask in place, so a region mask
+    reused for the next layer below is prepared from then on; `poly::Geom` carries the same
+    flag and `compose` replays it. Plain and prepared predicates are expected to agree; the
+    replay means it never has to be argued.
+25. **Shapely guards GEOS calls that would crash**: `interpolate` on an empty line gives an
+    empty point (`geos_interpolate_checker`), `project` of an empty point gives NaN. Ported
+    as guards in `poly`. `unary_union(gs)` is `union_all`: clone into a
+    GEOMETRYCOLLECTION, then `GEOSUnaryUnion` (an empty list gives `GEOMETRYCOLLECTION EMPTY`).
+
 ## Ported modules
 
 All bit-identical on every case. Times are min of 5, single thread, module body only
@@ -210,6 +249,17 @@ All bit-identical on every case. Times are min of 5, single thread, module body 
 | | | | | | RGBA png, resolution 2 | 4671 ms | 43.6 ms | 107x |
 | 31 | `misremembered` | source | 157 (30) | 2,369,128 | teste (stored) | 1563 ms | 477 ms | 3x |
 | 32 | `depth_displace` | effect | 214 (2) | 618,294 | synthetic 200k, RGBA map | 182 ms | 6.3 ms | 29x |
+| 33 | `fat_tube` | effect | 32 | 294,582 | synthetic 200k | 409 ms | 182 ms | 2x |
+| | | | | | same, solid (one union) | 465 ms | 386 ms | 1x |
+| | | | | | largest real call (4.6k) | 13.2 ms | 2.7 ms | 5x |
+| 34 | `offset_fill` | effect | 52 | 257,080 | synthetic 200k | 1060 ms | 724 ms | 1.5x |
+| | | | | | largest real call (9.9k) | 1199 ms | 1072 ms | 1.1x |
+| 35 | `invert` | effect | 32 | 170,894 | synthetic 200k | 2842 ms | 2576 ms | 1.1x |
+| | | | | | largest real call (3.4k) | 3.8 ms | 1.4 ms | 3x |
+| 36 | `brush` | source | 121 (45) | 32,086 | 25 strokes, paint + erase | 24.6 ms | 22.0 ms | 1.1x |
+| | | | | | stored (angels) | 14.6 ms | 12.5 ms | 1.2x |
+| 37 | `shape` | source | 120 (51) | 29,628 | 13 ops, add + subtract | 5.3 ms | 3.3 ms | 1.6x |
+| | | | | | stored (earlobe) | 0.24 ms | 0.065 ms | 4x |
 
 Image rows are warm (the asset store's caches hit, as min-of-5 makes them on both sides);
 `bench.py` also prints a cold row per case (first call on a fresh store). Cold, the plotterfun
@@ -220,7 +270,12 @@ stroke, which numpy already runs in C; making it faster means keeping the maxima
 `misremembered`'s 30 raising cases are the grid's tone settings that flatten the image (its own
 "no structure to remember" error), raised identically in both.
 
-The slowest ratios (10-17x) are the ports dominated by exactness-mandated libm work:
+The polygon modules (33-37) are 1-5x, and that is the honest ceiling: their time is GEOS
+(buffer, overlay), which is the same C++ on both sides; Rust only removes shapely's Python
+around it. A faster polygon module means doing less GEOS work (fewer, larger calls), which
+changes the reference first.
+
+The slowest ratios among the loop ports (10-17x) are the ports dominated by exactness-mandated libm work:
 CPython's compensated `hypot` in every resample step, real `pow(d, 2.0)` calls in
 `flowfield`'s spacing test, `atan2` per turning angle in `continue_strokes`. They are honest
 numbers; making them faster means changing the Python reference first.
@@ -257,16 +312,16 @@ too; it is not used by the modules themselves.
 | 18 | `grid` | source | pure-loop | 0 | 67/67 | - | ported, bit-identical, 29x |
 | 19 | `lissajous` | source | pure-loop | 0 | 59/59 | - | ported, bit-identical, 31x |
 | 20 | `magnetic_field` | source | numpy | 0 | 589/589 | numpy |  |
-| 21 | `invert` | effect | shapely | 3 | 127/127 | shapely |  |
-| 22 | `offset_fill` | effect | shapely | 3 | 296/296 | shapely |  |
-| 23 | `fat_tube` | effect | shapely | 2 | 72/72 | shapely |  |
+| 21 | `invert` | effect | shapely | 3 | 127/127 | shapely | ported, bit-identical, 3x (GEOS-bound) |
+| 22 | `offset_fill` | effect | shapely | 3 | 296/296 | shapely | ported, bit-identical, 1.5x (GEOS-bound) |
+| 23 | `fat_tube` | effect | shapely | 2 | 72/72 | shapely | ported, bit-identical, 2x (GEOS-bound) |
 | 24 | `ribbon` | effect | shapely | 2 | 245/1250 | shapely |  |
 | 25 | `hatch_fill` | effect | shapely | 1 | 348/348 | shapely |  |
 | 26 | `bitmap` | effect | shapely | 0 | 165/165 | shapely |  |
 | 27 | `contract_expand` | effect | shapely | 0 | 85/85 | shapely |  |
 | 28 | `offset_fill_v2` | effect | shapely | 0 | 762/1245 | numpy, shapely |  |
-| 29 | `brush` | source | shapely | 1 | 199/199 | shapely |  |
-| 30 | `shape` | source | shapely | 1 | 162/530 | shapely |  |
+| 29 | `brush` | source | shapely | 1 | 199/199 | shapely | ported, bit-identical, 1.2x (GEOS-bound) |
+| 30 | `shape` | source | shapely | 1 | 162/530 | shapely | ported, bit-identical, 1.6x (GEOS-bound) |
 | 31 | `glyphgram` | source | external | 1 | 281/281 | vpype +random |  |
 | 32 | `hand_drift` | source | external | 1 | 322/1906 | numpy, scipy, shapely |  |
 | 33 | `text` | source | external | 0 | 189/581 | fontTools, pathops, vpype |  |
@@ -302,7 +357,7 @@ too; it is not used by the modules themselves.
 | 63 | `venation` | source | image | 0 | 224/1051 | PIL, fontTools, numpy |  |
 | 64 | `waves` | source | image | 0 | 88/983 | PIL, fontTools | ported, bit-identical, 98x |
 
-Totals: **19 pure-loop (all ported), 1 numpy, 10 shapely, 7 external, 27 image (13 ported).**
+Totals: **19 pure-loop (all ported), 1 numpy, 10 shapely (5 ported), 7 external, 27 image (13 ported).**
 
 ## What the rest needs
 
@@ -346,18 +401,56 @@ unrolled partial sums, pairwise above 128 elements) and must be ported as such. 
 `Generator.normal` / `uniform` / `integers` is all they lack. (`misremembered`, which only
 needed numpy array maths, is ported: rule 19.)
 
-### C. shapely / GEOS modules (10)
+### C. shapely / GEOS: the foundation DONE (2026-11-20), 5 of 10 modules ported
 
-`invert`, `offset_fill`, `fat_tube`, `ribbon`, `hatch_fill`, `bitmap`, `contract_expand`,
-`offset_fill_v2`, `brush`, `shape` (and `compose`'s occlusion masks, which are not a module
-but sit on the same library). They call buffer, unary_union, difference, make_valid and
-prepared contains. A pure-Rust geometry crate (`geo`, `i_overlay`) will not reproduce GEOS
-output vertex for vertex. The exact route is binding the SAME GEOS (shapely 2.1.2 ships
-GEOS 3.13.1 in `.venv/.../shapely/.dylibs`) through its C API and calling it in the same
-order with the same arguments; the remaining Python around those calls is pure loops.
-`native/spikes/pathops-occlusion/` measured two non-GEOS clippers for occlusion: faster, but
-not GEOS-exact, so choosing one means accepting a new reference rather than parity. Brush and
-shape also reuse the ported pen flattening.
+**How GEOS is linked (decision).** The engine links GEOS **3.13.1, statically**, compiled
+from the official source release (`geos/fetch.sh` downloads it from download.osgeo.org and
+checks SHA-256 `df2c5050...fd28c`; `build.rs` checks it again, then runs CMake with
+shapely's wheel configuration, Release, static, and installs into `target/geos/install-3.13.1/`,
+built once per machine, ~1 min). Reasons:
+
+- exactness needs the SAME GEOS version (rule 21); no crate provides it: `geos-src` 0.2.5
+  (what `geos-sys`'s `static` feature builds) vendors a GEOS 3.15.1dev snapshot;
+- a static library keeps the engine self-contained (no Python, no wheel at run time), which is
+  the end goal; option (b), loading the wheel's dylib, is kept only as a diagnostic
+  (`AXENGINE_GEOS_DYLIB_DIR`) to tell "our build differs" from "our calls differ";
+- parity is proven against the wheel's library itself: `parity.py --poly` runs every case
+  through shapely (the wheel's GEOS) and through the engine (the static build) and compares WKB.
+- FFI is a hand-written `extern "C"` block of the ~60 `_r` functions used (no bindgen, no
+  wrapper crate): the module is a thin, auditable mirror of shapely's own calls.
+
+Building needs CMake and a C++ compiler (Xcode CLT here); the Pi needs the same, and parity
+re-run there (libm, and GEOS's own maths, compiled by another compiler).
+
+**Licence flag (not a decision).** GEOS is LGPL-2.1. Linking it statically into a binary is
+allowed, but if that binary is ever DISTRIBUTED, the LGPL requires shipping the GEOS licence
+and notice, the GEOS source (or an offer), and a way for the recipient to relink the app
+against a modified GEOS (object files of the rest, or dynamic linking instead). For a private
+app that is never distributed, no obligation is triggered. Whether `native/app` may ever be
+distributed, and so whether to switch to dynamic linking or prepare relinkable objects, is the
+owner's call.
+
+**Operation-level parity** (`parity.py --poly`, `parity/poly.py`): 4,253 cases, all identical
+(WKB byte for byte, predicates, f64 bits; 1 case raises in both): constructors and ring
+closure; buffer of lines, points, valid and self-intersecting polygons and holes at
+distances 0 / +-0.01..5 mm, every cap and join style, quad_segs 1..16, mitre limits, and the
+method's own defaults; union / difference / intersection / symmetric_difference; unary_union of
+2..60 stroke bands with signed margins; line minus / within masks; covers / contains /
+intersects plain and prepared; is_valid, area, length, bounds, representative_point,
+project / interpolate; simplify (both algorithms); and the same ops on 1,500 real paths from
+the captured effect inputs.
+
+**Ported on it**: `fat_tube`, `offset_fill`, `invert`, `brush`, `shape` (bit-identical; `brush`
+and `shape` share `brush::{prepare_strokes, stamp, rings, grow}`, `shape` reuses the pen port's
+flattening), and the compositor.
+**Not yet**: `ribbon` (1250-line closure: `_ribbon_geometry`, `_ribbon_fracture`,
+`make_valid`), `hatch_fill` (`affinity.rotate`, prepared `contains`, `LinearRing`),
+`bitmap` (`make_valid`, `box` grid, prepared), `contract_expand` (`make_valid`),
+`offset_fill_v2` (numpy + `orient` + prepared). `make_valid` is shapely 2.1's
+`GEOSMakeValidWithParams` (method "linework", keep_collapsed): add it to `poly` with the
+same parameters when the first of these is ported. Each is now "port the Python loops, call
+`poly`"; the parity harness picks a registered port up automatically (capture its real
+inputs with `capture.py ID` first).
 
 ### D. external (7)
 
@@ -385,6 +478,75 @@ scipy's `gaussian_filter` and sparse eigensolvers). `second_reading` also seeds
 creates one unseeded `random.Random()` (`_second_reading.py:305`), which is
 nondeterministic by design and cannot have a parity test at that point.
 
+## The compositor (`src/compose.rs`, 2026-11-20)
+
+`compose::resolve_project(project, source_geometry, pen_diameters, sources_given)` is
+`compose.resolve_project` without its caches (they are pure accelerators; Python's own tests pin
+cached == uncached): `groups.placed_project` (group transform chain with `groups.mul` ported
+literally, group visibility), the transform, the effect stack through the registry with the
+same `EffectContext` (placed (e, f), `effect_seed` or `sha256(id)[:4]`, the paper guide, the
+pen's line diameter), regions bottom to top (`cut`: `clip_paths_inside` + `clip_paths` +
+the region's effects on the inside; `continuous`: `region_stitch_paths`), and occlusion top
+to bottom with the global channel and one per group letter (`build_mask` with even-odd fills,
+`quad_segs=16` stroke bands and signed margins; `clip_paths` with its bounds and prepared
+`intersects` rejects, `_dedupe`, the survived-closed `filled` rule).
+
+Input is the project as `Project.model_dump(mode="json")` (the saved `project.json` structure,
+after Python's load-time validators), pen line diameters by pen id (`Session.pens()`), and the
+source geometry `Session.resolved()` hands `resolve_project`. The engine does not yet generate
+sources itself: a layer whose generator is not ported, an enabled effect that is not ported, or
+a visible tween layer makes the whole resolve return `Unsupported([ids])` instead of guessing.
+With `sources_given` (CLI `compose REQ OUT N given`) generator layers resolve from the supplied
+geometry, which checks the compositor on projects whose generators are not ported yet.
+Out of scope, reported as blockers where they occur: tween layers and animation families
+(`master_t`, `_materialize_tweens`, `tween_input_transform`), sheets / staging, plot-pass
+transforms, `flatten_to_document`.
+
+Parity (`parity.py --compose`, `parity/compose.py`): every real project (scratch copies) via
+`Session.resolved()` (default master t) vs Rust on the same recorded inputs, layer by layer,
+coordinates as raw bits; plus 40 synthetic projects built to hit every branch (filled nests,
+stroke bands, dots, margins +-, group channels A/B, `draw` / `receives_occlusion` off, nested
+group transforms and hidden groups, `-0.0` translations, regions cut and continuous with
+ported effects, pens of 0.1 / 0.8 mm, explicit effect seeds): all 40 identical.
+
+Real projects (26, recovery snapshots excluded): **14 resolve fully in Rust, identical** (every
+layer, every coordinate); 8 more are identical with Python's generated sources given (their
+compositor work, occlusion included, is checked; only a generator is missing); 4 are blocked by
+an effect or tweens; 0 differ. Occlusion and regions are exercised for real: `earlobe` (2
+occluders), `teste` (a region, 2 occluders, `fat_tube`), `angels` and `anan` (1 and 7
+occluders, sources given).
+
+| project | layers | resolved points | Python (uncached) | Rust | speedup |
+|---|---|---|---|---|---|
+| Mosca 2 _ first encounter | 1 | 12,266 | 3.0 ms | 0.04 ms | 76x |
+| alar3 | 1 | 61,986 | 978 ms | 10.2 ms | 96x |
+| anim test | 19 | 205,085 | 47.9 ms | 0.48 ms | 101x |
+| earlobe | 4 | 5,931 | 2.1 ms | 0.13 ms | 16x |
+| ester | 2 | 17,035 | 4.8 ms | 0.08 ms | 58x |
+| firstcohen | 1 | 96,881 | 332 ms | 7.8 ms | 43x |
+| pr0nch | 3 | 1,037 | 0.2 ms | 0.01 ms | 36x |
+| regimes-ce-A4 | 1 | 30,491 | 7.2 ms | 0.08 ms | 85x |
+| stone | 1 | 25,039 | 1397 ms | 1081 ms | 1.3x (`offset_fill`: GEOS) |
+| t1, t2, t3 | 1 | 43-53 | 0.02 ms | 0.003 ms | 7-8x |
+| teste | 6 | 84,724 | 1865 ms | 1184 ms | 1.6x (`fat_tube` + occlusion: GEOS) |
+| yoyomah | 3 | 1,037 | 0.2 ms | 0.01 ms | 34x |
+
+Times are min of 3, single thread, the whole `resolve_project` (effects included) on both
+sides; Python without its session caches, as Rust has none.
+
+**Migration priority** (what blocks a full Rust resolve, by projects blocked):
+| # | blocker | projects blocked | of which blocked by it alone |
+|---|---|---|---|
+| 1 | `gesture_studies` (research kit, E) | 3 | 2 (first-compo-grammar, study-morpho-1) |
+| 2 | tween layers / animation | 3 | 2 (sentinel, untitled) |
+| 3 | `fast_marching_contours` (image kit, E) | 2 | 2 (anan, anand) |
+| 4 | `linedraw_v3` | 1 | 1 (angels) |
+| 5 | `hand_drift` | 1 | 1 (nibblepop) |
+| 6 | `second_reading` | 1 | 1 (sketchywa) |
+| 7 | `fast_marching_topo` | 1 | 0 (flat: + tween) |
+| 8 | `hatch_fill` | 1 | 0 (gest-3-incomplete: + gesture_studies) |
+| 9 | `glyphgram`, `lineart_hatch` | 1 | 0 (mudra1 needs both) |
+
 ## RNG inventory
 
 | Generator | Where | In the crate |
@@ -398,10 +560,15 @@ nondeterministic by design and cannot have a parity test at that point.
 ## Next steps, in order of value
 
 1. ~~The image sampler (A)~~: done, with 13 image modules on top of it.
-2. The resolve pipeline around the modules (`compose.transform_paths`, effect stacks,
-   regions, tweens), so a whole layer can resolve in Rust; ported modules already run by id.
-3. GEOS through its C API (C), starting with occlusion and `offset_fill` / `invert`.
-4. numpy's PCG64 + ziggurat (B): unlocks `magnetic_field`, `homeostat`, `venation`, and with
+2. ~~The resolve pipeline~~ and ~~GEOS~~: done (compositor without tweens; 5 polygon modules).
+3. By the compositor's blocker list: `gesture_studies` and tweens (3 projects each), then
+   `fast_marching_contours` (2), then one each. Tweens (`tween.py`, `_materialize_tweens`,
+   master t) are the largest pure-engine piece left; `gesture_studies` is a research kit (E).
+   `hatch_fill` and `ribbon` are the next polygon modules; `make_valid` joins `poly` with them.
+4. Sources in Rust: the compositor still takes Python's source geometry. Running ported
+   generators inside the resolve (and the `gencache` snapshot rules) is what makes a resolve
+   need no Python at all.
+5. numpy's PCG64 + ziggurat (B): unlocks `magnetic_field`, `homeostat`, `venation`, and with
    scipy's `gaussian_filter` / EDT the `lineart_*` pair (the image side is ready).
-5. Re-run `parity.py` and `parity.py --image` on the Pi before trusting any port there (libm
+6. Re-run `parity.py`, `--image`, `--poly` and `--compose` on the Pi before trusting any port there (libm
    differs; the image foundation's resampling coefficients go through libm `sin`).

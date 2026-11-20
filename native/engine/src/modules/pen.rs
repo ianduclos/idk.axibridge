@@ -13,7 +13,7 @@ use crate::registry::SourceModule;
 
 const BED_WIDTH: f64 = 300.0;
 const BED_HEIGHT: f64 = 218.0;
-const MAX_ANCHORS: usize = 2000;
+pub const MAX_ANCHORS: usize = 2000;
 const MAX_FLATTEN_DEPTH: u32 = 16;
 
 #[derive(Clone, Debug)]
@@ -45,7 +45,7 @@ fn handle(name: &str, v: Option<&Value>) -> Result<Option<Pt>, String> {
     }
 }
 
-fn read_anchor(v: &Value) -> Result<PenAnchor, String> {
+pub fn read_anchor(v: &Value) -> Result<PenAnchor, String> {
     let m = v.as_object().ok_or("PenAnchor: not an object")?;
     let x = coerce_float("x", m.get("x").ok_or("PenAnchor.x: field required")?)?;
     let y = coerce_float("y", m.get("y").ok_or("PenAnchor.y: field required")?)?;
@@ -87,7 +87,7 @@ impl FromParams for PenParams {
 }
 
 /// `_clamp_xy`: one bed-size of margin around the bed
-fn clamp_xy(x: f64, y: f64) -> Pt {
+pub fn clamp_xy(x: f64, y: f64) -> Pt {
     (min(2.0 * BED_WIDTH, max(-BED_WIDTH, x)), min(2.0 * BED_HEIGHT, max(-BED_HEIGHT, y)))
 }
 
@@ -122,7 +122,7 @@ fn flatten_cubic(out: &mut Vec<Pt>, p0: Pt, p1: Pt, p2: Pt, p3: Pt, tol: f64, de
 }
 
 /// `_flatten_subpath`
-fn flatten_subpath(sp: &PenSubpath, tol: f64) -> Vec<Pt> {
+pub fn flatten_subpath(sp: &PenSubpath, tol: f64) -> Vec<Pt> {
     let a = &sp.anchors;
     let mut pairs: Vec<(&PenAnchor, &PenAnchor)> = a.iter().zip(a.iter().skip(1)).collect();
     if sp.closed && a.len() >= 2 {

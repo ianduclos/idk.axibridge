@@ -1,0 +1,205 @@
+//! `offset_fill` <- axibridge/effects/offset_fill.py
+//!
+//! Filled closed shapes become concentric inward offsets of their outline
+//! (GEOS negative buffers, even-odd assembled with `symmetric_difference`),
+//! with an optional medial tail (bisected erosion) where a limb dies and an
+//! optional opening (`round_center`) per level. Same GEOS calls, same order.
+
+use crate::context::EffectContext;
+use crate::geom::poly::{self, Buffer, Cap, Geom, GeomLike, GeomOps, Join, POLYGON};
+use crate::geom::{is_closed, Path, Pt};
+use crate::params::{ge_le, FromParams, Params};
+use crate::registry::EffectModule;
+
+const MITRE_LIMIT: f64 = 3.0;
+const TAIL_STEPS: usize = 6;
+const MIN_RING_LEN: f64 = 0.05;
+const MIN_ROUND_R: f64 = 0.05;
+const MIN_TAIL_GAP: f64 = 0.5;
+
+pub struct OffsetFillParams {
+    pub spacing: f64,
+    pub max_rings: i64,
+    pub join: Join,
+    pub round_center: f64,
+    pub outline: bool,
+    pub medial_tail: bool,
+    pub simplify: f64,
+    pub smooth: i64,
+}
+
+impl FromParams for OffsetFillParams {
+    fn read(r: &mut Params) -> Result<Self, String> {
+        Ok(OffsetFillParams {
+            spacing: r.float("spacing", 2.0, ge_le(0.2, 20.0))?,
+            max_rings: r.int("max_rings", 24, ge_le(1.0, 200.0))?,
+            join: match r.choice("join_style", "mitre", &["mitre", "round", "bevel"])?.as_str() {
+                "round" => Join::Round,
+                "bevel" => Join::Bevel,
+                _ => Join::Mitre,
+            },
+            round_center: r.float("round_center", 0.0, ge_le(0.0, 1.0))?,
+            outline: r.bool("outline", true)?,
+            medial_tail: r.bool("medial_tail", true)?,
+            simplify: r.float("simplify", 0.05, ge_le(0.0, 1.0))?,
+            smooth: r.int("smooth", 8, ge_le(2.0, 16.0))?,
+        })
+    }
+}
+
+/// `poly.buffer(-d, quad_segs=smooth, join_style=..., mitre_limit=3)`
+fn erode(g: &impl GeomOps, d: f64, p: &OffsetFillParams) -> Result<Geom, String> {
+    g.buffer(-d, &Buffer { quad_segs: p.smooth as i32, cap: Cap::Round, join: p.join, mitre_limit: MITRE_LIMIT,
+                           single_sided: false })
+}
+
+/// `_polygons`: the non-empty polygons of a result, as owned clones.
+fn polygons(g: &Geom) -> Vec<Geom> {
+    if g.is_empty() {
+        return Vec::new();
+    }
+    g.parts().into_iter().filter(|p| p.type_id() == POLYGON && !p.is_empty()).map(|p| p.to_owned_geom()).collect()
+}
+
+fn level(region: &Geom, depth: f64, p: &OffsetFillParams) -> Result<Vec<Geom>, String> {
+    if p.round_center <= 0.0 {
+        return Ok(polygons(&erode(region, depth, p)?));
+    }
+    let mut r = p.round_center * depth;
+    while r > MIN_ROUND_R {
+        let eroded = erode(region, depth + r, p)?;
+        if !eroded.is_empty() {
+            let open = Buffer { quad_segs: p.smooth as i32, join: Join::Round, ..Buffer::METHOD };
+            return Ok(polygons(&eroded.buffer(r, &open)?));
+        }
+        r /= 2.0;
+    }
+    Ok(polygons(&erode(region, depth, p)?))
+}
+
+fn rings(poly: &Geom, p: &OffsetFillParams) -> Result<Vec<Vec<Pt>>, String> {
+    let mut out = Vec::new();
+    let mut all = vec![poly.exterior()];
+    all.extend(poly.interiors());
+    for ring in all {
+        let (pts, len) = if p.simplify > 0.0 {
+            let line = ring.simplify(p.simplify)?;
+            (line.coords(), line.length())
+        } else {
+            (ring.coords(), ring.length())
+        };
+        if pts.len() < 4 || len < MIN_RING_LEN {
+            continue;
+        }
+        let mut pts = pts;
+        if pts[0] != pts[pts.len() - 1] {
+            pts.push(pts[0]);
+        }
+        out.push(pts);
+    }
+    Ok(out)
+}
+
+fn medial_tail(poly: &Geom, p: &OffsetFillParams) -> Result<Vec<Vec<Pt>>, String> {
+    let (mut lo, mut hi) = (0.0f64, p.spacing);
+    let mut best: Option<Geom> = None;
+    for _ in 0..TAIL_STEPS {
+        let mid = (lo + hi) / 2.0;
+        let found = polygons(&erode(poly, mid, p)?);
+        if found.is_empty() {
+            hi = mid;
+        } else {
+            // max(found, key=area): the first maximum
+            let mut bi = 0;
+            let mut ba = found[0].area();
+            for (i, g) in found.iter().enumerate().skip(1) {
+                let a = g.area();
+                if a > ba {
+                    ba = a;
+                    bi = i;
+                }
+            }
+            best = Some(found.into_iter().nth(bi).unwrap());
+            lo = mid;
+        }
+    }
+    match best {
+        Some(b) if lo >= MIN_TAIL_GAP * p.spacing => rings(&b, p),
+        _ => Ok(Vec::new()),
+    }
+}
+
+pub struct OffsetFill;
+
+impl EffectModule for OffsetFill {
+    type P = OffsetFillParams;
+    const ID: &'static str = "offset_fill";
+
+    fn apply(paths: &[Path], p: &OffsetFillParams, ctx: &EffectContext) -> Vec<Path> {
+        Self::try_apply(paths, p, ctx).expect("offset_fill")
+    }
+
+    fn try_apply(paths: &[Path], p: &OffsetFillParams, _ctx: &EffectContext) -> Result<Vec<Path>, String> {
+        let mut out = Vec::new();
+        let mut shapes: Vec<Geom> = Vec::new();
+        for path in paths {
+            let pts = &path.points;
+            if !(path.filled && is_closed(pts)) {
+                out.push(path.clone());
+                continue;
+            }
+            if p.outline {
+                out.push(path.clone());
+            }
+            let mut g = Geom::polygon(pts)?;
+            if !g.is_valid()? {
+                g = g.buffer(0.0, &Buffer::METHOD)?;
+            }
+            if !g.is_empty() {
+                shapes.push(g);
+            }
+        }
+        if shapes.is_empty() {
+            return Ok(out);
+        }
+        let mut it = shapes.into_iter();
+        let mut region = it.next().unwrap();
+        for g in it {
+            region = region.symmetric_difference(&g)?;
+        }
+        let mut lvl = polygons(&region);
+        if lvl.is_empty() {
+            return Ok(out);
+        }
+        let region = poly::unary_union(&lvl)?;
+        for k in 1..=p.max_rings {
+            let deeper = level(&region, k as f64 * p.spacing, p)?;
+            if p.medial_tail {
+                for g in &lvl {
+                    let mut hit = false;
+                    for d in &deeper {
+                        if d.intersects(g)? {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if !hit {
+                        for ring in medial_tail(g, p)? {
+                            out.push(Path::open(ring));
+                        }
+                    }
+                }
+            }
+            if deeper.is_empty() {
+                break;
+            }
+            for g in &deeper {
+                for ring in rings(g, p)? {
+                    out.push(Path::open(ring));
+                }
+            }
+            lvl = deeper;
+        }
+        Ok(out)
+    }
+}
