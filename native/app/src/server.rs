@@ -116,6 +116,25 @@ pub struct ProjectLayer {
     /// Set on the keyframes of an animation: visibility and occlusion belong to its master.
     #[serde(default)]
     pub animation_owner_id: Option<String>,
+    /// The group the layer is in; `None` at the top level.
+    #[serde(default)]
+    pub group_id: Option<String>,
+    /// False when an ungrouped hidden group left the layer hidden with it.
+    #[serde(default = "yes")]
+    pub inherited_visible: bool,
+}
+
+/// A layer group (`LayerGroup` in compose.py): a name, a parent and an eye over consecutive layers.
+#[derive(Clone, Deserialize)]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default = "yes")]
+    pub visible: bool,
+    #[serde(default = "yes")]
+    pub inherited_visible: bool,
 }
 
 /// The parts of the project the app reads.
@@ -123,9 +142,25 @@ pub struct ProjectLayer {
 pub struct Project {
     pub name: String,
     pub layers: Vec<ProjectLayer>,
+    /// The layer groups; the drawing order stays `layers`.
+    #[serde(default)]
+    pub groups: Vec<Group>,
     /// "portrait" or "landscape": a display-only choice, the geometry stays in the machine frame.
     #[serde(default)]
     pub view: Option<String>,
+    /// Changed since its last save (the engine's recovery status).
+    #[serde(default)]
+    pub dirty: bool,
+}
+
+/// A recovery the engine offers: a project kept from a session that ended with unsaved work.
+#[derive(Clone, Deserialize)]
+pub struct Recovery {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<Value>,
 }
 
 /// A source or effect module as `/api/state` describes it: its label, the JSON Schema of its
@@ -139,14 +174,24 @@ pub struct Module {
     pub defaults: serde_json::Map<String, Value>,
     #[serde(default = "yes")]
     pub available: bool,
+    /// False for a superseded generator: its layers still resolve, but it is not offered for new ones.
+    #[serde(default = "yes")]
+    pub listed: bool,
+    #[serde(default)]
+    pub description: String,
+    /// The module library's categories (`bench` for a generator with a working bench).
+    #[serde(default)]
+    pub library_categories: Vec<String>,
 }
 
-/// The engine's modules, by id, and the effects in the engine's order for the Add menu.
+/// The engine's modules, by id, and the effects and generators in the engine's order for the Add menu and the
+/// module browser.
 #[derive(Clone, Default)]
 pub struct Modules {
     pub sources: HashMap<String, Module>,
     pub effects: HashMap<String, Module>,
     pub effect_order: Vec<String>,
+    pub source_order: Vec<String>,
 }
 
 /// A pen of the machine's pen library.
@@ -195,6 +240,8 @@ pub struct Catalog {
 
 pub struct Loaded {
     pub project: Project,
+    /// The recoveries offered at start: empty unless this is the engine's first offer and it has some.
+    pub recoveries: Vec<Recovery>,
     /// The saved projects the engine can open, by name.
     pub projects: Vec<String>,
     pub modules: Modules,
@@ -213,16 +260,47 @@ fn parse(url: &str, response: Result<ureq::Response, ureq::Error>) -> Result<Val
         }
         Err(error) => return Err(format!("{url}: {error}")),
     };
-    let body = response.into_string().map_err(|e| e.to_string())?;
-    serde_json::from_str(&body).map_err(|e| format!("{url}: {e}"))
+    // Read whole: a large drawing's geometry is past `into_string`'s 10 MB cap.
+    serde_json::from_reader(std::io::BufReader::new(response.into_reader())).map_err(|e| format!("{url}: {e}"))
 }
 
 fn get(url: &str) -> Result<Value, String> {
     parse(url, ureq::get(url).call())
 }
 
+/// This window's name in the engine's `project` events (`X-Axb-Client`, the web app's header): its own edits are
+/// not news to it.
+pub fn client() -> &'static str {
+    static CLIENT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+        format!("native-{}-{nanos:x}", std::process::id())
+    })
+}
+
 fn send(method: &str, url: &str, body: Value) -> Result<Value, String> {
-    parse(url, ureq::request(method, url).send_json(body))
+    parse(url, ureq::request(method, url).set("X-Axb-Client", client()).send_json(body))
+}
+
+/// Follows the engine's event stream for good: `changed` is set whenever another client (the web app, an agent)
+/// changed the project, and `wake` called. Reconnects after a second when the stream ends.
+pub fn follow(base: String, changed: Arc<std::sync::atomic::AtomicBool>, wake: impl Fn() + Send + 'static) {
+    use std::io::BufRead as _;
+    std::thread::spawn(move || {
+        loop {
+            if let Ok(response) = ureq::get(&format!("{base}/api/events")).call() {
+                for line in std::io::BufReader::new(response.into_reader()).lines() {
+                    let Ok(line) = line else { break };
+                    let Some(event) = line.strip_prefix("data: ").and_then(|data| serde_json::from_str::<Value>(data).ok()) else { continue };
+                    if event["type"] == "project" && event["origin"].as_str() != Some(client()) {
+                        changed.store(true, std::sync::atomic::Ordering::SeqCst);
+                        wake();
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    });
 }
 
 fn resolved(base: &str) -> Result<Resolved, String> {
@@ -246,10 +324,13 @@ pub fn load(base: &str) -> Result<Loaded, String> {
     };
     let effects = list("effects")?;
     let effect_order = effects.iter().map(|module| module.id.clone()).collect();
+    let sources = list("sources")?;
+    let source_order = sources.iter().map(|module| module.id.clone()).collect();
     let modules = Modules {
-        sources: list("sources")?.into_iter().map(|module| (module.id.clone(), module)).collect(),
+        sources: sources.into_iter().map(|module| (module.id.clone(), module)).collect(),
         effects: effects.into_iter().map(|module| (module.id.clone(), module)).collect(),
         effect_order,
+        source_order,
     };
     // The library's hands come from the Gesture Studies endpoint; without it a hand is a text field.
     let hands = get(&format!("{base}/api/gesture-studies")).ok().and_then(|studies| {
@@ -267,7 +348,10 @@ pub fn load(base: &str) -> Result<Loaded, String> {
         hands,
     };
     let projects = get(&format!("{base}/api/projects")).ok().and_then(|names| serde_json::from_value(names).ok()).unwrap_or_default();
-    Ok(Loaded { project: project(base)?, projects, modules, catalog, resolved: resolved(base)? })
+    // The engine offers its recoveries once per run, to the first window that asks while nothing is unsaved.
+    let recovery = get(&format!("{base}/api/recovery")).unwrap_or(Value::Null);
+    let recoveries = if recovery["offered"].as_bool() == Some(true) { serde_json::from_value(recovery["entries"].clone()).unwrap_or_default() } else { Vec::new() };
+    Ok(Loaded { project: project(base)?, recoveries, projects, modules, catalog, resolved: resolved(base)? })
 }
 
 /// The pen library and the project's assets, as `/api/state` lists them.
@@ -289,7 +373,7 @@ fn upload(base: &str, path: &std::path::Path) -> Result<(String, Vec<Asset>), St
     body.extend_from_slice(&bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let url = format!("{base}/api/assets");
-    let sent = ureq::post(&url).set("Content-Type", &format!("multipart/form-data; boundary={boundary}")).send_bytes(&body);
+    let sent = ureq::post(&url).set("X-Axb-Client", client()).set("Content-Type", &format!("multipart/form-data; boundary={boundary}")).send_bytes(&body);
     let value = parse(&url, sent)?;
     let stored = value["name"].as_str().ok_or_else(|| format!("{url}: no name in the answer"))?.to_owned();
     Ok((stored, assets_of(&value["assets"])))
@@ -310,6 +394,40 @@ pub enum Change {
     Open(String),
     /// No change: read the project again.
     Reload,
+    /// No change here: another client changed the project; read it again.
+    Sync,
+    /// Any other stored change: one request (`method` on `path` with `body`), one undo step on the engine. `what`
+    /// names it for the status bar; `pick` says what is selected once it is stored.
+    Call { method: &'static str, path: String, body: Value, what: &'static str, pick: Pick },
+}
+
+/// What a [`Change::Call`] selects once it is stored, read from the engine's answer where it says which.
+#[derive(Clone, Debug)]
+pub enum Pick {
+    /// The selection stays.
+    Keep,
+    /// The layer the answer is (`{"id"}`): a new or duplicated layer.
+    Layer,
+    /// The targets the answer lists (`{"targets": [{"kind", "id"}]}`).
+    Targets,
+    /// The group the answer holds (`{"group": {"id"}}`).
+    Group,
+    /// These ids, layers or groups, whatever the answer.
+    Ids(Vec<String>),
+}
+
+impl Pick {
+    /// The ids to select from the engine's `answer`; `None` keeps the selection.
+    fn ids(&self, answer: &Value) -> Option<Vec<String>> {
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        match self {
+            Pick::Keep => None,
+            Pick::Layer => text(&answer["id"]).map(|id| vec![id]),
+            Pick::Targets => Some(answer["targets"].as_array().map(|targets| targets.iter().filter_map(|t| text(&t["id"])).collect()).unwrap_or_default()),
+            Pick::Group => text(&answer["group"]["id"]).map(|id| vec![id]),
+            Pick::Ids(ids) => Some(ids.clone()),
+        }
+    }
 }
 
 /// A candidate effect stack to preview, read-only.
@@ -321,8 +439,17 @@ pub struct Preview {
 pub enum Outcome {
     /// One layer's lines under a candidate stack, in paper space before occlusion.
     Preview { layer: String, lines: Vec<Vec<[f64; 2]>>, seconds: f64 },
-    /// The project and its resolved geometry after a change.
-    Project { project: Project, resolved: Resolved, what: &'static str, seconds: f64, lists: Option<(Vec<Pen>, Vec<Asset>)> },
+    /// The project and its resolved geometry after a change; `select`, the layers and groups to select now.
+    Project {
+        project: Project,
+        resolved: Resolved,
+        what: &'static str,
+        seconds: f64,
+        lists: Option<(Vec<Pen>, Vec<Asset>)>,
+        select: Option<Vec<String>>,
+        /// The saved projects, read again after a save or an open.
+        projects: Option<Vec<String>>,
+    },
     /// An asset was stored under `name`; `assets` is the project's list after it.
     Uploaded { name: String, assets: Vec<Asset> },
     Failed(String),
@@ -369,23 +496,31 @@ impl Worker {
                         Err(error) => Outcome::Failed(error),
                     }
                 } else if let Some(change) = change {
+                    let keep = |sent: Result<Value, String>| sent.map(|_| None);
                     let (sent, what) = match change {
-                        Change::Patch { layer, patch, what } => (send("PATCH", &format!("{base}/api/layers/{layer}"), patch).map(drop), what),
+                        Change::Patch { layer, patch, what } => (keep(send("PATCH", &format!("{base}/api/layers/{layer}"), patch)), what),
                         Change::Regenerate { layer, params } => {
                             let body = json!({ "params": params, "coalesce": false });
-                            (send("POST", &format!("{base}/api/layers/{layer}/regenerate"), body).map(drop), "regenerated")
+                            (keep(send("POST", &format!("{base}/api/layers/{layer}/regenerate"), body)), "regenerated")
                         }
-                        Change::Upload(_) => (Ok(()), "uploaded"),
-                        Change::Undo => (send("POST", &format!("{base}/api/undo"), json!({})).map(drop), "undo"),
-                        Change::Redo => (send("POST", &format!("{base}/api/redo"), json!({})).map(drop), "redo"),
-                        Change::Open(name) => (send("POST", &format!("{base}/api/project/load"), json!({ "name": name })).map(drop), "opened"),
-                        Change::Reload => (Ok(()), "reloaded"),
+                        Change::Upload(_) => (Ok(None), "uploaded"),
+                        Change::Undo => (keep(send("POST", &format!("{base}/api/undo"), json!({}))), "undo"),
+                        Change::Redo => (keep(send("POST", &format!("{base}/api/redo"), json!({}))), "redo"),
+                        Change::Open(name) => (keep(send("POST", &format!("{base}/api/project/load"), json!({ "name": name }))), "opened"),
+                        Change::Reload => (Ok(None), "reloaded"),
+                        Change::Sync => (Ok(None), "synced"),
+                        Change::Call { method, path, body, what, pick } => (send(method, &format!("{base}{path}"), body).map(|answer| pick.ids(&answer)), what),
                     };
-                    let read = sent.and_then(|()| Ok((project(&base)?, resolved(&base)?)));
+                    let read = sent.and_then(|select| Ok((project(&base)?, resolved(&base)?, select)));
                     // Reading or opening a project also reads the pens and assets again.
-                    let lists = matches!(what, "reloaded" | "opened").then(|| lists(&base)).flatten();
+                    let lists = matches!(what, "reloaded" | "opened" | "new project" | "synced").then(|| lists(&base)).flatten();
+                    let projects = matches!(what, "reloaded" | "opened" | "new project" | "saved")
+                        .then(|| get(&format!("{base}/api/projects")).ok().and_then(|names| serde_json::from_value(names).ok()))
+                        .flatten();
                     match read {
-                        Ok((project, resolved)) => Outcome::Project { project, resolved, what, seconds: start.elapsed().as_secs_f64(), lists },
+                        Ok((project, resolved, select)) => {
+                            Outcome::Project { project, resolved, what, seconds: start.elapsed().as_secs_f64(), lists, select, projects }
+                        }
                         Err(error) => Outcome::Failed(error),
                     }
                 } else if let Some(preview) = preview {

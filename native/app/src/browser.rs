@@ -1,0 +1,166 @@
+//! The module browser of New Layer: a dialog with a search field over the engine's generators, grouped as the web
+//! app's generator select groups them (Benches, Procedural, Image-driven; superseded generators left out). Add, a
+//! double click or Enter makes a layer of the chosen one with its defaults.
+
+use crate::Scene;
+use crate::server::{Module, Modules};
+use craft::behavior::{DisplayOrder, ItemSource, Selection};
+use craft::ui::contract::{Bind, CollectionEvent, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::dialog::Dialog;
+use craft::ui::list::{List, ListRow};
+use craft::ui::runtime::overlay::CloseReason;
+use craft::ui::sections::{DialogRole, FooterButton};
+use craft::ui::text::TextField;
+use egui::Ui;
+use serde_json::Value;
+use std::borrow::Cow;
+
+/// The browser while it is open.
+pub struct Browser {
+    open: bool,
+    query: String,
+    selection: Selection<String>,
+}
+
+impl Browser {
+    pub fn new() -> Self {
+        Browser { open: true, query: String::new(), selection: Selection::default() }
+    }
+}
+
+/// A row of the list: a group's heading, or a generator by id.
+enum Row {
+    Heading(&'static str),
+    Module { id: String, label: String },
+}
+
+struct Rows(Vec<Row>);
+
+impl Rows {
+    fn label(&self, at: usize) -> &str {
+        match &self.0[at] {
+            Row::Heading(label) => label,
+            Row::Module { label, .. } => label,
+        }
+    }
+}
+
+impl DisplayOrder<String> for Rows {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn key(&self, at: usize) -> String {
+        match &self.0[at] {
+            Row::Heading(label) => format!("#{label}"),
+            Row::Module { id, .. } => id.clone(),
+        }
+    }
+
+    fn is_section(&self, at: usize) -> bool {
+        matches!(self.0[at], Row::Heading(_))
+    }
+
+    fn text(&self, at: usize) -> Option<Cow<'_, str>> {
+        Some(Cow::Borrowed(self.label(at)))
+    }
+}
+
+impl ItemSource<String> for Rows {}
+
+/// Whether a generator's params name an image asset: the web's "Image-driven" group.
+fn uses_image(module: &Module) -> bool {
+    let Some(properties) = module.schema.get("properties").and_then(Value::as_object) else { return false };
+    properties.values().any(|spec| {
+        let direct = spec.get("format").and_then(Value::as_str) == Some("asset");
+        let any = spec.get("anyOf").and_then(Value::as_array).is_some_and(|options| options.iter().any(|o| o.get("format").and_then(Value::as_str) == Some("asset")));
+        direct || any
+    })
+}
+
+/// The listed generators matching `query` (by label or id, else by description; case folded), under their group
+/// headings.
+fn rows(modules: &Modules, query: &str) -> Rows {
+    let query = query.trim().to_lowercase();
+    let named = |module: &Module| [&module.label, &module.id].iter().any(|text| text.to_lowercase().contains(&query));
+    let described = |module: &Module| module.description.to_lowercase().contains(&query);
+    let all: Vec<&Module> = modules.source_order.iter().filter_map(|id| modules.sources.get(id)).filter(|module| module.listed).collect();
+    // A match by name hides the matches found only in a description.
+    let by_name = all.iter().any(|module| named(module));
+    let listed: Vec<&Module> = all.into_iter().filter(|module| query.is_empty() || named(module) || (!by_name && described(module))).collect();
+    let bench = |module: &Module| module.library_categories.iter().any(|category| category == "bench");
+    let groups: [(&'static str, Box<dyn Fn(&Module) -> bool>); 3] = [
+        ("Benches", Box::new(bench)),
+        ("Procedural", Box::new(move |module: &Module| !bench(module) && !uses_image(module))),
+        ("Image-driven", Box::new(move |module: &Module| !bench(module) && uses_image(module))),
+    ];
+    let mut out = Vec::new();
+    for (heading, belongs) in groups {
+        let members: Vec<&&Module> = listed.iter().filter(|module| belongs(module)).collect();
+        if members.is_empty() {
+            continue;
+        }
+        out.push(Row::Heading(heading));
+        out.extend(members.into_iter().map(|module| Row::Module { id: module.id.clone(), label: module.label.clone() }));
+    }
+    Rows(out)
+}
+
+impl Scene {
+    pub fn open_browser(&mut self) {
+        self.browser = Some(Browser::new());
+    }
+}
+
+/// Shows the browser while it is open; a generator chosen makes its layer.
+pub fn show(ui: &mut Ui, scene: &mut Scene) {
+    let Some(browser) = scene.browser.as_mut() else { return };
+    // The dialog and the search field take Enter before the body could see it: it is read here, first.
+    let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
+    let rows = rows(&scene.modules, &browser.query);
+    // The lead is always a generator that is shown: Enter adds the first match of what was typed.
+    let keys: Vec<String> = (0..rows.len()).filter(|at| !rows.is_section(*at)).map(|at| rows.key(at)).collect();
+    if browser.selection.lead.as_ref().is_none_or(|lead| !keys.contains(lead)) {
+        browser.selection = keys.first().cloned().map(Selection::single).unwrap_or_default();
+    }
+    let mut chosen = None;
+    let Browser { open, query, selection } = browser;
+    let shown = Dialog::new("New Layer")
+        .opened(Bind::bound(open))
+        .buttons([FooterButton::new("Add", DialogRole::Accept), FooterButton::new("Cancel", DialogRole::Cancel)])
+        .show(ui, |ui, _| {
+            let _ = TextField::search("Search generators", Bind::bound(&mut *query)).show(ui);
+            // The list takes the height it needs and the dialog's body scrolls (a box of fixed height around the
+            // list did not hold it).
+            {
+                let out = List::<String>::new("Generators")
+                    .select(SelectMode::Single)
+                    .selection(Bind::bound(&mut *selection))
+                    .empty("No generator matches")
+                    .show_items(ui, &rows, &mut |key, icx| {
+                        let at = rows.index_of(key).unwrap_or(0);
+                        let row = ListRow::new(rows.label(at).to_owned()).state(icx.row.clone());
+                        if rows.is_section(at) { row.section_heading() } else { row }
+                    });
+                for event in out.events {
+                    if let CollectionEvent::Activate(key) = event
+                        && !key.starts_with('#')
+                    {
+                        chosen = Some(key);
+                    }
+                }
+            }
+        });
+    // An OK: the Add button (Cancel's index is 1), or Enter wherever the focus is in the dialog, which adds the
+    // generator the list leads with.
+    let accepted = (enter && *open) || shown.picked == Some(0) || (shown.picked.is_none() && matches!(shown.closed, Some(CloseReason::Enter | CloseReason::Activated)));
+    if accepted {
+        chosen = chosen.or_else(|| selection.lead.clone().filter(|lead| !lead.starts_with('#')));
+    }
+    if let Some(module) = chosen {
+        scene.browser = None;
+        scene.add_generator(&module);
+    } else if !scene.browser.as_ref().is_some_and(|browser| browser.open) {
+        scene.browser = None;
+    }
+}

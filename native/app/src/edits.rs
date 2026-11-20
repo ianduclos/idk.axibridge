@@ -76,7 +76,7 @@ impl Scene {
     }
 
     /// Sends the waiting edit: one PATCH or one regenerate, so one undo step.
-    fn send_unsaved(&mut self) {
+    pub fn send_unsaved(&mut self) {
         let Some(pending) = self.unsaved.take() else { return };
         let Some(layer) = self.layers.get(pending.at()) else { return };
         let id = layer.id.clone();

@@ -101,3 +101,9 @@ Not a final design; the direction his answers point in.
 - The Craft libraries are pinned to an unreleased branch; record anything that breaks when the pin
   moves.
 - Plot tab, timeline, benches, the module library and the gallery are all later than this list.
+- Layer operations and file basics (2026-11-20): Show only this layer is not wired (the engine has no
+  one-step way; N patches would be N undo steps); an eye click on a multi-selection is one patch, so
+  one undo step, per row. Alt-drag copies land beside the originals, not at the drop. The footer
+  still shows Photoshop's link, style, mask and adjustment buttons (the framework draws all seven).
+  The recovery offer at start is not driven by the check. The New Layer browser takes the window's
+  height (a fixed box around its list did not hold).

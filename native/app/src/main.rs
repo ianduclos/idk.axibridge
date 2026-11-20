@@ -14,13 +14,17 @@
 //! while the window runs (`control.rs`); with `--background` the window opens below every other window, so a
 //! scripted check can drive it without taking the screen.
 
+mod browser;
 mod control;
 mod edits;
 mod engine;
+mod file;
 mod form;
 mod inspector;
 mod layer_form;
 mod layers;
+mod ops;
+mod prompt;
 mod server;
 
 use craft::layers::ui::options::LayersSettings;
@@ -65,6 +69,36 @@ pub enum AppCmd {
     /// Opens a saved project; the menu rows carry the project's name as a parameter.
     #[command(label = "Open Project")]
     Open,
+    /// Replaces the project with a new, empty one (unsaved changes are asked about first).
+    #[command(label = "New Project", default = "Cmd+N")]
+    New,
+    /// Lists the saved projects to open one.
+    #[command(label = "Open…", default = "Cmd+O")]
+    OpenDialog,
+    /// Saves the project under its name.
+    #[command(label = "Save", default = "Cmd+S")]
+    Save,
+    /// Saves the project under a new name, which renames it.
+    #[command(label = "Save As…", default = "Cmd+Shift+S")]
+    SaveAs,
+    /// Opens the module browser to add a generator layer.
+    #[command(label = "New Layer…")]
+    NewLayer,
+    /// Duplicates the selected layers and groups (the web app's Cmd+D).
+    #[command(label = "Duplicate", default = "Cmd+D")]
+    Duplicate,
+    /// Deletes the selected layers and groups; Delete and Backspace run Edit's Delete.
+    #[command(label = "Delete Layer")]
+    DeleteLayer,
+    /// Asks for a new name for the lead row of the Layers panel.
+    #[command(label = "Rename Layer…")]
+    Rename,
+    /// Wraps the selection in a new group (the web app's Cmd+G).
+    #[command(label = "Group Layers", default = "Cmd+G")]
+    Group,
+    /// Dissolves the selected groups (the web app's Cmd+Shift+G).
+    #[command(label = "Ungroup", default = "Cmd+Shift+G")]
+    Ungroup,
 }
 
 /// One polyline in millimetres with its bounding box, colour, pen width and the layer it is on.
@@ -118,6 +152,23 @@ struct Scene {
     pens: Vec<(Color32, f64)>,
     /// Positions in `layers` of the selected layers; the last is the lead, which the inspector shows.
     selected: Vec<usize>,
+    /// The project's layer groups.
+    groups: Vec<server::Group>,
+    /// The selected groups, and whether the lead is a group (the inspector then shows none).
+    groups_selected: Vec<String>,
+    group_lead: bool,
+    /// The groups open in the Layers panel.
+    groups_open: HashSet<String>,
+    /// The New Layer module browser while it is open.
+    browser: Option<browser::Browser>,
+    /// The name prompt of a rename or Save As while it is open.
+    prompt: Option<prompt::NamePrompt>,
+    /// The file dialog (unsaved changes, Open, the recovery offer) while it is open.
+    file: Option<file::FileDialog>,
+    /// The project has changes since its last save, as the engine says.
+    dirty: bool,
+    /// Set by the event stream when another client changed the project (live sync).
+    external: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The layers whose effect rows are open in the panel.
     fx_open: HashSet<String>,
     layers_settings: LayersSettings,
@@ -178,7 +229,11 @@ impl Scene {
                     self.preview = Some((at, lines));
                     self.status = format!("preview {:.0} ms", seconds * 1000.0);
                 }
-                Outcome::Project { project, resolved, what, seconds, lists } => {
+                Outcome::Project { project, resolved, what, seconds, lists, select, projects } => {
+                    if let Some(projects) = projects {
+                        self.projects = projects;
+                    }
+                    self.dirty = project.dirty;
                     if let Some((pens, assets)) = lists {
                         self.catalog.pens = pens;
                         self.catalog.assets = assets;
@@ -193,7 +248,8 @@ impl Scene {
                     self.selected = selected.iter().filter_map(|id| project.layers.iter().position(|layer| layer.id == *id)).collect();
                     // Another project has none of the old layers, and a reload that lost the selection has no lead:
                     // start on the default layer.
-                    if what == "opened" || (what == "reloaded" && self.selected.is_empty()) {
+                    // A sync keeps what is still there and selects nothing in place of what went, as the web app's does.
+                    if matches!(what, "opened" | "new project") || (what == "reloaded" && self.selected.is_empty()) {
                         self.selected = default_selection(&project.layers, None);
                         self.fx_open = self.selected.iter().map(|at| project.layers[*at].id.clone()).collect();
                     }
@@ -206,6 +262,24 @@ impl Scene {
                         self.layers[at] = held;
                     }
                     self.name = project.name;
+                    self.groups = project.groups;
+                    let groups = &self.groups;
+                    self.groups_selected.retain(|id| groups.iter().any(|group| group.id == *id));
+                    self.groups_open.retain(|id| groups.iter().any(|group| group.id == *id));
+                    self.group_lead &= !self.groups_selected.is_empty();
+                    // An operation names what is selected after it; one that left nothing selectable starts on the
+                    // default layer.
+                    if let Some(ids) = select {
+                        self.select_ids(&ids);
+                        if self.selected.is_empty() && self.groups_selected.is_empty() {
+                            self.selected = default_selection(&self.layers, None);
+                        }
+                    }
+                    if what == "layer added"
+                        && let Some(layer) = self.selected.last().and_then(|at| self.layers.get(*at))
+                    {
+                        self.inspector.open_source(&layer.id);
+                    }
                     self.preview = None;
                     // The inspector shows the server's values again, unless a drag is still going.
                     self.generation += 1;
@@ -225,6 +299,25 @@ impl Scene {
                 Outcome::Failed(error) => self.status = error,
             }
         }
+    }
+}
+
+impl Scene {
+    /// Live sync: reads the project again after another client changed it, once nothing here is mid-gesture: no
+    /// pointer held, no text being typed, no edit of this window waiting or in flight. The window's own edits carry
+    /// its name to the engine and come back as no event, so they cause no second read.
+    fn sync_when_idle(&mut self, ctx: &egui::Context) {
+        use std::sync::atomic::Ordering;
+        if !self.external.load(Ordering::SeqCst) {
+            return;
+        }
+        let busy = self.worker.pending > 0 || self.unsaved.is_some() || ctx.input(|input| input.pointer.any_down()) || WindowHost::of(ctx).typing();
+        if busy {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            return;
+        }
+        self.external.store(false, Ordering::SeqCst);
+        self.worker.change(Change::Sync);
     }
 }
 
@@ -285,9 +378,12 @@ impl App {
         let Phase::Starting(started) = &self.phase else { return };
         let Ok(result) = started.try_recv() else { return };
         self.phase = match result {
-            Ok((url, loaded)) => {
+            Ok((url, mut loaded)) => {
                 self.base = Some(url.clone());
-                Phase::Ready(Box::new(state_of(url, loaded, self.select.take(), ctx)))
+                let recoveries = std::mem::take(&mut loaded.recoveries);
+                let mut state = state_of(url, loaded, self.select.take(), ctx);
+                state.scene.offer_recoveries(recoveries);
+                Phase::Ready(Box::new(state))
             }
             Err(error) => Phase::Failed(error),
         };
@@ -298,7 +394,17 @@ impl ShellApp for App {
     fn frame_input(&mut self) -> FrameInput {
         let off = || CommandState::new().enabled(false);
         // No clipboard yet; Undo and Redo stay on, and the engine says when there is nothing to step to.
-        let commands = CommandInput::new().state(EditCommands::Cut, off()).state(EditCommands::Copy, off()).state(EditCommands::Paste, off());
+        let mut commands = CommandInput::new().state(EditCommands::Cut, off()).state(EditCommands::Copy, off()).state(EditCommands::Paste, off());
+        // The layer commands need a selection; Ungroup a selected group.
+        let (any, group) = match &self.phase {
+            Phase::Ready(state) => (!state.scene.selection_ids().is_empty(), !state.scene.groups_selected.is_empty()),
+            _ => (false, false),
+        };
+        let on = |enabled: bool| CommandState::new().enabled(enabled);
+        for command in [AppCmd::Duplicate, AppCmd::DeleteLayer, AppCmd::Rename, AppCmd::Group] {
+            commands = commands.state(command, on(any));
+        }
+        commands = commands.state(AppCmd::Ungroup, on(group)).state(AppCmd::NewLayer, on(matches!(self.phase, Phase::Ready(_))));
         FrameInput::new(self.env.clone()).commands(commands)
     }
 
@@ -310,16 +416,30 @@ impl ShellApp for App {
         for fired in output.fired {
             if fired.command.id == open {
                 if let Some(name) = fired.command.params.get("name").and_then(Value::as_str) {
-                    scene.worker.change(Change::Open(name.to_owned()));
+                    scene.replace(file::Replace::Load(name.to_owned()));
                 }
                 continue;
             }
-            if AppCmd::from_ref(&fired.command) == Some(AppCmd::Reload) {
-                scene.worker.change(Change::Reload);
+            let selection = scene.selection_ids();
+            match AppCmd::from_ref(&fired.command) {
+                Some(AppCmd::Reload) => scene.worker.change(Change::Reload),
+                Some(AppCmd::New) => scene.replace(file::Replace::New),
+                Some(AppCmd::OpenDialog) => scene.ask_open(),
+                Some(AppCmd::Save) => scene.save(),
+                Some(AppCmd::SaveAs) => scene.ask_save_as(),
+                Some(AppCmd::NewLayer) => scene.open_browser(),
+                Some(AppCmd::Duplicate) => scene.duplicate_ids(&selection),
+                Some(AppCmd::DeleteLayer) => scene.delete_ids(&selection),
+                Some(AppCmd::Rename) => scene.ask_rename(selection.last()),
+                Some(AppCmd::Group) => scene.group_ids(&selection),
+                Some(AppCmd::Ungroup) => scene.ungroup_selection(),
+                _ => {}
             }
             match EditCommands::from_ref(&fired.command) {
                 Some(EditCommands::Undo) => scene.worker.change(Change::Undo),
                 Some(EditCommands::Redo) => scene.worker.change(Change::Redo),
+                // Delete and Backspace reach the app only when no text is being edited.
+                Some(EditCommands::Delete) => scene.delete_ids(&selection),
                 _ => {}
             }
         }
@@ -389,6 +509,10 @@ impl ShellApp for App {
                     .body_label("AxiBridge")
                     .body(body)
                     .show(ui, state.as_mut());
+                browser::show(ui, &mut state.scene);
+                prompt::show(ui, &mut state.scene);
+                file::show(ui, &mut state.scene);
+                state.scene.sync_when_idle(ui.ctx());
                 state.scene.store_when_released(ui.ctx());
                 // An Open panel needs no parent window; it shows free-standing on macOS.
                 state.scene.dialogs.show_pending(None::<&eframe::Frame>);
@@ -436,10 +560,11 @@ impl ShellApp for App {
             if let Phase::Ready(state) = &self.phase {
                 let scene = &state.scene;
                 control.note(control::AppState {
-                    selected: scene.selected.iter().filter_map(|at| scene.layers.get(*at)).map(|layer| layer.id.clone()).collect(),
+                    selected: scene.selection_ids(),
                     project: scene.name.clone(),
                     status: scene.status.clone(),
                     pending: scene.worker.pending,
+                    dirty: scene.dirty,
                 });
             }
             control.pass_ended(ui.ctx());
@@ -464,7 +589,8 @@ fn turn_of(portrait: bool) -> f64 {
 fn title_bar(ui: &mut Ui, state: &mut State) {
     let scene = &state.scene;
     let name = if scene.name.is_empty() { "Untitled".to_owned() } else { scene.name.clone() };
-    let title = if scene.unsaved.is_some() || scene.worker.pending > 0 { Title::unsaved(name) } else { Title::new(name) };
+    // Unsaved: the engine says the project changed since its last save, or an edit here has not reached it yet.
+    let title = if scene.dirty || scene.unsaved.is_some() { Title::unsaved(name) } else { Title::new(name) };
     let _ = TitleBar::new().show_titled(ui, title, |_, _| {}, |_, _| {});
 }
 
@@ -500,6 +626,8 @@ fn native_layout(ctx: &egui::Context, projects: &[String]) -> craft::menu::Layou
         Node::from(item)
     };
     let edit = [EditCommands::Undo, EditCommands::Redo].map(|command| item(command.into()));
+    let layer = [AppCmd::NewLayer, AppCmd::Duplicate, AppCmd::DeleteLayer, AppCmd::Rename].map(|command| item(command.into()));
+    let group = [AppCmd::Group, AppCmd::Ungroup].map(|command| item(command.into()));
     let clip = [EditCommands::Cut, EditCommands::Copy, EditCommands::Paste].map(|command| item(command.into()));
     let zoom = [ViewCommands::ZoomIn, ViewCommands::ZoomOut, ViewCommands::FitOnScreen, ViewCommands::PrintSize].map(|command| item(command.into()));
     let turn = [ViewCommands::RotateClockwise, ViewCommands::RotateCounterclockwise, ViewCommands::ResetRotation].map(|command| item(command.into()));
@@ -507,8 +635,22 @@ fn native_layout(ctx: &egui::Context, projects: &[String]) -> craft::menu::Layou
     let open = CommandRef::from(AppCmd::Open).id;
     let saved = projects.iter().map(|name| Node::from(Item::new(CommandRef::with_params(open.clone(), json!({ "name": name })), name.clone()))).collect();
     let bar = MenuBar::new(vec![
-        Menu::new("File", vec![Node::submenu("Open Project", saved), Node::Separator, item(AppCmd::Reload.into())]).role(MenuRole::File),
-        Menu::new("Edit", edit.into_iter().chain([Node::Separator]).chain(clip).collect()).role(MenuRole::Edit),
+        Menu::new(
+            "File",
+            vec![
+                item(AppCmd::New.into()),
+                item(AppCmd::OpenDialog.into()),
+                Node::submenu("Open Recent", saved),
+                Node::Separator,
+                item(AppCmd::Save.into()),
+                item(AppCmd::SaveAs.into()),
+                Node::Separator,
+                item(AppCmd::Reload.into()),
+            ],
+        )
+        .role(MenuRole::File),
+        Menu::new("Edit", edit.into_iter().chain([Node::Separator]).chain(clip).chain([item(EditCommands::Delete.into())]).collect()).role(MenuRole::Edit),
+        Menu::new("Layer", layer.into_iter().chain([Node::Separator]).chain(group).collect()),
         Menu::new("View", zoom.into_iter().chain([Node::Separator]).chain(turn).collect()).role(MenuRole::View),
         Menu::new("Window", Vec::new()).role(MenuRole::Window),
     ]);
@@ -556,13 +698,14 @@ impl DockPanels<Panel> for Scene {
 
 /// The inspector over the lead selected layer; what it changed goes to `Scene::take`.
 fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
-    let lead = scene.selected.last().copied().filter(|at| *at < scene.layers.len());
+    let lead = scene.selected.last().copied().filter(|at| *at < scene.layers.len() && !scene.group_lead);
     let input = inspector::Input {
         modules: &scene.modules,
         catalog: &scene.catalog,
         portrait: scene.portrait,
         generation: scene.generation,
         may_rebuild: scene.unsaved.is_none() && scene.worker.pending == 0,
+        empty: if scene.group_lead { "A group: select one of its layers to edit it" } else { "Select a layer" },
     };
     let layer = lead.map(|at| &mut scene.layers[at]);
     let edits = inspector::show(ui, &mut scene.inspector, layer, &input);
@@ -634,6 +777,13 @@ fn state_of(url: String, loaded: Loaded, select: Option<String>, ctx: &egui::Con
     let mut layers_settings = LayersSettings::default();
     layers_settings.options.thumbnail_size = ThumbSize::None;
     layers_settings.show_filters = false;
+    // Live sync: the engine's event stream says when another client changed the project.
+    let external = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let woken = ctx.clone();
+    server::follow(url.clone(), external.clone(), move || {
+        woken.request_repaint();
+        woken.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+    });
     let status = if engine::owns() { format!("engine started on {url}") } else { format!("attached to the engine on {url}") };
     State {
         workspace: workspace(),
@@ -643,6 +793,15 @@ fn state_of(url: String, loaded: Loaded, select: Option<String>, ctx: &egui::Con
             layers: project.layers,
             pens,
             selected,
+            groups: project.groups,
+            groups_selected: Vec::new(),
+            group_lead: false,
+            groups_open: HashSet::new(),
+            browser: None,
+            prompt: None,
+            file: None,
+            dirty: project.dirty,
+            external,
             fx_open,
             layers_settings,
             modules: loaded.modules,

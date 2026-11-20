@@ -135,6 +135,11 @@ impl State {
         row
     }
 
+    /// Opens the source row of `layer`: a layer just made from a generator shows its generator.
+    pub fn open_source(&mut self, layer: &str) {
+        self.set_open(layer, Some(RowKey::Source));
+    }
+
     /// Opens `row` on `layer` (or closes them all).
     fn set_open(&mut self, layer: &str, row: Option<RowKey>) {
         if row.is_some() {
@@ -152,6 +157,8 @@ pub struct Input<'a> {
     pub generation: u64,
     /// Whether the forms may be built again now: no edit is waiting and the engine is idle.
     pub may_rebuild: bool,
+    /// What the inspector says with no layer to show.
+    pub empty: &'static str,
 }
 
 /// What kind of thing the layer's source is, for the header and the source row.
@@ -202,7 +209,7 @@ enum StepAction {
 pub fn show(ui: &mut Ui, state: &mut State, layer: Option<&mut ProjectLayer>, input: &Input<'_>) -> Vec<Edit> {
     let area = ui.max_rect();
     let Some(layer) = layer else {
-        Inspector::new("Inspector").empty("Select a layer").show(ui, |_, _| {});
+        Inspector::new("Inspector").empty(input.empty).show(ui, |_, _| {});
         state.of = None;
         return Vec::new();
     };

@@ -26,7 +26,9 @@ The same contract as `launch/axibridge_app.py`: if a server is already listening
 window attaches to it and leaves it running on close; otherwise it starts
 `.venv/bin/python -m axibridge` from this checkout, bound to 127.0.0.1, and stops it on close. It
 will not stop an engine it started while a plot is running. Both apps can be open on the same
-engine; neither follows the other's edits live yet (File › Reload Project reads them).
+engine: the window follows the engine's `project` events (live sync) and reads the project again
+when another client changed it, once nothing here is mid-gesture; its own requests carry its name
+(`X-Axb-Client`), so they cause no second read.
 
 For development, never test against port 2942:
 
@@ -69,15 +71,20 @@ ctl quit                              # the window's own close path
   field on the label's own line).
 - **Menu commands.** The File and Edit menus live in the macOS menu bar, which synthetic input
   cannot click. `app.command {"id", "params"?}` fires a command exactly as a menu row does:
-  `edit.undo`, `edit.redo`, `axibridge.reload`, `axibridge.open` with `{"name": …}`. An unknown
-  id, or a command that is disabled, is an error reply.
+  `edit.undo`, `edit.redo`, `edit.delete`, `axibridge.reload`, `axibridge.open` with `{"name": …}`,
+  `axibridge.new`, `axibridge.open_dialog`, `axibridge.save`, `axibridge.save_as`,
+  `axibridge.new_layer`, `axibridge.duplicate`, `axibridge.delete_layer`, `axibridge.rename`,
+  `axibridge.group`, `axibridge.ungroup` (ids are the variant names in snake case). An unknown id,
+  or a command that is disabled, is an error reply.
 - **The scripted check** is `app/tools/check.py [--shots DIR] [--keep] [--deep] [--front]`: it
   starts the release binary on free ports with an isolated config and projects folder, builds its
   own project through the engine, walks one continuous path (open, select, slider drag as one
   undo step, undo and redo, typed value then Cmd+Z, the inspector's rows opening one at a time, a
   layer property, effects added, switched, moved and removed, a generator param, rows following
-  the selected layer, eye and reload, open a second project, quit; about 15 s), takes five
-  pictures and stops everything it started. `--deep` runs the older scenario per feature instead
+  the selected layer, eye and reload, layer operations (New Layer browser, rename, row menu,
+  multi-selection duplicate and delete, drag, groups, an engine refusal, footer drop and Delete),
+  file basics and live sync (Save, Save As, the unkept-work question, Open), open a second project,
+  quit; about 25 s), takes ten pictures and stops everything it started. `--deep` runs the older scenario per feature instead
   (about 30 s). Look at the pictures, not only at the PASS lines.
 - **The window stays in the back.** The check starts the app with `--background` (the window
   opens below every other window) and gives the keys back to the app that was in front. Input,
@@ -87,6 +94,11 @@ ctl quit                              # the window's own close path
   elsewhere does not cancel its input; an input the framework still withdraws is sent once
   more. `--front` is the old behaviour. `ctl.py call app.window '{"state": "front"}'` (or
   `back`, `minimized`, `normal`) moves the window by hand.
+- **Footer buttons** are icons without text: the check finds them at fixed steps from the window's
+  end edge on the line above the Inspector's heading (Delete 20, New Layer 48, New Group 76 points).
+- **Enter in dialogs.** Enter does not reach a dialog's buttons from its text field in this app, nor
+  commit the Layers panel's in-place rename field (Tab, Escape and a click away do not either); the
+  dialogs read Enter themselves, and renaming goes through a name prompt.
 - **Typing into a number field:** one click enters edit with the text selected; type, then
   Enter or Tab commits. A second click on a field already in edit leaves edit, so a double click
   followed by typing changes nothing.

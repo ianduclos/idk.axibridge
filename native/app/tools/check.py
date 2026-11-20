@@ -927,6 +927,271 @@ def eye_of(row):
     return row["x"] - 21, centre(row)[1]
 
 
+# -- layer operations -----------------------------------------------------------------------
+
+ADDED = "Check added"
+GROUPED = "Check group"
+
+
+def footer_button(state, which):
+    """A footer button of the Layers panel: icons without text, at fixed steps from the panel's end edge on the line
+    above the Inspector's heading (the framework's order, from the end: Delete, New Layer, New Group)."""
+    offsets = {"delete": 20, "new layer": 48, "new group": 76}
+    return state["window"]["w"] - offsets[which], heading(state, "Inspector")["y"] - 33
+
+
+def eye_at(state, row):
+    """The eye cell on a row's line: the column at the panel's start, for layers and groups alike."""
+    return heading(state, "Layers")["x"] + 9, centre(row)[1]
+
+
+def shown_order(run):
+    """The layer ids as the panel lists them: topmost first."""
+    return [layer["id"] for layer in reversed(run.engine.project()["layers"])]
+
+
+def by_name(run, name):
+    found = [layer for layer in run.engine.project()["layers"] if layer["name"] == name]
+    check(len(found) == 1, f"{len(found)} layers named `{name}`")
+    return found[0]
+
+
+def in_dialog(state, words):
+    return [t for t in state["texts"] if t["text"] == words and t["layer"] == "Foreground"]
+
+
+def step_layer_ops(run):
+    """New Layer through the module browser, rename, the row menu, a multi-selection duplicated and deleted, a drag,
+    a group (open, eye, rename, a layer dragged into it, ungroup, undo/redo), an engine refusal in the status bar, and
+    the footer's drop and Delete: each one stored change on the engine."""
+    engine = run.engine
+    portrait = engine.project().get("view") == "portrait"
+    notes = []
+    # New Layer: the footer button opens the browser; typing narrows it; Enter adds the lead match.
+    before = {layer["id"] for layer in engine.project()["layers"]}
+    rev = engine.rev()
+    run.click(*footer_button(run.inspect(), "new layer"))
+    run.settled(lambda s: in_dialog(s, "New Layer") and in_dialog(s, "Benches") and in_dialog(s, "Image-driven"), "the module browser")
+    run.shot("module-browser")
+    # Linescan: image-driven (it starts on the project's first image), light, and its `rotate` is view-tagged.
+    label = module_labels(run)[1]["linescan"]
+    run.call("ui.type", {"text": "linescan"})
+    run.settled(lambda s: in_dialog(s, label) and not in_dialog(s, "Procedural"), "the browser narrowed to linescan")
+    run.key("Enter")
+    added = wait("the new layer on the engine", lambda: [l for l in engine.project()["layers"] if l["id"] not in before])
+    check(len(added) == 1 and added[0]["source"].get("generator") == "linescan", f"added {[(l['name'], l['source'].get('generator')) for l in added]}")
+    new = added[0]
+    one_step(run, rev, "the new layer")
+    status_is(run, "layer added")
+    run.settled(lambda s: s["selected"] == [new["id"]], "the new layer selected")
+    check(open_rows(run, new["id"]) == ["Generator"], f"the new layer opened {open_rows(run, new['id'])}, not its Generator")
+    params = new["source"]["params"]
+    want = 270 if portrait else 0
+    check(params.get("rotate") == want, f"{'portrait' if portrait else 'landscape'} default: rotate {params.get('rotate')}, not {want}")
+    check(params.get("image") == IMAGES[0], f"the new layer's image is {params.get('image')!r}, not the project's first")
+    notes.append(f"browser -> `{label}` added, Generator open, {'portrait' if portrait else 'landscape'} rotate {want}")
+    # Rename: a double click on the row opens the name prompt.
+    rev = engine.rev()
+    run.click(*centre(row_of(run.inspect(), "Layers", new["name"])), count=2)
+    run.settled(lambda s: in_dialog(s, "Rename Layer"), "the rename prompt")
+    run.key("A", command=True)
+    run.call("ui.type", {"text": ADDED})
+    run.key("Enter")
+    wait("the new name on the engine", lambda: engine.layer(new["id"])["name"] == ADDED)
+    one_step(run, rev, "the rename")
+    run.settled(lambda s: find(s, "Layers", ADDED) and not in_dialog(s, "Rename Layer"), "the new name in the Layers panel")
+    # The row menu: Duplicate.
+    rev = engine.rev()
+    run.click(*centre(row_of(run.inspect(), "Layers", ADDED)), button="right")
+    state = run.settled(lambda s: popup_text(s, "Duplicate") is not None and popup_text(s, "Rename…") is not None, "the row menu")
+    check(popup_text(state, "Label Color") is None, "the row menu offers Label Color")
+    run.shot("row-menu")
+    run.click(*centre(popup_text(state, "Duplicate")))
+    copy = wait("the copy", lambda: next((l for l in engine.project()["layers"] if l["name"] == ADDED + " copy"), None))
+    one_step(run, rev, "the menu's Duplicate")
+    run.settled(lambda s: s["selected"] == [copy["id"]] and find(s, "Layers", copy["name"]), "the copy selected")
+    # A multi-selection: Cmd-click adds a row; Cmd+D duplicates both, Backspace deletes both, one step each.
+    run.click(*centre(row_of(run.inspect(), "Layers", ADDED)), command=True)
+    run.settled(lambda s: set(s["selected"]) == {new["id"], copy["id"]}, "two layers selected")
+    run.shot("multi-selection")
+    ids = {layer["id"] for layer in engine.project()["layers"]}
+    rev = engine.rev()
+    run.key("D", command=True)
+    twins = wait("two copies", lambda: (made := [l["id"] for l in engine.project()["layers"] if l["id"] not in ids]) and len(made) == 2 and made)
+    one_step(run, rev, "Cmd+D on two layers")
+    run.settled(lambda s: set(s["selected"]) == set(twins), "the two copies selected")
+    rev = engine.rev()
+    run.key("Backspace")
+    wait("the two copies deleted", lambda: not set(twins) & {l["id"] for l in engine.project()["layers"]})
+    one_step(run, rev, "Backspace on two layers")
+    status_is(run, "deleted")
+    state = run.settled(lambda s: len(s["selected"]) == 1 and s["selected"][0] in {l["id"] for l in engine.project()["layers"]}, "a neighbour selected")
+    notes.append("rename prompt, menu Duplicate, Cmd+D and Backspace on two rows")
+    # A drag: the bottom row onto the upper half of the row two above it; the order the panel shows is the engine's.
+    shown = shown_order(run)
+    moved, target = shown[-1], shown[-3]
+    names = {l["id"]: l["name"] for l in engine.project()["layers"]}
+    expect = [i for i in shown if i != moved]
+    expect.insert(expect.index(target), moved)
+    rev = engine.rev()
+    state = run.inspect()
+    source, onto = row_of(state, "Layers", names[moved]), row_of(state, "Layers", names[target])
+    run.drag(centre(source)[0], centre(source)[1], centre(onto)[0], onto["y"] - 2, steps=12)
+    wait("the dragged order on the engine", lambda: shown_order(run) == expect)
+    one_step(run, rev, "the drag")
+    status_is(run, "reordered")
+    run.settled(lambda s: [t["text"] for t in sorted((t for t in panel_texts(s, "Layers") if t["text"] in names.values()), key=lambda t: t["y"])] == [names[i] for i in expect], "the panel in the engine's order")
+    notes.append(f"drag `{names[moved]}` above `{names[target]}`: engine order = panel order")
+    # A group of the two added rows (adjacent at the top).
+    run.click(*centre(row_of(run.inspect(), "Layers", copy["name"])))
+    run.click(*centre(row_of(run.inspect(), "Layers", ADDED)), shift=True)
+    run.settled(lambda s: set(s["selected"]) == {new["id"], copy["id"]}, "the two added layers selected")
+    rev = engine.rev()
+    run.key("G", command=True)
+    group = wait("the group", lambda: (groups := engine.project()["groups"]) and groups[0])
+    one_step(run, rev, "Cmd+G")
+    check({engine.layer(i)["group_id"] for i in (new["id"], copy["id"])} == {group["id"]}, "the layers are not in the group")
+    state = run.settled(lambda s: s["selected"] == [group["id"]] and find(s, "Layers", group["name"]) and not find(s, "Layers", ADDED), "the group selected, closed")
+    row = row_of(state, "Layers", group["name"])
+    run.click(row["x"] - 29, centre(row)[1])
+    state = run.settled(lambda s: find(s, "Layers", ADDED) and find(s, "Layers", ADDED)["x"] > find(s, "Layers", names[expect[-1]])["x"], "the group open, its layers indented")
+    # The group's eye.
+    for on in (False, True):
+        rev = engine.rev()
+        run.click(*eye_at(run.inspect(), row_of(run.inspect(), "Layers", group["name"])))
+        wait(f"group visible {on}", lambda: engine.project()["groups"][0]["visible"] is on)
+        one_step(run, rev, f"the group eye {on}")
+        check(bool(engine.paths_of(new["id"])) is on, f"the group's layer {'has no' if on else 'still has'} resolved paths")
+    # Rename the group.
+    rev = engine.rev()
+    run.click(*centre(row_of(run.inspect(), "Layers", group["name"])), count=2)
+    run.settled(lambda s: in_dialog(s, "Rename Group"), "the group's rename prompt")
+    run.key("A", command=True)
+    run.call("ui.type", {"text": GROUPED})
+    run.key("Enter")
+    wait("the group's new name", lambda: engine.project()["groups"][0]["name"] == GROUPED)
+    one_step(run, rev, "the group rename")
+    # A layer dragged onto the group's row goes into it.
+    outsider = names[expect[-1]]
+    rev = engine.rev()
+    state = run.settled(lambda s: find(s, "Layers", GROUPED), "the renamed group row")
+    source, onto = row_of(state, "Layers", outsider), row_of(state, "Layers", GROUPED)
+    run.drag(centre(source)[0], centre(source)[1], centre(onto)[0], centre(onto)[1], steps=12)
+    wait(f"`{outsider}` in the group", lambda: by_name(run, outsider).get("group_id") == group["id"])
+    one_step(run, rev, "the drag into the group")
+    status_is(run, "moved")
+    # A top-level name starts 30 points in from the panel's heading; a member's, a step further.
+    run.settled(lambda s: find(s, "Layers", outsider) and find(s, "Layers", outsider)["x"] > heading(s, "Layers")["x"] + 45, "the moved layer indented under the group")
+    run.click(*centre(row_of(run.inspect(), "Layers", outsider)))
+    run.settled(lambda s: s["selected"] == [by_name(run, outsider)["id"]], "a layer of the group selected")
+    run.shot("group-open")
+    # Ungroup (the Layer menu's command), then undo and redo it.
+    run.click(*centre(row_of(run.inspect(), "Layers", GROUPED)))
+    run.settled(lambda s: s["selected"] == [group["id"]], "the group selected")
+    rev = engine.rev()
+    run.call("app.command", {"id": "axibridge.ungroup"})
+    wait("the group dissolved", lambda: not engine.project()["groups"] and all(l.get("group_id") is None for l in engine.project()["layers"]))
+    one_step(run, rev, "Ungroup")
+    status_is(run, "ungrouped")
+    run.key("Z", command=True)
+    wait("undo brings the group back", lambda: len(engine.project()["groups"]) == 1)
+    run.key("Z", command=True, shift=True)
+    wait("redo dissolves it again", lambda: not engine.project()["groups"])
+    notes.append("group: Cmd+G, open, eye off/on, rename, drag into, Ungroup, undo/redo")
+    # An engine refusal reaches the status bar in its own words: two rows that are not neighbours do not group.
+    shown = shown_order(run)
+    names = {l["id"]: l["name"] for l in engine.project()["layers"]}
+    run.click(*centre(row_of(run.inspect(), "Layers", names[shown[0]])))
+    run.click(*centre(row_of(run.inspect(), "Layers", names[shown[2]])), command=True)
+    run.settled(lambda s: set(s["selected"]) == {shown[0], shown[2]}, "two rows apart selected")
+    rev = engine.rev()
+    run.key("G", command=True)
+    state = run.settled(lambda s: "consecutive siblings" in s["status"], "the engine's refusal in the status bar")
+    check(engine.rev() == rev and not engine.project()["groups"], "a refused group changed the project")
+    notes.append(f"refusal shown: `{state['status']}`")
+    # Rows dropped on the footer's New Layer duplicate them; the footer's Delete deletes the selection.
+    ids = {layer["id"] for layer in engine.project()["layers"]}
+    rev = engine.rev()
+    state = run.inspect()
+    source = row_of(state, "Layers", ADDED)
+    run.drag(centre(source)[0], centre(source)[1], *footer_button(state, "new layer"), steps=14)
+    # The dragged row is one of the two selected rows (the refused pair): the drag carries both.
+    made = wait("the dropped rows duplicated", lambda: [l["id"] for l in engine.project()["layers"] if l["id"] not in ids])
+    one_step(run, rev, "the drop on New Layer")
+    check(len(made) == 2, f"dropping a row of a two-row selection made {len(made)} copies")
+    run.settled(lambda s: set(s["selected"]) == set(made), "the two copies selected")
+    rev = engine.rev()
+    run.click(*footer_button(run.inspect(), "delete"))
+    wait("the footer's Delete", lambda: not set(made) & {l["id"] for l in engine.project()["layers"]})
+    one_step(run, rev, "the footer's Delete")
+    notes.append("a selected row dragged onto New Layer duplicated the 2-row selection; footer Delete removed both")
+    return "; ".join(notes)
+
+
+def step_file_basics(run):
+    """Live sync from another client, the app's own edit not echoed, Save, Save As (and its overwrite question), the
+    unkept-work question on New (Cancel, then Save), and Open from the list."""
+    engine = run.engine
+    target = run.ids[POLYGON]
+    # Live sync: an edit by another client (this script's HTTP calls carry no client name) shows without Reload.
+    engine.request("PATCH", f"/api/layers/{target}", {"name": "Synced polygon"})
+    run.settled(lambda s: find(s, "Layers", "Synced polygon") and s["status"].startswith("synced"), "the other client's rename in the panel")
+    engine.request("PATCH", f"/api/layers/{target}", {"name": POLYGON})
+    run.settled(lambda s: find(s, "Layers", POLYGON), "the name back")
+    # The app's own edit comes back from the engine as no news: no read after it.
+    run.click(*eye_of(row_of(run.inspect(), "Layers", POLYGON)))
+    wait("visible false", lambda: engine.layer(target)["visible"] is False)
+    status_is(run, "visibility")
+    time.sleep(1.0)
+    check(run.inspect()["status"].startswith("visibility"), f"the app's own edit was read again: status `{run.inspect()['status']}`")
+    check(run.inspect()["dirty"] is True, "the project does not say it has unsaved changes")
+    # Save, then Save As.
+    run.call("app.command", {"id": "axibridge.save"})
+    state = run.settled(lambda s: s["status"].startswith("saved") and s["dirty"] is False, "Save to clear the unsaved state")
+    first = engine.project()["name"]
+    check(os.path.isdir(os.path.join(run.projects, first)), f"no folder `{first}` in the projects folder")
+    run.call("app.command", {"id": "axibridge.save_as"})
+    run.settled(lambda s: in_dialog(s, "Save Project As"), "the Save As prompt")
+    run.key("A", command=True)
+    run.call("ui.type", {"text": "check-first"})
+    run.key("Enter")
+    run.settled(lambda s: s["project"] == "check-first" and s["status"].startswith("saved") and not s["dirty"], "saved as check-first")
+    check(os.path.isdir(os.path.join(run.projects, "check-first")), "no check-first folder")
+    # Save As onto another saved project asks first; the second Enter overwrites it.
+    run.call("app.command", {"id": "axibridge.save_as"})
+    run.settled(lambda s: in_dialog(s, "Save Project As"), "the Save As prompt")
+    run.key("A", command=True)
+    run.call("ui.type", {"text": first})
+    run.key("Enter")
+    state = run.settled(lambda s: in_dialog(s, "Overwrite") and any(t["text"].startswith(f'"{first}" already exists') for t in s["texts"]), "the overwrite question")
+    run.click(*centre(in_dialog(state, "Cancel")[0]))
+    run.settled(lambda s: not in_dialog(s, "Save Project As") and s["project"] == "check-first", "Save As cancelled")
+    # New with unsaved changes asks; Cancel leaves the project as it is.
+    run.click(*eye_of(row_of(run.inspect(), "Layers", POLYGON)))
+    wait("visible true", lambda: engine.layer(target)["visible"] is True)
+    run.settled(lambda s: s["dirty"], "the unsaved state back")
+    run.call("app.command", {"id": "axibridge.new"})
+    state = run.settled(lambda s: in_dialog(s, "Replace unfinished project?") and in_dialog(s, "Continue with recovery"), "the unkept-work question")
+    run.shot("unkept-work")
+    run.click(*centre(in_dialog(state, "Cancel")[0]))
+    run.settled(lambda s: not in_dialog(s, "Replace unfinished project?"), "the question closed")
+    check(engine.project()["name"] == "check-first" and engine.layer(target), "Cancel replaced the project")
+    # New again, Save: the project is saved, then a new one replaces it.
+    run.call("app.command", {"id": "axibridge.new"})
+    state = run.settled(lambda s: in_dialog(s, "Replace unfinished project?"), "the unkept-work question")
+    run.click(*centre(in_dialog(state, "Save")[0]))
+    run.settled(lambda s: s["status"].startswith("new project") and not find(s, "Layers", POLYGON), "a new, empty project")
+    check(not engine.project()["layers"], "the new project has layers")
+    # Open from the list: the saved check-first, with the eye that was on when it was saved.
+    run.call("app.command", {"id": "axibridge.open_dialog"})
+    state = run.settled(lambda s: in_dialog(s, "Open Project") and in_dialog(s, "check-first"), "the Open list")
+    run.click(*centre(in_dialog(state, "check-first")[0]))
+    run.click(*centre(in_dialog(run.inspect(), "Open")[0]))
+    run.settled(lambda s: s["project"] == "check-first" and find(s, "Layers", POLYGON) and not s["dirty"], "check-first opened")
+    check(engine.layer(target)["visible"] is True, "the save before New lost the eye")
+    return f"live sync shown, own edit not read again; Save `{first}`, Save As check-first, overwrite asked; New: Cancel, then Save; Open check-first from the list"
+
+
 def step_open_project(run):
     # Everything here happens inside the run's own projects folder (checked at start).
     saved = run.engine.request("POST", "/api/project/save", {"name": "check-first"})["saved"]
@@ -971,8 +1236,10 @@ PATH = [
     ("9 generator regenerate", step_generator),
     ("10 rows follow the layer", step_rows_follow),
     ("11 eye and reload", step_eye_reload),
-    ("12 open another project", step_open_project),
-    ("13 quit", scenario_quit),
+    ("12 layer operations", step_layer_ops),
+    ("13 file basics and live sync", step_file_basics),
+    ("14 open another project", step_open_project),
+    ("15 quit", scenario_quit),
 ]
 
 

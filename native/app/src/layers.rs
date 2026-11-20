@@ -1,10 +1,14 @@
-//! The layers panel: the framework's `LayersPanel` over the project's flat layer list. An eye
-//! changes the layer's visibility on the server; selection drives the inspector.
+//! The layers panel: the framework's `LayersPanel` over the project's layers and groups, topmost first. What the
+//! panel reports goes to the engine as one request each (`ops.rs`): an eye, a drag, the footer's New Layer, New Group
+//! and Delete, rows dropped on them, and the row menu. A double click or the menu's Rename opens a name prompt
+//! (`prompt.rs`): the panel's own in-place rename field took typing but never committed (Enter, Tab, a click away)
+//! in this app. Selection drives the inspector.
 
 use crate::Scene;
-use crate::server::{Change, Module, ProjectLayer};
-use craft::behavior::{EditEvent, SelectionChange};
-use craft::layers::ui::panel::{LayerColumn, LayersEvent, LayersPanel};
+use crate::ops::{self, children};
+use crate::server::{Group, Module, ProjectLayer};
+use craft::behavior::{EditEvent, Mixed, SelectionChange};
+use craft::layers::ui::panel::{ActivateOn, LayerColumn, LayerDrop, LayersEvent, LayersFooterAction, LayersFooterButton, LayersPanel, MenuTarget};
 use craft::layers::ui::tree::{
     LayerInfo, LayerKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, LayersFooterState, SubRow, SubRowGroup, SubRows,
 };
@@ -14,17 +18,32 @@ use craft::ui::contract::Entry;
 use egui::{Color32, Ui};
 use std::collections::{HashMap, HashSet};
 
-/// The project's layers as the panel reads them. Ids are the server's layer ids.
+/// The row menu's commands.
+pub const RENAME: &str = "rename";
+pub const DUPLICATE: &str = "duplicate";
+pub const DELETE: &str = "delete";
+pub const GROUP: &str = "group";
+pub const UNGROUP: &str = "ungroup";
+pub const NEW_LAYER: &str = "new-layer";
+
+/// The project's layers and groups as the panel reads them. Ids are the server's layer and group ids.
 struct Tree<'a> {
     layers: &'a [ProjectLayer],
-    selected: &'a [usize],
+    groups: &'a [Group],
+    selection: Vec<String>,
+    lead: Option<String>,
     modules: &'a HashMap<String, Module>,
     fx_open: &'a HashSet<String>,
+    groups_open: &'a HashSet<String>,
 }
 
 impl Tree<'_> {
     fn get(&self, id: &str) -> Option<&ProjectLayer> {
         self.layers.iter().find(|layer| layer.id == id)
+    }
+
+    fn group(&self, id: &str) -> Option<&Group> {
+        self.groups.iter().find(|group| group.id == id)
     }
 }
 
@@ -32,19 +51,21 @@ impl LayerTree for Tree<'_> {
     type Id = String;
 
     fn children(&self, parent: Option<&String>) -> Vec<String> {
-        if parent.is_some() {
+        if parent.is_some_and(|id| self.group(id).is_none()) {
             return Vec::new();
         }
-        // The project lists layers bottom first; the panel wants the topmost first.
-        self.layers.iter().rev().map(|layer| layer.id.clone()).collect()
+        children(self.layers, self.groups, parent.map(String::as_str))
     }
 
-    fn parent(&self, _: &String) -> Option<String> {
-        None
+    fn parent(&self, id: &String) -> Option<String> {
+        match self.group(id) {
+            Some(group) => group.parent_id.clone(),
+            None => self.get(id).and_then(|layer| layer.group_id.clone()),
+        }
     }
 
-    fn is_open(&self, _: &String) -> bool {
-        false
+    fn is_open(&self, id: &String) -> bool {
+        self.groups_open.contains(id)
     }
 
     fn effects_open(&self, id: &String) -> bool {
@@ -52,19 +73,25 @@ impl LayerTree for Tree<'_> {
     }
 
     fn info(&self, id: &String) -> LayerInfo {
+        if let Some(group) = self.group(id) {
+            let mut info = LayerInfo::new(group.name.clone(), LayerKind::Group);
+            info.visible = group.visible;
+            info.dimmed = !ops::group_shown(self.groups, Some(id));
+            // Renamed in a prompt: a double click on the row is an `Activate`.
+            info.renamable = false;
+            return info;
+        }
         let Some(layer) = self.get(id) else { return LayerInfo::new(String::new(), LayerKind::Pixel) };
         let mut info = LayerInfo::new(layer.name.clone(), LayerKind::Pixel);
         info.visible = layer.visible;
-        info.dimmed = !layer.visible;
+        info.dimmed = !ops::shown(layer, self.groups);
         info.has_effects = !layer.effects.is_empty();
         info.renamable = false;
         info
     }
 
     fn selection(&self) -> LayerSelection<String> {
-        let ids: Vec<String> = self.selected.iter().filter_map(|at| self.layers.get(*at)).map(|layer| layer.id.clone()).collect();
-        let active = ids.last().cloned();
-        LayerSelection::new(ids, active, LayerPart::Pixels)
+        LayerSelection::new(self.selection.clone(), self.lead.clone(), LayerPart::Pixels)
     }
 
     fn sub_rows(&self, id: &String, group: SubRowGroup) -> Option<SubRows> {
@@ -85,8 +112,15 @@ impl LayerTree for Tree<'_> {
         Vec::new()
     }
 
+    /// Label colours are not part of a project: the row menu has no Label Color submenu.
+    fn label_colors_in_menu(&self, _: &MenuTarget<String>) -> bool {
+        false
+    }
+
     fn footer(&self) -> LayersFooterState {
-        LayersFooterState::new("Delete Layer")
+        let mut footer = LayersFooterState::new("Delete Layer");
+        footer.delete_enabled = !self.selection.is_empty();
+        footer
     }
 }
 
@@ -94,60 +128,161 @@ fn srgba(color: Color32) -> Srgba {
     Srgba::rgb(f32::from(color.r()) / 255.0, f32::from(color.g()) / 255.0, f32::from(color.b()) / 255.0)
 }
 
+/// The row menu where it was opened: on a group, on a layer, or on the empty space.
+fn row_menu(target: &MenuTarget<String>, groups: &[Group]) -> Vec<Entry<String>> {
+    let entry = |id: &str, label: &str| Entry::new(id.to_owned(), label.to_owned());
+    match &target.row {
+        Some(LayerRowKey::Layer(id)) => {
+            let group = groups.iter().any(|group| group.id == *id);
+            let mut rows = vec![entry(RENAME, "Rename…"), entry(DUPLICATE, "Duplicate"), entry(DELETE, "Delete"), Entry::separator(), entry(GROUP, "Group")];
+            if group {
+                rows.push(entry(UNGROUP, "Ungroup"));
+            }
+            rows
+        }
+        None => vec![entry(NEW_LAYER, "New Layer…")],
+        _ => Vec::new(),
+    }
+}
+
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let events = {
-        let tree = Tree { layers: &scene.layers, selected: &scene.selected, modules: &scene.modules.effects, fx_open: &scene.fx_open };
-        let (layers, pens) = (&scene.layers, &scene.pens);
-        // Each row ends with its pen colour.
-        let pen = |id: &String, _: &LayerInfo| {
-            let at = layers.iter().position(|layer| layer.id == *id);
-            Swatch::new("Pen", srgba(at.and_then(|at| pens.get(at)).map_or(Color32::GRAY, |pen| pen.0)))
+        let selection = scene.selection_ids();
+        let tree = Tree {
+            layers: &scene.layers,
+            groups: &scene.groups,
+            lead: selection.last().cloned(),
+            selection,
+            modules: &scene.modules.effects,
+            fx_open: &scene.fx_open,
+            groups_open: &scene.groups_open,
         };
-        LayersPanel::new(&tree).settings(&scene.layers_settings).blend_rows(false).filter_bar(false).trailing(pen, |_, _| {}).show(ui).events
+        let (layers, pens, groups) = (&scene.layers, &scene.pens, &scene.groups);
+        // Each layer row ends with its pen colour; a group's with its layers' pen when they share one, else a dash.
+        let pen = |id: &String, _: &LayerInfo| {
+            let colors: Vec<Color32> = layers
+                .iter()
+                .enumerate()
+                .filter(|(_, layer)| layer.id == *id || ops::chain(groups, layer.group_id.as_deref()).contains(id))
+                .filter_map(|(at, _)| pens.get(at).map(|pen| pen.0))
+                .collect();
+            let color = match colors.split_first() {
+                Some((first, rest)) if rest.iter().all(|c| c == first) => Mixed::Same(srgba(*first)),
+                _ => Mixed::Mixed,
+            };
+            Swatch::new("Pen", color)
+        };
+        let panel = LayersPanel::new(&tree)
+            .settings(&scene.layers_settings)
+            .blend_rows(false)
+            .filter_bar(false)
+            .trailing(pen, |_, _| {})
+            .row_menu(move |target| row_menu(target, groups));
+        panel.show(ui).events
     };
-    let index: HashMap<String, usize> = scene.layers.iter().enumerate().map(|(at, layer)| (layer.id.clone(), at)).collect();
-    let at = |id: &String| index.get(id).copied();
     for event in events {
-        match event {
-            LayersEvent::Select(select) => match select.change {
-                SelectionChange::Set(ids) => scene.selected = ids.iter().filter_map(at).collect(),
-                SelectionChange::Toggle(id) => {
-                    if let Some(layer) = at(&id) {
-                        match scene.selected.iter().position(|held| *held == layer) {
-                            Some(held) => drop(scene.selected.remove(held)),
-                            None => scene.selected.push(layer),
-                        }
-                    }
-                }
-                SelectionChange::Clear => scene.selected.clear(),
-                _ => {}
-            },
-            LayersEvent::Toggle(toggle) if toggle.column == LayerColumn::Visibility => {
-                let Some(&on) = toggle.edit.landed() else { continue };
-                // A sweep down the column updates as it goes and is stored when it ends.
-                let stored = matches!(toggle.edit, EditEvent::Set { .. } | EditEvent::Commit { .. });
-                for row in &toggle.rows {
-                    if let LayerRowKey::Layer(id) = row
-                        && let Some(layer) = at(id)
-                    {
-                        scene.layers[layer].visible = on;
-                        if stored {
-                            scene.worker.change(Change::Patch { layer: id.clone(), patch: serde_json::json!({ "visible": on }), what: "visibility" });
-                        }
-                    }
-                }
-            }
-            LayersEvent::FxOpen { layer, open, all, .. } => {
-                let ids: Vec<String> = scene.layers.iter().filter(|held| all || held.id == layer).map(|held| held.id.clone()).collect();
-                for id in ids {
-                    if open {
-                        scene.fx_open.insert(id);
-                    } else {
-                        scene.fx_open.remove(&id);
-                    }
-                }
-            }
+        apply(scene, event);
+    }
+}
+
+/// The layer ids among dropped rows.
+fn layer_rows(rows: &[LayerRowKey<String>]) -> Vec<String> {
+    rows.iter().filter_map(|row| if let LayerRowKey::Layer(id) = row { Some(id.clone()) } else { None }).collect()
+}
+
+/// Runs a row menu command on the selection.
+pub fn run_menu(scene: &mut Scene, command: &str) {
+    let selection = scene.selection_ids();
+    match command {
+        RENAME => scene.ask_rename(selection.last()),
+        DUPLICATE => scene.duplicate_ids(&selection),
+        DELETE => scene.delete_ids(&selection),
+        GROUP => scene.group_ids(&selection),
+        UNGROUP => scene.ungroup_selection(),
+        NEW_LAYER => scene.open_browser(),
+        _ => {}
+    }
+}
+
+fn apply(scene: &mut Scene, event: LayersEvent<String>) {
+    match event {
+        LayersEvent::Select(select) => match select.change {
+            SelectionChange::Set(ids) => scene.select_ids(&ids),
+            SelectionChange::Toggle(id) => scene.toggle_selected(&id),
+            SelectionChange::Clear => scene.clear_selection(),
             _ => {}
+        },
+        LayersEvent::Toggle(toggle) if toggle.column == LayerColumn::Visibility => {
+            let Some(&on) = toggle.edit.landed() else { return };
+            // A sweep down the column updates as it goes and is stored when it ends.
+            let stored = matches!(toggle.edit, EditEvent::Set { .. } | EditEvent::Commit { .. });
+            let mut rows: Vec<String> = layer_rows(&toggle.rows);
+            // A press on the eye of a row in a multi-selection sets every selected row's eye (not a keyframe's: its
+            // visibility is its master's).
+            let selection = scene.selection_ids();
+            if matches!(toggle.edit, EditEvent::Set { .. }) && rows.len() == 1 && selection.len() > 1 && selection.contains(&rows[0]) {
+                let keyframe = |id: &String| scene.layer_at(id).is_some_and(|at| scene.layers[at].animation_owner_id.is_some());
+                let first = rows[0].clone();
+                rows.extend(selection.into_iter().filter(|id| *id != first && !keyframe(id)));
+            }
+            for id in rows {
+                scene.set_visible(&id, on, stored);
+            }
         }
+        LayersEvent::FxOpen { layer, open, all, .. } => {
+            let ids: Vec<String> = scene.layers.iter().filter(|held| all || held.id == layer).map(|held| held.id.clone()).collect();
+            for id in ids {
+                if open {
+                    scene.fx_open.insert(id);
+                } else {
+                    scene.fx_open.remove(&id);
+                }
+            }
+        }
+        LayersEvent::Open(change) => {
+            let ids: Vec<String> = if change.all { scene.groups.iter().map(|group| group.id.clone()).collect() } else { vec![change.key] };
+            for id in ids {
+                if change.open {
+                    scene.groups_open.insert(id);
+                } else {
+                    scene.groups_open.remove(&id);
+                }
+            }
+        }
+        LayersEvent::Rename { layer, text, .. } => scene.rename(&layer, &text),
+        // A double click on a layer's or a group's row renames it.
+        LayersEvent::Activate { row: LayerRowKey::Layer(id), on: ActivateOn::Row, .. } => scene.ask_rename(Some(&id)),
+        LayersEvent::Drop(edit) => {
+            if matches!(edit, EditEvent::Set { .. } | EditEvent::Commit { .. })
+                && let Some(LayerDrop::Layers(mv)) = edit.landed()
+            {
+                let mv = mv.clone();
+                scene.drop_rows(&mv);
+            }
+        }
+        LayersEvent::Footer(action) => match action {
+            LayersFooterAction::NewLayer { .. } => scene.open_browser(),
+            LayersFooterAction::NewGroup { .. } => {
+                let selection = scene.selection_ids();
+                scene.group_ids(&selection);
+            }
+            LayersFooterAction::Delete { .. } => {
+                let selection = scene.selection_ids();
+                scene.delete_ids(&selection);
+            }
+            _ => scene.status = "not part of AxiBridge".to_owned(),
+        },
+        LayersEvent::FooterDrop { button, rows, .. } => {
+            let ids = layer_rows(&rows);
+            match button {
+                LayersFooterButton::NewLayer => scene.duplicate_ids(&ids),
+                LayersFooterButton::NewGroup => scene.group_ids(&ids),
+                LayersFooterButton::Delete => scene.delete_ids(&ids),
+                _ => {}
+            }
+        }
+        LayersEvent::Menu { command, .. } => run_menu(scene, &command),
+        LayersEvent::ShowOnly(_) => scene.status = "Show only this layer is not available yet".to_owned(),
+        _ => {}
     }
 }
