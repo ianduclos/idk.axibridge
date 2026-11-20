@@ -132,7 +132,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                     {
                         scene.layers[layer].visible = on;
                         if stored {
-                            scene.worker.change(Change::Patch { layer: id.clone(), patch: serde_json::json!({ "visible": on }) });
+                            scene.worker.change(Change::Patch { layer: id.clone(), patch: serde_json::json!({ "visible": on }), what: "visibility" });
                         }
                     }
                 }

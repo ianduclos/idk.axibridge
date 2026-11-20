@@ -11,13 +11,15 @@
 //! `--screenshot FILE` saves the window's own picture as a PNG once it has settled, then exits;
 //! `--close-after N` asks the window to close after N frames. Both are for checking the app
 //! without a person at the screen. `--control-port N` lets a script click, type and take pictures
-//! while the window runs (`control.rs`).
+//! while the window runs (`control.rs`); with `--background` the window opens below every other window, so a
+//! scripted check can drive it without taking the screen.
 
 mod control;
 mod edits;
 mod engine;
 mod form;
 mod inspector;
+mod layer_form;
 mod layers;
 mod server;
 
@@ -167,7 +169,7 @@ impl Scene {
                 Outcome::Preview { layer, lines, seconds } => {
                     let Some(at) = self.layers.iter().position(|known| known.id == layer) else { continue };
                     // A preview that arrives after its drag was stored is stale.
-                    if self.unsaved != Some(Pending::Effects(at)) {
+                    if !matches!(self.unsaved, Some(Pending::Effects(held, _)) if held == at) {
                         continue;
                     }
                     let (color, width) = self.pens[at];
@@ -189,8 +191,9 @@ impl Scene {
                         self.view = self.view.rotation(turn_of(portrait));
                     }
                     self.selected = selected.iter().filter_map(|id| project.layers.iter().position(|layer| layer.id == *id)).collect();
-                    // Another project has none of the old layers: start on its default layer.
-                    if what == "opened" {
+                    // Another project has none of the old layers, and a reload that lost the selection has no lead:
+                    // start on the default layer.
+                    if what == "opened" || (what == "reloaded" && self.selected.is_empty()) {
                         self.selected = default_selection(&project.layers, None);
                         self.fx_open = self.selected.iter().map(|at| project.layers[*at].id.clone()).collect();
                     }
@@ -264,6 +267,9 @@ struct App {
     close_warned: bool,
     /// The control channel a script drives the window through (`--control-port`).
     control: Option<control::Control>,
+    /// `--background`: the window stays below every other window, for a scripted check that should not take the
+    /// screen; cleared once the window has been sent there.
+    background: bool,
 }
 
 impl App {
@@ -352,8 +358,18 @@ impl ShellApp for App {
             }
         }
         self.begin(ctx);
+        if std::mem::take(&mut self.background) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnBottom));
+        }
         if let Some(control) = self.control.as_mut() {
             control.logic(ctx);
+            // A window in the back runs no pass of its own: while a script drives it, the engine's answers and the
+            // edits waiting on them still reach the panels.
+            let busy = matches!(&self.phase, Phase::Ready(state) if state.scene.worker.pending > 0 || state.scene.unsaved.is_some());
+            if busy && !WindowHost::of(ctx).visible() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+            }
         }
     }
 
@@ -660,6 +676,7 @@ fn main() -> eframe::Result {
     let open = value("--open");
     let settle = value("--screenshot-after").and_then(|frames| frames.parse().ok()).unwrap_or(40u32);
     let control = control::options(&value);
+    let background = args.iter().any(|arg| arg == "--background");
     // The window draws its own title bar; on macOS the traffic lights stay and sit over its start.
     let decision = decide_for(Prefix::new("AXIBRIDGE"), Backend::from_env(), TitleBarPref::Integrated);
     let spec = AppSpec::new("axibridge-native", "AxiBridge", Defaults::new([1440.0, 900.0], [800.0, 520.0])).frame(decision);
@@ -689,6 +706,7 @@ fn main() -> eframe::Result {
             close_after,
             close_warned: false,
             control: control::Control::start(ctx, &control),
+            background,
         }
     });
     // However the window ended, an engine this process started does not outlive it.

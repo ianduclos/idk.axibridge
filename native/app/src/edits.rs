@@ -12,8 +12,8 @@ use serde_json::{Map, json};
 /// down, so one drag is one stored change.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pending {
-    /// The effect stack of the layer at this position; previews while it waits.
-    Effects(usize),
+    /// The effect stack of the layer at this position, and what changed in it; previews while it waits.
+    Effects(usize, &'static str),
     /// Fields of the layer at this position, as the patch that stores them.
     Layer(usize, Map<String, serde_json::Value>),
     /// The generator params of the layer at this position: regenerated when the pointer lets go.
@@ -23,7 +23,7 @@ pub enum Pending {
 impl Pending {
     pub fn at(&self) -> usize {
         match self {
-            Pending::Effects(at) | Pending::Layer(at, _) | Pending::Source(at, _) => *at,
+            Pending::Effects(at, _) | Pending::Layer(at, _) | Pending::Source(at, _) => *at,
         }
     }
 }
@@ -33,8 +33,8 @@ impl Scene {
     /// pointer lets go; the Regenerate button and an upload request go at once.
     pub fn take(&mut self, at: usize, edit: Edit) {
         match edit {
-            Edit::Effects { preview } => {
-                self.hold(Pending::Effects(at));
+            Edit::Effects { preview, what } => {
+                self.hold(Pending::Effects(at, what));
                 if preview && let Some(layer) = self.layers.get(at) {
                     self.worker.preview(Preview { layer: layer.id.clone(), effects: layer.effects.clone() });
                 }
@@ -64,7 +64,7 @@ impl Scene {
     /// Keeps `pending` as the edit waiting for the pointer; one of another kind or layer is stored first.
     fn hold(&mut self, pending: Pending) {
         let same = match (&self.unsaved, &pending) {
-            (Some(Pending::Effects(a)), Pending::Effects(b)) => a == b,
+            (Some(Pending::Effects(a, _)), Pending::Effects(b, _)) => a == b,
             (Some(Pending::Layer(a, _)), Pending::Layer(b, _)) | (Some(Pending::Source(a, _)), Pending::Source(b, _)) => a == b,
             (None, _) => true,
             _ => false,
@@ -81,8 +81,11 @@ impl Scene {
         let Some(layer) = self.layers.get(pending.at()) else { return };
         let id = layer.id.clone();
         let change = match pending {
-            Pending::Effects(_) => Change::Patch { layer: id, patch: json!({ "effects": layer.effects }) },
-            Pending::Layer(_, patch) => Change::Patch { layer: id, patch: serde_json::Value::Object(patch) },
+            Pending::Effects(_, what) => Change::Patch { layer: id, patch: json!({ "effects": layer.effects }), what },
+            Pending::Layer(_, patch) => {
+                let what = word_of_patch(&patch);
+                Change::Patch { layer: id, patch: serde_json::Value::Object(patch), what }
+            }
             Pending::Source(_, params) => Change::Regenerate { layer: id, params: Some(params) },
         };
         self.worker.change(change);
@@ -94,6 +97,24 @@ impl Scene {
             return;
         }
         self.send_unsaved();
+    }
+}
+
+/// What a layer patch changed, in a word for the status bar.
+fn word_of_patch(patch: &Map<String, serde_json::Value>) -> &'static str {
+    let only = |key: &str| patch.len() == 1 && patch.contains_key(key);
+    if only("name") {
+        "renamed"
+    } else if only("visible") {
+        "visibility"
+    } else if only("transform") {
+        "placement"
+    } else if only("pen_id") {
+        "pen"
+    } else if patch.keys().all(|key| ["draw", "occluder", "receives_occlusion", "region", "region_boundary", "occlusion_margin_mm", "occlude_groups", "receives_groups"].contains(&key.as_str())) {
+        "occlusion"
+    } else {
+        "stored"
     }
 }
 

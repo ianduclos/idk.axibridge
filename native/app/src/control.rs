@@ -37,13 +37,25 @@ use craft::ui::runtime::commands::{self, CommandRef, FireSource};
 use craft::ui::runtime::motion;
 use craft::ui::runtime::windows::{WindowAction, WindowHost};
 use egui::emath::TSTransform;
-use egui::{Context, Rect, Shape, ViewportId};
+use egui::{Context, Rect, Shape, ViewportCommand, ViewportId, WindowLevel};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Every method the channel answers; anything else is an error reply that names these.
-const METHODS: [&str; 11] =
-    ["app.command", "app.quit", "methods", "ui.click", "ui.inspect", "ui.key", "ui.move", "ui.release", "ui.screenshot", "ui.type", "ui.wheel"];
+const METHODS: [&str; 12] = [
+    "app.command",
+    "app.quit",
+    "app.window",
+    "methods",
+    "ui.click",
+    "ui.inspect",
+    "ui.key",
+    "ui.move",
+    "ui.release",
+    "ui.screenshot",
+    "ui.type",
+    "ui.wheel",
+];
 
 /// What the app tells the channel about itself once a pass, for `ui.inspect`.
 #[derive(Clone, Default)]
@@ -131,7 +143,7 @@ impl Control {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
         // A hidden window runs no pass, and both a queued picture and queued input wait for one.
-        if self.channel.captures.any_unissued() || !host.injected_idle() {
+        if self.channel.captures.any_pending() || !host.injected_idle() {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         }
     }
@@ -185,10 +197,19 @@ impl Control {
             }
             "ui.screenshot" => self.screenshot(ctx, &request.params),
             "ui.inspect" => {
-                // The answer is the last pass; ask for another so a script that polls sees the next.
+                // The answer is the last pass; ask for another so a script that polls sees the next,
+                // also while the window is minimized or covered.
                 ctx.request_repaint();
+                ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
                 let state = &self.state;
-                let window = json!({ "w": self.window.0, "h": self.window.1 });
+                let info = ctx.input(|input| input.viewport().clone());
+                let window = json!({
+                    "w": self.window.0,
+                    "h": self.window.1,
+                    "focused": info.focused,
+                    "minimized": info.minimized,
+                    "occluded": info.occluded,
+                });
                 Reply::from_result(Ok(json!({
                     "texts": self.texts,
                     "selected": state.selected,
@@ -199,6 +220,7 @@ impl Control {
                 })))
             }
             "app.command" => Reply::from_result(command(ctx, &request.params)),
+            "app.window" => Reply::from_result(window(ctx, &request.params)),
             // No document coordinates: every point is a screen point, in egui points.
             _ => match input_method(method, &request.params, &WindowHost::of(ctx), ViewportId::ROOT, &|_| None) {
                 Some(Ok(())) => Reply::AfterInput,
@@ -254,6 +276,34 @@ fn command(ctx: &Context, params: &Value) -> Result<Value, String> {
     }
     ctx.request_repaint();
     Ok(json!({ "fired": id }))
+}
+
+/// `app.window {state}`: where the window stands. `front` raises it and gives it the keys; `back`
+/// puts it below every other app's windows without the keys; `minimized` sends it to the Dock;
+/// `normal` restores a minimized window and its ordinary level without raising it.
+fn window(ctx: &Context, params: &Value) -> Result<Value, String> {
+    let state = params.get("state").and_then(Value::as_str).ok_or("missing `state`: front, back, minimized or normal")?;
+    let host = WindowHost::of(ctx);
+    match state {
+        "front" => {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
+            host.act(ViewportId::ROOT, WindowAction::Focus);
+        }
+        "back" => {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::AlwaysOnBottom));
+        }
+        "minimized" => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
+        "normal" => {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(WindowLevel::Normal));
+        }
+        other => return Err(format!("unknown state `{other}` (states: front, back, minimized, normal)")),
+    }
+    ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+    ctx.request_repaint();
+    Ok(json!({ "state": state }))
 }
 
 /// Every text shape painted so far this pass, with its rect in screen points, back to front.

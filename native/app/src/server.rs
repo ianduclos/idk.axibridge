@@ -297,8 +297,9 @@ fn upload(base: &str, path: &std::path::Path) -> Result<(String, Vec<Asset>), St
 
 /// A change the server stores, each one undo step there.
 pub enum Change {
-    /// A layer patch: `{"effects": [...]}`, `{"visible": bool}`, `{"transform": {...}}`, ...
-    Patch { layer: String, patch: Value },
+    /// A layer patch: `{"effects": [...]}`, `{"visible": bool}`, `{"transform": {...}}`, ...; `what` names it for
+    /// the status bar ("visibility", "renamed", "effect added").
+    Patch { layer: String, patch: Value, what: &'static str },
     /// Runs a generator layer's module again, with new params or (`None`) the ones it has.
     Regenerate { layer: String, params: Option<serde_json::Map<String, Value>> },
     /// Stores an image file as a project asset. Not an undo step: assets are not part of the history.
@@ -369,7 +370,7 @@ impl Worker {
                     }
                 } else if let Some(change) = change {
                     let (sent, what) = match change {
-                        Change::Patch { layer, patch } => (send("PATCH", &format!("{base}/api/layers/{layer}"), patch).map(drop), "saved"),
+                        Change::Patch { layer, patch, what } => (send("PATCH", &format!("{base}/api/layers/{layer}"), patch).map(drop), what),
                         Change::Regenerate { layer, params } => {
                             let body = json!({ "params": params, "coalesce": false });
                             (send("POST", &format!("{base}/api/layers/{layer}/regenerate"), body).map(drop), "regenerated")

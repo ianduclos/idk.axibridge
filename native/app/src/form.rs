@@ -16,7 +16,7 @@ use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKi
 use craft::ui::pickers::Select;
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::Label;
-use craft::ui::sections::{HeaderStrength, Section};
+use craft::ui::sections::{HeaderStrength, TitleRow};
 use craft::ui::text::TextField;
 use craft::ui::value_drag::SliderScale;
 use craft::behavior::IconId;
@@ -214,11 +214,39 @@ pub struct Form {
     plain: Vec<Param>,
     /// `(group, open at first, rows)` in the order the groups first appear.
     groups: Vec<(String, bool, Vec<Param>)>,
+    /// Every row in one list: the plain ones, then each group's header and its rows, which show while the header's
+    /// open key holds. One list is one label column, so the groups' labels line up with the plain rows'.
+    rows: Vec<Param>,
     pub fields: DialogFields,
     opened: DialogFields,
     meta: HashMap<String, Field>,
     /// The properties no row shows (lists, objects, references), by name.
     pub skipped: Vec<String>,
+    /// The first bounded number of the schema (a slider row; `frame` passed over), as `(key, decimals)`: the
+    /// collapsed row's readout.
+    readout: Option<(String, u32)>,
+}
+
+/// The field that holds whether a group of a form is open.
+fn group_key(group: &str) -> String {
+    format!("{GROUP_PREFIX}{group}")
+}
+
+const GROUP_PREFIX: &str = "group-open:";
+
+/// A group's header: a caption-strength title row whose disclosure opens and closes the rows under it.
+fn group_header(group: &str) -> Param {
+    let key = group_key(group);
+    let title = Label::from(group.to_owned());
+    Param::custom(key.clone(), title.clone(), move |ui, fields, _| {
+        let mut open = fields.bool(&key).unwrap_or(false);
+        let shown = TitleRow::new(title.clone()).strength(HeaderStrength::Caption).disclosure(Bind::bound(&mut open)).show(ui);
+        if fields.bool(&key) != Some(open) {
+            fields.set(key.as_str(), FieldValue::Bool(open));
+        }
+        shown.edit.response
+    })
+    .full_width()
 }
 
 /// What a pass of the form reports.
@@ -244,10 +272,12 @@ impl Form {
             salt: salt.into(),
             plain: Vec::new(),
             groups: Vec::new(),
+            rows: Vec::new(),
             fields: DialogFields::new(),
             opened: DialogFields::new(),
             meta: HashMap::new(),
             skipped: Vec::new(),
+            readout: None,
         };
         for (key, spec) in properties {
             if truthy(spec.get("hidden")) {
@@ -271,8 +301,25 @@ impl Form {
         }
         let all: Vec<Param> = form.plain.iter().chain(form.groups.iter().flat_map(|(_, _, rows)| rows)).cloned().collect();
         open_fields(&all, &mut form.fields);
+        form.rows = form.plain.clone();
+        for (group, first, rows) in &form.groups {
+            form.fields.set(group_key(group), FieldValue::Bool(*first));
+            form.rows.push(group_header(group));
+            form.rows.extend(rows.iter().cloned().map(|row| row.visible_when(group_key(group), true)));
+        }
         form.opened = form.fields.clone();
         form
+    }
+
+    /// The collapsed row's readout: the first bounded number of the schema as its field shows it, or `None`.
+    pub fn readout(&self) -> Option<String> {
+        let (key, places) = self.readout.as_ref()?;
+        let value = match self.fields.get(key)? {
+            FieldValue::Int(i) => *i as f64,
+            FieldValue::Number(n) => *n,
+            _ => return None,
+        };
+        Some(crate::layer_form::short(value, *places as usize))
     }
 
     /// The row of one property, its value set in the fields; `None` for a shape no row shows.
@@ -387,6 +434,10 @@ impl Form {
                     (Some(lo), Some(hi)) if hi > lo => {
                         // forms.js quantizes to the fine step, one decimal under the coarse one.
                         let places = if integer { 0 } else { decimals_of(step.unwrap_or(0.01) / 10.0) };
+                        // A frame of a sequence says where in time, not how the step looks: not the readout.
+                        if self.readout.is_none() && key != "frame" {
+                            self.readout = Some((key.to_owned(), places));
+                        }
                         set(&mut self.fields, if integer { FieldValue::Int(shown.round() as i64) } else { FieldValue::Number(shown.clamp(lo, hi)) });
                         Some(Param::new(key, label, ParamKind::range(lo, hi, shown.clamp(lo, hi), SliderScale::Linear)).decimals(places))
                     }
@@ -414,23 +465,23 @@ impl Form {
         }
     }
 
-    /// Shows the plain rows, then each group in a section that opens and closes; `open` keeps the
-    /// groups' open state under `{prefix}{group}`. `seed` drives the Random buttons.
+    /// Shows the rows in one list: the plain rows, then each group under a header that opens and closes it; `open`
+    /// keeps the groups' open state under `{prefix}{group}`. `seed` drives the Random buttons.
     pub fn show(&mut self, ui: &mut Ui, open: &mut HashMap<String, bool>, prefix: &str, seed: &mut u64) -> FormOutput {
         let mut out = FormOutput::default();
-        let Form { salt, plain, groups, fields, .. } = self;
-        if !plain.is_empty() {
-            let rows = ParamRows::new(Label::from(salt.clone()), plain, Bind::bound(fields)).seed(Bind::bound(seed)).show(ui);
-            out.changed |= rows.changed;
+        for (group, first, _) in &self.groups {
+            let held = *open.entry(format!("{prefix}{group}")).or_insert(*first);
+            self.fields.set(group_key(group), FieldValue::Bool(held));
         }
-        for (group, first, rows) in groups.iter() {
-            let held = open.entry(format!("{prefix}{group}")).or_insert(*first);
-            let label = Label::from(format!("{salt} {group}"));
-            let section = Section::new(Label::from(group.clone())).strength(HeaderStrength::Caption).id_salt(format!("{salt}:{group}")).open(Bind::bound(held));
-            let _ = section.show(ui, |ui, _| {
-                let shown = ParamRows::new(label.clone(), rows, Bind::bound(&mut *fields)).seed(Bind::bound(&mut *seed)).show(ui);
-                out.changed |= shown.changed;
-            });
+        let Form { salt, rows, fields, .. } = self;
+        if !rows.is_empty() {
+            let shown = ParamRows::new(Label::from(salt.clone()), rows, Bind::bound(fields)).seed(Bind::bound(seed)).show(ui);
+            out.changed |= shown.changed;
+        }
+        for (group, _, _) in &self.groups {
+            if let Some(held) = self.fields.bool(&group_key(group)) {
+                open.insert(format!("{prefix}{group}"), held);
+            }
         }
         let pressed: Vec<String> = self.meta.keys().filter(|key| self.fields.remove(&upload_key(key)).is_some()).cloned().collect();
         out.upload = pressed.into_iter().next();

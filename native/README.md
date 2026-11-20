@@ -71,20 +71,29 @@ ctl quit                              # the window's own close path
   cannot click. `app.command {"id", "params"?}` fires a command exactly as a menu row does:
   `edit.undo`, `edit.redo`, `axibridge.reload`, `axibridge.open` with `{"name": …}`. An unknown
   id, or a command that is disabled, is an error reply.
-- **The scripted check** is `app/tools/check.py [--shots DIR] [--keep]`: it starts the release
-  binary on free ports with an isolated config and projects folder, builds its own project
-  through the engine, runs the scenarios (layers listed, select, eye, slider drag as one undo
-  step, undo and redo, typed number, the inspector's rows, effect stack and generator, an asset
-  upload, a portrait-mapped field, open a second project, quit), saves a screenshot per scenario
-  and stops everything it started. Look at the pictures, not only at the PASS lines. It drives
-  the real window, so it needs the machine to itself: keyboard or mouse use while it runs moves
-  focus or covers the window, and inputs come back "cancelled" or pictures time out.
+- **The scripted check** is `app/tools/check.py [--shots DIR] [--keep] [--deep] [--front]`: it
+  starts the release binary on free ports with an isolated config and projects folder, builds its
+  own project through the engine, walks one continuous path (open, select, slider drag as one
+  undo step, undo and redo, typed value then Cmd+Z, the inspector's rows opening one at a time, a
+  layer property, effects added, switched, moved and removed, a generator param, rows following
+  the selected layer, eye and reload, open a second project, quit; about 15 s), takes five
+  pictures and stops everything it started. `--deep` runs the older scenario per feature instead
+  (about 30 s). Look at the pictures, not only at the PASS lines.
+- **The window stays in the back.** The check starts the app with `--background` (the window
+  opens below every other window) and gives the keys back to the app that was in front. Input,
+  `ui.inspect` and pictures all work on a covered window, because the app keeps painting while a
+  script waits on it (`RequestPaintWhileHidden`); a minimised window takes input but the
+  framework refuses its picture. The window never holds the keys, so typing and clicking
+  elsewhere does not cancel its input; an input the framework still withdraws is sent once
+  more. `--front` is the old behaviour. `ctl.py call app.window '{"state": "front"}'` (or
+  `back`, `minimized`, `normal`) moves the window by hand.
 - **Typing into a number field:** one click enters edit with the text selected; type, then
   Enter or Tab commits. A second click on a field already in edit leaves edit, so a double click
   followed by typing changes nothing.
-- **Focus and the wheel.** A focused number field or select takes the wheel wherever the pointer
-  is, and Edit › Undo goes to a focused text field first. The check clicks empty canvas before it
-  scrolls the inspector or undoes.
+- **Focus and the wheel.** The framework gives a focused number field or select the wheel wherever
+  the pointer is, and Edit › Undo goes to a focused text field first. The inspector lets go of the
+  focus when a value is committed with Enter, and when the pointer is off the focused control
+  while nothing is being typed (focus that came by Tab stays).
 - **File dialogs.** `AXIBRIDGE_OPEN_FILE_ANSWER=PATH` answers every Open panel with `PATH`
   instead of showing it (a native panel takes no synthetic input); the check uploads through it.
 
@@ -101,8 +110,8 @@ ctl quit                              # the window's own close path
 - **Held input ends with the connection.** Each `ctl.py` call is one connection, and the app lets
   go of everything held when it closes. That is why `drag` is one command; `click --hold` followed
   by a separate `move` does not drag.
-- **A covered window is not drawn** by macOS, and its screenshot times out after 8 s;
-  `screenshot --focus` brings the window forward first.
+- **A covered window** is painted for a picture or a script on request; `screenshot --focus`
+  still brings the window forward first when wanted.
 - The protocol is one JSON object per line: `{"id": 1, "method": "auth", "params": {"token": …}}`
   first, then `{"id": 2, "method": "ui.click", "params": {"x": 10, "y": 20}}`, each answered by
   `{"id", "ok", "result" | "error"}`. The method table is `app/src/control.rs`.
