@@ -4,11 +4,11 @@ updated: 2026-11-20
 entries: 40
 ---
 
-### Document in Rust, stage one: helper mid-build at wrapup — opened 2026-11-19, updated 2026-11-20, owner: claude
-- done: native app basics and the Rust engine are committed (see STATUS, 20 November). `native/DOCUMENT.md` holds the design and Ian's rulings. Everything up to `04b9e8f` is verified and committed locally; nothing is pushed.
-- next: Stage one of `native/DOCUMENT.md` (section A stage 1, section J): the replay harness against Python's `Session` first, then the `native/document` crate, the app resolving in-process, and an agent surface on the native document (ruling D11). A helper started this at wrapup: anything uncommitted under `native/document/`, `native/app/`, `native/engine/` or `axibridge_mcp/` is its unreviewed work. Review it against the stage's verification list (replay green per operation, engine parity in the app's build configuration, `check.py` in both paths) before committing, or discard and restart.
-- blockers: none. Rust needs `PATH="/opt/homebrew/opt/rustup/bin:$PATH"`, also for `parity.py`. One compile per crate at a time. Ian's standing wishes: helpers build while the main session plans with him; one broad test path per checkpoint; helpers may consult a Fable advisor; never port 2942 or `~/AxidrawProjects` in checks.
-- context: `native/DOCUMENT.md`, `native/BACKLOG.md`, `native/engine/PORTING.md`, `native/README.md`, `native/app/tools/check.py`.
+### Document in Rust: stage one committed, stage two next — opened 2026-11-19, updated 2026-11-20, owner: claude
+- done: stage one of `native/DOCUMENT.md` is committed (`87dec6f`): `native/document` (operations, undo, import, in-process resolve), a replay harness against Python's `Session` (all identical), the app in document mode by default (`--engine` keeps the HTTP path), and agents on the open document through the control channel and the MCP's `native` target. Main session reran: check in document mode 18 of 18, MCP tests 119 passed, replay all identical; engine mode failed step 13 twice in five runs.
+- next: stage two, the file (`native/DOCUMENT.md` section D and the rulings): package format, Save and Open, recovery points inside the file, the last resolved drawing. Until then document mode cannot save. Before or alongside: find the two intermittent check failures listed in `native/BACKLOG.md`.
+- blockers: none. Rust needs `PATH="/opt/homebrew/opt/rustup/bin:$PATH"`, also for `parity.py`, `docops.py` and `check.py`. The app's full build now takes 5 to 10 minutes (LTO). Ian's standing wishes: helpers build while the main session plans with him; one broad test path per checkpoint; helpers may consult a Fable advisor; layout work waits until the benches are in the app; never port 2942 or `~/AxidrawProjects` in checks.
+- context: `native/DOCUMENT.md`, `native/BACKLOG.md`, `native/engine/PORTING.md`, `native/README.md`, `docs/MCP.md`.
 
 ### Native app: Ian's hands-on verdicts pending — opened 2026-11-20, owner: ian
 - done: list inspector, layer operations and file basics, canvas selection, GPU lines; each passes the scripted check. Bundle: `native/app/bundle.sh`, then `open "native/app/dist/AxiBridge Native.app"`.

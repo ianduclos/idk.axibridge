@@ -3,9 +3,9 @@ project: idk.axibridge
 state: active
 updated: 2026-11-20
 machine: mac+pi
-summary: The native Rust app has its basics (list inspector, layer operations and files, canvas selection, GPU lines) and the Rust engine resolves 24 of 26 real projects identically to Python, 15 to 140 times faster, with a fast polygon mode inside 0.05 mm; the document in Rust is designed (native/DOCUMENT.md) with Ian's rulings and stage one was being built by a helper at wrapup; the web app stays as the tagged checkpoint and the lab.
+summary: The native Rust app has its basics (list inspector, layer operations and files, canvas selection, GPU lines) and the Rust engine resolves 24 of 26 real projects identically to Python, 15 to 140 times faster, with a fast polygon mode inside 0.05 mm; the document in Rust is designed (native/DOCUMENT.md) and its first stage is built: the app holds the project in Rust, resolves in-process and lets agents in, but cannot save in that mode yet; the web app stays as the tagged checkpoint and the lab.
 next:
-  - Stage one of the document in Rust (native/DOCUMENT.md, section J and "Rulings") — a helper was mid-build at wrapup; review what it left in the working tree, or restart it from the brief in HANDOFF
+  - Stage two of the document in Rust — the file (Save, Open, recovery points inside it); document mode cannot save until then
   - Ian — try the native app by hand and rule on the helpers' "choices made" (native/BACKLOG.md)
   - Engine — the two blocked projects need the fast-marching generators (try them under the 0.05 mm tolerance); lineart_hatch and the research benches remain
   - Plot arrangement of the window, with Ian present
