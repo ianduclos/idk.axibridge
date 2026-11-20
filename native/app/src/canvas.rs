@@ -36,7 +36,9 @@ use craft::ui::runtime::env::UnitKind;
 use craft_behavior::{CancelReason, CanvasView, Cursor, CursorIcon, RulerUnits, Ticks};
 use egui::{Color32, Pos2, Shape, Stroke, Ui};
 use serde_json::json;
+use crate::lines::{self, Geometry};
 use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
 
 /// One polyline in millimetres with its bounding box, colour, pen width and the layer it is on.
 pub struct Line {
@@ -55,6 +57,8 @@ pub struct Plot {
     /// The bounds of each layer's lines, by position in the project's layers; `None` for a layer with none.
     pub layer_bounds: Vec<Option<DocRect>>,
     pub layer_vertices: Vec<usize>,
+    /// The lines as the GPU draws them (`lines.rs`), built here, off the UI thread.
+    pub geometry: Arc<Geometry>,
 }
 
 fn hex(color: Option<&str>) -> Color32 {
@@ -91,7 +95,8 @@ pub fn plot_of(resolved: &Resolved, layers: &[ProjectLayer]) -> (Plot, Vec<(Colo
         layer_vertices[line.layer] += line.points.len();
     }
     let index = Index::build(&lines);
-    (Plot { bed: Size::new(resolved.bed.width, resolved.bed.height), lines, index, layer_bounds, layer_vertices }, pens)
+    let geometry = Geometry::build(&lines);
+    (Plot { bed: Size::new(resolved.bed.width, resolved.bed.height), lines, index, layer_bounds, layer_vertices, geometry }, pens)
 }
 
 // -- the grid -------------------------------------------------------------------------------------------------------
@@ -846,14 +851,70 @@ fn hover_shape(scene: &Scene, layer: usize, m: Option<Affine>) -> Option<HoverSh
 /// The paper and the lines; a layer being moved or waiting for the engine is drawn through its transform.
 fn paint(ui: &Ui, scene: &Scene, space: craft::ui::canvas::CanvasSpace) {
     let plot = &scene.plot;
+    let corners = space.view.quad(DocRect::from_origin_size(Point::ORIGIN, plot.bed));
+    let paper = Shape::convex_polygon(corners.to_vec(), Color32::from_rgb(0xf2, 0xf0, 0xe5), Stroke::NONE);
+    if lines::available() {
+        let mut shapes = vec![paper];
+        let frame = gpu_lines(scene, &space);
+        if !frame.is_empty() {
+            shapes.push(frame.callback(space.view.rect));
+        }
+        space.paint_picture(ui.ctx(), shapes);
+    } else {
+        space.paint_picture(ui.ctx(), shape_lines(scene, &space, paper));
+    }
+}
+
+/// The lines for the GPU renderer: each drawn layer's run through the view and its display transform, its chunks
+/// culled to the view. A layer being dragged in the inspector shows its preview in place of its resolved lines.
+fn gpu_lines(scene: &Scene, space: &craft::ui::canvas::CanvasSpace) -> lines::Frame {
+    let plot = &scene.plot;
+    let shown = space.view.visible();
+    let transforms = scene.shown_transforms();
+    let ppp = f64::from(space.pixels_per_point);
+    let to_px = Affine::scale(ppp) * space.view.affine();
+    // The pen's width on screen, at least one device pixel, as the egui shapes drew it.
+    let width_px = |width_mm: f64| (width_mm * space.view.zoom * ppp).max(1.0);
+    let mut frame = lines::Frame::new();
+    let mut add = |geometry: &Arc<Geometry>, run: &lines::Run| {
+        if !scene.drawn(run.layer) {
+            return;
+        }
+        let m = transforms.get(run.layer).copied().flatten();
+        frame.add(geometry, run, m.map_or(to_px, |m| to_px * m), width_px(run.width_mm()), m, shown);
+    };
+    let preview = scene.preview.as_ref();
+    let mut previewed = false;
+    for run in &plot.geometry.runs {
+        match preview {
+            Some((layer, _, geometry)) if *layer == run.layer => {
+                previewed = true;
+                for run in &geometry.runs {
+                    add(geometry, run);
+                }
+            }
+            _ => add(&plot.geometry, run),
+        }
+    }
+    // A layer that had no lines before its preview: on top, as the egui shapes drew previews.
+    if let Some((_, _, geometry)) = preview.filter(|_| !previewed) {
+        for run in &geometry.runs {
+            add(geometry, run);
+        }
+    }
+    frame
+}
+
+/// The lines as egui shapes, tessellated on the CPU each frame: the fallback without the GPU renderer.
+fn shape_lines(scene: &Scene, space: &craft::ui::canvas::CanvasSpace, paper: Shape) -> Vec<Shape> {
+    let plot = &scene.plot;
     let shown = space.view.visible();
     let transforms = scene.shown_transforms();
     let mut shapes = Vec::with_capacity(plot.lines.len() + 1);
-    let corners = space.view.quad(DocRect::from_origin_size(Point::ORIGIN, plot.bed));
-    shapes.push(Shape::convex_polygon(corners.to_vec(), Color32::from_rgb(0xf2, 0xf0, 0xe5), Stroke::NONE));
+    shapes.push(paper);
     // A layer being dragged in the inspector shows its preview in place of its resolved lines.
     let (previewed, candidate) = match &scene.preview {
-        Some((layer, lines)) => (Some(*layer), lines.as_slice()),
+        Some((layer, lines, _)) => (Some(*layer), lines.as_slice()),
         None => (None, [].as_slice()),
     };
     let stored = plot.lines.iter().filter(|line| Some(line.layer) != previewed);
@@ -874,5 +935,5 @@ fn paint(ui: &Ui, scene: &Scene, space: craft::ui::canvas::CanvasSpace) {
         let width = ((line.width_mm * space.view.zoom) as f32).max(1.0 / space.pixels_per_point);
         shapes.push(Shape::line(points, Stroke::new(width, line.color)));
     }
-    space.paint_picture(ui.ctx(), shapes);
+    shapes
 }

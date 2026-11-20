@@ -24,6 +24,7 @@ mod form;
 mod inspector;
 mod layer_form;
 mod layers;
+mod lines;
 mod ops;
 mod prompt;
 mod server;
@@ -41,7 +42,8 @@ use craft::ui::runtime::commands::{self, CommandInput, CommandRef, CommandState,
 use craft::ui::runtime::env::{RootEnv, WindowKey};
 use craft::ui::runtime::frame::{FrameInput, FrameOutput};
 use craft::ui::runtime::windows::{WindowAction, WindowHost};
-use craft::ui::shell::app::{AppSpec, ShellApp, run};
+use craft::ui::shell::app::{AppSpec, ShellApp, native_options};
+use craft::ui::shell::embed;
 use craft::ui::shell::embed::CloseDecision;
 use craft::ui::shell::{AppShell, CanvasPanel, Title, TitleBar};
 use craft::window::Prefix;
@@ -144,8 +146,9 @@ struct Scene {
     dialogs: Dialogs<UploadTarget>,
     /// The uploads sent to the engine, in order, waiting for its answer.
     uploads: VecDeque<UploadTarget>,
-    /// One layer's lines under the stack being dragged, shown in place of its resolved lines.
-    preview: Option<(usize, Vec<Line>)>,
+    /// One layer's lines under the stack being dragged, shown in place of its resolved lines, and as the GPU draws
+    /// them.
+    preview: Option<(usize, Vec<Line>, std::sync::Arc<lines::Geometry>)>,
     /// Selecting and placing on the canvas: the gesture, what it shows, the selection box.
     edit: canvas::CanvasEdit,
     worker: Worker,
@@ -185,8 +188,9 @@ impl Scene {
                     }
                     let (color, width) = self.pens[at];
                     let lines = lines.into_iter().filter(|points| points.len() > 1);
-                    let lines = lines.map(|points| line(at, points.iter().map(|p| Point::new(p[0], p[1])).collect(), color, width)).collect();
-                    self.preview = Some((at, lines));
+                    let lines: Vec<Line> = lines.map(|points| line(at, points.iter().map(|p| Point::new(p[0], p[1])).collect(), color, width)).collect();
+                    let geometry = lines::Geometry::build(&lines);
+                    self.preview = Some((at, lines, geometry));
                     self.status = format!("preview {:.0} ms", seconds * 1000.0);
                 }
                 Outcome::Project { project, plot, what, seconds, lists, select, projects } => {
@@ -282,7 +286,9 @@ impl Scene {
         let shown = !self.selection_ids().is_empty();
         let corners = shown.then(|| edit.frame_corners().map(|p| [p.x, p.y]));
         let hover = edit.hovered().and_then(|at| self.layers.get(at)).map(|layer| layer.id.clone());
-        json!({ "view": view, "box": corners, "hover": hover, "moving": edit.moving(), "hit_us": edit.hit_micros })
+        let vertices: usize = self.plot.layer_vertices.iter().sum();
+        let lines = json!({ "gpu": lines::available(), "vertices": vertices, "gpu_bytes": self.plot.geometry.bytes });
+        json!({ "view": view, "box": corners, "hover": hover, "moving": edit.moving(), "hit_us": edit.hit_micros, "lines": lines })
     }
 
     /// Live sync: reads the project again after another client changed it, once nothing here is mid-gesture: no
@@ -349,6 +355,48 @@ struct App {
     /// `--background`: the window stays below every other window, for a scripted check that should not take the
     /// screen; cleared once the window has been sent there.
     background: bool,
+    /// eframe's CPU time of the last frame (the passes and the rendering, not the wait for the display), in ms.
+    cpu_ms: Option<f64>,
+    /// The last frames' times for `ui.inspect`: between frames, the frame's CPU time, the app's pass, in ms.
+    frames: VecDeque<[f64; 3]>,
+    /// A benchmark the control channel asked for (`app.bench`): the view moves by itself, each frame recorded.
+    bench: Option<Bench>,
+}
+
+/// How many frames `ui.inspect` reports.
+const FRAMES_KEPT: usize = 240;
+
+/// A benchmark run: the canvas pans in a circle or zooms in and out by itself, a frame at a time, and each frame's
+/// times are kept (`app.bench`, read back through `ui.inspect`'s `bench`).
+struct Bench {
+    motion: String,
+    frames: u32,
+    /// A view to start from: the zoom (the canvas's `view.zoom`) and the centre in millimetres; else the current view.
+    at: (Option<f64>, Option<Point>),
+    start: Option<CanvasView>,
+    samples: Vec<[f64; 3]>,
+}
+
+impl Bench {
+    /// The view of frame `at`: `pan` circles a fifth of the bed's width around the start, `zoom` goes to four times
+    /// the start's zoom and back, `still` stays.
+    fn view(&self, start: CanvasView, bed: craft_behavior::kurbo::Size, at: u32) -> CanvasView {
+        let turn = std::f64::consts::TAU * f64::from(at) / 120.0;
+        let mut view = start;
+        match self.motion.as_str() {
+            "pan" => {
+                let r = bed.width.max(bed.height) * 0.2;
+                view.center = Point::new(start.center.x + r * turn.cos() - r, start.center.y + r * turn.sin());
+            }
+            "zoom" => view.zoom = start.zoom * 4f64.powf(0.5 - 0.5 * turn.cos()),
+            _ => {}
+        }
+        view
+    }
+
+    fn report(&self) -> Value {
+        json!({ "motion": self.motion, "frames": self.frames, "done": self.samples.len() as u32 >= self.frames, "samples": self.samples })
+    }
 }
 
 impl App {
@@ -469,6 +517,11 @@ impl ShellApp for App {
         }
         if let Some(control) = self.control.as_mut() {
             control.logic(ctx);
+            if let Some((motion, frames, zoom, center)) = control.bench.take() {
+                let at = (zoom, center.map(|[x, y]| Point::new(x, y)));
+                self.bench = Some(Bench { motion, frames, at, start: None, samples: Vec::new() });
+                ctx.request_repaint();
+            }
             // A window in the back runs no pass of its own: while a script drives it, the engine's answers and the
             // edits waiting on them still reach the panels.
             let busy = matches!(&self.phase, Phase::Ready(state) if state.scene.worker.pending > 0 || state.scene.unsaved.is_some());
@@ -486,6 +539,17 @@ impl ShellApp for App {
         }
         let ready = match &mut self.phase {
             Phase::Ready(state) => {
+                if let Some(bench) = self.bench.as_mut().filter(|bench| (bench.samples.len() as u32) < bench.frames) {
+                    let (zoom, center) = bench.at;
+                    let start = *bench.start.get_or_insert_with(|| {
+                        let mut view = state.scene.view;
+                        view.zoom = zoom.unwrap_or(view.zoom);
+                        view.center = center.unwrap_or(view.center);
+                        view
+                    });
+                    state.scene.view = bench.view(start, state.scene.plot.bed, bench.samples.len() as u32);
+                    ui.ctx().request_repaint();
+                }
                 state.scene.receive();
                 if let Some(name) = self.open.take() {
                     state.scene.worker.change(Change::Open(name));
@@ -542,6 +606,15 @@ impl ShellApp for App {
             }
             ui.ctx().request_repaint();
         }
+        let pass_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let frame = [f64::from(ui.ctx().input(|input| input.unstable_dt)) * 1000.0, self.cpu_ms.unwrap_or(0.0), pass_ms];
+        if self.frames.len() == FRAMES_KEPT {
+            self.frames.pop_front();
+        }
+        self.frames.push_back(frame);
+        if let Some(bench) = self.bench.as_mut().filter(|bench| bench.start.is_some() && (bench.samples.len() as u32) < bench.frames) {
+            bench.samples.push(frame);
+        }
         // Last, once everything this pass draws has run: its injected input counts as consumed.
         if let Some(control) = self.control.as_mut() {
             if let Phase::Ready(state) = &self.phase {
@@ -553,8 +626,10 @@ impl ShellApp for App {
                     pending: scene.worker.pending,
                     dirty: scene.dirty,
                     canvas: scene.canvas_state(),
-                    pass_ms: started.elapsed().as_secs_f64() * 1000.0,
-                    frame_ms: f64::from(ui.ctx().input(|input| input.unstable_dt)) * 1000.0,
+                    pass_ms,
+                    frame_ms: frame[0],
+                    frames: self.frames.iter().copied().collect(),
+                    bench: self.bench.as_ref().map(Bench::report),
                 });
             }
             control.pass_ended(ui.ctx());
@@ -781,7 +856,68 @@ fn state_of(url: String, loaded: Loaded, select: Option<String>, ctx: &egui::Con
     }
 }
 
+/// eframe's app over the window: the framework's own driver (`craft::ui::shell::app::run`), repeated here through its
+/// public hooks (`craft::ui::shell::embed`) because only eframe's creation context holds the GPU state the canvas's
+/// line renderer is built on (`lines.rs`), and only eframe's frame says how long a frame took.
+struct Driver {
+    app: App,
+}
+
+impl eframe::App for Driver {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, _: &mut egui::RawInput) {
+        embed::before_input(ctx, |output| {
+            self.app.output(output);
+            self.app.frame_input()
+        });
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.app.logic(ctx);
+        embed::logic(ctx, || self.app.close_requested());
+    }
+
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        self.app.cpu_ms = frame.info().cpu_usage.map(|seconds| f64::from(seconds) * 1000.0);
+        embed::before_ui(ui.ctx(), frame);
+        self.app.ui(ui);
+    }
+}
+
+/// Opens the root window and runs `make`'s app until it closes, as `craft::ui::shell::app::run` does: the runtime is
+/// installed on eframe's context first. The line renderer is installed on the window's GPU state.
+/// `AXIBRIDGE_NO_VSYNC=1` presents without waiting for the display, for measuring frame times.
+fn run_app(spec: AppSpec, make: impl FnOnce(&egui::Context) -> App + 'static) -> eframe::Result {
+    use craft::ui::fonts::{I18nScripts, UiFonts};
+    let mut options = native_options(&spec);
+    if std::env::var("AXIBRIDGE_NO_VSYNC").is_ok_and(|value| value == "1") {
+        options.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
+    }
+    let msaa = u32::from(options.multisampling);
+    let depth = eframe::egui_wgpu::depth_format_from_bits(options.depth_buffer, options.stencil_buffer);
+    let title = spec.app_id.clone();
+    eframe::run_native(
+        &title,
+        options,
+        Box::new(move |cc| {
+            if let Some(state) = cc.wgpu_render_state.as_ref() {
+                lines::install(state, msaa, depth);
+            }
+            let ctx = cc.egui_ctx.clone();
+            let system = craft::ui::runtime::env::SystemReader::start(move || ctx.request_repaint());
+            let mut install = craft::ui::InstallSpec::new(spec.shell_info, spec.window_system).placement(spec.placement).system(system).app_id(spec.app_id.clone());
+            if let Some(decision) = spec.frame {
+                install = install.frame(decision);
+            }
+            let fonts = UiFonts::new(&I18nScripts);
+            embed::install(&cc.egui_ctx, install, &fonts).map_err(|error| format!("the runtime could not be installed: {error}"))?;
+            Ok(Box::new(Driver { app: make(&cc.egui_ctx) }))
+        }),
+    )
+}
+
 fn main() -> eframe::Result {
+    // Before any thread starts: a TERM, INT or HUP stops an engine this process starts.
+    engine::stop_on_signals();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let value = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|at| args.get(at + 1)).cloned();
     let url = value("--url");
@@ -796,7 +932,7 @@ fn main() -> eframe::Result {
     // The window draws its own title bar; on macOS the traffic lights stay and sit over its start.
     let decision = decide_for(Prefix::new("AXIBRIDGE"), Backend::from_env(), TitleBarPref::Integrated);
     let spec = AppSpec::new("axibridge-native", "AxiBridge", Defaults::new([1440.0, 900.0], [800.0, 520.0])).frame(decision);
-    let outcome = run(spec, move |ctx| {
+    let outcome = run_app(spec, move |ctx| {
         // The window opens at once; the engine starts (or is found) and the project loads behind it.
         let (report, started) = channel();
         let wake = ctx.clone();
@@ -823,6 +959,9 @@ fn main() -> eframe::Result {
             close_warned: false,
             control: control::Control::start(ctx, &control),
             background,
+            cpu_ms: None,
+            frames: VecDeque::new(),
+            bench: None,
         }
     });
     // However the window ended, an engine this process started does not outlive it.

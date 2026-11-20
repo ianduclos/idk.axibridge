@@ -83,9 +83,12 @@ Not a final design; the direction his answers point in.
 
 ## Known gaps to keep in view (not items yet)
 
-- Drawing very large projects: the spike held 60 fps to about 240k vertices and crashed near 2.5M
-  (egui's index buffer). Ian's largest project has 1.36M. Needs a real line renderer or level of
-  detail before the app is used on those.
+- Drawing very large projects (2026-11-20): the canvas draws lines with its own GPU renderer (`app/src/lines.rs`,
+  README "Drawing large projects"). Measured with `app/tools/bench.py` (no vsync, M2 Max, another agent compiling):
+  2M vertices pan in about 8 ms a frame, 5M in about 16 ms (GPU-bound, no crash), anand (1.36M) in 4 to 5 ms; the
+  egui shapes took 70 ms at 1M and 140 ms at 2M. No level of detail yet: a 5M drawing sits at the edge of 60 fps.
+  The synthetic drawings retrace one curve many times; dense drawings of short strokes are measured only through
+  the real projects.
 - The scripted check's typed-number-field scenario failed once in five runs (2026-11-19): the
   typed seed never reached the engine. Cause unknown. A second click on a field already in edit
   leaves edit, which may be related. Not seen since (2026-11-20: 3 path runs and 1 deep run).
@@ -97,14 +100,17 @@ Not a final design; the direction his answers point in.
 - The inspector is a list with one row open (2026-11-20); readouts, the pair rows of Placement and
   the order (source above the effects) are first guesses for Ian to judge.
 - Asset upload takes one image; sequences and video are not wired.
-- A force-killed app (SIGTERM) leaves an engine it started running.
+- Signals and a killed app (2026-11-20): SIGTERM, SIGINT and SIGHUP checkpoint and stop an engine the app started;
+  SIGKILL closes the engine's stdin pipe and the engine stops itself once no plot runs. An engine started by an
+  older build has no pipe and still outlives a killed app.
 - The Craft libraries are pinned to an unreleased branch; record anything that breaks when the pin
   moves.
 - Plot tab, timeline, benches, the module library and the gallery are all later than this list.
 - Layer operations and file basics (2026-11-20): Show only this layer is not wired (the engine has no
   one-step way; N patches would be N undo steps); an eye click on a multi-selection is one patch, so
   one undo step, per row. Alt-drag copies land beside the originals, not at the drop. The footer
-  still shows Photoshop's link, style, mask and adjustment buttons (the framework draws all seven).
+  still shows Photoshop's link, style, mask and adjustment buttons: the framework's `show_footer` draws a fixed
+  array of seven and takes no option to leave any out (checked 2026-11-20; needs a framework change).
   The recovery offer at start is not driven by the check. The New Layer browser takes the window's
   height (a fixed box around its list did not hold).
 - Canvas selection (item 4, 2026-11-20): click, Shift/Cmd-click, marquee, double click (the layer inside its group;

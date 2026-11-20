@@ -30,6 +30,12 @@ engine: the window follows the engine's `project` events (live sync) and reads t
 when another client changed it, once nothing here is mid-gesture; its own requests carry its name
 (`X-Axb-Client`), so they cause no second read.
 
+An engine the window started also goes when the window goes some other way: SIGTERM, SIGINT and SIGHUP checkpoint
+it for recovery and stop it (`engine::stop_on_signals`), and it watches a pipe from the window on its stdin, so even
+a SIGKILL of the window closes the pipe and the engine stops itself with SIGTERM, after any running plot has ended
+(`engine::GUARD`: the pinned interpreter runs `axibridge` as `__main__` behind that watch, with the same `--host` and
+`--port`). An engine the window only attached to is never stopped.
+
 For development, never test against port 2942:
 
 ```bash
@@ -69,7 +75,12 @@ ctl quit                              # the window's own close path
   (`view.affine`, millimetres of the machine frame to screen points, `x' = a x + c y + e`, `y' = b x + d y + f`; a
   portrait project shows a quarter turn there), the selection box's corners in millimetres (`box`), the layer under
   the pointer (`hover`), whether a drag is being shown (`moving`) and the last hit test's time (`hit_us`);
-  `pass_ms` and `frame_ms` are the last pass's CPU time and the time between frames. A point of the drawing is found
+  `pass_ms` and `frame_ms` are the last pass's CPU time and the time between frames; `frames` the last 240 frames
+  as `[between frames, eframe's CPU time of the frame, the app's pass]` in ms; `canvas.lines` whether the GPU line
+  renderer is on, the drawing's vertices and the bytes its GPU buffers hold. `app.bench {motion, frames, zoom?,
+  center?}` makes the canvas pan in a circle (`pan`), zoom to four times and back (`zoom`) or hold a view (`still`)
+  by itself for `frames` frames, from a given zoom (the canvas's `view.zoom`) and centre (mm) when named; its frames
+  come back in `ui.inspect`'s `bench`. A point of the drawing is found
   on screen from the engine's resolved geometry through `view.affine`. It describes the
   pass before the request, so poll it until what you wait for shows and `pending` is 0. A row is
   found by its name; a control by its label (a slider sits on the line under its label, a number
@@ -133,6 +144,27 @@ ctl quit                              # the window's own close path
 - The protocol is one JSON object per line: `{"id": 1, "method": "auth", "params": {"token": …}}`
   first, then `{"id": 2, "method": "ui.click", "params": {"x": 10, "y": 20}}`, each answered by
   `{"id", "ok", "result" | "error"}`. The method table is `app/src/control.rs`.
+
+## Drawing large projects
+
+The canvas draws the engine's lines with its own GPU renderer (`app/src/lines.rs`), not with egui shapes: each
+drawing's points are copied once, off the UI thread, into flat arrays, uploaded into storage buffers the first frame
+they are shown, and drawn by a paint callback (`egui_wgpu::Callback`, in the canvas's picture slot, so the paper is
+under them and the selection overlays over them). Each segment is a quad the vertex shader widens to the pen on
+screen (the pen's millimetres times the zoom, at least one device pixel); the fragment shader shades it by its
+distance to the segment, so ends and joins are round and the edge fades over one device pixel as egui's feathering
+does. The view, a drag's display transform, colour and width are per-layer uniforms; chunks of about 16k points
+outside the view are skipped. Nothing is rebuilt when the view moves.
+
+The renderer needs the window's surface format, which only eframe's creation context holds, so `main.rs` runs the
+framework's driver itself (`run_app`, through `craft::ui::shell::embed`'s public hooks) instead of
+`craft::ui::shell::app::run`. Recheck that copy when the Craft pin moves. `AXIBRIDGE_LINES=shapes` brings back the
+egui shapes (tessellated on the CPU every frame) for comparison.
+
+`app/tools/bench.py` measures it: an isolated run per renderer, synthetic drawings of 100k to 5M vertices built
+through the engine, the canvas panning and zooming by itself (`app.bench`), presenting without vsync
+(`AXIBRIDGE_NO_VSYNC=1`) so a frame time is what the frame costs; `--real NAME` measures a copy of a saved project,
+`--compare DIR` takes pictures of both renderers at three views and their differences.
 
 ## Dependencies
 

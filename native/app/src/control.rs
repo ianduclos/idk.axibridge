@@ -6,6 +6,7 @@
 //!   ui.screenshot {path?, focus?}                               the window as a PNG
 //!   ui.inspect                                                  what the last pass painted and the app's state
 //!   app.command {id, params?}                                   fires a command as the native menu does
+//!   app.bench {motion, frames, zoom?, center?}                  the canvas pans or zooms by itself, timed
 //!   app.quit                                                    asks the window to close
 //!   methods                                                     this list
 //!
@@ -42,7 +43,8 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Every method the channel answers; anything else is an error reply that names these.
-const METHODS: [&str; 12] = [
+const METHODS: [&str; 13] = [
+    "app.bench",
     "app.command",
     "app.quit",
     "app.window",
@@ -74,6 +76,11 @@ pub struct AppState {
     /// How long the app's last pass took on the CPU, and the time between the last two frames, in milliseconds.
     pub pass_ms: f64,
     pub frame_ms: f64,
+    /// The last frames, oldest first: `[between frames, eframe's CPU time of the frame before, the app's pass]` in ms.
+    pub frames: Vec<[f64; 3]>,
+    /// The benchmark `app.bench` started, while there is one: its motion, frames asked for, whether it is done and
+    /// its frames as in `frames`.
+    pub bench: Option<Value>,
 }
 
 /// The flags as this app spells them, for usage errors.
@@ -115,6 +122,9 @@ pub struct Control {
     /// The texts the last finished pass painted, and the window's size then, in points.
     texts: Vec<Value>,
     window: (f32, f32),
+    /// A benchmark asked for and not yet taken by the app: the motion, the number of frames, and the zoom and centre
+    /// (millimetres) to start from when given.
+    pub bench: Option<(String, u32, Option<f64>, Option<[f64; 2]>)>,
 }
 
 impl Control {
@@ -128,7 +138,7 @@ impl Control {
         let (requests, server) = listen(port, token.clone(), WindowHost::of(ctx)).unwrap_or_else(|error| usage(format!("cannot listen on 127.0.0.1:{port}: {error}")));
         eprintln!("axibridge-native: {}", options.token_notice(&token));
         eprintln!("axibridge-native: control server listening on {}", server.addr);
-        Some(Self { channel: ControlChannel::new(requests), _server: server, next_capture: 0, state: AppState::default(), texts: Vec::new(), window: (0.0, 0.0) })
+        Some(Self { channel: ControlChannel::new(requests), _server: server, next_capture: 0, state: AppState::default(), texts: Vec::new(), window: (0.0, 0.0), bench: None })
     }
 
     /// Before each pass, also while the window is hidden: collects the pictures that arrived, then
@@ -227,10 +237,25 @@ impl Control {
                     "canvas": state.canvas,
                     "pass_ms": state.pass_ms,
                     "frame_ms": state.frame_ms,
+                    "frames": state.frames,
+                    "bench": state.bench,
                     "window": window,
                 })))
             }
             "app.command" => Reply::from_result(command(ctx, &request.params)),
+            "app.bench" => {
+                let motion = request.params.get("motion").and_then(Value::as_str).unwrap_or("pan");
+                if !["pan", "zoom", "still"].contains(&motion) {
+                    return Reply::from_result(Err(format!("unknown motion `{motion}` (motions: pan, zoom, still)")));
+                }
+                let frames = request.params.get("frames").and_then(Value::as_u64).unwrap_or(240).clamp(1, 10_000) as u32;
+                let zoom = request.params.get("zoom").and_then(Value::as_f64).filter(|zoom| zoom.is_finite() && *zoom > 0.0);
+                let center = request.params.get("center").and_then(Value::as_array).and_then(|xy| Some([xy.first()?.as_f64()?, xy.get(1)?.as_f64()?]));
+                self.bench = Some((motion.to_owned(), frames, zoom, center));
+                ctx.request_repaint();
+                ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+                Reply::from_result(Ok(json!({ "motion": motion, "frames": frames })))
+            }
             "app.window" => Reply::from_result(window(ctx, &request.params)),
             // No document coordinates: every point is a screen point, in egui points.
             _ => match input_method(method, &request.params, &WindowHost::of(ctx), ViewportId::ROOT, &|_| None) {
