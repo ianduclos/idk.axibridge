@@ -1,7 +1,8 @@
 //! The native AxiBridge window: a Mac title bar and native menus, a dock with the canvas, a layers
-//! panel and an inspector built at runtime from each effect's JSON Schema, and a status bar, over
-//! the Python engine. Dragging a control previews on the engine; letting go stores the edit there
-//! (one undo step), and Undo and Redo are the engine's.
+//! panel and an inspector (`inspector.rs`, its forms built at runtime from each module's JSON
+//! Schema in `form.rs`), and a status bar, over the Python engine. Dragging an effect control
+//! previews on the engine; letting go stores the edit there (one undo step), and Undo and Redo are
+//! the engine's.
 //!
 //!   axibridge-native [--port N | --url http://host:port] [--select LAYER_ID]
 //!
@@ -13,7 +14,10 @@
 //! while the window runs (`control.rs`).
 
 mod control;
+mod edits;
 mod engine;
+mod form;
+mod inspector;
 mod layers;
 mod server;
 
@@ -26,16 +30,13 @@ use craft::ui::display::{Divider, Text};
 use craft::ui::docking::{DockConfig, DockPanels, GroupAt, PanelSpec};
 use craft::ui::list::ThumbSize;
 use craft::ui::patterns::dock::DockArea;
-use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, ParamRows, open_fields};
-use craft::ui::patterns::panels::Inspector;
 use craft::ui::runtime::commands::{self, CommandInput, CommandRef, CommandState, EditCommands, FireSource};
-use craft::ui::runtime::env::{Label, RootEnv, WindowKey};
+use craft::ui::runtime::env::{RootEnv, WindowKey};
 use craft::ui::runtime::frame::{FrameInput, FrameOutput};
 use craft::ui::runtime::windows::{WindowAction, WindowHost};
 use craft::ui::shell::app::{AppSpec, ShellApp, run};
 use craft::ui::shell::embed::CloseDecision;
 use craft::ui::shell::{AppShell, CanvasPanel, Title, TitleBar};
-use craft::ui::value_drag::SliderScale;
 use craft::window::Prefix;
 use craft::window::policy::{Backend, TitleBarPref, decide_for};
 use craft_behavior::dock::{Column, DockEdge, Group, Layout, Node, Permissions, SplitSize, Workspace};
@@ -44,8 +45,11 @@ use craft_behavior::placement::Defaults;
 use craft_behavior::{Axis, CanvasView};
 use egui::{Color32, Pos2, Shape, Stroke, Ui};
 use serde_json::{Value, json};
-use server::{Change, EffectModule, EffectStep, Loaded, Outcome, Preview, ProjectLayer, Resolved, Worker};
-use std::collections::{HashMap, HashSet};
+use craft::dialogs::{Answer, Dialogs};
+use edits::{Pending, dialogs, seed_now};
+use inspector::UploadTarget;
+use server::{Catalog, Change, Loaded, Modules, Outcome, ProjectLayer, Resolved, Worker};
+use std::collections::{HashSet, VecDeque};
 use std::sync::mpsc::{Receiver, channel};
 
 /// The app's own commands; Undo and Redo are the library's `EditCommands`, the zoom commands the canvas's.
@@ -104,102 +108,6 @@ fn plot_of(resolved: &Resolved, layers: &[ProjectLayer]) -> (Plot, Vec<(Color32,
     (Plot { bed: Size::new(resolved.bed.width, resolved.bed.height), lines }, pens)
 }
 
-/// The form of one effect step: its rows, built from the module's JSON Schema, and their values.
-struct EffectForm {
-    step: usize,
-    label: String,
-    params: Vec<Param>,
-    fields: DialogFields,
-    /// Schema properties the form could not show (objects, arrays, assets).
-    skipped: usize,
-}
-
-/// Builds the rows of `step` from `module`'s schema. Numbers with both bounds become sliders,
-/// other numbers and integers become number fields, booleans checkboxes, enums selects and plain
-/// strings text fields; anything else is counted as skipped and left untouched in the step.
-fn form_of(at: usize, step: &EffectStep, module: &EffectModule) -> EffectForm {
-    let mut params = Vec::new();
-    let mut fields = DialogFields::new();
-    let mut skipped = 0;
-    let properties = module.schema.get("properties").and_then(Value::as_object);
-    for (key, schema) in properties.into_iter().flatten() {
-        let label = Label::from(schema.get("title").and_then(Value::as_str).unwrap_or(key).to_owned());
-        let default = schema.get("default");
-        let current = step.params.get(key).or(default);
-        let (min, max) = (schema.get("minimum").and_then(Value::as_f64), schema.get("maximum").and_then(Value::as_f64));
-        let options = schema.get("enum").and_then(Value::as_array);
-        let asset = schema.get("format").is_some();
-        let kind = match (schema.get("type").and_then(Value::as_str), options) {
-            (Some("number"), None) => {
-                let start = default.and_then(Value::as_f64).unwrap_or(min.unwrap_or(0.0));
-                if let Some(value) = current.and_then(Value::as_f64) {
-                    fields.set(key.clone(), value);
-                }
-                Some(match (min, max) {
-                    (Some(min), Some(max)) if max > min => ParamKind::range(min, max, start.clamp(min, max), SliderScale::Linear),
-                    _ => ParamKind::number(min, max, start, 0.1, 3),
-                })
-            }
-            (Some("integer"), None) => {
-                if let Some(value) = current.and_then(Value::as_i64) {
-                    fields.set(key.clone(), value);
-                }
-                Some(ParamKind::int(min.map(|v| v as i64), max.map(|v| v as i64), default.and_then(Value::as_i64).unwrap_or(0)))
-            }
-            (Some("boolean"), None) => {
-                if let Some(value) = current.and_then(Value::as_bool) {
-                    fields.set(key.clone(), value);
-                }
-                Some(ParamKind::bool(default.and_then(Value::as_bool).unwrap_or(false)))
-            }
-            (Some("string") | None, Some(options)) => {
-                let ids: Vec<String> = options.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-                if let Some(value) = current.and_then(Value::as_str) {
-                    fields.set(key.clone(), value);
-                }
-                let first = default.and_then(Value::as_str).map(str::to_owned).or_else(|| ids.first().cloned());
-                (!ids.is_empty()).then(|| ParamKind::choice(ids.into_iter().map(|id| (id.clone(), Label::from(id))).collect(), first))
-            }
-            (Some("string"), None) if !asset => {
-                if let Some(value) = current.and_then(Value::as_str) {
-                    fields.set(key.clone(), value);
-                }
-                Some(ParamKind::text(default.and_then(Value::as_str).unwrap_or_default()))
-            }
-            _ => None,
-        };
-        let Some(kind) = kind else {
-            skipped += 1;
-            continue;
-        };
-        let is_range = matches!(kind, ParamKind::Range { .. });
-        let mut param = Param::new(key.clone(), label, kind);
-        if is_range {
-            param = param.decimals(2);
-        }
-        if let Some(text) = schema.get("description").and_then(Value::as_str) {
-            param = param.tooltip(Label::from(text.to_owned()));
-        }
-        params.push(param);
-    }
-    open_fields(&params, &mut fields);
-    EffectForm { step: at, label: module.label.clone(), params, fields, skipped }
-}
-
-/// Writes the form's values back into the step's params, as JSON of the kind each row holds.
-fn apply(form: &EffectForm, step: &mut EffectStep) {
-    for param in &form.params {
-        let value = match form.fields.get(&param.key) {
-            Some(FieldValue::Bool(value)) => Value::from(*value),
-            Some(FieldValue::Int(value)) => Value::from(*value),
-            Some(FieldValue::Number(value)) => Value::from(*value),
-            Some(FieldValue::Text(value)) => Value::from(value.clone()),
-            _ => continue,
-        };
-        step.params.insert(param.key.clone(), value);
-    }
-}
-
 /// Everything the window's panels and bars read and edit.
 struct Scene {
     name: String,
@@ -211,12 +119,19 @@ struct Scene {
     /// The layers whose effect rows are open in the panel.
     fx_open: HashSet<String>,
     layers_settings: LayersSettings,
-    modules: HashMap<String, EffectModule>,
-    /// The forms of the lead selected layer's effect steps, rebuilt when the selection changes.
-    forms: Vec<EffectForm>,
-    forms_of: Option<usize>,
-    /// The layer whose effect stack was edited and is not yet stored on the server.
-    unsaved: Option<usize>,
+    modules: Modules,
+    /// Pens, assets, fonts and hands the inspector's pickers offer.
+    catalog: Catalog,
+    /// The inspector's forms and what it keeps for the session.
+    inspector: inspector::State,
+    /// Counts the engine states the scene has taken in; the inspector rebuilds its forms on a new one.
+    generation: u64,
+    /// The inspector's edit not yet stored on the server.
+    unsaved: Option<Pending>,
+    /// The file dialogs (an asset upload), answered on a later frame with what they were for.
+    dialogs: Dialogs<UploadTarget>,
+    /// The uploads sent to the engine, in order, waiting for its answer.
+    uploads: VecDeque<UploadTarget>,
     /// One layer's lines under the stack being dragged, shown in place of its resolved lines.
     preview: Option<(usize, Vec<Line>)>,
     worker: Worker,
@@ -235,12 +150,24 @@ impl Scene {
     /// Takes what the worker finished: a preview replaces one layer's lines, a stored change
     /// replaces the project and its geometry.
     fn receive(&mut self) {
+        for (target, answer) in self.dialogs.take_answers() {
+            match answer {
+                Answer::Paths(paths) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        self.uploads.push_back(target);
+                        self.worker.change(Change::Upload(path));
+                    }
+                }
+                Answer::Unavailable(why) => self.status = why,
+                _ => {}
+            }
+        }
         for outcome in self.worker.poll() {
             match outcome {
                 Outcome::Preview { layer, lines, seconds } => {
                     let Some(at) = self.layers.iter().position(|known| known.id == layer) else { continue };
                     // A preview that arrives after its drag was stored is stale.
-                    if self.unsaved != Some(at) {
+                    if self.unsaved != Some(Pending::Effects(at)) {
                         continue;
                     }
                     let (color, width) = self.pens[at];
@@ -249,7 +176,11 @@ impl Scene {
                     self.preview = Some((at, lines));
                     self.status = format!("preview {:.0} ms", seconds * 1000.0);
                 }
-                Outcome::Project { project, resolved, what, seconds } => {
+                Outcome::Project { project, resolved, what, seconds, lists } => {
+                    if let Some((pens, assets)) = lists {
+                        self.catalog.pens = pens;
+                        self.catalog.assets = assets;
+                    }
                     let selected: Vec<String> = self.selected.iter().filter_map(|at| self.layers.get(*at)).map(|layer| layer.id.clone()).collect();
                     (self.plot, self.pens) = plot_of(&resolved, &project.layers);
                     let portrait = project.view.as_deref() == Some("portrait");
@@ -263,29 +194,33 @@ impl Scene {
                         self.selected = default_selection(&project.layers, None);
                         self.fx_open = self.selected.iter().map(|at| project.layers[*at].id.clone()).collect();
                     }
+                    // While a drag is going the layer keeps the inspector's copy of what it edits.
+                    let held = self.unsaved.as_ref().and_then(|pending| self.layers.get(pending.at()).cloned());
                     self.layers = project.layers;
+                    if let Some(held) = held
+                        && let Some(at) = self.layers.iter().position(|layer| layer.id == held.id)
+                    {
+                        self.layers[at] = held;
+                    }
                     self.name = project.name;
                     self.preview = None;
-                    // The forms show the server's values again, unless a drag is still going.
-                    if self.unsaved.is_none() {
-                        self.forms_of = None;
-                    }
+                    // The inspector shows the server's values again, unless a drag is still going.
+                    self.generation += 1;
                     self.status = format!("{what} ({:.0} ms)", seconds * 1000.0);
+                }
+                Outcome::Uploaded { name, assets } => {
+                    self.catalog.assets = assets;
+                    self.generation += 1;
+                    self.inspector.invalidate();
+                    let Some(target) = self.uploads.pop_front() else { continue };
+                    self.status = format!("uploaded {name}");
+                    let Some(at) = self.layers.iter().position(|layer| layer.id == target.layer) else { continue };
+                    if let Some(edit) = inspector::set_uploaded(&mut self.layers[at], &self.modules, &target, &name) {
+                        self.take(at, edit);
+                    }
                 }
                 Outcome::Failed(error) => self.status = error,
             }
-        }
-    }
-
-    /// Stores the edited effect stack once the pointer has let go: one PATCH, so one undo step.
-    fn store_when_released(&mut self, ctx: &egui::Context) {
-        let Some(at) = self.unsaved else { return };
-        if ctx.input(|input| input.pointer.any_down()) {
-            return;
-        }
-        self.unsaved = None;
-        if let Some(layer) = self.layers.get(at) {
-            self.worker.change(Change::Patch { layer: layer.id.clone(), patch: json!({ "effects": layer.effects }) });
         }
     }
 }
@@ -439,6 +374,8 @@ impl ShellApp for App {
                     .body(body)
                     .show(ui, state.as_mut());
                 state.scene.store_when_released(ui.ctx());
+                // An Open panel needs no parent window; it shows free-standing on macOS.
+                state.scene.dialogs.show_pending(None::<&eframe::Frame>);
                 true
             }
             Phase::Starting(_) => waiting(ui, "Starting the engine…"),
@@ -586,7 +523,7 @@ impl DockPanels<Panel> for Scene {
     fn body(&mut self, panel: &Panel, ui: &mut Ui, _: &mut BodyCx<'_>) {
         match panel {
             Panel::Layers => layers::show(ui, self),
-            Panel::Inspector => inspector(ui, self),
+            Panel::Inspector => show_inspector(ui, self),
             Panel::Canvas => {}
         }
     }
@@ -601,52 +538,22 @@ impl DockPanels<Panel> for Scene {
     }
 }
 
-/// The inspector: the lead selected layer's effect steps, each a heading over its rows. A changed
-/// row writes the step's params and sends the layer's whole effect stack to the server.
-fn inspector(ui: &mut Ui, scene: &mut Scene) {
+/// The inspector over the lead selected layer; what it changed goes to `Scene::take`.
+fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
     let lead = scene.selected.last().copied().filter(|at| *at < scene.layers.len());
-    if scene.forms_of != lead {
-        scene.forms = match lead {
-            Some(at) => {
-                let steps = scene.layers[at].effects.iter().enumerate();
-                steps.filter_map(|(step, effect)| scene.modules.get(&effect.effect).map(|module| form_of(step, effect, module))).collect()
-            }
-            None => Vec::new(),
-        };
-        scene.forms_of = lead;
-    }
-    let Some(at) = lead else {
-        Inspector::new("Inspector").empty("Select a layer").show(ui, |_, _| {});
-        return;
+    let input = inspector::Input {
+        modules: &scene.modules,
+        catalog: &scene.catalog,
+        portrait: scene.portrait,
+        generation: scene.generation,
+        may_rebuild: scene.unsaved.is_none() && scene.worker.pending == 0,
     };
-    let Scene { layers, forms, worker, unsaved, .. } = scene;
-    let layer = &mut layers[at];
-    let mut edited = false;
-    let kind = match forms.len() {
-        0 => "no effects".to_owned(),
-        1 => "1 effect".to_owned(),
-        n => format!("{n} effects"),
-    };
-    Inspector::new("Inspector").target(layer.id.as_str()).header(Label::from(layer.name.clone())).kind(Label::from(kind)).show(ui, |ui, _| {
-        for form in forms.iter_mut() {
-            ui.add_space(6.0);
-            ui.strong(form.label.as_str());
-            let rows = ParamRows::new(Label::from(format!("{} {}", form.label, form.step)), &form.params, Bind::bound(&mut form.fields)).show(ui);
-            if form.skipped > 0 {
-                ui.weak(format!("{} more not shown", form.skipped));
-            }
-            if rows.changed
-                && let Some(step) = layer.effects.get_mut(form.step)
-            {
-                apply(form, step);
-                edited = true;
-            }
+    let layer = lead.map(|at| &mut scene.layers[at]);
+    let edits = inspector::show(ui, &mut scene.inspector, layer, &input);
+    if let Some(at) = lead {
+        for edit in edits {
+            scene.take(at, edit);
         }
-    });
-    if edited {
-        // While the control moves the server only previews; `store_when_released` stores it.
-        *unsaved = Some(at);
-        worker.preview(Preview { layer: layer.id.clone(), effects: layer.effects.clone() });
     }
 }
 
@@ -722,10 +629,13 @@ fn state_of(url: String, loaded: Loaded, select: Option<String>, ctx: &egui::Con
             selected,
             fx_open,
             layers_settings,
-            modules: loaded.effects,
-            forms: Vec::new(),
-            forms_of: None,
+            modules: loaded.modules,
+            catalog: loaded.catalog,
+            inspector: inspector::State::new(seed_now()),
+            generation: 0,
             unsaved: None,
+            dialogs: dialogs(ctx),
+            uploads: VecDeque::new(),
             preview: None,
             worker: Worker::start(url, move || wake.request_repaint()),
             status,

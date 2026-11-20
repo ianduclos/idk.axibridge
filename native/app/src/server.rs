@@ -42,9 +42,47 @@ pub struct ResolvedPath {
 #[derive(Clone, Deserialize, serde::Serialize)]
 pub struct EffectStep {
     pub effect: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default)]
     pub params: serde_json::Map<String, Value>,
     #[serde(flatten)]
     pub rest: serde_json::Map<String, Value>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// A layer's placement: the affine `x' = a x + c y + e`, `y' = b x + d y + f`, in millimetres.
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq)]
+pub struct Affine {
+    pub a: f64,
+    pub b: f64,
+    pub c: f64,
+    pub d: f64,
+    pub e: f64,
+    pub f: f64,
+}
+
+impl Default for Affine {
+    fn default() -> Self {
+        Affine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+    }
+}
+
+/// Where a layer's geometry comes from: a generator and its params, an SVG file, a baked copy, or a
+/// tween of two layers. Other keys are kept as they came.
+#[derive(Clone, Deserialize)]
+pub struct LayerSource {
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub generator: Option<String>,
+    #[serde(default)]
+    pub params: Option<serde_json::Map<String, Value>>,
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -54,6 +92,30 @@ pub struct ProjectLayer {
     pub visible: bool,
     #[serde(default)]
     pub effects: Vec<EffectStep>,
+    pub source: LayerSource,
+    #[serde(default)]
+    pub transform: Affine,
+    #[serde(default)]
+    pub pen_id: Option<String>,
+    #[serde(default = "yes")]
+    pub draw: bool,
+    #[serde(default)]
+    pub occluder: bool,
+    #[serde(default = "yes")]
+    pub receives_occlusion: bool,
+    #[serde(default)]
+    pub occlusion_margin_mm: f64,
+    #[serde(default)]
+    pub occlude_groups: Vec<String>,
+    #[serde(default)]
+    pub receives_groups: Vec<String>,
+    #[serde(default)]
+    pub region: bool,
+    #[serde(default)]
+    pub region_boundary: Option<String>,
+    /// Set on the keyframes of an animation: visibility and occlusion belong to its master.
+    #[serde(default)]
+    pub animation_owner_id: Option<String>,
 }
 
 /// The parts of the project the app reads.
@@ -66,19 +128,77 @@ pub struct Project {
     pub view: Option<String>,
 }
 
-/// An effect module as `/api/state` describes it: its label and the JSON Schema of its params.
+/// A source or effect module as `/api/state` describes it: its label, the JSON Schema of its
+/// params and their defaults.
 #[derive(Clone, Deserialize)]
-pub struct EffectModule {
+pub struct Module {
     pub id: String,
     pub label: String,
     pub schema: Value,
+    #[serde(default)]
+    pub defaults: serde_json::Map<String, Value>,
+    #[serde(default = "yes")]
+    pub available: bool,
+}
+
+/// The engine's modules, by id, and the effects in the engine's order for the Add menu.
+#[derive(Clone, Default)]
+pub struct Modules {
+    pub sources: HashMap<String, Module>,
+    pub effects: HashMap<String, Module>,
+    pub effect_order: Vec<String>,
+}
+
+/// A pen of the machine's pen library.
+#[derive(Clone, Deserialize)]
+pub struct Pen {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
+/// An image asset of the project: a still (`frames` 1) or a frame sequence, with its size in pixels.
+#[derive(Clone, Deserialize)]
+pub struct Asset {
+    pub name: String,
+    #[serde(default)]
+    pub width: f64,
+    #[serde(default)]
+    pub height: f64,
+    #[serde(default = "one")]
+    pub frames: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// A font a `format: "font"` param can name: bundled, uploaded or found on the system.
+#[derive(Clone, Deserialize)]
+pub struct Font {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub source: String,
+}
+
+/// What the inspector's pickers choose from besides the modules.
+#[derive(Clone, Default)]
+pub struct Catalog {
+    pub pens: Vec<Pen>,
+    pub assets: Vec<Asset>,
+    pub fonts: Vec<Font>,
+    /// The frozen library's hands as (id, label); `None` when the engine did not list them.
+    pub hands: Option<Vec<(String, String)>>,
 }
 
 pub struct Loaded {
     pub project: Project,
     /// The saved projects the engine can open, by name.
     pub projects: Vec<String>,
-    pub effects: HashMap<String, EffectModule>,
+    pub modules: Modules,
+    pub catalog: Catalog,
     pub resolved: Resolved,
 }
 
@@ -115,23 +235,74 @@ fn project(base: &str) -> Result<Project, String> {
     serde_json::from_value(value).map_err(|e| format!("project: {e}"))
 }
 
+fn assets_of(value: &Value) -> Vec<Asset> {
+    serde_json::from_value(value.clone()).unwrap_or_default()
+}
+
 pub fn load(base: &str) -> Result<Loaded, String> {
     let state = get(&format!("{base}/api/state"))?;
-    let modules: Vec<EffectModule> =
-        serde_json::from_value(state["modules"]["effects"].clone()).map_err(|e| format!("effect modules: {e}"))?;
+    let list = |kind: &str| -> Result<Vec<Module>, String> {
+        serde_json::from_value(state["modules"][kind].clone()).map_err(|e| format!("{kind} modules: {e}"))
+    };
+    let effects = list("effects")?;
+    let effect_order = effects.iter().map(|module| module.id.clone()).collect();
+    let modules = Modules {
+        sources: list("sources")?.into_iter().map(|module| (module.id.clone(), module)).collect(),
+        effects: effects.into_iter().map(|module| (module.id.clone(), module)).collect(),
+        effect_order,
+    };
+    // The library's hands come from the Gesture Studies endpoint; without it a hand is a text field.
+    let hands = get(&format!("{base}/api/gesture-studies")).ok().and_then(|studies| {
+        let hands = studies["library"]["hand"].as_array()?.iter().filter_map(|hand| {
+            let id = hand["id"].as_str()?.to_owned();
+            let label = hand["label"].as_str().filter(|label| !label.is_empty()).unwrap_or(&id).to_owned();
+            Some((id, label))
+        });
+        Some(hands.collect::<Vec<_>>()).filter(|hands| !hands.is_empty())
+    });
+    let catalog = Catalog {
+        pens: serde_json::from_value(state["pens"].clone()).unwrap_or_default(),
+        assets: assets_of(&state["assets"]),
+        fonts: serde_json::from_value(state["fonts"].clone()).unwrap_or_default(),
+        hands,
+    };
     let projects = get(&format!("{base}/api/projects")).ok().and_then(|names| serde_json::from_value(names).ok()).unwrap_or_default();
-    Ok(Loaded {
-        project: project(base)?,
-        projects,
-        effects: modules.into_iter().map(|module| (module.id.clone(), module)).collect(),
-        resolved: resolved(base)?,
-    })
+    Ok(Loaded { project: project(base)?, projects, modules, catalog, resolved: resolved(base)? })
+}
+
+/// The pen library and the project's assets, as `/api/state` lists them.
+fn lists(base: &str) -> Option<(Vec<Pen>, Vec<Asset>)> {
+    let state = get(&format!("{base}/api/state")).ok()?;
+    Some((serde_json::from_value(state["pens"].clone()).unwrap_or_default(), assets_of(&state["assets"])))
+}
+
+/// Posts one image file to `/api/assets` as a multipart form; returns the stored name and the
+/// project's assets after it.
+fn upload(base: &str, path: &std::path::Path) -> Result<(String, Vec<Asset>), String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let name = path.file_name().map(|name| name.to_string_lossy().replace(['"', '\r', '\n'], "_")).unwrap_or_else(|| "asset.png".to_owned());
+    let lower = name.to_ascii_lowercase();
+    let mime = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") { "image/jpeg" } else { "image/png" };
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_nanos());
+    let boundary = format!("axibridge-native-{nanos:x}");
+    let mut body = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n").into_bytes();
+    body.extend_from_slice(&bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let url = format!("{base}/api/assets");
+    let sent = ureq::post(&url).set("Content-Type", &format!("multipart/form-data; boundary={boundary}")).send_bytes(&body);
+    let value = parse(&url, sent)?;
+    let stored = value["name"].as_str().ok_or_else(|| format!("{url}: no name in the answer"))?.to_owned();
+    Ok((stored, assets_of(&value["assets"])))
 }
 
 /// A change the server stores, each one undo step there.
 pub enum Change {
-    /// A layer patch: `{"effects": [...]}` or `{"visible": bool}`.
+    /// A layer patch: `{"effects": [...]}`, `{"visible": bool}`, `{"transform": {...}}`, ...
     Patch { layer: String, patch: Value },
+    /// Runs a generator layer's module again, with new params or (`None`) the ones it has.
+    Regenerate { layer: String, params: Option<serde_json::Map<String, Value>> },
+    /// Stores an image file as a project asset. Not an undo step: assets are not part of the history.
+    Upload(std::path::PathBuf),
     Undo,
     Redo,
     /// Opens a saved project by name. The engine refuses while there is unkept work.
@@ -150,7 +321,9 @@ pub enum Outcome {
     /// One layer's lines under a candidate stack, in paper space before occlusion.
     Preview { layer: String, lines: Vec<Vec<[f64; 2]>>, seconds: f64 },
     /// The project and its resolved geometry after a change.
-    Project { project: Project, resolved: Resolved, what: &'static str, seconds: f64 },
+    Project { project: Project, resolved: Resolved, what: &'static str, seconds: f64, lists: Option<(Vec<Pen>, Vec<Asset>)> },
+    /// An asset was stored under `name`; `assets` is the project's list after it.
+    Uploaded { name: String, assets: Vec<Asset> },
     Failed(String),
 }
 
@@ -189,17 +362,29 @@ impl Worker {
                     }
                 };
                 let start = Instant::now();
-                let outcome = if let Some(change) = change {
+                let outcome = if let Some(Change::Upload(path)) = change {
+                    match upload(&base, &path) {
+                        Ok((name, assets)) => Outcome::Uploaded { name, assets },
+                        Err(error) => Outcome::Failed(error),
+                    }
+                } else if let Some(change) = change {
                     let (sent, what) = match change {
                         Change::Patch { layer, patch } => (send("PATCH", &format!("{base}/api/layers/{layer}"), patch).map(drop), "saved"),
+                        Change::Regenerate { layer, params } => {
+                            let body = json!({ "params": params, "coalesce": false });
+                            (send("POST", &format!("{base}/api/layers/{layer}/regenerate"), body).map(drop), "regenerated")
+                        }
+                        Change::Upload(_) => (Ok(()), "uploaded"),
                         Change::Undo => (send("POST", &format!("{base}/api/undo"), json!({})).map(drop), "undo"),
                         Change::Redo => (send("POST", &format!("{base}/api/redo"), json!({})).map(drop), "redo"),
                         Change::Open(name) => (send("POST", &format!("{base}/api/project/load"), json!({ "name": name })).map(drop), "opened"),
                         Change::Reload => (Ok(()), "reloaded"),
                     };
                     let read = sent.and_then(|()| Ok((project(&base)?, resolved(&base)?)));
+                    // Reading or opening a project also reads the pens and assets again.
+                    let lists = matches!(what, "reloaded" | "opened").then(|| lists(&base)).flatten();
                     match read {
-                        Ok((project, resolved)) => Outcome::Project { project, resolved, what, seconds: start.elapsed().as_secs_f64() },
+                        Ok((project, resolved)) => Outcome::Project { project, resolved, what, seconds: start.elapsed().as_secs_f64(), lists },
                         Err(error) => Outcome::Failed(error),
                     }
                 } else if let Some(preview) = preview {

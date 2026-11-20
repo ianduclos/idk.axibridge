@@ -88,6 +88,15 @@ Not a final design; the direction his answers point in.
   leaves edit, which may be related.
 - Reload keeps an empty selection instead of picking a default layer; the status bar says "saved"
   after an eye toggle.
+- Inspector hazards found building item 1 (2026-11-20), all from the framework's defaults: a
+  focused number field or select takes the mouse wheel wherever the pointer is, and stores each
+  notch; after a typed value and Enter, Cmd+Z goes to the text field until focus leaves; dragging
+  an effect's header to reorder could not be driven by the script and is unverified by hand
+  (Move up / Move down in the header menu is verified).
+- The check drives the real window: using the keyboard or mouse during a run breaks it, and each
+  screenshot brings the window forward. To do: fewer pictures, and find out whether a hidden
+  window can be drawn for a screenshot.
+- Asset upload takes one image; sequences and video are not wired.
 - A force-killed app (SIGTERM) leaves an engine it started running.
 - The Craft libraries are pinned to an unreleased branch; record anything that breaks when the pin
   moves.

@@ -25,8 +25,10 @@ import sys
 import tempfile
 import time
 import traceback
+import struct
 import urllib.error
 import urllib.request
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ctl import Connection  # noqa: E402
@@ -37,6 +39,22 @@ USER_PORT = 2942
 CURVE = "Check curve"
 POLYGON = "Check polygon"
 SECOND = "Second project layer"
+DEPTH = "Check depth"
+DOTS = "Check dots"
+PEN = "Check pen"
+# Three tiny images: two uploaded in setup, the third is what the upload button's file dialog answers.
+IMAGES = ("check-a.png", "check-b.png", "check-c.png")
+
+
+def png(width, height, shade):
+    """A grey PNG of `width` x `height`, plain Python."""
+    raw = b"".join(b"\x00" + bytes([shade]) * width for _ in range(height))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
 
 
 class Failed(Exception):
@@ -108,8 +126,28 @@ class Engine:
     def layer(self, layer_id):
         return next(layer for layer in self.project()["layers"] if layer["id"] == layer_id)
 
-    def effect_param(self, layer_id, key):
-        return self.layer(layer_id)["effects"][0]["params"].get(key)
+    def effect_param(self, layer_id, key, step=0):
+        return self.layer(layer_id)["effects"][step]["params"].get(key)
+
+    def upload(self, path):
+        """POST /api/assets with one file, as the web's upload does."""
+        boundary = "check-boundary-7f3a"
+        with open(path, "rb") as handle:
+            data = handle.read()
+        name = os.path.basename(path)
+        body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n"
+                f"Content-Type: image/png\r\n\r\n").encode() + data + f"\r\n--{boundary}--\r\n".encode()
+        headers = {"content-type": f"multipart/form-data; boundary={boundary}"}
+        request = urllib.request.Request(self.base + "/api/assets", data=body, method="POST", headers=headers)
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read())
+
+    def rev(self):
+        return self.project()["edit_rev"]
+
+    def paths_of(self, layer_id):
+        resolved = self.get("/api/compose/resolved?stats=false")
+        return next((layer["paths"] for layer in resolved["layers"] if layer["id"] == layer_id), None)
 
 
 class Run:
@@ -127,6 +165,12 @@ class Run:
         with open(os.path.join(self.config, "settings.json"), "w", encoding="utf-8") as handle:
             json.dump({"projects_root": self.projects}, handle)
         self.token_file = os.path.join(self.home, "token")
+        self.images = os.path.join(self.home, "images")
+        os.makedirs(self.images)
+        for at, name in enumerate(IMAGES):
+            # Not square, so a portrait viewSize field has an aspect to apply.
+            with open(os.path.join(self.images, name), "wb") as handle:
+                handle.write(png(8 + 4 * at, 4, 60 + 80 * at))
         self.engine_port = free_port()
         self.control_port = free_port()
         while self.control_port == self.engine_port:
@@ -143,7 +187,8 @@ class Run:
     def start(self):
         if not os.path.exists(APP):
             raise SystemExit(f"check.py: {os.path.abspath(APP)} is missing; build it first (cargo build --release in native/app)")
-        env = dict(os.environ, AXIBRIDGE_CONFIG_DIR=self.config)
+        # The upload button's file dialog answers with this file instead of showing a native panel.
+        env = dict(os.environ, AXIBRIDGE_CONFIG_DIR=self.config, AXIBRIDGE_OPEN_FILE_ANSWER=os.path.join(self.images, IMAGES[2]))
         for name in ("AXIBRIDGE_CONTROL_PORT", "AXIBRIDGE_CONTROL_TOKEN", "AXIBRIDGE_CONTROL_TOKEN_FILE"):
             env.pop(name, None)
         self.log = open(os.path.join(self.home, "app.log"), "w", encoding="utf-8")
@@ -152,6 +197,10 @@ class Run:
         self.app = subprocess.Popen(args, env=env, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
         wait("the engine's /api/state", lambda: self.engine.get("/api/state"), timeout=90, every=0.25)
         wait("the control port", lambda: os.path.exists(self.token_file) and self.connect(), timeout=30, every=0.25)
+        # A covered window is not drawn: bring it forward (a picture with focus) before reading it.
+        self.try_call("ui.screenshot", {"path": os.path.join(self.home, "start.png"), "focus": True})
+        # A command fired while the window still says "Starting the engine" is dropped: wait for the panels.
+        wait("the window's panels", lambda: any(t["text"] == "Layers" for t in self.inspect()["texts"]), timeout=60, every=0.25)
         # Isolation is checked before anything is written.
         root = self.engine.get("/api/settings")["projects_root"]
         if os.path.realpath(os.path.expanduser(root)) != os.path.realpath(self.projects):
@@ -181,9 +230,18 @@ class Run:
     def settled(self, probe, what, timeout=15.0):
         """Waits until `probe(inspect)` holds and the app has nothing in flight; returns the inspect."""
 
+        nudged = [time.monotonic()]
+
         def ready():
             state = self.inspect()
-            return state if state["pending"] == 0 and probe(state) else None
+            if state["pending"] == 0 and probe(state):
+                return state
+            # A window another one covers runs no pass, so what inspect reports goes stale: every few
+            # seconds of waiting, bring it forward with a picture (which focuses it).
+            if time.monotonic() - nudged[0] > 4:
+                nudged[0] = time.monotonic()
+                self.try_call("ui.screenshot", {"path": os.path.join(self.home, "nudge.png"), "focus": True})
+            return None
 
         return wait(what, ready, timeout)
 
@@ -193,7 +251,7 @@ class Run:
         self.call("ui.screenshot", {"path": path, "focus": True})
         return path
 
-    def click(self, x, y, **more):
+    def click(self, x, y, **more):  # more: button="right", count, hold
         self.call("ui.click", {"x": x, "y": y, **more})
 
     def key(self, key, **modifiers):
@@ -282,6 +340,135 @@ def value_beside(state, label):
     return min(below, key=lambda t: t["y"]), True
 
 
+def inspector_area(state):
+    """The inspector's scrolling body: below its header (the layer's name), above the status bar."""
+    top = heading(state, "Inspector")["y"] + 50
+    return top, state["window"]["h"] - 28
+
+
+def in_inspector(state, words, exact=True):
+    """The inspector texts that are `words` (or start with it), wholly inside its scrolling body."""
+    top, bottom = inspector_area(state)
+    match = (lambda t: t["text"] == words) if exact else (lambda t: t["text"].startswith(words))
+    # The panel's own texts: an open list or menu over it paints on another layer.
+    return [t for t in panel_texts(state, "Inspector") if match(t) and t["layer"] == "Background" and t["y"] >= top and t["y"] + t["h"] <= bottom]
+
+
+def drop_focus(run, state=None):
+    """A click on empty canvas, away from the drawing: no control keeps key focus. The framework
+    may answer it "cancelled" because the focus moved, which is what it is for."""
+    state = state or run.inspect()
+    run.try_call("ui.click", {"x": heading(state, "Layers")["x"] - 60, "y": state["window"]["h"] - 60})
+
+
+def reveal(run, words, exact=True, below=None, picture=True):
+    """Scrolls the inspector until `words` shows wholly inside it; returns (inspect, text). The wheel
+    turns over the label column, never over a control (a wheel over a select or a field edits it).
+    `below`, a text, picks the first match under it (a row of one effect step among several)."""
+
+    def pick(state):
+        found = in_inspector(state, words, exact)
+        if below is not None:
+            found = [t for t in found if t["y"] > below_y(state)]
+        return min(found, key=lambda t: t["y"]) if found else None
+
+    def below_y(state):
+        anchor = [t for t in panel_texts(state, "Inspector") if t["text"] == below]
+        return anchor[0]["y"] if anchor else float("inf")
+
+    state = run.settled(lambda s: True, "the app to settle before scrolling")
+    text = pick(state)
+    if text:
+        return state, text
+    # The wheel steps the focused number field or select wherever the pointer is (the framework's
+    # routing): a click on empty canvas, away from the drawing, drops focus first.
+    drop_focus(run, state)
+    x = heading(state, "Inspector")["x"] - 2
+    top, bottom = inspector_area(state)
+    middle = (top + bottom) / 2
+    # To the top first: the Layer section's `name` row is the first row of every layer.
+    for _ in range(12):
+        run.call("ui.wheel", {"x": x, "y": middle, "dx": 0, "dy": 2000})
+        time.sleep(0.15)
+        if in_inspector(run.inspect(), "name"):
+            break
+    last, still = None, 0
+    for _ in range(80):
+        state = run.inspect()
+        # The answer is the pass before the request: give a wheel a moment to show.
+        deadline = time.monotonic() + 1.0
+        while [t["text"] for t in panel_texts(state, "Inspector")] == last and time.monotonic() < deadline:
+            time.sleep(0.05)
+            state = run.inspect()
+        text = pick(state)
+        if text:
+            # Not hard against an edge: one more small turn brings it inside.
+            if text["y"] > bottom - 60:
+                run.call("ui.wheel", {"x": x, "y": middle, "dx": 0, "dy": -80})
+                deadline = time.monotonic() + 1.0
+                moved = None
+                while time.monotonic() < deadline:
+                    state = run.inspect()
+                    moved = pick(state)
+                    if moved and moved["y"] != text["y"]:
+                        break
+                    time.sleep(0.05)
+                text = moved or text
+            return state, text
+        seen = [t["text"] for t in panel_texts(state, "Inspector")]
+        still = still + 1 if seen == last else 0
+        if still >= 6:
+            break
+        last = seen
+        run.call("ui.wheel", {"x": x, "y": middle, "dx": 0, "dy": -120})
+    path = os.path.join(run.shots, f"reveal-failed-{''.join(ch if ch.isalnum() else '-' for ch in words)}.png")
+    if picture:
+        run.try_call("ui.screenshot", {"path": path, "focus": True})
+    raise Failed(f"`{words}` never showed in the Inspector (last seen: {last[-12:] if last else None}; picture {os.path.basename(path)})")
+
+
+def popup_text(state, words, avoid=()):
+    """`words` in an open popup (a select's list, a menu): a text outside the side panels' own layer."""
+    found = [t for t in state["texts"] if t["text"] == words and t["layer"] not in ("Background", "Middle") and t not in avoid]
+    if not found:
+        found = [t for t in state["texts"] if t["text"] == words and t not in avoid]
+    return found[-1] if found else None
+
+
+def pick_from_select(run, face, words):
+    """Opens the select whose face is `face` and picks `words` from its list."""
+    run.click(*centre(face))
+    state = run.settled(lambda s: popup_text(s, words, avoid=[face]) is not None, f"`{words}` in the open list")
+    run.click(*centre(popup_text(state, words, avoid=[face])))
+
+
+def type_into(run, field, text):
+    """One click enters a field's edit with its text selected; select all, type, Enter commits."""
+    run.click(*centre(field))
+    run.key("A", command=True)
+    run.call("ui.type", {"text": text})
+    run.key("Enter")
+
+
+def select_layer(run, name):
+    run.click(*centre(row_of(run.inspect(), "Layers", name)))
+    target = run.ids[name]
+    return run.settled(lambda s: s["selected"] == [target] and find(s, "Inspector", name), f"`{name}` selected and in the Inspector")
+
+
+def one_step(run, rev, what):
+    run.settled(lambda s: True, "the app to settle")
+    steps = run.engine.rev() - rev
+    check(steps == 1, f"{what} stored {steps} checkpoints, not one")
+
+
+def same_line(state, anchor, words):
+    """The inspector text `words` on `anchor`'s line, right of it (a step header's `on`)."""
+    found = [t for t in panel_texts(state, "Inspector") if t["text"] == words and abs(centre(t)[1] - centre(anchor)[1]) < 6 and t["x"] > anchor["x"]]
+    check(found, f"no `{words}` on the line of `{anchor['text']}`")
+    return found[0]
+
+
 # -- the scenarios --------------------------------------------------------------------------
 
 
@@ -296,7 +483,21 @@ def build_project(run):
     # coherent_jitter: `amplitude` is a bounded float (a slider), `seed` an integer (a number field).
     effects = [{"effect": "coherent_jitter", "enabled": True, "params": {"amplitude": 1.0, "wavelength": 25.0, "detail": 2, "step": 1.0, "seed": 7}}]
     run.engine.request("PATCH", f"/api/layers/{curve['id']}", {"name": CURVE, "effects": effects})
-    run.ids = {POLYGON: polygon["id"], CURVE: curve["id"]}
+    for name in IMAGES[:2]:
+        run.engine.upload(os.path.join(run.images, name))
+    # depth_displace has an asset row, view-tagged fields (viewAxis x/y, viewRotate, viewAngle,
+    # viewSize), enums and a closed group; smoothen a group of its own.
+    depth = run.engine.request("POST", "/api/layers/generate", {"module": "rectangle", "params": {"width": 80, "height": 50, "filled": False}})
+    depth_effects = [
+        {"effect": "depth_displace", "enabled": True, "params": {"image": IMAGES[0], "x": 5.0, "y": 10.0, "width": 100.0, "amplitude": 2.0}},
+        {"effect": "smoothen", "enabled": True, "params": {}},
+    ]
+    run.engine.request("PATCH", f"/api/layers/{depth['id']}", {"name": DEPTH, "effects": depth_effects})
+    # A generator with a long grouped schema, for the pictures.
+    dots = run.engine.request("POST", "/api/layers/generate", {"module": "dots", "params": {"image": IMAGES[0], "width": 60}})
+    run.engine.request("PATCH", f"/api/layers/{dots['id']}", {"name": DOTS, "visible": False})
+    pen = run.engine.request("POST", "/api/pens", {"name": PEN, "color": "#c03030"})
+    run.ids = {POLYGON: polygon["id"], CURVE: curve["id"], DEPTH: depth["id"], DOTS: dots["id"], PEN: pen["id"]}
     run.call("app.command", {"id": "axibridge.reload"})
 
 
@@ -304,7 +505,7 @@ def scenario_layers_listed(run):
     state = run.settled(lambda s: find(s, "Layers", CURVE) and find(s, "Layers", POLYGON), "both layers in the Layers panel")
     resolved = run.engine.get("/api/compose/resolved?stats=false")
     paths = {layer["id"]: len(layer["paths"]) for layer in resolved["layers"]}
-    check(all(paths.get(i, 0) > 0 for i in run.ids.values()), f"resolved paths per layer: {paths}")
+    check(all(paths.get(run.ids[name], 0) > 0 for name in (CURVE, POLYGON, DEPTH)), f"resolved paths per layer: {paths}")
     run.shot("layers-listed")
     return f"rows `{CURVE}`, `{POLYGON}`; resolved paths {paths}; status `{state['status']}`"
 
@@ -339,8 +540,8 @@ def scenario_eye(run):
 def scenario_slider(run):
     target = run.ids[CURVE]
     run.click(*centre(row_of(run.inspect(), "Layers", CURVE)))
-    state = run.settled(lambda s: s["selected"] == [target] and find(s, "Inspector", "Amplitude (mm)"), "the curve's effect rows")
-    label = row_of(state, "Inspector", "Amplitude (mm)")
+    run.settled(lambda s: s["selected"] == [target] and find(s, "Inspector", CURVE), "the curve in the Inspector")
+    state, label = reveal(run, "Amplitude (mm)")
     value, below = value_beside(state, label)
     check(below, "Amplitude is not a slider row (its value is on the label's line)")
     before = run.engine.effect_param(target, "amplitude")
@@ -410,8 +611,7 @@ def scenario_undo_redo(run):
 
 def scenario_number_field(run):
     target = run.ids[CURVE]
-    state = run.inspect()
-    label = row_of(state, "Inspector", "Seed")
+    state, label = reveal(run, "Seed")
     value, below = value_beside(state, label)
     check(not below, "Seed is not a number field on its label's line")
     check(run.engine.effect_param(target, "seed") == 7, "seed does not start at 7")
@@ -427,6 +627,214 @@ def scenario_number_field(run):
     check(steps == 1, f"typing stored {steps} checkpoints, not one")
     run.shot("seed-typed")
     return "click, Cmd+A, type 4242, Enter -> seed 4242, one stored change"
+
+
+def effect_label(run, module):
+    return next(m["label"] for m in run.engine.get("/api/state")["modules"]["effects"] if m["id"] == module)
+
+
+def scenario_rename(run):
+    target = run.ids[CURVE]
+    select_layer(run, CURVE)
+    state, label = reveal(run, "name")
+    value, below = value_beside(state, label)
+    check(not below and value["text"] == CURVE, f"the name field shows `{value['text']}`")
+    rev = run.engine.rev()
+    renamed = "Renamed curve"
+    type_into(run, value, renamed)
+    wait("the engine to store the new name", lambda: run.engine.layer(target)["name"] == renamed)
+    one_step(run, rev, "the rename")
+    run.settled(lambda s: find(s, "Layers", renamed), "the new name in the Layers panel")
+    run.shot("renamed")
+    # Back to the name the other scenarios look for, through the field again.
+    state, label = reveal(run, "name")
+    type_into(run, value_beside(state, label)[0], CURVE)
+    wait("the engine to store the old name", lambda: run.engine.layer(target)["name"] == CURVE)
+    run.settled(lambda s: find(s, "Layers", CURVE), "the old name in the Layers panel")
+    return f"typed `{renamed}` -> engine name, Layers row; one stored change; renamed back"
+
+
+def scenario_pen(run):
+    target = run.ids[CURVE]
+    check(run.engine.layer(target).get("pen_id") is None, "the curve starts with a pen")
+    state, label = reveal(run, "pen")
+    face, _ = value_beside(state, label)
+    check(face["text"] == "none", f"the pen select shows `{face['text']}`, not `none`")
+    rev = run.engine.rev()
+    pick_from_select(run, face, PEN)
+    wait("the engine to store the pen", lambda: run.engine.layer(target).get("pen_id") == run.ids[PEN])
+    one_step(run, rev, "the pen pick")
+    state = run.settled(lambda s: in_inspector(s, PEN), "the pen's name on the select")
+    run.shot("pen-picked")
+    return f"pen select -> `{PEN}` -> pen_id {run.ids[PEN]}, one stored change"
+
+
+def scenario_transform(run):
+    target = run.ids[CURVE]
+    state, label = reveal(run, "x")
+    value, below = value_beside(state, label)
+    check(not below, "x is not a number field on its label's line")
+    before = run.engine.layer(target)["transform"]
+    rev = run.engine.rev()
+    type_into(run, value, "12.5")
+    wait("the engine to store x 12.5", lambda: abs(run.engine.layer(target)["transform"]["e"] - 12.5) < 1e-9)
+    one_step(run, rev, "the typed x")
+    after = run.engine.layer(target)["transform"]
+    check(all(abs(after[k] - before[k]) < 1e-9 for k in "abcdf"), f"typing x changed more than e: {before} -> {after}")
+    run.shot("x-typed")
+    return "x typed 12.5 -> transform.e 12.5, a..d and f unchanged, one stored change"
+
+
+def scenario_effect_enable(run):
+    target = run.ids[CURVE]
+    title = effect_label(run, "coherent_jitter")
+    state, header = reveal(run, title)
+    box = same_line(state, header, "on")
+    for want in (False, True):
+        rev = run.engine.rev()
+        run.click(*centre(box))
+        wait(f"the engine to store enabled={want}", lambda: run.engine.layer(target)["effects"][0]["enabled"] is want)
+        one_step(run, rev, f"enabled={want}")
+        words = title if want else f"{title} (off)"
+        state, header = reveal(run, words)
+        if not want:
+            run.shot("effect-off")
+        box = same_line(state, header, "on")
+    return "step `on` off -> enabled false, on -> true; one stored change each"
+
+
+def scenario_add_reorder_remove(run):
+    target = run.ids[DEPTH]
+    select_layer(run, DEPTH)
+    jitter, smooth = effect_label(run, "coherent_jitter"), effect_label(run, "smoothen")
+    stack = lambda: [step["effect"] for step in run.engine.layer(target)["effects"]]  # noqa: E731
+    check(stack() == ["depth_displace", "smoothen"], f"the depth layer starts with {stack()}")
+    # Add.
+    state, face = reveal(run, "Add effect")
+    rev = run.engine.rev()
+    pick_from_select(run, face, jitter)
+    wait("the engine to add the step", lambda: stack() == ["depth_displace", "smoothen", "coherent_jitter"])
+    one_step(run, rev, "the add")
+    state, _ = reveal(run, jitter)
+    run.shot("three-effects")
+    # Reorder, from the header's menu (a synthetic drag of the header does not start the stack's
+    # reorder drag; see the report): the new step moves up, above Smoothen.
+    state, head = reveal(run, jitter)
+    rev = run.engine.rev()
+    run.click(*centre(head), button="right")
+    state = run.settled(lambda s: popup_text(s, "Move up") is not None, "the step's menu")
+    run.click(*centre(popup_text(state, "Move up")))
+    wait("the engine to store the new order", lambda: stack() == ["depth_displace", "coherent_jitter", "smoothen"], timeout=10)
+    one_step(run, rev, "the reorder")
+    run.shot("reordered")
+    # Remove, from the header's menu.
+    state, head = reveal(run, jitter)
+    rev = run.engine.rev()
+    run.click(*centre(head), button="right")
+    state = run.settled(lambda s: popup_text(s, "Remove effect") is not None, "the step's menu")
+    run.click(*centre(popup_text(state, "Remove effect")))
+    wait("the engine to remove the step", lambda: stack() == ["depth_displace", "smoothen"])
+    one_step(run, rev, "the remove")
+    return "Add -> 3 steps; menu Move up -> jitter before smoothen; menu Remove -> 2 steps; one stored change each"
+
+
+def scenario_regenerate(run):
+    target = run.ids[CURVE]
+    select_layer(run, CURVE)
+    before = run.engine.paths_of(target)
+    params = run.engine.layer(target)["source"]["params"]
+    freq = params.get("freq_x", 3)
+    state, label = reveal(run, "X frequency")
+    value, below = value_beside(state, label)
+    check(below, "X frequency is not a slider row")
+    rev = run.engine.rev()
+    type_into(run, value, "5")
+    wait("the engine to regenerate with freq_x 5", lambda: run.engine.layer(target)["source"]["params"].get("freq_x") == 5)
+    one_step(run, rev, "the regenerate")
+    after = run.engine.paths_of(target)
+    check(after != before, "the regenerated geometry is the same as before")
+    run.shot("regenerated")
+    # A focused text field takes Edit > Undo for its own text (the framework's routing): click empty
+    # canvas first, as a person would before reaching for the project's undo. See the report.
+    drop_focus(run)
+    run.settled(lambda s: True, "the app to settle after the focus moved")
+    check(run.engine.rev() - rev == 1, "leaving the field stored another change")
+    run.call("app.command", {"id": "edit.undo"})
+    wait("one undo to restore the geometry", lambda: run.engine.paths_of(target) == before)
+    check(run.engine.layer(target)["source"]["params"] == params, f"undo left the params at {run.engine.layer(target)['source']['params']}")
+    run.settled(lambda s: True, "the app to settle after undo")
+    return f"freq_x {freq} -> 5: geometry changed, one stored change; one undo restored it"
+
+
+def scenario_enum(run):
+    target = run.ids[DEPTH]
+    select_layer(run, DEPTH)
+    state, label = reveal(run, "Anchor")
+    face, _ = value_beside(state, label)
+    check(face["text"] == "layer", f"Anchor shows `{face['text']}`")
+    rev = run.engine.rev()
+    pick_from_select(run, face, "paper")
+    wait("the engine to store anchor paper", lambda: run.engine.effect_param(target, "anchor") == "paper")
+    one_step(run, rev, "the enum pick")
+    return "Anchor select -> paper, one stored change"
+
+
+def absent(run, words):
+    """Whether `words` shows nowhere in the Inspector, scrolled from top to bottom."""
+    try:
+        reveal(run, words, picture=False)
+    except Failed:
+        return True
+    return False
+
+
+def scenario_group(run):
+    check(absent(run, "Brightness"), "`Brightness` shows before its group is opened")
+    state, header = reveal(run, "Image processing")
+    run.click(*centre(header))
+    time.sleep(0.6)  # the section opens with an animation
+    state, row = reveal(run, "Brightness")
+    run.shot("group-open")
+    return "`Image processing` closed at first; a click opens it and `Brightness` shows"
+
+
+def scenario_asset(run):
+    target = run.ids[DEPTH]
+    state, label = reveal(run, "Depth map (asset)")
+    face, _ = value_beside(state, label)
+    check(face["text"] == IMAGES[0], f"the asset select shows `{face['text']}`")
+    rev = run.engine.rev()
+    pick_from_select(run, face, IMAGES[1])
+    wait("the engine to store the picked asset", lambda: run.engine.effect_param(target, "image") == IMAGES[1])
+    one_step(run, rev, "the asset pick")
+    # The upload button: at the row's end, after the select. Its file dialog answers with IMAGES[2].
+    state, label = reveal(run, "Depth map (asset)")
+    face, _ = value_beside(state, label)
+    kind = [t for t in panel_texts(state, "Inspector") if t["y"] < inspector_area(state)[0] and t["x"] > heading(state, "Inspector")["x"] + 80]
+    check(kind, "no kind text in the Inspector header to find the panel's edge by")
+    right = max(t["x"] + t["w"] for t in kind)
+    run.click(right - 12, centre(face)[1])
+    wait("the upload to land in the step", lambda: run.engine.effect_param(target, "image") == IMAGES[2], timeout=20)
+    names = [a["name"] for a in run.engine.get("/api/state")["assets"]]
+    check(IMAGES[2] in names, f"the uploaded image is not an asset: {names}")
+    state = run.settled(lambda s: in_inspector(s, IMAGES[2]), "the uploaded name on the select")
+    run.shot("asset-uploaded")
+    return f"select -> {IMAGES[1]} (one stored change); upload button -> {IMAGES[2]} stored and picked"
+
+
+def scenario_pictures(run):
+    """Pictures only: a generator with a long grouped schema, its section header and its groups."""
+    select_layer(run, DOTS)
+    state, head = reveal(run, "Generator:", exact=False)
+    run.shot("generator-header")
+    state, group = reveal(run, "Image processing")
+    run.click(*centre(group))
+    time.sleep(0.6)  # the section opens with an animation
+    reveal(run, "Brightness")
+    run.shot("generator-group-open")
+    state, button = reveal(run, "Regenerate")
+    run.shot("generator-end")
+    return f"`{head['text']}` and its rows pictured"
 
 
 def scenario_open_project(run):
@@ -448,6 +856,31 @@ def scenario_open_project(run):
     check(run.engine.effect_param(run.ids[CURVE], "seed") == 4242, "the opened project lost the typed seed")
     run.shot("opened-first")
     return f"check-second -> Open check-first: title `{state['project']}`, its layers listed"
+
+
+def scenario_portrait(run):
+    """In a portrait project a viewAxis pair swaps labels and the y field shows negated; what is
+    stored stays in the machine frame."""
+    target = run.ids[DEPTH]
+    run.engine.request("PUT", "/api/project", {"view": "portrait"})
+    run.call("app.command", {"id": "axibridge.reload"})
+    run.settled(lambda s: True, "the app to read the portrait project")
+    select_layer(run, DEPTH)
+    x, y = run.engine.effect_param(target, "x"), run.engine.effect_param(target, "y")
+    # The stored y shows as "Map x", negated; the stored x as "Map y".
+    state, label = reveal(run, "Map x (mm)")
+    shown_x = float(value_beside(state, label)[0]["text"])
+    state, label = reveal(run, "Map y (mm)")
+    shown_y = float(value_beside(state, label)[0]["text"])
+    check(abs(shown_x + y) < 1e-6 and abs(shown_y - x) < 1e-6, f"stored x {x}, y {y}; shown Map x {shown_x}, Map y {shown_y}")
+    state, label = reveal(run, "Map x (mm)")
+    rev = run.engine.rev()
+    type_into(run, value_beside(state, label)[0], "7")
+    wait("the engine to store y -7", lambda: run.engine.effect_param(target, "y") == -7)
+    one_step(run, rev, "the portrait edit")
+    check(run.engine.effect_param(target, "x") == x, "the portrait edit changed the stored x")
+    run.shot("portrait-axis")
+    return f"stored (x {x}, y {y}) shows Map x {shown_x}, Map y {shown_y}; typed Map x 7 -> stored y -7, x kept"
 
 
 def scenario_quit(run):
@@ -472,7 +905,18 @@ SCENARIOS = [
     ("d slider drag", scenario_slider),
     ("e undo/redo", scenario_undo_redo),
     ("f number field", scenario_number_field),
+    ("i rename", scenario_rename),
+    ("j pen select", scenario_pen),
+    ("k transform typed", scenario_transform),
+    ("l effect enable", scenario_effect_enable),
+    ("m add/reorder/remove effect", scenario_add_reorder_remove),
+    ("n generator regenerate", scenario_regenerate),
+    ("o enum select", scenario_enum),
+    ("p group disclosure", scenario_group),
+    ("q asset select and upload", scenario_asset),
+    ("s pictures", scenario_pictures),
     ("g open project", scenario_open_project),
+    ("r portrait view field", scenario_portrait),
     ("h quit", scenario_quit),
 ]
 

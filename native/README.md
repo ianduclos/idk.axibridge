@@ -74,11 +74,19 @@ ctl quit                              # the window's own close path
 - **The scripted check** is `app/tools/check.py [--shots DIR] [--keep]`: it starts the release
   binary on free ports with an isolated config and projects folder, builds its own project
   through the engine, runs the scenarios (layers listed, select, eye, slider drag as one undo
-  step, undo and redo, typed number, open a second project, quit), saves a screenshot per
-  scenario and stops everything it started. Look at the pictures, not only at the PASS lines.
+  step, undo and redo, typed number, the inspector's rows, effect stack and generator, an asset
+  upload, a portrait-mapped field, open a second project, quit), saves a screenshot per scenario
+  and stops everything it started. Look at the pictures, not only at the PASS lines. It drives
+  the real window, so it needs the machine to itself: keyboard or mouse use while it runs moves
+  focus or covers the window, and inputs come back "cancelled" or pictures time out.
 - **Typing into a number field:** one click enters edit with the text selected; type, then
   Enter or Tab commits. A second click on a field already in edit leaves edit, so a double click
   followed by typing changes nothing.
+- **Focus and the wheel.** A focused number field or select takes the wheel wherever the pointer
+  is, and Edit › Undo goes to a focused text field first. The check clicks empty canvas before it
+  scrolls the inspector or undoes.
+- **File dialogs.** `AXIBRIDGE_OPEN_FILE_ANSWER=PATH` answers every Open panel with `PATH`
+  instead of showing it (a native panel takes no synthetic input); the check uploads through it.
 
 - **Points, not pixels.** Positions are egui points: the window is 1440 × 900 of them by default,
   while a screenshot on a Retina display is 2880 × 1800. Halve a screenshot's coordinates.

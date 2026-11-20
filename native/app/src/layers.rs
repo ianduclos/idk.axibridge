@@ -2,7 +2,7 @@
 //! changes the layer's visibility on the server; selection drives the inspector.
 
 use crate::Scene;
-use crate::server::{Change, EffectModule, ProjectLayer};
+use crate::server::{Change, Module, ProjectLayer};
 use craft::behavior::{EditEvent, SelectionChange};
 use craft::layers::ui::panel::{LayerColumn, LayersEvent, LayersPanel};
 use craft::layers::ui::tree::{
@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 struct Tree<'a> {
     layers: &'a [ProjectLayer],
     selected: &'a [usize],
-    modules: &'a HashMap<String, EffectModule>,
+    modules: &'a HashMap<String, Module>,
     fx_open: &'a HashSet<String>,
 }
 
@@ -96,7 +96,7 @@ fn srgba(color: Color32) -> Srgba {
 
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let events = {
-        let tree = Tree { layers: &scene.layers, selected: &scene.selected, modules: &scene.modules, fx_open: &scene.fx_open };
+        let tree = Tree { layers: &scene.layers, selected: &scene.selected, modules: &scene.modules.effects, fx_open: &scene.fx_open };
         let (layers, pens) = (&scene.layers, &scene.pens);
         // Each row ends with its pen colour.
         let pen = |id: &String, _: &LayerInfo| {
