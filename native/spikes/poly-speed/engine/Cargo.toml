@@ -1,0 +1,28 @@
+[package]
+name = "axibridge-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The axibridge geometry engine in Rust, ported module by module against the Python reference."
+
+# Standalone: not part of native/app's workspace, own target/ (git-ignored).
+
+[lib]
+name = "axibridge_engine"
+path = "src/lib.rs"
+
+[dependencies]
+# The only dependency. Module params arrive as the same JSON the Python
+# Pydantic models accept; we read a `serde_json::Value` and apply Pydantic's
+# coercion rules by hand (src/params.rs), so serde's derive is not needed.
+# `float_roundtrip` is REQUIRED for parity: without it serde_json's fast float
+# parser can land one ulp away from the correctly rounded value that Python's
+# `json.loads` produces, and a param one ulp off changes every coordinate.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# PNG decoding for image assets. PNG is lossless, so any correct decoder gives
+# Pillow's samples; we ask for raw samples (no transformations) and unpack
+# them the way Pillow's PngImagePlugin does (src/image/decode.rs). JPEG is
+# decoded in-crate (src/image/jpeg.rs): no Rust decoder reproduces
+# libjpeg-turbo's pixels.
+png = "0.18"
+

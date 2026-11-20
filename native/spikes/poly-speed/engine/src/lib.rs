@@ -1,0 +1,38 @@
+//! axibridge-engine: the axibridge geometry engine in Rust.
+//!
+//! Modules are ported one at a time from the Python engine (`axibridge/`),
+//! which stays the reference: every port must reproduce the Python output
+//! bit for bit (or document, in its source, the one operation that cannot and
+//! stay under 1e-9 mm), checked by `parity/parity.py`. `PORTING.md` is the map.
+//!
+//! * [`geom`]      the IPR: `Path`, `Layer`, `PathDocument`
+//! * [`context`]   `EffectContext`
+//! * [`params`]    params from the same JSON Pydantic accepts
+//! * [`registry`]  run a module by its Python id
+//! * [`pyfloat`]   CPython-exact float ops (`hypot`, `dist`, `//`, `sum`, `repr`)
+//! * [`pyrandom`]  CPython's `random.Random` (MT19937)
+//! * [`noise`]     lattice hashes / value noise / resampling shared by modules
+//! * [`io`]        the binary request format of the parity CLI
+//! * [`image`]     PIL-exact decoding, resampling, blur and the asset store
+//! * [`marching`]  marching squares (`axibridge/marching.py`)
+//! * [`geom::poly`] GEOS 3.13.1 (static), called exactly as shapely 2.1.2 calls it
+//! * [`compose`]   the compositor (`compose.resolve_project`), uncached
+
+pub mod compose;
+pub mod context;
+pub mod fasthash;
+pub mod geom;
+pub mod image;
+pub mod io;
+pub mod marching;
+pub mod modules;
+pub mod noise;
+pub mod params;
+pub mod pyfloat;
+pub mod pyrandom;
+pub mod registry;
+pub mod sha256;
+
+pub use context::EffectContext;
+pub use geom::{Layer, Path, PathDocument, Pt};
+pub use registry::{run_effect, run_source};

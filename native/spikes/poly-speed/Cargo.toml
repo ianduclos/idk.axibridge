@@ -1,0 +1,26 @@
+[package]
+name = "poly-speed"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Measurement spike: how to make the engine's polygon work fast. Not part of the engine."
+
+# Own workspace, own target/ (git-ignored). The engine is a snapshot of HEAD's
+# native/engine (src, build.rs), instrumented here; GEOS is the engine's
+# already-built static 3.13.1 (AXENGINE_GEOS_PREFIX in .cargo/config.toml).
+[workspace]
+members = ["engine"]
+
+[dependencies]
+axibridge-engine = { path = "engine" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+rayon = "1.12"
+i_overlay = "9.2"
+geo = "0.33"
+clipper2-rust = "1.2"
+
+[profile.release]
+opt-level = 3
+debug = false
+codegen-units = 16
+lto = "thin"
