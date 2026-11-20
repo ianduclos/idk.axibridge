@@ -76,7 +76,8 @@ Not a final design; the direction his answers point in.
   the parameter rows (parameter list with keyframe lanes beside it).
 - Trays: open to the plot workspace, the side panel, or their own window; not the bottom zone.
 - While plotting, always visible: the drawing with the pen position, the time left, the next pen
-  change, a stop button, the tray. Editing controls can go away.
+  change, a stop button. The tray only when the project uses trays at all. Editing controls can
+  go away.
 - Instant feedback from a Rust engine might change the pick. Unanswered: which shape to build
   first, what is missing from all five.
 
