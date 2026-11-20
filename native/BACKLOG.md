@@ -65,7 +65,10 @@ PhotoCraft implements it, this app does not yet).
 
 ## Window shape: Ian's picks (2026-11-20, layout page)
 
-Not a final design; the direction his answers point in.
+Not a final design; the direction his answers point in. **Ruling, 2026-11-20, later:** hold the
+remaining layout work (parameter palette, keyframe lanes, plot arrangement, panels that appear
+only when used) until the benches exist in the native app: "we can figure out the ideal way to
+sort the clutter when we have something closer to the app".
 
 - A stack reads as a **list**, not a chain. Liked: the stack as one-line rows in the side panel
   with one step open at a time, and parameters on the canvas (a palette for the selected step,
