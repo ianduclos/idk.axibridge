@@ -81,6 +81,20 @@ Not a final design; the direction his answers point in.
 - Instant feedback from a Rust engine might change the pick. Unanswered: which shape to build
   first, what is missing from all five.
 
+## Project file: direction (Ian, 2026-11-20)
+
+Proposed for the Rust app; not designed in detail. Old projects import one way; the web app's
+format is untouched.
+
+- One document: a package Finder shows as a single file, a plain folder inside.
+- Readable description as text; geometry stored as binary numbers, SVG only as an export.
+- Versions inside the file (snapshots, recovery points, undo history, sharing stored pieces by
+  content): "sounds interesting".
+- Each layer records the module version that made it, and the file keeps the last resolved
+  drawing, so old pieces open as they looked: "sounds right".
+- No plot journal as such ("probably overkill"; the app cannot know which physical pen was in
+  the machine). Instead an optional free-text note on the document.
+
 ## Known gaps to keep in view (not items yet)
 
 - Drawing very large projects (2026-11-20): the canvas draws lines with its own GPU renderer (`app/src/lines.rs`,
