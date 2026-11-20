@@ -930,3 +930,21 @@ verified step (conventional style).
 
 Stage 1 is done when the parity harness is green on every script, `check.py` passes in local mode,
 resolve parity holds on the 24 resolvable projects through the document, and Ian has tried it.
+
+## Rulings (Ian, 2026-11-20)
+
+Asked through the questions box after this note was written. These override the recommendations
+above where they differ.
+
+- **D3 Saving:** explicit Save, with recovery points kept inside the file.
+- **D4 Versions:** named snapshots plus an automatic dated list that thins out.
+- **D8 Old projects:** opening one creates a new document beside it; the old folder is never
+  changed.
+- **D11 Agents: keep agents in from the start.** This differs from the recommendation. The native
+  app must expose its open document to agents (read the project, see the drawing, edit layers,
+  undo) before the Rust document replaces the HTTP path. Consequence for stage 1: an agent-facing
+  surface on the app (the control channel already exists; the MCP in `axibridge_mcp/` needs a
+  target for it) is part of the stage, not a later item. The web app seeing native documents was
+  not asked for; export covers that (D10).
+- **D1, D2, D5, D6, D7, D9, D10:** the recommended options stand unless he objects (he was shown
+  the list and did not).
