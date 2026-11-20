@@ -146,6 +146,8 @@ fn row_menu(target: &MenuTarget<String>, groups: &[Group]) -> Vec<Entry<String>>
 }
 
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
+    // A selection made on the canvas scrolls its row into view (opening its groups when it is a layer inside them).
+    let reveal = scene.edit.reveal.take();
     let events = {
         let selection = scene.selection_ids();
         let tree = Tree {
@@ -178,6 +180,10 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             .filter_bar(false)
             .trailing(pen, |_, _| {})
             .row_menu(move |target| row_menu(target, groups));
+        let panel = match reveal {
+            Some((id, groups)) => panel.reveal(id, groups),
+            None => panel,
+        };
         panel.show(ui).events
     };
     for event in events {

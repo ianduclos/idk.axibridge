@@ -15,6 +15,7 @@
 //! scripted check can drive it without taking the screen.
 
 mod browser;
+mod canvas;
 mod control;
 mod edits;
 mod engine;
@@ -30,7 +31,7 @@ mod server;
 use craft::layers::ui::options::LayersSettings;
 use craft::theme::ModeChoice;
 use craft::ui::bars::{Bar, BarKind, StatusItem, StatusReadout, StatusValues};
-use craft::ui::canvas::{Canvas, HandTool, Momentary, NavigationOptions, ToolHost, ViewCommands, ViewTarget, canvas_space, tool_pass};
+use craft::ui::canvas::{Momentary, NavigationOptions, ViewCommands};
 use craft::ui::contract::{Bind, BodyCx, CommandSet, Show as _, ShowContainer as _, SizeLimits};
 use craft::ui::display::{Divider, Text};
 use craft::ui::docking::{DockConfig, DockPanels, GroupAt, PanelSpec};
@@ -46,15 +47,16 @@ use craft::ui::shell::{AppShell, CanvasPanel, Title, TitleBar};
 use craft::window::Prefix;
 use craft::window::policy::{Backend, TitleBarPref, decide_for};
 use craft_behavior::dock::{Column, DockEdge, Group, Layout, Node, Permissions, SplitSize, Workspace};
-use craft_behavior::kurbo::{Point, Rect as DocRect, Size};
+use craft_behavior::kurbo::Point;
 use craft_behavior::placement::Defaults;
 use craft_behavior::{Axis, CanvasView};
-use egui::{Color32, Pos2, Shape, Stroke, Ui};
+use egui::{Color32, Ui};
 use serde_json::{Value, json};
 use craft::dialogs::{Answer, Dialogs};
 use edits::{Pending, dialogs, seed_now};
 use inspector::UploadTarget;
-use server::{Catalog, Change, Loaded, Modules, Outcome, ProjectLayer, Resolved, Worker};
+use canvas::{Line, Plot, line};
+use server::{Catalog, Change, Loaded, Modules, Outcome, ProjectLayer, Worker};
 use std::collections::{HashSet, VecDeque};
 use std::sync::mpsc::{Receiver, channel};
 
@@ -101,49 +103,6 @@ pub enum AppCmd {
     Ungroup,
 }
 
-/// One polyline in millimetres with its bounding box, colour, pen width and the layer it is on.
-struct Line {
-    layer: usize,
-    points: Vec<Point>,
-    bounds: DocRect,
-    color: Color32,
-    width_mm: f64,
-}
-
-struct Plot {
-    bed: Size,
-    lines: Vec<Line>,
-}
-
-fn hex(color: Option<&str>) -> Color32 {
-    let parsed = color.and_then(|c| c.strip_prefix('#')).filter(|c| c.len() == 6).and_then(|c| u32::from_str_radix(c, 16).ok());
-    match parsed {
-        Some(rgb) => Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8),
-        None => Color32::from_rgb(0x26, 0x24, 0x1f),
-    }
-}
-
-fn line(layer: usize, points: Vec<Point>, color: Color32, width_mm: f64) -> Line {
-    let bounds = points.iter().fold(DocRect::from_points(points[0], points[0]), |acc, p| acc.union_pt(*p));
-    Line { layer, points, bounds, color, width_mm }
-}
-
-/// The resolved geometry as lines, each tagged with its layer's position in `layers`, and the
-/// pen (colour, width in mm) of each layer.
-fn plot_of(resolved: &Resolved, layers: &[ProjectLayer]) -> (Plot, Vec<(Color32, f64)>) {
-    let mut lines = Vec::new();
-    let mut pens = vec![(Color32::GRAY, 0.2); layers.len()];
-    for layer in &resolved.layers {
-        let Some(at) = layers.iter().position(|known| known.id == layer.id) else { continue };
-        let pen = (hex(layer.color.as_deref()), layer.line_diameter_mm.unwrap_or(0.2));
-        pens[at] = pen;
-        for path in layer.paths.iter().filter(|path| path.points.len() > 1) {
-            lines.push(line(at, path.points.iter().map(|p| Point::new(p[0], p[1])).collect(), pen.0, pen.1));
-        }
-    }
-    (Plot { bed: Size::new(resolved.bed.width, resolved.bed.height), lines }, pens)
-}
-
 /// Everything the window's panels and bars read and edit.
 struct Scene {
     name: String,
@@ -187,11 +146,12 @@ struct Scene {
     uploads: VecDeque<UploadTarget>,
     /// One layer's lines under the stack being dragged, shown in place of its resolved lines.
     preview: Option<(usize, Vec<Line>)>,
+    /// Selecting and placing on the canvas: the gesture, what it shows, the selection box.
+    edit: canvas::CanvasEdit,
     worker: Worker,
     status: String,
     status_item: StatusItem,
     view: CanvasView,
-    hand: HandTool,
     momentary: Momentary,
     /// Whether the project is shown a quarter turn clockwise.
     portrait: bool,
@@ -229,7 +189,8 @@ impl Scene {
                     self.preview = Some((at, lines));
                     self.status = format!("preview {:.0} ms", seconds * 1000.0);
                 }
-                Outcome::Project { project, resolved, what, seconds, lists, select, projects } => {
+                Outcome::Project { project, plot, what, seconds, lists, select, projects } => {
+                    self.edit.answered(what);
                     if let Some(projects) = projects {
                         self.projects = projects;
                     }
@@ -239,7 +200,7 @@ impl Scene {
                         self.catalog.assets = assets;
                     }
                     let selected: Vec<String> = self.selected.iter().filter_map(|at| self.layers.get(*at)).map(|layer| layer.id.clone()).collect();
-                    (self.plot, self.pens) = plot_of(&resolved, &project.layers);
+                    (self.plot, self.pens) = plot;
                     let portrait = project.view.as_deref() == Some("portrait");
                     if portrait != self.portrait {
                         self.portrait = portrait;
@@ -296,13 +257,34 @@ impl Scene {
                         self.take(at, edit);
                     }
                 }
-                Outcome::Failed(error) => self.status = error,
+                Outcome::Failed(error) => {
+                    self.status = error;
+                    // A placement shown here that the engine may not hold: read the project again.
+                    if self.edit.refused() {
+                        self.worker.change(Change::Reload);
+                    }
+                }
             }
         }
     }
 }
 
 impl Scene {
+    /// What `ui.inspect` reports of the canvas: the view (`affine`, millimetres to screen points: x' = a x + c y + e,
+    /// y' = b x + d y + f), the selection box's corners in millimetres while one shows, the layer under the pointer
+    /// and whether a drag is being shown.
+    fn canvas_state(&self) -> Value {
+        let edit = &self.edit;
+        let view = edit.shown.map(|view| {
+            let rect = view.rect;
+            json!({ "affine": view.affine().as_coeffs(), "rect": [rect.min.x, rect.min.y, rect.max.x, rect.max.y], "zoom": view.zoom })
+        });
+        let shown = !self.selection_ids().is_empty();
+        let corners = shown.then(|| edit.frame_corners().map(|p| [p.x, p.y]));
+        let hover = edit.hovered().and_then(|at| self.layers.get(at)).map(|layer| layer.id.clone());
+        json!({ "view": view, "box": corners, "hover": hover, "moving": edit.moving(), "hit_us": edit.hit_micros })
+    }
+
     /// Live sync: reads the project again after another client changed it, once nothing here is mid-gesture: no
     /// pointer held, no text being typed, no edit of this window waiting or in flight. The window's own edits carry
     /// its name to the engine and come back as no event, so they cause no second read.
@@ -311,7 +293,11 @@ impl Scene {
         if !self.external.load(Ordering::SeqCst) {
             return;
         }
-        let busy = self.worker.pending > 0 || self.unsaved.is_some() || ctx.input(|input| input.pointer.any_down()) || WindowHost::of(ctx).typing();
+        let busy = self.worker.pending > 0
+            || self.unsaved.is_some()
+            || self.edit.busy()
+            || ctx.input(|input| input.pointer.any_down())
+            || WindowHost::of(ctx).typing();
         if busy {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
             return;
@@ -494,6 +480,7 @@ impl ShellApp for App {
     }
 
     fn ui(&mut self, ui: &mut Ui) {
+        let started = std::time::Instant::now();
         if let Some(control) = self.control.as_mut() {
             control.pass_started(ui.ctx());
         }
@@ -565,6 +552,9 @@ impl ShellApp for App {
                     status: scene.status.clone(),
                     pending: scene.worker.pending,
                     dirty: scene.dirty,
+                    canvas: scene.canvas_state(),
+                    pass_ms: started.elapsed().as_secs_f64() * 1000.0,
+                    frame_ms: f64::from(ui.ctx().input(|input| input.unstable_dt)) * 1000.0,
                 });
             }
             control.pass_ended(ui.ctx());
@@ -691,7 +681,7 @@ impl DockPanels<Panel> for Scene {
         if !panels.contains(&Panel::Canvas) {
             return None;
         }
-        CanvasPanel::new().show(ui, |ui, _| canvas(ui, self));
+        CanvasPanel::new().show(ui, |ui, _| canvas::show(ui, self));
         Some(rect.height())
     }
 }
@@ -716,39 +706,6 @@ fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
     }
 }
 
-fn canvas(ui: &mut Ui, scene: &mut Scene) {
-    let Scene { plot, layers, preview, view, hand, momentary, .. } = scene;
-    let target = ViewTarget::new(plot.bed).fit_ceiling(64.0).ppi(25.4);
-    let mut reported = None;
-    let _ = Canvas::new("Plot").view(Bind::given(*view)).document(target).show(ui, |ui, body| {
-        if let Some(pass) = tool_pass(&body.env) {
-            reported = ToolHost::new().momentary(momentary).run(ui, &pass, hand).view;
-        }
-        let Some(space) = canvas_space(&body.env) else { return };
-        let shown = space.view.visible();
-        let mut shapes = Vec::with_capacity(plot.lines.len() + 1);
-        let corners = space.view.quad(DocRect::from_origin_size(Point::ORIGIN, plot.bed));
-        shapes.push(Shape::convex_polygon(corners.to_vec(), Color32::from_rgb(0xf2, 0xf0, 0xe5), Stroke::NONE));
-        // Hidden layers and lines outside the view are not drawn.
-        let visible = |line: &&Line| layers.get(line.layer).is_some_and(|layer| layer.visible) && line.bounds.overlaps(shown);
-        // A layer being dragged shows its preview in place of its resolved lines.
-        let (previewed, candidate) = match preview {
-            Some((layer, lines)) => (Some(*layer), lines.as_slice()),
-            None => (None, [].as_slice()),
-        };
-        let stored = plot.lines.iter().filter(|line| Some(line.layer) != previewed);
-        for line in stored.chain(candidate).filter(visible) {
-            let points: Vec<Pos2> = line.points.iter().map(|p| space.view.to_screen(*p)).collect();
-            let width = ((line.width_mm * space.view.zoom) as f32).max(1.0 / space.pixels_per_point);
-            shapes.push(Shape::line(points, Stroke::new(width, line.color)));
-        }
-        space.paint_picture(ui.ctx(), shapes);
-    });
-    if let Some(next) = reported {
-        *view = next;
-    }
-}
-
 fn workspace() -> Workspace<Panel> {
     let side = Column::new(vec![Group::new(vec![Panel::Layers], 0), Group::new(vec![Panel::Inspector], 0)]).with_width(300.0);
     let root = Node::split(Axis::X, SplitSize::Ratio(0.78), Node::tabs(vec![Panel::Canvas], 0), Node::dock(DockEdge::End, vec![side]));
@@ -766,7 +723,7 @@ fn default_selection(layers: &[ProjectLayer], named: Option<String>) -> Vec<usiz
 /// The project's window, from the engine's first answer.
 fn state_of(url: String, loaded: Loaded, select: Option<String>, ctx: &egui::Context) -> State {
     let project = loaded.project;
-    let (plot, pens) = plot_of(&loaded.resolved, &project.layers);
+    let (plot, pens) = loaded.plot;
     let options = NavigationOptions::default();
     let center = Point::new(plot.bed.width / 2.0, plot.bed.height / 2.0);
     let portrait = project.view.as_deref() == Some("portrait");
@@ -812,11 +769,11 @@ fn state_of(url: String, loaded: Loaded, select: Option<String>, ctx: &egui::Con
             dialogs: dialogs(ctx),
             uploads: VecDeque::new(),
             preview: None,
+            edit: canvas::CanvasEdit::default(),
             worker: Worker::start(url, move || wake.request_repaint()),
             status,
             status_item: StatusItem::default(),
             view: CanvasView::new(egui::Rect::NOTHING, center, 1.0).rotation(turn_of(portrait)),
-            hand: HandTool::new(options),
             momentary: Momentary::new(options),
             portrait,
             projects: loaded.projects,

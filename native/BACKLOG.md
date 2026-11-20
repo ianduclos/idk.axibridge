@@ -107,3 +107,11 @@ Not a final design; the direction his answers point in.
   still shows Photoshop's link, style, mask and adjustment buttons (the framework draws all seven).
   The recovery offer at start is not driven by the check. The New Layer browser takes the window's
   height (a fixed box around its list did not hold).
+- Canvas selection (item 4, 2026-11-20): click, Shift/Cmd-click, marquee, double click (the layer inside its group;
+  empty paper fits), drag to move, the framework's transform box (corners and edges scale, Shift keeps proportions,
+  the band outside a corner rotates, arrows 1 mm / Shift 10 mm in the screen's direction), Escape cancels; one
+  `/api/compose/selection/transform` per gesture. Lines outside the paper are hidden by the canvas's surround, so a
+  layer dragged partly off the bed loses that part from view (the web app shows it). The hover outline is the
+  framework's accent line, not a faint one. No floating parameter palette yet (it would attach to the selection box,
+  beside its top edge, and show the open inspector row's spatial params). Paper-anchored effects change shape on
+  release (a 4 mm paper-anchored depth displace: 0.5 mm mean, 0.9 mm max); layer-anchored ones do not.

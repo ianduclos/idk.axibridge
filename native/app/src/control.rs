@@ -9,7 +9,7 @@
 //!   app.quit                                                    asks the window to close
 //!   methods                                                     this list
 //!
-//! `ui.inspect` answers `{texts, selected, project, status, pending, dirty, window}`: every text the last
+//! `ui.inspect` answers `{texts, selected, project, status, pending, dirty, canvas, window}`: every text the last
 //! finished pass painted with its rect in egui points (`{text, x, y, w, h, layer}`, texts wholly
 //! outside their clip left out), the ids of the selected layers, the project's name, the status
 //! bar's text, the engine requests still in flight and the window's size. It is the pass before
@@ -69,6 +69,11 @@ pub struct AppState {
     pub pending: usize,
     /// The project has changes since its last save.
     pub dirty: bool,
+    /// The canvas: its view, the selection box, the layer under the pointer (`Scene::canvas_state`).
+    pub canvas: Value,
+    /// How long the app's last pass took on the CPU, and the time between the last two frames, in milliseconds.
+    pub pass_ms: f64,
+    pub frame_ms: f64,
 }
 
 /// The flags as this app spells them, for usage errors.
@@ -219,6 +224,9 @@ impl Control {
                     "status": state.status,
                     "pending": state.pending,
                     "dirty": state.dirty,
+                    "canvas": state.canvas,
+                    "pass_ms": state.pass_ms,
+                    "frame_ms": state.frame_ms,
                     "window": window,
                 })))
             }

@@ -28,6 +28,7 @@ app first (`cargo build --release` in native/app).
 
 import argparse
 import json
+import math
 import os
 import shutil
 import signal
@@ -397,9 +398,10 @@ def in_inspector(state, words, exact=True):
 
 def drop_focus(run, state=None):
     """A click on empty canvas, away from the drawing: no control keeps key focus. The framework
-    may answer it "cancelled" because the focus moved, which is what it is for."""
+    may answer it "cancelled" because the focus moved, which is what it is for. With Shift, so the
+    canvas keeps its selection (a plain click on empty paper clears it, as in the web app)."""
     state = state or run.inspect()
-    run.try_call("ui.click", {"x": heading(state, "Layers")["x"] - 60, "y": state["window"]["h"] - 60})
+    run.try_call("ui.click", {"x": heading(state, "Layers")["x"] - 60, "y": state["window"]["h"] - 60, "shift": True})
 
 
 def reveal(run, words, exact=True, below=None, picture=True, only=None):
@@ -922,6 +924,356 @@ def step_eye_reload(run):
     return f"eye off/on (status `visibility`); selection {'emptied by a click' if emptied else 'not emptied by a click (kept)'}, reload -> `{DEPTH}`"
 
 
+# -- the canvas: selection and placement ----------------------------------------------------------
+
+
+def to_screen(state, x, y):
+    """A millimetre point of the machine frame on the screen, through the canvas's view as `ui.inspect` reports it."""
+    a, b, c, d, e, f = state["canvas"]["view"]["affine"]
+    return a * x + c * y + e, b * x + d * y + f
+
+
+def to_doc_vec(state, dx, dy):
+    """A screen offset in points as a millimetre offset in the machine frame (the view's inverse, linear part)."""
+    a, b, c, d, _, _ = state["canvas"]["view"]["affine"]
+    det = a * d - b * c
+    return (d * dx - c * dy) / det, (-b * dx + a * dy) / det
+
+
+def segments_of(run):
+    """Every resolved segment of every drawn layer: {layer id: [((x0, y0), (x1, y1)), ...]}."""
+    resolved = run.engine.get("/api/compose/resolved?stats=false")
+    shown = {layer["id"] for layer in run.engine.project()["layers"] if layer["visible"]}
+    out = {}
+    for layer in resolved["layers"]:
+        if layer["id"] in shown:
+            out[layer["id"]] = [(p["points"][i], p["points"][i + 1]) for p in layer["paths"] for i in range(len(p["points"]) - 1)]
+    return out
+
+
+def seg_distance(p, a, b):
+    (px, py), (ax, ay), (bx, by) = p, a, b
+    dx, dy = bx - ax, by - ay
+    length = dx * dx + dy * dy
+    t = 0.0 if length == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length))
+    return ((px - ax - t * dx) ** 2 + (py - ay - t * dy) ** 2) ** 0.5
+
+
+def bounds_of(segments):
+    xs = [p[0] for s in segments for p in s]
+    ys = [p[1] for s in segments for p in s]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def point_on(run, layer_id, clear=4.0, edge=True):
+    """A point on one of the layer's lines (a segment's middle) at least `clear` mm from every other drawn layer's lines
+    and from the layer's own bounding box (where the selection box's handles sit): a press there can only take this
+    layer. Computed from the engine's resolved geometry."""
+    every = segments_of(run)
+    own = every[layer_id]
+    x0, y0, x1, y1 = bounds_of(own)
+    others = [s for lid, segs in every.items() if lid != layer_id for s in segs]
+    best, score = None, -1.0
+    for a, b in own[:: max(1, len(own) // 200)]:
+        p = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        inset = min(p[0] - x0, x1 - p[0], p[1] - y0, y1 - p[1]) if edge else 1e9
+        near = min((seg_distance(p, *s) for s in others), default=1e9)
+        if min(inset, near) > score:
+            best, score = p, min(inset, near)
+    check(score >= clear, f"no point on `{layer_id}` {clear} mm clear of the other lines and its box (best {score:.1f} mm)")
+    return best
+
+
+def empty_point(run):
+    """A point on the paper far from every line and every layer's bounds."""
+    every = segments_of(run)
+    boxes = [bounds_of(s) for s in every.values() if s]
+    best, score = None, -1.0
+    bed = run.engine.get("/api/compose/resolved?stats=false")["bed"]
+    for i in range(1, 30):
+        for j in range(1, 22):
+            p = (bed["width"] * i / 30, bed["height"] * j / 22)
+            near = min((seg_distance(p, *s) for segs in every.values() for s in segs[::3]), default=1e9)
+            outside = min((max(b[0] - p[0], p[0] - b[2], b[1] - p[1], p[1] - b[3]) for b in boxes), default=1e9)
+            if min(near, outside) > score:
+                best, score = p, min(near, outside)
+    check(score > 5, f"no empty paper 5 mm from the drawing (best {score:.1f} mm)")
+    return best
+
+
+def empty_screen_point(run, state):
+    """A screen point inside the canvas, as it is now zoomed, far from every line."""
+    every = [s for segs in segments_of(run).values() for s in segs[::2]]
+    a, b, c, d, e, f = state["canvas"]["view"]["affine"]
+    det = a * d - b * c
+    x0, y0, x1, y1 = state["canvas"]["view"]["rect"]
+    best, score = None, -1.0
+    for i in range(1, 12):
+        for j in range(1, 10):
+            sx, sy = x0 + (x1 - x0) * i / 12, y0 + (y1 - y0) * j / 10
+            p = ((d * (sx - e) - c * (sy - f)) / det, (-b * (sx - e) + a * (sy - f)) / det)
+            near = min((seg_distance(p, *s) for s in every), default=1e9)
+            if near > score:
+                best, score = (sx, sy), near
+    return best
+
+
+def set_view(run, view):
+    """Sets the project's portrait/landscape view as another client would; the app follows it (live sync)."""
+    run.engine.request("PUT", "/api/project", {"view": view})
+    portrait = view == "portrait"
+    # Portrait shows the machine frame a quarter turn clockwise: the view's `a` is 0 there.
+    return run.settled(lambda s: s["canvas"]["view"] and (abs(s["canvas"]["view"]["affine"][0]) < 1e-6) == portrait, f"the canvas in {view}")
+
+
+def canvas_click(run, point, **mods):
+    run.click(*to_screen(run.inspect(), *point), **mods)
+
+
+def transforms(run, ids):
+    return {i: run.engine.layer(i)["transform"] for i in ids}
+
+
+def canvas_drag(run, ids, start, by, view, shot=None):
+    """Drags from the millimetre point `start` by `by` screen points; checks the preview while it moves, one stored
+    change on release, and that each layer moved by the screen offset mapped back to the machine frame."""
+    state = run.inspect()
+    before = transforms(run, ids)
+    rev = run.engine.rev()
+    x0, y0 = to_screen(state, *start)
+    run.call("ui.click", {"x": x0, "y": y0, "hold": True})
+    for i in range(1, 11):
+        run.call("ui.move", {"x": x0 + by[0] * i / 10, "y": y0 + by[1] * i / 10})
+    mid = run.settled(lambda s: s["canvas"]["moving"] and s["status"].startswith("moving"), "the drag shown while it moves")
+    check(run.engine.rev() == rev, "the engine was called during the drag")
+    if shot:
+        run.shot(shot)
+    run.call("ui.release", {"x": x0 + by[0], "y": y0 + by[1]})
+    wait("the stored move", lambda: run.engine.rev() != rev)
+    one_step(run, rev, f"the {view} drag")
+    dx, dy = to_doc_vec(state, *by)
+    after = transforms(run, ids)
+    for i in ids:
+        got = (after[i]["e"] - before[i]["e"], after[i]["f"] - before[i]["f"])
+        check(abs(got[0] - dx) < 0.02 and abs(got[1] - dy) < 0.02, f"{view}: `{i}` moved by {got[0]:.3f}, {got[1]:.3f} mm, not {dx:.3f}, {dy:.3f}")
+        check(all(abs(after[i][k] - before[i][k]) < 1e-9 for k in "abcd"), f"{view}: the move changed more than the offset of `{i}`")
+    status_is(run, "moved")
+    return before, (dx, dy), mid
+
+
+def step_canvas(run):
+    """Canvas selection and placement: a click on a line selects its layer, Shift adds, empty paper clears; a drag
+    moves the selection as one stored change by the screen offset mapped to the machine frame, in landscape and in
+    portrait; undo restores."""
+    engine = run.engine
+    view = engine.project().get("view") or "portrait"
+    poly, curve = run.ids[POLYGON], run.ids[CURVE]
+    notes = []
+    for shown in ("landscape", "portrait"):
+        state = set_view(run, shown)
+        canvas_click(run, empty_point(run))
+        run.settled(lambda s: s["selected"] == [], f"{shown}: empty paper clears the selection")
+        on_poly = point_on(run, poly)
+        canvas_click(run, on_poly)
+        state = run.settled(lambda s: s["selected"] == [poly] and find(s, "Inspector", POLYGON) and s["canvas"]["box"], f"{shown}: a click on the polygon selects it")
+        # The box is the polygon's resolved bounds.
+        x0, y0, x1, y1 = bounds_of(segments_of(run)[poly])
+        corners = state["canvas"]["box"]
+        check(abs(corners[0][0] - x0) < 0.01 and abs(corners[2][1] - y1) < 0.01, f"{shown}: box {corners} is not the bounds {x0, y0, x1, y1}")
+        run.shot(f"canvas-{shown}-one-selected")
+        if shown == "landscape":
+            canvas_click(run, point_on(run, curve), shift=True)
+            run.settled(lambda s: set(s["selected"]) == {poly, curve}, "Shift-click adds the curve")
+            run.shot("canvas-two-selected")
+            ids = [poly, curve]
+        else:
+            ids = [poly]
+        before, by, _ = canvas_drag(run, ids, on_poly, (60, 30), shown, shot=f"canvas-{shown}-mid-drag")
+        run.key("Z", command=True)
+        wait(f"{shown}: undo puts the selection back", lambda: transforms(run, ids) == before)
+        notes.append(f"{shown}: click/{'shift-click/' if len(ids) > 1 else ''}drag (60, 30) pt -> {by[0]:.2f}, {by[1]:.2f} mm on {len(ids)} layer(s), one change, undone")
+    set_view(run, view)
+    return "; ".join(notes)
+
+
+def select_on_canvas(run, layer_id, edge=True):
+    canvas_click(run, empty_point(run))
+    run.settled(lambda s: s["selected"] == [], "empty paper clears")
+    point = point_on(run, layer_id, edge=edge)
+    canvas_click(run, point)
+    run.settled(lambda s: s["selected"] == [layer_id] and s["canvas"]["box"], f"`{layer_id}` selected on the canvas")
+    return point
+
+
+def scenario_canvas_hover_escape(run):
+    poly = run.ids[POLYGON]
+    point = select_on_canvas(run, poly)
+    canvas_click(run, empty_point(run))
+    run.settled(lambda s: s["selected"] == [], "cleared")
+    run.call("ui.move", {"x": to_screen(run.inspect(), *point)[0], "y": to_screen(run.inspect(), *point)[1]})
+    run.settled(lambda s: s["canvas"]["hover"] == poly, "the polygon under the pointer")
+    run.shot("canvas-hover")
+    # Escape during a drag: nothing reaches the engine and the drawing is back where it was.
+    canvas_click(run, point)
+    run.settled(lambda s: s["selected"] == [poly], "selected")
+    before, rev = transforms(run, [poly]), run.engine.rev()
+    x, y = to_screen(run.inspect(), *point)
+    run.call("ui.click", {"x": x, "y": y, "hold": True})
+    for i in range(1, 8):
+        run.call("ui.move", {"x": x + 6 * i, "y": y})
+    run.settled(lambda s: s["canvas"]["moving"], "the drag shown")
+    run.key("Escape")
+    run.call("ui.release", {"x": x + 42, "y": y})
+    state = run.settled(lambda s: not s["canvas"]["moving"] and s["status"] == "cancelled", "the drag cancelled")
+    time.sleep(0.5)
+    check(run.engine.rev() == rev and transforms(run, [poly]) == before, "Escape still stored a change")
+    return "hover reports the polygon; Escape mid-drag: status `cancelled`, no engine change"
+
+
+def scenario_canvas_nudge(run):
+    """Arrow keys move the selection 1 mm (Shift 10 mm) in the screen direction, mapped to the machine frame (the
+    project is in portrait here: right on screen is -y)."""
+    poly = run.ids[POLYGON]
+    select_on_canvas(run, poly)
+    start = transforms(run, [poly])
+    notes = []
+    for key, shift, step in (("ArrowRight", False, 1.0), ("ArrowDown", True, 10.0)):
+        state = run.inspect()
+        screen = {"ArrowRight": (1, 0), "ArrowDown": (0, 1)}[key]
+        dx, dy = to_doc_vec(state, *screen)
+        norm = (dx * dx + dy * dy) ** 0.5
+        want = (dx / norm * step, dy / norm * step)
+        before, rev = transforms(run, [poly])[poly], run.engine.rev()
+        run.key(key, shift=shift)
+        wait(f"{key} stored", lambda: run.engine.rev() != rev)
+        one_step(run, rev, key)
+        after = transforms(run, [poly])[poly]
+        got = (after["e"] - before["e"], after["f"] - before["f"])
+        check(abs(got[0] - want[0]) < 1e-6 and abs(got[1] - want[1]) < 1e-6, f"{key}: moved {got}, not {want}")
+        notes.append(f"{'Shift+' if shift else ''}{key} -> {got[0]:+.0f}, {got[1]:+.0f} mm")
+    for _ in notes:
+        run.call("app.command", {"id": "edit.undo"})
+    wait("both nudges undone", lambda: transforms(run, [poly]) == start)
+    return "; ".join(notes) + "; undone"
+
+
+def box_screen(state):
+    corners = [to_screen(state, *p) for p in state["canvas"]["box"]]
+    centre = (sum(c[0] for c in corners) / 4, sum(c[1] for c in corners) / 4)
+    return corners, centre
+
+
+def scenario_canvas_scale_rotate(run):
+    """The selection box: Shift+corner drag scales uniformly about the opposite corner; a drag from the band outside a
+    corner rotates; each one stored change."""
+    poly = run.ids[POLYGON]
+    select_on_canvas(run, poly)
+    start = transforms(run, [poly])
+    state = run.inspect()
+    corners, centre = box_screen(state)
+    corner = corners[2]
+    out = (corner[0] - centre[0], corner[1] - centre[1])
+    length = (out[0] ** 2 + out[1] ** 2) ** 0.5
+    unit = (out[0] / length, out[1] / length)
+    rev = run.engine.rev()
+    run.call("ui.click", {"x": corner[0], "y": corner[1], "hold": True, "shift": True})
+    for i in range(1, 9):
+        run.call("ui.move", {"x": corner[0] + unit[0] * 5 * i, "y": corner[1] + unit[1] * 5 * i, "shift": True})
+    run.settled(lambda s: s["canvas"]["moving"] and s["status"].startswith("scaling"), "the scale shown")
+    run.shot("canvas-scaling")
+    run.call("ui.release", {"x": corner[0] + unit[0] * 40, "y": corner[1] + unit[1] * 40})
+    wait("the stored scale", lambda: run.engine.rev() != rev)
+    one_step(run, rev, "the scale")
+    t = transforms(run, [poly])[poly]
+    check(t["a"] > 1.05 and abs(t["a"] - t["d"]) < 1e-6 and abs(t["b"]) < 1e-9, f"Shift+corner gave {t}, not a uniform enlargement")
+    scaled = t["a"]
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the scale undone", lambda: transforms(run, [poly]) == start)
+    # Rotate: from the band 10 points outside the corner, a quarter of the way around the centre.
+    state = run.settled(lambda s: not s["canvas"]["moving"], "settled")
+    corners, centre = box_screen(state)
+    corner = corners[2]
+    grip = (corner[0] + unit[0] * 10, corner[1] + unit[1] * 10)
+    radius = ((grip[0] - centre[0]) ** 2 + (grip[1] - centre[1]) ** 2) ** 0.5
+    a0 = math.atan2(grip[1] - centre[1], grip[0] - centre[0])
+    rev = run.engine.rev()
+    run.call("ui.click", {"x": grip[0], "y": grip[1], "hold": True})
+    for i in range(1, 11):
+        a = a0 + math.radians(3 * i)
+        run.call("ui.move", {"x": centre[0] + radius * math.cos(a), "y": centre[1] + radius * math.sin(a)})
+    run.settled(lambda s: s["canvas"]["moving"] and s["status"].startswith("rotating"), "the rotation shown")
+    a = a0 + math.radians(30)
+    run.call("ui.release", {"x": centre[0] + radius * math.cos(a), "y": centre[1] + radius * math.sin(a)})
+    wait("the stored rotation", lambda: run.engine.rev() != rev)
+    one_step(run, rev, "the rotation")
+    t = transforms(run, [poly])[poly]
+    angle = math.degrees(math.atan2(t["b"], t["a"]))
+    check(abs(t["a"] ** 2 + t["b"] ** 2 - 1) < 1e-6 and abs(abs(angle) - 30) < 1.0, f"the band drag gave {t} ({angle:.1f} deg), not a 30 deg turn")
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the rotation undone", lambda: transforms(run, [poly]) == start, timeout=5)
+    return f"Shift+corner -> uniform scale {scaled:.3f}; band outside the corner -> {angle:.1f} deg turn; one change each, undone"
+
+
+def scenario_canvas_marquee_groups(run):
+    """A marquee selects the layers it crosses; a layer in a group selects its group, a double click the layer
+    itself (its group opened in the panel); a double click on empty paper fits the view."""
+    poly = run.ids[POLYGON]
+    canvas_click(run, empty_point(run))
+    run.settled(lambda s: s["selected"] == [], "cleared")
+    x0, y0, x1, y1 = bounds_of(segments_of(run)[poly])
+    # A narrow strip across the polygon's middle.
+    mid = (y0 + y1) / 2
+    state = run.inspect()
+    a, b = to_screen(state, x0 - 3, mid - 1.5), to_screen(state, x1 + 3, mid + 1.5)
+    run.drag(a[0], a[1], b[0], b[1])
+    state = run.settled(lambda s: poly in s["selected"], "the marquee selects the polygon")
+    run.shot("canvas-marquee")
+    notes = [f"marquee -> {len(state['selected'])} layer(s), the polygon among them"]
+    group = run.engine.request("POST", "/api/compose/groups", {"targets": [{"kind": "layer", "id": poly}]})["group"]["id"]
+    run.settled(lambda s: s["status"].startswith("synced"), "the group in the app")
+    point = point_on(run, poly)
+    canvas_click(run, empty_point(run))
+    canvas_click(run, point)
+    run.settled(lambda s: s["selected"] == [group], "a click on a grouped layer selects its group")
+    canvas_click(run, point, count=2)
+    run.settled(lambda s: s["selected"] == [poly] and find(s, "Layers", POLYGON), "a double click selects the layer, its row shown")
+    notes.append("grouped layer: click -> group, double click -> the layer with its row shown")
+    run.engine.request("POST", "/api/undo", {})
+    run.settled(lambda s: s["status"].startswith("synced"), "the group undone")
+    fitted = run.inspect()["canvas"]["view"]["affine"]
+    centre = to_screen(run.inspect(), *empty_point(run))
+    run.call("ui.wheel", {"x": centre[0], "y": centre[1], "dx": 0, "dy": 200, "command": True})
+    run.settled(lambda s: s["canvas"]["view"]["affine"] != fitted, "the wheel zooms")
+    # The zoom eases (Animated Zoom): wait until it has arrived.
+    seen = [None]
+
+    def still(s):
+        same = s["canvas"]["view"]["affine"] == seen[0]
+        seen[0] = s["canvas"]["view"]["affine"]
+        time.sleep(0.1)
+        return same
+
+    state = run.settled(still, "the zoom to come to rest")
+    # Space held: the momentary Hand pans, over a line too; the selection and the drawing stay.
+    selected, rev, view = state["selected"], run.engine.rev(), state["canvas"]["view"]["affine"]
+    r = state["canvas"]["view"]["rect"]
+    x, y = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+    run.call("ui.key", {"key": "Space", "hold": True})
+    run.call("ui.click", {"x": x, "y": y, "hold": True})
+    for i in range(1, 9):
+        run.call("ui.move", {"x": x + 10 * i, "y": y + 5 * i})
+    run.call("ui.release", {"x": x + 80, "y": y + 40})
+    run.call("ui.release", {"key": "Space"})
+    state = run.settled(lambda s: s["canvas"]["view"]["affine"] != view and not s["canvas"]["moving"], "Space-drag to pan")
+    check(state["selected"] == selected and run.engine.rev() == rev, "Space-drag changed the selection or the drawing")
+    notes.append("Space-drag panned, nothing selected or moved")
+    state = run.settled(still, "the pan to come to rest")
+    run.click(*empty_screen_point(run, state), count=2)
+    state = run.settled(lambda s: all(abs(p - q) < 0.5 for p, q in zip(s["canvas"]["view"]["affine"], fitted)), "a double click on empty paper fits the view")
+    notes.append("Cmd+wheel zoomed, double click on empty paper fitted again")
+    return "; ".join(notes)
+
+
 def eye_of(row):
     # The eye sits in the column left of the name, half a row-height left of the text.
     return row["x"] - 21, centre(row)[1]
@@ -1236,10 +1588,11 @@ PATH = [
     ("9 generator regenerate", step_generator),
     ("10 rows follow the layer", step_rows_follow),
     ("11 eye and reload", step_eye_reload),
-    ("12 layer operations", step_layer_ops),
-    ("13 file basics and live sync", step_file_basics),
-    ("14 open another project", step_open_project),
-    ("15 quit", scenario_quit),
+    ("12 canvas select and move", step_canvas),
+    ("13 layer operations", step_layer_ops),
+    ("14 file basics and live sync", step_file_basics),
+    ("15 open another project", step_open_project),
+    ("16 quit", scenario_quit),
 ]
 
 
@@ -1322,8 +1675,7 @@ def scenario_undo_redo(run):
     notes.append(f"Cmd+Z {'undid' if key_undo else 'did nothing'}")
     if not key_undo:
         # Again with nothing focused: a click on empty canvas, away from the drawing.
-        canvas_x = heading(run.inspect(), "Layers")["x"] - 60
-        run.click(canvas_x, run.inspect()["window"]["h"] - 60)
+        drop_focus(run)
         run.key("Z", command=True)
         key_undo = becomes(before, 3)
         notes.append(f"Cmd+Z after a canvas click {'undid' if key_undo else 'did nothing'}")
@@ -1640,6 +1992,11 @@ DEEP = [
     ("p group disclosure", scenario_group),
     ("q asset select and upload", scenario_asset),
     ("s pictures", scenario_pictures),
+    ("t canvas select and move", step_canvas),
+    ("u canvas hover and Escape", scenario_canvas_hover_escape),
+    ("v canvas arrow nudges", scenario_canvas_nudge),
+    ("w canvas scale and rotate", scenario_canvas_scale_rotate),
+    ("x canvas marquee, groups, fit", scenario_canvas_marquee_groups),
     ("g open project", scenario_open_project),
     ("r portrait view field", scenario_portrait),
     ("h quit", scenario_quit),

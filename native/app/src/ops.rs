@@ -124,7 +124,7 @@ impl Scene {
     }
 
     /// The editing unit a row stands for: an animation keyframe stands for its master.
-    fn owner(&self, id: &str) -> String {
+    pub(crate) fn owner(&self, id: &str) -> String {
         self.layer_at(id).and_then(|at| self.layers[at].animation_owner_id.clone()).filter(|owner| self.layer_at(owner).is_some()).unwrap_or_else(|| id.to_owned())
     }
 
@@ -148,7 +148,7 @@ impl Scene {
     }
 
     /// The layers `ids` stand for: a group's layers, a master's keyframes.
-    fn members(&self, ids: &[String]) -> HashSet<String> {
+    pub(crate) fn members(&self, ids: &[String]) -> HashSet<String> {
         if let Some(key) = self.lone_key(ids) {
             return HashSet::from([key]);
         }
@@ -247,6 +247,26 @@ impl Scene {
         }
         let targets = self.targets(&groups);
         self.call("POST", "/api/compose/selection/ungroup", json!({ "targets": targets }), "ungrouped", Pick::Targets);
+    }
+
+    /// Places `ids` by `delta` (a placement in millimetres, as `{a..f}` in `body`) as one undo step: the selection's
+    /// transform endpoint, or a lone animation keyframe's own placement, as the web app's `transformSelection` does.
+    pub fn place_ids(&mut self, ids: &[String], delta: &craft_behavior::kurbo::Affine, body: Value, what: &'static str) {
+        if ids.is_empty() {
+            return;
+        }
+        match self.lone_key(ids) {
+            Some(key) => {
+                let Some(at) = self.layer_at(&key) else { return };
+                let t = self.layers[at].transform;
+                let [a, b, c, d, e, f] = (*delta * craft_behavior::kurbo::Affine::new([t.a, t.b, t.c, t.d, t.e, t.f])).as_coeffs();
+                self.call("PATCH", format!("/api/layers/{key}"), json!({ "transform": { "a": a, "b": b, "c": c, "d": d, "e": e, "f": f } }), what, Pick::Keep);
+            }
+            None => {
+                let targets = self.targets(ids);
+                self.call("POST", "/api/compose/selection/transform", json!({ "targets": targets, "delta": body }), what, Pick::Keep);
+            }
+        }
     }
 
     /// Renames a layer or a group.

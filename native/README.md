@@ -65,7 +65,12 @@ ctl quit                              # the window's own close path
 
 - **Find things, don't hard-code them.** `ui.inspect` returns every text the last finished pass
   painted, `{text, x, y, w, h, layer}` in points, plus `selected` (layer ids), `project`,
-  `status` (the status bar), `pending` (engine requests in flight) and `window`. It describes the
+  `status` (the status bar), `pending` (engine requests in flight) and `window`. `canvas` holds the canvas's view
+  (`view.affine`, millimetres of the machine frame to screen points, `x' = a x + c y + e`, `y' = b x + d y + f`; a
+  portrait project shows a quarter turn there), the selection box's corners in millimetres (`box`), the layer under
+  the pointer (`hover`), whether a drag is being shown (`moving`) and the last hit test's time (`hit_us`);
+  `pass_ms` and `frame_ms` are the last pass's CPU time and the time between frames. A point of the drawing is found
+  on screen from the engine's resolved geometry through `view.affine`. It describes the
   pass before the request, so poll it until what you wait for shows and `pending` is 0. A row is
   found by its name; a control by its label (a slider sits on the line under its label, a number
   field on the label's own line).
@@ -82,7 +87,8 @@ ctl quit                              # the window's own close path
   undo step, undo and redo, typed value then Cmd+Z, the inspector's rows opening one at a time, a
   layer property, effects added, switched, moved and removed, a generator param, rows following
   the selected layer, eye and reload, layer operations (New Layer browser, rename, row menu,
-  multi-selection duplicate and delete, drag, groups, an engine refusal, footer drop and Delete),
+  multi-selection duplicate and delete, drag, groups, an engine refusal, footer drop and Delete), canvas selection
+  and a drag stored as one change in landscape and portrait, undone,
   file basics and live sync (Save, Save As, the unkept-work question, Open), open a second project,
   quit; about 25 s), takes ten pictures and stops everything it started. `--deep` runs the older scenario per feature instead
   (about 30 s). Look at the pictures, not only at the PASS lines.

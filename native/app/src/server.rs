@@ -5,6 +5,7 @@
 //! candidate stack goes to the read-only preview endpoint; when the drag ends, one PATCH stores
 //! it, which is one undo step on the server.
 
+use crate::canvas::{Plot, plot_of};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -135,6 +136,9 @@ pub struct Group {
     pub visible: bool,
     #[serde(default = "yes")]
     pub inherited_visible: bool,
+    /// The group's placement, applied to its layers after their own.
+    #[serde(default)]
+    pub transform: Affine,
 }
 
 /// The parts of the project the app reads.
@@ -246,7 +250,8 @@ pub struct Loaded {
     pub projects: Vec<String>,
     pub modules: Modules,
     pub catalog: Catalog,
-    pub resolved: Resolved,
+    /// The resolved drawing, ready to show and to pick from, and each layer's pen.
+    pub plot: (Plot, Vec<(egui::Color32, f64)>),
 }
 
 fn parse(url: &str, response: Result<ureq::Response, ureq::Error>) -> Result<Value, String> {
@@ -351,7 +356,9 @@ pub fn load(base: &str) -> Result<Loaded, String> {
     // The engine offers its recoveries once per run, to the first window that asks while nothing is unsaved.
     let recovery = get(&format!("{base}/api/recovery")).unwrap_or(Value::Null);
     let recoveries = if recovery["offered"].as_bool() == Some(true) { serde_json::from_value(recovery["entries"].clone()).unwrap_or_default() } else { Vec::new() };
-    Ok(Loaded { project: project(base)?, recoveries, projects, modules, catalog, resolved: resolved(base)? })
+    let project = project(base)?;
+    let plot = plot_of(&resolved(base)?, &project.layers);
+    Ok(Loaded { project, recoveries, projects, modules, catalog, plot })
 }
 
 /// The pen library and the project's assets, as `/api/state` lists them.
@@ -439,10 +446,11 @@ pub struct Preview {
 pub enum Outcome {
     /// One layer's lines under a candidate stack, in paper space before occlusion.
     Preview { layer: String, lines: Vec<Vec<[f64; 2]>>, seconds: f64 },
-    /// The project and its resolved geometry after a change; `select`, the layers and groups to select now.
+    /// The project and its resolved geometry after a change, as lines with their grid (built here, off the UI
+    /// thread) and each layer's pen; `select`, the layers and groups to select now.
     Project {
         project: Project,
-        resolved: Resolved,
+        plot: (Plot, Vec<(egui::Color32, f64)>),
         what: &'static str,
         seconds: f64,
         lists: Option<(Vec<Pen>, Vec<Asset>)>,
@@ -511,15 +519,19 @@ impl Worker {
                         Change::Sync => (Ok(None), "synced"),
                         Change::Call { method, path, body, what, pick } => (send(method, &format!("{base}{path}"), body).map(|answer| pick.ids(&answer)), what),
                     };
-                    let read = sent.and_then(|select| Ok((project(&base)?, resolved(&base)?, select)));
+                    let read = sent.and_then(|select| {
+                        let project = project(&base)?;
+                        let plot = plot_of(&resolved(&base)?, &project.layers);
+                        Ok((project, plot, select))
+                    });
                     // Reading or opening a project also reads the pens and assets again.
                     let lists = matches!(what, "reloaded" | "opened" | "new project" | "synced").then(|| lists(&base)).flatten();
                     let projects = matches!(what, "reloaded" | "opened" | "new project" | "saved")
                         .then(|| get(&format!("{base}/api/projects")).ok().and_then(|names| serde_json::from_value(names).ok()))
                         .flatten();
                     match read {
-                        Ok((project, resolved, select)) => {
-                            Outcome::Project { project, resolved, what, seconds: start.elapsed().as_secs_f64(), lists, select, projects }
+                        Ok((project, plot, select)) => {
+                            Outcome::Project { project, plot, what, seconds: start.elapsed().as_secs_f64(), lists, select, projects }
                         }
                         Err(error) => Outcome::Failed(error),
                     }

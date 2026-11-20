@@ -12,7 +12,7 @@ publish = false
 
 [dependencies]
 # storytold/craft-libs, branch `next`, pinned: the canvas, layers panel and shell exist only there.
-craft = { git = "https://github.com/storytold/craft-libs.git", rev = "18ffc07519b15f5ef39e752aa0f405261fec8ebb", features = ["ui", "ui-app", "layers", "menu", "window", "automation", "dialogs"] }
+craft = { git = "https://github.com/storytold/craft-libs.git", rev = "18ffc07519b15f5ef39e752aa0f405261fec8ebb", features = ["ui", "ui-app", "layers", "menu", "window", "automation", "dialogs", "draw"] }
 craft-behavior = { git = "https://github.com/storytold/craft-libs.git", rev = "18ffc07519b15f5ef39e752aa0f405261fec8ebb" }
 eframe = { version = "0.37", default-features = false }
 egui = { version = "0.37", default-features = false }
