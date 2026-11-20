@@ -257,6 +257,8 @@ class Run:
         self.python_proc = None
         # Inputs the framework withdrew because the window's focus changed, and were sent again.
         self.retried = 0
+        # Pointer, wheel and focus events from the OS during the run, read from the app's log when it stops.
+        self.os_pointer = 0
         self.home = tempfile.mkdtemp(prefix="axibridge-native-check-")
         self.config = os.path.join(self.home, "config")
         self.projects = os.path.join(self.home, "projects")
@@ -302,7 +304,7 @@ class Run:
         if not os.path.exists(APP):
             raise SystemExit(f"check.py: {os.path.abspath(APP)} is missing; build it first (cargo build --release in native/app)")
         # The upload button's file dialog answers with this file instead of showing a native panel.
-        env = dict(os.environ, AXIBRIDGE_CONFIG_DIR=self.config, AXIBRIDGE_OPEN_FILE_ANSWER=os.path.join(self.images, IMAGES[2]))
+        env = dict(os.environ, AXIBRIDGE_CONFIG_DIR=self.config, AXIBRIDGE_TRACE_POINTER="1", AXIBRIDGE_OPEN_FILE_ANSWER=os.path.join(self.images, IMAGES[2]))
         for name in ("AXIBRIDGE_CONTROL_PORT", "AXIBRIDGE_CONTROL_TOKEN", "AXIBRIDGE_CONTROL_TOKEN_FILE"):
             env.pop(name, None)
         self.log = open(os.path.join(self.home, "app.log"), "w", encoding="utf-8")
@@ -384,6 +386,12 @@ class Run:
 
         return wait(what, ready, timeout)
 
+    def dump(self, name):
+        """What `ui.inspect` answers now, beside the pictures: the evidence a failure is read from."""
+        reply = self.try_call("ui.inspect")
+        with open(os.path.join(self.shots, f"{name}.json"), "w", encoding="utf-8") as handle:
+            json.dump(reply, handle, indent=1)
+
     def shot(self, name):
         self.shot_number += 1
         path = os.path.join(self.shots, f"{self.shot_number:02d}-{name}.png")
@@ -439,6 +447,10 @@ class Run:
             self.python_log.close()
         if self.log is not None:
             self.log.close()
+            # Pointer, wheel and focus events the OS gave the window (the app traces them): a real cursor over the
+            # uncovered part of a window in the back lands among the injected steps.
+            with open(self.log.name, encoding="utf-8", errors="replace") as handle:
+                self.os_pointer = sum(1 for line in handle if "os pointer" in line)
         if not self.keep:
             shutil.rmtree(self.home, ignore_errors=True)
 
@@ -576,6 +588,7 @@ def reveal(run, words, exact=True, below=None, picture=True, only=None):
     path = os.path.join(run.shots, f"reveal-failed-{''.join(ch if ch.isalnum() else '-' for ch in words)}.png")
     if picture:
         run.try_call("ui.screenshot", {"path": path, "focus": run.front})
+        run.dump(os.path.basename(path)[:-4])
     raise Failed(f"`{words}` never showed in the Inspector (last seen: {last[-12:] if last else None}; picture {os.path.basename(path)})")
 
 
@@ -1560,6 +1573,10 @@ def step_layer_ops(run):
     wait("undo brings the group back", lambda: len(engine.project()["groups"]) == 1)
     run.key("Z", command=True, shift=True)
     wait("redo dissolves it again", lambda: not engine.project()["groups"])
+    # The engine has redone before the app has read it back (the app's redo is in flight while it reads the project
+    # and its drawing): until then the panel still shows the undo's state, the group back and closed over its layers.
+    shown_names = [l["name"] for l in engine.project()["layers"]]
+    run.settled(lambda s: not find(s, "Layers", GROUPED) and all(find(s, "Layers", n) for n in shown_names), "the panel without the group")
     notes.append("group: Cmd+G, open, eye off/on, rename, drag into, Ungroup, undo/redo")
     # An engine refusal reaches the status bar in its own words: two rows that are not neighbours do not group.
     shown = shown_order(run)
@@ -2416,6 +2433,7 @@ def main():
                 if results[-1][0] == "FAIL" and broken is None:
                     broken = name
                     run.try_call("ui.screenshot", {"path": os.path.join(shots, f"failed-{name.split()[0]}.png")})
+                    run.dump(f"failed-{name.split()[0]}")
             print(f"{results[-1][0]:7} {results[-1][1]}: {results[-1][2]}", flush=True)
     except KeyboardInterrupt:
         print("interrupted", flush=True)
@@ -2428,7 +2446,7 @@ def main():
     counts = {status: sum(1 for r in results if r[0] == status) for status in ("PASS", "FAIL", "SKIPPED")}
     mode = ("deep" if args.deep else "path") + (", document" if run.document else ", engine")
     window = "front" if args.front else "background"
-    print(f"{mode}, {window}: {counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIPPED']} skipped in {time.monotonic() - started:.0f} s; inputs sent again after a focus change: {run.retried}")
+    print(f"{mode}, {window}: {counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIPPED']} skipped in {time.monotonic() - started:.0f} s; inputs sent again after a focus change: {run.retried}; pointer events from the OS: {run.os_pointer}")
     print(f"screenshots: {shots}" + (f"; run folder kept: {run.home}" if args.keep else ""))
     return 1 if counts["FAIL"] else 0
 

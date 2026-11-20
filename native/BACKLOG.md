@@ -108,7 +108,9 @@ format is untouched.
   the real projects.
 - The scripted check's typed-number-field scenario failed once in five runs (2026-11-19): the
   typed seed never reached the engine. Cause unknown. A second click on a field already in edit
-  leaves edit, which may be related. Not seen since (2026-11-20: 3 path runs and 1 deep run).
+  leaves edit, which may be related. Not seen since (2026-11-20: 3 path runs and 1 deep run; later
+  the same day, none in 26 deep runs). Possibly the same pointer-input shape as the `--deep` failure
+  in "Document in Rust, stage one" below.
 - Inspector hazards (2026-11-20), mitigated in the app, not fixed in the framework: the focus is
   let go of on Enter and when the pointer leaves the focused control, so the wheel and Cmd+Z reach
   the panel and the engine. While text is being typed the field still takes the wheel wherever the
@@ -145,9 +147,24 @@ Built as `native/DOCUMENT.md` stage 1 describes. To keep in view:
 
 - **Document mode is the app's default and it cannot save yet** (saving is stage 2). `--engine`
   starts the old path through the Python engine, which saves as before.
-- Intermittent check failures, causes unknown: in engine mode, step 13 "layer operations" failed
-  twice in five runs (`Check curve` not in the Layers panel); in document mode `--deep` failed once
-  in four (the Inspector had the Generator row open where the scenario expected the effect).
+- Intermittent check failures (2026-11-20). **Engine mode, step 13, found and fixed (in the check):**
+  after Ungroup, undo and redo, the check waited for the engine to have redone and then read the
+  Layers panel at once. The engine redoes before the app has read the project and its drawing back
+  (the app's redo is still in flight, `pending` 1), so the panel still showed the undo's state: the
+  group back, closed over `Check curve`. A load-slowed resolve widened that window. Proved by delaying
+  the app's read after undo/redo (1.5 s): the same failure every run, the dump showing `Check group`
+  closed and `pending` 1; the check now waits for the panel without the group, and passes under the
+  delay. **`--deep` (d, e, f, t, x together), not reproduced** in 26 runs (8 under a 12-core load
+  beside an engine-mode loop, 18 as three deep runs side by side). The one failing run's pictures
+  (2026-11-20 11:00) show where it broke: in d, `reveal` of the jitter row turned the wheel over the
+  Inspector at least six times and the list never moved (Generator open at the top, as expected
+  there); f failed only because d never opened the jitter row; t and x then failed on canvas clicks
+  that did not take. A run here failed w and x the same way (a press on the rotate band cleared the
+  selection and drew a marquee elsewhere). Common shape: injected pointer input not landing where it
+  was sent. Suspect, unproved: OS pointer events (a real cursor over the uncovered part of the window
+  in the back) mixed among the injected steps; the framework does not filter them. The app now
+  traces them (`AXIBRIDGE_TRACE_POINTER=1`, set by the check; the check's last line counts them) and
+  a failure saves `ui.inspect` beside its picture: read those on the next failure.
 - A stale resolve is not cancelled mid-flight; it finishes and is discarded.
 - Opening a project the Rust engine cannot resolve from the Open menu restarts the window in
   engine mode. An old folder's stored undo history is not imported.

@@ -928,6 +928,28 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
     }
 }
 
+/// `AXIBRIDGE_TRACE_POINTER=1` (the scripted check sets it): every pointer, wheel and focus event the OS gives the
+/// window goes to stderr. This hook runs before the framework appends injected input, so what it sees is the OS's
+/// alone: a real cursor over the uncovered part of a window the check drives in the back lands among its steps.
+fn trace_os_pointer(raw: &egui::RawInput) {
+    use egui::Event;
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("AXIBRIDGE_TRACE_POINTER").is_ok_and(|value| value == "1")) {
+        return;
+    }
+    for event in &raw.events {
+        let what = match event {
+            Event::PointerMoved(at) => format!("moved {:.0},{:.0}", at.x, at.y),
+            Event::PointerGone => "gone".to_owned(),
+            Event::PointerButton { pos, pressed, .. } => format!("button {} {:.0},{:.0}", if *pressed { "down" } else { "up" }, pos.x, pos.y),
+            Event::MouseWheel { delta, .. } => format!("wheel {:.0},{:.0}", delta.x, delta.y),
+            Event::WindowFocused(on) => format!("focused {on}"),
+            _ => continue,
+        };
+        eprintln!("axibridge-native: os pointer t={:.3} {what}", raw.time.unwrap_or_default());
+    }
+}
+
 /// eframe's app over the window: the framework's own driver (`craft::ui::shell::app::run`), repeated here through its
 /// public hooks (`craft::ui::shell::embed`) because only eframe's creation context holds the GPU state the canvas's
 /// line renderer is built on (`lines.rs`), and only eframe's frame says how long a frame took.
@@ -936,7 +958,8 @@ struct Driver {
 }
 
 impl eframe::App for Driver {
-    fn raw_input_hook(&mut self, ctx: &egui::Context, _: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        trace_os_pointer(raw);
         embed::before_input(ctx, |output| {
             self.app.output(output);
             self.app.frame_input()
