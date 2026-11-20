@@ -46,6 +46,8 @@ def load_modules() -> None:
 #           (an effect's input is ONE layer: id 0, its paths)
 #           then f64 width, f64 height (NaN = None), u32 len + source
 # paths:    u64 count, per path u8 filled, u64 n, n * (f64 x, f64 y)  (little endian)
+#           then optionally u32 len + assets dir (image modules: the folder whose
+#           files are the asset store, as a project's assets/ on load)
 # reply:    the same doc encoding.
 
 def _str(s: str) -> bytes:
@@ -81,7 +83,7 @@ KIND = {"source": 0, "effect": 1, "transform": 2}
 
 
 def encode_request(kind: str, module_id: str, params: dict, ctx: dict | None,
-                   paths=None, doc_layers=None, width=None, height=None) -> bytes:
+                   paths=None, doc_layers=None, width=None, height=None, assets_dir: str = "") -> bytes:
     if kind == "effect":
         doc = encode_doc([(0, "", "", paths)])
     elif kind == "transform":
@@ -90,7 +92,7 @@ def encode_request(kind: str, module_id: str, params: dict, ctx: dict | None,
         doc = encode_doc([])
     return (b"AXEN0001" + struct.pack("<B", KIND[kind]) + _str(module_id)
             + _str(json.dumps(params)) + _str(json.dumps(ctx) if ctx is not None else "")
-            + doc)
+            + doc + (_str(assets_dir) if assets_dir else b""))
 
 
 def decode_doc(buf: bytes):
@@ -152,3 +154,17 @@ def copy_project(src_dir: P) -> P:
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(src_dir, dst)
     return dst
+
+
+_assets_loaded: list = [None]
+
+
+def use_assets(assets_dir: str) -> None:
+    """Point the Python asset_store at a folder (every file, as load_project
+    does), only when it changes: replace_all also clears the decode caches."""
+    if _assets_loaded[0] == assets_dir:
+        return
+    from axibridge.assets import asset_store
+    d = P(assets_dir) if assets_dir else None
+    asset_store.replace_all({f.name: f.read_bytes() for f in sorted(d.iterdir()) if f.is_file()} if d else {})
+    _assets_loaded[0] = assets_dir

@@ -44,28 +44,66 @@ BENCH: dict[str, list[tuple[str, dict | None, str | None]]] = {
     "two_hands": [("60 rounds", {"rounds": 60}, None), ("largest stored", None, "stored")],
     "grammar": [("branching x8, budget 16", {"iterations": 8, "budget": 16}, None),
                 ("radial x8, tol 0.05", {"grammar": "radial", "iterations": 8, "flatten_tol": 0.05}, None)],
+    # image sources: "img:<project>" = that project's stored params on a copy of its assets.
+    # Rows are warm (the asset store's decode cache hit, as min-of-N makes them on both
+    # sides); a "cold" row follows each, timing the first call (decode + plate + blur).
+    "image_threshold": [("flat: RGBA png 1018x622", None, "img:flat"),
+                        ("anan: jpeg sequence frame", None, "img:anan"),
+                        ("stone: 12 MP photo, r plate", None, "img:stone")],
+    # "imgsyn": the synthetic assets folder (cases.synthetic_assets), an 800 px canvas
+    "linescan": [("jpeg, both directions", {"image": "photo.jpg", "direction": "both", "spacing": 2}, "imgsyn")],
+    "subline": [("jpeg, 100 lines x 5", {"image": "photo.jpg", "line_count": 100, "sublines": 5}, "imgsyn")],
+    "margins": [("jpeg, 10000 squiggles", {"image": "photo.jpg", "squiggles": 10000}, "imgsyn")],
+    "squiggle_lr": [("jpeg, 200 lines", {"image": "photo.jpg", "line_count": 200, "sampling": 0.5}, "imgsyn")],
+    "longwave": [("jpeg, both, depth 4", {"image": "photo.jpg", "direction": "both", "depth": 4,
+                                           "step_size": 2}, "imgsyn")],
+    "polyspiral": [("jpeg, spacing 0.5", {"image": "photo.jpg", "spacing": 0.5}, "imgsyn")],
+    "waves": [("jpeg, 30 deg, step 2", {"image": "photo.jpg", "angle": 30, "step_size": 2}, "imgsyn")],
+    "halftone": [("jpeg, 100 divisions", {"image": "photo.jpg", "divisions": 100}, "imgsyn")],
+    "dots": [("jpeg, resolution 1", {"image": "photo.jpg", "resolution": 1, "random_direction": True},
+              "imgsyn")],
+    "linedraw": [("jpeg, defaults", {"image": "photo.jpg"}, "imgsyn"),
+                 ("rgba png, resolution 2", {"image": "shapes.png", "resolution": 2.0}, "imgsyn")],
+    "misremembered": [("teste: stored", None, "img:teste"),
+                      ("jpeg, budget 400, blob", {"image": "photo.jpg", "budget": 400, "mass_style": "blob"},
+                       "imgsyn")],
+    "depth_displace": [("synthetic 200k, rgba map", {"image": "shapes.png", "x": 20.0, "y": 25.0,
+                                                     "width": 220.0}, "syn200k+img"),
+                       ("synthetic 200k, path normal", {"image": "photo.jpg", "x": 20.0, "y": 25.0,
+                                                        "width": 220.0, "direction": "path normal"},
+                        "syn200k+img")],
 }
 
 
 def _input(kind, mid, spec):
+    if spec == "imgsyn":
+        return None, None, None, cases.synthetic_assets()
+    if spec == "syn200k+img":
+        return cases.synthetic(200_000), cases.CTX_SYN, None, cases.synthetic_assets()
+    if spec and spec.startswith("img:"):
+        proj = spec[4:]
+        for label, sname, params, adir in cases.stored_image_params(mid):
+            if sname == "stored" and label.startswith(proj + " "):
+                return None, None, params, adir
+        return None, None, None, ""
     if spec and spec.startswith("base"):
         i = int(spec.split(":")[1]) if ":" in spec else 0
-        return None, None, cases.bases(mid)[i][1]
+        return None, None, cases.bases(mid)[i][1], ""
     if spec == "stored":
         stored = cases.stored_source_params(mid)
         if not stored:
-            return None, None, None
-        return None, None, max((p for _, p in stored), key=lambda p: len(json.dumps(p)))
+            return None, None, None, ""
+        return None, None, max((p for _, p in stored), key=lambda p: len(json.dumps(p))), ""
     if spec == "syn200k":
-        return cases.synthetic(200_000), cases.CTX_SYN, None
+        return cases.synthetic(200_000), cases.CTX_SYN, None, ""
     if spec == "real":
         import capture
         calls = capture.load(mid)
         if not calls:
-            return None, None, None
+            return None, None, None, ""
         c = max(calls, key=lambda c: sum(len(p[0]) for p in c["paths"]))
-        return c["paths"], c["ctx"], c["params"]
-    return None, None, None
+        return c["paths"], c["ctx"], c["params"], ""
+    return None, None, None, ""
 
 
 def time_python(kind, inst, params, paths, ctx, runs):
@@ -101,12 +139,17 @@ def main(argv) -> int:
             continue
         inst = parity.py_module(kind, mid)
         for label, params, spec in BENCH.get(mid, [("defaults", {}, "syn200k" if kind == "effect" else None)]):
-            paths, ctx, stored = _input(kind, mid, spec)
+            paths, ctx, stored, adir = _input(kind, mid, spec)
             if (kind == "effect" and paths is None) or (params is None and stored is None):
                 continue
             params = stored if params is None else params
-            st, py = parity.run_python(kind, inst, params, paths, ctx)
-            st_r, rs, timing = parity.run_rust(kind, mid, params, paths, ctx, iters=runs, tag="b")
+            cold_py = None
+            if adir:  # first call on a fresh store: decode, plate, blur
+                common._assets_loaded[0] = None
+                common.use_assets(adir)
+                cold_py = time_python(kind, inst, params, paths, ctx, 1)
+            st, py = parity.run_python(kind, inst, params, paths, ctx, assets=adir)
+            st_r, rs, timing = parity.run_rust(kind, mid, params, paths, ctx, iters=runs, tag="b", assets=adir)
             ok = st == st_r == "ok" and parity.compare(py, rs)["ok"]
             t_py = time_python(kind, inst, params, paths, ctx, runs)
             t_rs = timing["min_s"] if timing else float("nan")
@@ -118,7 +161,18 @@ def main(argv) -> int:
             rows.append(row)
             print(f"{mid:16s} {label:30s} {n_in:8d} {n_out:9d} {t_py * 1e3:8.2f}ms {t_rs * 1e3:8.3f}ms "
                   f"{row['speedup']:7.0f}x  {'bit-identical' if ok else 'DIFFERS'}", flush=True)
-    (common.SCRATCH / "bench.json").write_text(json.dumps(rows, indent=1))
+            if cold_py is not None and timing:
+                c_rs = timing["times_s"][0]
+                rows.append({**row, "case": label + " (cold)", "python_s": cold_py, "rust_s": c_rs,
+                             "speedup": cold_py / c_rs})
+                print(f"{mid:16s} {(label + ' (cold)'):30s} {n_in:8d} {n_out:9d} {cold_py * 1e3:8.2f}ms "
+                      f"{c_rs * 1e3:8.3f}ms {cold_py / c_rs:7.0f}x  {'bit-identical' if ok else 'DIFFERS'}",
+                      flush=True)
+    bj = common.SCRATCH / "bench.json"
+    if only and bj.exists():  # a subset run updates its rows, keeping the others
+        done = {(r["kind"], r["id"]) for r in rows}
+        rows = [r for r in json.loads(bj.read_text()) if (r["kind"], r["id"]) not in done] + rows
+    bj.write_text(json.dumps(rows, indent=1))
     return 0 if all(r["bit_identical"] for r in rows) else 1
 
 

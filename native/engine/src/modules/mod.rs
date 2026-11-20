@@ -6,15 +6,21 @@ use crate::registry::{erase_effect, erase_source, DynEffect, DynSource};
 
 pub mod coherent_jitter;
 pub mod continue_strokes;
+pub mod depth_displace;
 pub mod drawing;
 pub mod eyelets;
 pub mod flowfield;
 pub mod freehand;
 pub mod frozen;
 pub mod grammar;
+pub mod image_threshold;
+pub mod linedraw;
+pub mod misremembered;
 pub mod multipass;
 pub mod parasite_line;
 pub mod pen;
+pub mod pixelgen;
+pub mod plotterfun;
 pub mod perspective;
 pub mod shapes;
 pub mod smoothen;
@@ -30,6 +36,7 @@ pub fn effects() -> Vec<DynEffect> {
         erase_effect::<continue_strokes::ContinueStrokes>(),
         erase_effect::<eyelets::Eyelets>(),
         erase_effect::<parasite_line::ParasiteLine>(),
+        erase_effect::<depth_displace::DepthDisplace>(),
     ]
 }
 
@@ -46,5 +53,17 @@ pub fn sources() -> Vec<DynSource> {
         erase_source::<drawing::Drawing>(),
         erase_source::<two_hands::TwoHands>(),
         erase_source::<grammar::Grammar>(),
+        erase_source::<image_threshold::ImageThreshold>(),
+        erase_source::<plotterfun::Linescan>(),
+        erase_source::<plotterfun::Subline>(),
+        erase_source::<plotterfun::Margins>(),
+        erase_source::<plotterfun::SquiggleLR>(),
+        erase_source::<plotterfun::Longwave>(),
+        erase_source::<plotterfun::Polyspiral>(),
+        erase_source::<plotterfun::Waves>(),
+        erase_source::<plotterfun::Halftone>(),
+        erase_source::<plotterfun::Dots>(),
+        erase_source::<linedraw::Linedraw>(),
+        erase_source::<misremembered::Misremembered>(),
     ]
 }

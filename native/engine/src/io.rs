@@ -13,7 +13,9 @@
 //! str:     u32 byte length + UTF-8
 //! ```
 //! An effect's input is a doc of one layer (id 0) holding its paths; its reply
-//! is the same shape.
+//! is the same shape. An optional trailing `str assets_dir` (absent or empty =
+//! none) names a folder whose files become the asset store, as a project's
+//! `assets/` folder does on load.
 
 use crate::geom::{Layer, Path, PathDocument};
 
@@ -130,6 +132,7 @@ pub struct Request {
     pub params: String,
     pub ctx: String,
     pub doc: PathDocument,
+    pub assets_dir: String,
 }
 
 pub fn read_request(buf: &[u8]) -> Result<Request, String> {
@@ -142,7 +145,8 @@ pub fn read_request(buf: &[u8]) -> Result<Request, String> {
     let params = r.str()?;
     let ctx = r.str()?;
     let doc = read_doc(&mut r)?;
-    Ok(Request { kind, module, params, ctx, doc })
+    let assets_dir = if r.pos < buf.len() { r.str()? } else { String::new() };
+    Ok(Request { kind, module, params, ctx, doc, assets_dir })
 }
 
 #[cfg(test)]

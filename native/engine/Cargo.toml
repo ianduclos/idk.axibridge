@@ -24,6 +24,12 @@ path = "src/bin/axengine.rs"
 # parser can land one ulp away from the correctly rounded value that Python's
 # `json.loads` produces, and a param one ulp off changes every coordinate.
 serde_json = { version = "1", features = ["float_roundtrip"] }
+# PNG decoding for image assets. PNG is lossless, so any correct decoder gives
+# Pillow's samples; we ask for raw samples (no transformations) and unpack
+# them the way Pillow's PngImagePlugin does (src/image/decode.rs). JPEG is
+# decoded in-crate (src/image/jpeg.rs): no Rust decoder reproduces
+# libjpeg-turbo's pixels.
+png = "0.18"
 
 [profile.release]
 opt-level = 3

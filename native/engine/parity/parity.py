@@ -1,6 +1,7 @@
 """Parity: every ported module, Python (the reference) vs Rust, on the same input.
 
     .venv/bin/python native/engine/parity/parity.py [MODULE_ID ...] [--no-real] [-v]
+    .venv/bin/python native/engine/parity/parity.py --image [-v]   # the image foundation (image.py)
 
 Builds the release CLI first. For each module: checks the Rust field
 declarations against the Python params model (names, order, defaults,
@@ -20,6 +21,7 @@ from __future__ import annotations
 import common  # noqa: F401  (isolates config first)
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -54,10 +56,11 @@ def py_module(kind: str, mid: str):
 
 # --- running -------------------------------------------------------------------
 
-def run_python(kind, inst, params, paths=None, ctx=None):
+def run_python(kind, inst, params, paths=None, ctx=None, assets=""):
     """-> ("ok", doc tuple) | ("raise", repr)"""
     from axibridge.model import Path
     from axibridge.registry import EffectContext
+    common.use_assets(assets)
     try:
         p = inst.Params(**params)
         if kind == "effect":
@@ -73,11 +76,12 @@ def run_python(kind, inst, params, paths=None, ctx=None):
         return "raise", f"{type(e).__name__}: {str(e)[:120]}"
 
 
-def run_rust(kind, mid, params, paths=None, ctx=None, iters=1, tag="p"):
+def run_rust(kind, mid, params, paths=None, ctx=None, iters=1, tag="p", assets=""):
     """-> ("ok", doc tuple, timing) | ("raise", stderr, None)"""
-    req = common.SCRATCH / f"req-{tag}.bin"
-    rep = common.SCRATCH / f"rep-{tag}.bin"
-    req.write_bytes(common.encode_request(kind, mid, params, ctx, paths=paths))
+    # per process: two harness runs at once must not share request files
+    req = common.SCRATCH / f"req-{tag}-{os.getpid()}.bin"
+    rep = common.SCRATCH / f"rep-{tag}-{os.getpid()}.bin"
+    req.write_bytes(common.encode_request(kind, mid, params, ctx, paths=paths, assets_dir=assets))
     r = subprocess.run([str(common.BIN), "run", str(req), str(rep), str(iters)],
                        capture_output=True, text=True)
     if r.returncode != 0:
@@ -182,18 +186,37 @@ def run_module(kind, mid, real=True, verbose=False) -> dict:
         for inp in cases.effect_inputs(mid, real=real):
             settings = [("stored", inp["stored"])] if "stored" in inp else []
             settings += grid if "stored" not in inp else [("defaults", {})]
+            if mid in cases.IMAGE_EFFECTS and "stored" not in inp:
+                # image effects: the grid over each image base (no image = a pass-through)
+                for blabel, base, adir in cases.image_bases(mid):
+                    for sname, params in settings:
+                        jobs.append((f"{inp['label']} / {blabel}", sname, {**base, **params}, inp["paths"],
+                                     inp["ctx"], adir))
+                for xlabel, params, adir in cases.image_extras(mid):
+                    jobs.append((f"{inp['label']} / {xlabel}", "extra", params, inp["paths"], inp["ctx"], adir))
+                continue
             for sname, params in settings:
-                jobs.append((inp["label"], sname, params, inp["paths"], inp["ctx"]))
+                jobs.append((inp["label"], sname, params, inp["paths"], inp["ctx"], ""))
     else:
-        bl = cases.bases(mid) or [("-", {})]
-        jobs = [(blabel, sname, {**base, **params}, None, None)
-                for blabel, base in bl for sname, params in grid]
-        if real:
-            jobs += [(label, "stored", params, None, None) for label, params in cases.stored_source_params(mid)]
-    for label, sname, params, paths, ctx in jobs:
+        if mid in cases.IMAGE_SOURCES:
+            # image generators: each base names an asset in a folder of assets
+            jobs = [(blabel, sname, {**base, **params}, None, None, adir)
+                    for blabel, base, adir in cases.image_bases(mid) for sname, params in grid]
+            jobs += [(label, "extra", params, None, None, adir) for label, params, adir in cases.image_extras(mid)]
+            if real:
+                jobs += [(label, sname, params, None, None, adir)
+                         for label, sname, params, adir in cases.stored_image_params(mid)]
+        else:
+            bl = cases.bases(mid) or [("-", {})]
+            jobs = [(blabel, sname, {**base, **params}, None, None, "")
+                    for blabel, base in bl for sname, params in grid]
+            if real:
+                jobs += [(label, "stored", params, None, None, "")
+                         for label, params in cases.stored_source_params(mid)]
+    for label, sname, params, paths, ctx, adir in jobs:
         row["cases"] += 1
-        st_py, py = run_python(kind, inst, params, paths, ctx)
-        st_rs, rs, _ = run_rust(kind, mid, params, paths, ctx)
+        st_py, py = run_python(kind, inst, params, paths, ctx, assets=adir)
+        st_rs, rs, _ = run_rust(kind, mid, params, paths, ctx, assets=adir)
         if st_py == "raise" or st_rs == "raise":
             if st_py == st_rs:
                 row["pass"] += 1
@@ -215,6 +238,9 @@ def run_module(kind, mid, real=True, verbose=False) -> dict:
 
 
 def main(argv) -> int:
+    if "--image" in argv:
+        import image
+        return image.main([a for a in argv if a != "--image"])
     real = "--no-real" not in argv
     verbose = "-v" in argv
     only = [a for a in argv if not a.startswith("-")]
@@ -236,7 +262,11 @@ def main(argv) -> int:
         for f in row["fails"][:8]:
             print(f"      {f}")
         rows.append(row)
-    (common.SCRATCH / "parity.json").write_text(json.dumps(rows, indent=1))
+    pj = common.SCRATCH / "parity.json"
+    if only and pj.exists():  # a subset run updates its rows, keeping the others
+        done = {(r["kind"], r["id"]) for r in rows}
+        rows = [r for r in json.loads(pj.read_text()) if (r["kind"], r["id"]) not in done] + rows
+    pj.write_text(json.dumps(rows, indent=1))
     print("ALL BIT-IDENTICAL" if not bad else f"{bad} module(s) FAILED")
     return 1 if bad else 0
 

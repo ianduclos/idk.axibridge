@@ -100,7 +100,8 @@ pub struct FieldSpec {
     pub ty: &'static str,
     pub default: Value,
     pub bounds: Bounds,
-    pub choices: Vec<&'static str>,
+    /// Literal options as JSON values (strings, or ints for `Literal[0, 90]`)
+    pub choices: Vec<Value>,
 }
 
 impl FieldSpec {
@@ -136,7 +137,7 @@ impl<'a> Params<'a> {
     }
 
     fn record(&mut self, name: &'static str, ty: &'static str, default: Value, bounds: Bounds,
-              choices: Vec<&'static str>) {
+              choices: Vec<Value>) {
         self.specs.push(FieldSpec { name, ty, default, bounds, choices });
     }
 
@@ -273,7 +274,7 @@ impl<'a> Params<'a> {
     /// `name: Literal["a", "b", ...] = ...`
     pub fn choice(&mut self, name: &'static str, default: &'static str, choices: &[&'static str])
                   -> Result<String, String> {
-        self.record(name, "literal", json!(default), NONE, choices.to_vec());
+        self.record(name, "literal", json!(default), NONE, choices.iter().map(|c| json!(c)).collect());
         match self.get(name) {
             None => Ok(default.to_string()),
             Some(Value::String(s)) if choices.contains(&s.as_str()) => Ok(s.clone()),
@@ -286,6 +287,28 @@ impl<'a> Params<'a> {
     pub fn raw(&mut self, name: &'static str, ty: &'static str, default: Value) -> Option<&'a Value> {
         self.record(name, ty, default, NONE, vec![]);
         self.get(name)
+    }
+
+    /// A `Literal[...]` field whose options are not strings (`Literal[0, 90]`):
+    /// records the options, returns the raw value for the module to coerce.
+    pub fn raw_choices(&mut self, name: &'static str, default: Value, choices: Vec<Value>) -> Option<&'a Value> {
+        self.record(name, "literal", default, NONE, choices);
+        self.get(name)
+    }
+
+    /// The raw value of any key, declared or not (a `mode="before"` validator's view).
+    pub fn peek(&self, name: &str) -> Option<&'a Value> {
+        self.get(name)
+    }
+
+    /// `float` field whose value comes from elsewhere (a `mode="before"`
+    /// validator moved it there): recorded like [`Params::float`], validated
+    /// the same way.
+    pub fn float_from(&mut self, name: &'static str, default: f64, b: Bounds, v: &Value) -> Result<f64, String> {
+        self.record(name, "float", json!(default), b, vec![]);
+        let x = Self::coerce_float(name, v)?;
+        b.check(name, x)?;
+        Ok(x)
     }
 
     /// A nested `BaseModel` field: a reader over its object (an empty one
@@ -333,7 +356,7 @@ impl<'a> Params<'a> {
 
     /// A required `Literal[...]` field (no default).
     pub fn choice_required(&mut self, name: &'static str, choices: &[&'static str]) -> Result<String, String> {
-        self.record(name, "literal", Value::Null, NONE, choices.to_vec());
+        self.record(name, "literal", Value::Null, NONE, choices.iter().map(|c| json!(c)).collect());
         match self.get(name) {
             None => Err(format!("{name}: field required")),
             Some(Value::String(s)) if choices.contains(&s.as_str()) => Ok(s.clone()),

@@ -6,16 +6,19 @@ output **bit for bit** on synthetic inputs, a params grid, and inputs captured f
 of real projects. This file is the map: what is registered, how hard each module is to port,
 what has been ported, and what the rest needs.
 
-State on 2026-11-20: **19 of 64 registered modules ported, all bit-identical.** That is every
-module in the pure-loop class.
+State on 2026-11-20: **32 of 64 registered modules ported, all bit-identical.** That is every
+module in the pure-loop class, plus the image foundation (`src/image/`: PIL-exact decoding,
+resampling, blur, plates, the asset store) and the 13 image modules it turned into loops,
+including `image_threshold`, the most used generator.
 
 ## Commands
 
 ```bash
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
-(cd native/engine && cargo test --release)              # Rust unit tests (47)
-.venv/bin/python native/engine/parity/parity.py         # parity for every ported module (~25 s)
+(cd native/engine && cargo test --release)              # Rust unit tests (51)
+.venv/bin/python native/engine/parity/parity.py         # parity for every ported module (~12 min)
 .venv/bin/python native/engine/parity/parity.py freehand -v   # one module, one line per case
+.venv/bin/python native/engine/parity/parity.py --image       # the image foundation vs PIL (~70 s)
 .venv/bin/python native/engine/parity/bench.py          # Python vs Rust, min of 5, single thread (~70 s)
 .venv/bin/python native/engine/parity/survey.py --md    # regenerate the table below
 .venv/bin/python native/engine/parity/capture.py ID...  # (re)capture real effect inputs
@@ -38,12 +41,18 @@ COPIES of `~/AxidrawProjects` (into `$TMPDIR/axengine-parity/`, override with
 | `src/pyfloat.rs` | CPython-exact float operations (see "Exactness rules") |
 | `src/pyrandom.rs` | CPython `random.Random` (MT19937, CPython seeding and methods) |
 | `src/noise.rs` | the shared lattice hashes, value noise, fbm, `_resample` |
+| `src/image/` | the image foundation: `decode` (PNG via `png`, EXIF orientation), `jpeg` (libjpeg-turbo-exact baseline decoder), `pil` (Pillow's convert / transpose / LANCZOS resize / Gaussian and box blur), `assets` (`AssetStore`, `sample_rows`), `tone` (`image_processing`, CMYK/HSL plates) |
+| `src/marching.rs` | marching squares (`axibridge/marching.py`) |
+| `src/modules/pixelgen.rs` | `_pixelgen.py`: the plotterfun params, `working_dims`, `luma_grid`, `ImageSampler`, tone LUT, `pixel_doc`, `circle` |
 | `src/io.rs`, `src/bin/axengine.rs` | binary request format and the CLI the harness drives |
 | `src/modules/` | one file per ported module (or small family) |
 | `parity/` | `survey.py`, `capture.py`, `cases.py`, `parity.py`, `bench.py`, `common.py` |
 
-One dependency: `serde_json` with `float_roundtrip` (see Cargo.toml for why that feature is
-load-bearing).
+Two dependencies: `serde_json` with `float_roundtrip` (see Cargo.toml for why that feature is
+load-bearing), and `png` for PNG decoding (lossless, so any correct decoder gives Pillow's
+samples; raw samples are unpacked the way Pillow's `PngImagePlugin` does). JPEG is decoded
+in-crate: no Rust JPEG decoder reproduces libjpeg-turbo's pixels (`zune-jpeg` 0.5 measured up
+to 4 levels off per channel on the owner's photos).
 
 ## How a port is checked
 
@@ -68,6 +77,12 @@ from the owner's projects (generators), and captured real inputs with their stor
 unfilled closed squares, consecutive duplicates, sub-step paths, negative coordinates).
 Geometry-as-params sources (pen, drawing, territory, mosca2) get synthetic captured params,
 including ones that must raise.
+Image modules (`cases.IMAGE_SOURCES` / `IMAGE_EFFECTS`) run every case against an assets
+folder that travels with the request (both sides load every file in it, as a project load
+does): the grid on synthetic assets (`cases.synthetic_assets`: RGBA with soft alpha, a 4:2:0
+JPEG, grey and palette PNGs, a 5-frame JPEG sequence, a non-image "font"), one-off cases (every
+channel plate, legacy params, missing / non-image assets that must raise), and every stored
+layer of the owner's projects on a copy of that project's `assets/`, with a few variations.
 
 Nothing is loosened per module. If a port ever cannot be bit-identical, the rule is: the
 harness still fails it, its source names the exact operation and why, and it stays under
@@ -109,6 +124,46 @@ harness still fails it, its source names the exact operation and why, and it sta
     on macOS. On another platform (the Pi) libm differs: parity must be re-run there before
     trusting a port on that machine.
 
+Image rules (the foundation in `src/image/`, checked by `parity.py --image` on arrays, against
+PIL itself, before any module):
+
+14. **Pillow's 8-bit filters are fixed point; port the C, not the maths.** `resize(LANCZOS)` is
+    double-precision coefficients (libm `sin`, `M_PI`) normalised to 22-bit integers
+    (`PRECISION_BITS = 32 - 8 - 2`, rounded half away from zero), a horizontal pass over only
+    the rows the vertical pass reads, `int` accumulators starting at `1 << 21`, and a clip
+    table. `GaussianBlur(r)` is NOT a Gaussian: three extended-box passes per axis whose box
+    comes from `_gaussian_blur_radius` computed in C `float`, applied with `UINT32` wrapping
+    accumulators. `convert("L")` is `(r*19595 + g*38470 + b*7471 + 0x8000) >> 16`.
+15. **The C compiler's contraction choices are part of the output.** `_gaussian_blur_radius`
+    has `l * (l + 1) - 3 * sigma2`: if a compiler fused `3 * sigma2` into an FMA, 39 of the
+    40,000 two-decimal radii up to 400 would get a box weight one off. One-pass pixel windows
+    that round differently under the two forms (`parity/image.py`, "blur contraction") show
+    the shipped wheel computes it UNFUSED. Rust never contracts, so plain `f32` code matches.
+    Resampling's `in0 + (xx + 0.5) * scale` could fuse too, but `in0` is always 0 here.
+16. **A blur radius crosses into C as `float`** (`PyArg_ParseTuple "(ff)"`), after Python
+    rounded it with `round(x, 2)` for the cache key: `pyfloat::round_ndigits` (exact-decimal,
+    ties to even, as `{:.2}` formatting is) then `as f32`.
+17. **JPEG pixels are the decoder's, so the decoder is ported too** (`src/image/jpeg.rs`):
+    libjpeg-turbo's ISLOW IDCT with its range-limit table, "fancy" triangle upsampling with
+    first/last rows duplicated as context and plain replication where libjpeg falls back
+    (`downsampled_width <= 2`), and the 16-bit fixed-point YCbCr tables. Entropy decoding is
+    lossless, so baseline and progressive (spectral selection + successive approximation)
+    only need to be correct. Identical on every real JPEG/MPO asset (12 MP included), on
+    synthetic 4:4:4 / 4:2:2 / 4:2:0 / grey / restart-marker files, and on progressive
+    re-encodes of a real photo. Arithmetic coding, 12-bit and CMYK JPEGs are refused (an
+    error, never an approximation); if one turns up, the fallback is to hand the engine
+    PIL-decoded pixels (the store caches decoded planes, so a host can fill it from Python).
+18. **PNG modes are Pillow's, not the file's**: 1-bit grey is `1` (0/255), 2/4-bit grey scale
+    by 85/17, 16-bit colour keeps the high byte, 16-bit grey+alpha becomes `RGBA`, a palette
+    stays `P` and `tRNS` never makes an alpha band. 16-bit grey (`I;16`, whose `convert("L")`
+    clips) is refused.
+19. **numpy element-wise maths is C maths, not CPython's**: `np.hypot` is libm `hypot` (not
+    `math.hypot`'s compensated norm), `array ** 2` is `x * x` (numpy's fast scalar power, not
+    libm `pow`), `np.gradient` is `(f[i+1] - f[i-1]) / 2.0` with one-sided edges.
+20. **Python values are rows of `byte / 255.0`**: the store keeps exactly those doubles (and
+    the CMYK / HSL plate maths in double), and the `ImageSampler` LUT index is
+    `int(v * 255 + 0.5)` on them.
+
 ## Ported modules
 
 All bit-identical on every case. Times are min of 5, single thread, module body only
@@ -138,6 +193,32 @@ All bit-identical on every case. Times are min of 5, single thread, module body 
 | 17 | `drawing` | source | 64 (21) | 1,516,692 | 20 strokes, velocity tube | 14.9 ms | 0.87 ms | 17x |
 | 18 | `two_hands` | source | 39 | 126,562 | 60 rounds | 2.3 ms | 0.19 ms | 12x |
 | 19 | `grammar` | source | 25 | 16,626 | radial x8, tol 0.05 | 1.7 ms | 0.074 ms | 23x |
+| 20 | `image_threshold` | source | 250 (4) | 641,814 | flat: RGBA png 1018x622 (stored) | 178 ms | 2.7 ms | 65x |
+| | | | | | anan: JPEG sequence frame (stored) | 207 ms | 5.0 ms | 42x |
+| | | | | | stone: 12 MP photo, r plate (stored) | 162 ms | 3.9 ms | 41x |
+| | | | | | same, cold (decode + plate + blur) | 1843 ms | 563 ms | 3x |
+| 21 | `linescan` | source | 142 (4) | 151,652 | JPEG, both directions | 103 ms | 0.79 ms | 130x |
+| 22 | `subline` | source | 140 (4) | 74,457,260 | JPEG, 100 lines x 5 | 347 ms | 2.0 ms | 173x |
+| 23 | `margins` | source | 144 (4) | 3,438,090 | JPEG, 10000 squiggles | 45 ms | 0.71 ms | 63x |
+| 24 | `squiggle_lr` | source | 142 (4) | 12,376,074 | JPEG, 200 lines | 209 ms | 3.4 ms | 61x |
+| 25 | `longwave` | source | 148 (4) | 3,324,920 | JPEG, both, depth 4 | 90 ms | 2.2 ms | 41x |
+| 26 | `polyspiral` | source | 140 (4) | 21,131,848 | JPEG, spacing 0.5 | 121 ms | 5.9 ms | 21x |
+| 27 | `waves` | source | 132 (4) | 23,072,508 | JPEG, 30 deg, step 2 | 185 ms | 1.9 ms | 98x |
+| 28 | `halftone` | source | 140 (4) | 3,230,538 | JPEG, 100 divisions | 87 ms | 1.5 ms | 58x |
+| 29 | `dots` | source | 138 (4) | 8,974,580 | JPEG, resolution 1, random direction | 140 ms | 5.8 ms | 24x |
+| 30 | `linedraw` | source | 130 (4) | 8,486,814 | JPEG, defaults | 974 ms | 10.0 ms | 98x |
+| | | | | | RGBA png, resolution 2 | 4671 ms | 43.6 ms | 107x |
+| 31 | `misremembered` | source | 157 (30) | 2,369,128 | teste (stored) | 1563 ms | 477 ms | 3x |
+| 32 | `depth_displace` | effect | 214 (2) | 618,294 | synthetic 200k, RGBA map | 182 ms | 6.3 ms | 29x |
+
+Image rows are warm (the asset store's caches hit, as min-of-5 makes them on both sides);
+`bench.py` also prints a cold row per case (first call on a fresh store). Cold, the plotterfun
+family keeps 15-80x; a 12 MP photo is 3x, since both sides build full-resolution f64 planes
+(Python's probe, plate and alpha decode the file three times; Rust decodes once). `misremembered`
+is 3x because its cost is numpy whole-array scans (`max`, `argmax(edge * bias)`) once per
+stroke, which numpy already runs in C; making it faster means keeping the maxima incrementally.
+`misremembered`'s 30 raising cases are the grid's tone settings that flatten the image (its own
+"no structure to remember" error), raised identically in both.
 
 The slowest ratios (10-17x) are the ports dominated by exactness-mandated libm work:
 CPython's compensated `hypot` in every resample step, real `pow(d, 2.0)` calls in
@@ -156,25 +237,25 @@ too; it is not used by the modules themselves.
 
 | # | id | kind | class | uses | lines (own/closure) | third-party deps | status |
 |---|---|---|---|---|---|---|---|
-| 1 | `coherent_jitter` | effect | pure-loop | 14 | 123/123 | - | ported, bit-identical, 149x |
-| 2 | `freehand` | effect | pure-loop | 8 | 183/183 | - | ported, bit-identical, 44x |
-| 3 | `perspective` | effect | pure-loop | 3 | 78/78 | - | ported, bit-identical, 133x |
-| 4 | `smoothen` | effect | pure-loop | 2 | 196/196 | - | ported, bit-identical, 27x |
+| 1 | `coherent_jitter` | effect | pure-loop | 14 | 123/123 | - | ported, bit-identical, 147x |
+| 2 | `freehand` | effect | pure-loop | 8 | 183/183 | - | ported, bit-identical, 45x |
+| 3 | `perspective` | effect | pure-loop | 3 | 78/78 | - | ported, bit-identical, 137x |
+| 4 | `smoothen` | effect | pure-loop | 2 | 196/196 | - | ported, bit-identical, 26x |
 | 5 | `continue_strokes` | effect | pure-loop | 1 | 221/221 | - +random | ported, bit-identical, 10x |
 | 6 | `eyelets` | effect | pure-loop | 0 | 250/250 | - | ported, bit-identical, 17x |
-| 7 | `multipass` | effect | pure-loop | 0 | 37/37 | - | ported, bit-identical, 113x |
-| 8 | `parasite_line` | effect | pure-loop | 0 | 278/278 | - | ported, bit-identical, 19x |
-| 9 | `pen` | source | pure-loop | 10 | 169/169 | - | ported, bit-identical, 30x |
-| 10 | `polygon` | source | pure-loop | 6 | 57/57 | - | ported, bit-identical, 41x |
-| 11 | `territory` | source | pure-loop | 6 | 91/91 | - | ported, bit-identical, 623x |
+| 7 | `multipass` | effect | pure-loop | 0 | 37/37 | - | ported, bit-identical, 100x |
+| 8 | `parasite_line` | effect | pure-loop | 0 | 278/278 | - | ported, bit-identical, 18x |
+| 9 | `pen` | source | pure-loop | 10 | 169/169 | - | ported, bit-identical, 29x |
+| 10 | `polygon` | source | pure-loop | 6 | 57/57 | - | ported, bit-identical, 39x |
+| 11 | `territory` | source | pure-loop | 6 | 91/91 | - | ported, bit-identical, 614x |
 | 12 | `flowfield` | source | pure-loop | 3 | 131/254 | - | ported, bit-identical, 12x |
 | 13 | `drawing` | source | pure-loop | 2 | 303/303 | - | ported, bit-identical, 17x |
 | 14 | `two_hands` | source | pure-loop | 2 | 183/183 | - +random | ported, bit-identical, 12x |
-| 15 | `mosca2` | source | pure-loop | 1 | 135/135 | - | ported, bit-identical, 55x |
+| 15 | `mosca2` | source | pure-loop | 1 | 135/135 | - | ported, bit-identical, 56x |
 | 16 | `rectangle` | source | pure-loop | 1 | 39/39 | - | ported, bit-identical, 3x |
 | 17 | `grammar` | source | pure-loop | 0 | 325/325 | - +random | ported, bit-identical, 23x |
 | 18 | `grid` | source | pure-loop | 0 | 67/67 | - | ported, bit-identical, 29x |
-| 19 | `lissajous` | source | pure-loop | 0 | 59/59 | - | ported, bit-identical, 30x |
+| 19 | `lissajous` | source | pure-loop | 0 | 59/59 | - | ported, bit-identical, 31x |
 | 20 | `magnetic_field` | source | numpy | 0 | 589/589 | numpy |  |
 | 21 | `invert` | effect | shapely | 3 | 127/127 | shapely |  |
 | 22 | `offset_fill` | effect | shapely | 3 | 296/296 | shapely |  |
@@ -193,53 +274,64 @@ too; it is not used by the modules themselves.
 | 35 | `linesimplify` | transform | external | 0 | 111/374 | numpy, svgelements, vpype, vpype_cli |  |
 | 36 | `linesort` | transform | external | 0 | 111/374 | numpy, svgelements, vpype, vpype_cli |  |
 | 37 | `reloop` | transform | external | 0 | 111/374 | numpy, svgelements, vpype, vpype_cli |  |
-| 38 | `depth_displace` | effect | image | 0 | 215/992 | PIL, fontTools |  |
+| 38 | `depth_displace` | effect | image | 0 | 215/992 | PIL, fontTools | ported, bit-identical, 27x |
 | 39 | `eigen_fill` | effect | image | 0 | 246/1530 | PIL, fontTools, numpy, scipy, shapely |  |
 | 40 | `hand` | effect | image | 0 | 130/11400 | PIL, numpy, scipy, shapely, skimage |  |
-| 41 | `image_threshold` | source | image | 12 | 199/951 | PIL, fontTools |  |
+| 41 | `image_threshold` | source | image | 12 | 199/951 | PIL, fontTools | ported, bit-identical, 42x |
 | 42 | `fast_marching_contours` | source | image | 9 | 262/1787 | PIL, contourpy, fontTools, numpy, scipy, skfmm |  |
 | 43 | `gesture_studies` | source | image | 7 | 412/17023 | PIL, numpy, scipy, shapely, skimage |  |
 | 44 | `fast_marching_topo` | source | image | 3 | 171/1444 | PIL, contourpy, fontTools, numpy, scipy, skfmm |  |
 | 45 | `lineart_hatch` | source | image | 2 | 138/1759 | PIL, fontTools, numpy, scipy |  |
 | 46 | `linedraw_v3` | source | image | 1 | 33/3890 | PIL, contourpy, fontTools, numpy, scipy, shapely |  |
-| 47 | `misremembered` | source | image | 1 | 406/1301 | PIL, fontTools, numpy +random |  |
+| 47 | `misremembered` | source | image | 1 | 406/1301 | PIL, fontTools, numpy +random | ported, bit-identical, 3x |
 | 48 | `second_reading` | source | image | 1 | 261/2189 | PIL, fontTools, shapely +random |  |
-| 49 | `dots` | source | image | 0 | 59/954 | PIL, fontTools +random |  |
-| 50 | `halftone` | source | image | 0 | 60/955 | PIL, fontTools |  |
+| 49 | `dots` | source | image | 0 | 59/954 | PIL, fontTools +random | ported, bit-identical, 24x |
+| 50 | `halftone` | source | image | 0 | 60/955 | PIL, fontTools | ported, bit-identical, 58x |
 | 51 | `homeostat` | source | image | 0 | 374/1384 | PIL, fontTools, numpy |  |
 | 52 | `lineart_edges` | source | image | 0 | 186/1807 | PIL, fontTools, numpy, scipy |  |
-| 53 | `linedraw` | source | image | 0 | 284/1179 | PIL, fontTools +random |  |
-| 54 | `linescan` | source | image | 0 | 71/966 | PIL, fontTools |  |
-| 55 | `longwave` | source | image | 0 | 80/975 | PIL, fontTools |  |
-| 56 | `margins` | source | image | 0 | 54/949 | PIL, fontTools |  |
+| 53 | `linedraw` | source | image | 0 | 284/1179 | PIL, fontTools +random | ported, bit-identical, 107x |
+| 54 | `linescan` | source | image | 0 | 71/966 | PIL, fontTools | ported, bit-identical, 130x |
+| 55 | `longwave` | source | image | 0 | 80/975 | PIL, fontTools | ported, bit-identical, 41x |
+| 56 | `margins` | source | image | 0 | 54/949 | PIL, fontTools | ported, bit-identical, 63x |
 | 57 | `mosca` | source | image | 0 | 120/1262 | PIL, fontTools, numpy, shapely |  |
-| 58 | `polyspiral` | source | image | 0 | 66/961 | PIL, fontTools |  |
-| 59 | `squiggle_lr` | source | image | 0 | 62/957 | PIL, fontTools |  |
-| 60 | `subline` | source | image | 0 | 51/946 | PIL, fontTools |  |
+| 58 | `polyspiral` | source | image | 0 | 66/961 | PIL, fontTools | ported, bit-identical, 21x |
+| 59 | `squiggle_lr` | source | image | 0 | 62/957 | PIL, fontTools | ported, bit-identical, 61x |
+| 60 | `subline` | source | image | 0 | 51/946 | PIL, fontTools | ported, bit-identical, 173x |
 | 61 | `synthesis` | source | image | 0 | 305/32798 | PIL, experiments, networkx, numpy, scipy, shapely, skimage, sklearn |  |
 | 62 | `text_fill` | source | image | 0 | 209/1337 | PIL, fontTools, pathops |  |
 | 63 | `venation` | source | image | 0 | 224/1051 | PIL, fontTools, numpy |  |
-| 64 | `waves` | source | image | 0 | 88/983 | PIL, fontTools |  |
+| 64 | `waves` | source | image | 0 | 88/983 | PIL, fontTools | ported, bit-identical, 98x |
 
-Totals: **19 pure-loop (all ported), 1 numpy, 10 shapely, 7 external, 27 image.**
+Totals: **19 pure-loop (all ported), 1 numpy, 10 shapely, 7 external, 27 image (13 ported).**
 
 ## What the rest needs
 
-### A. The image sampler: one port that unlocks 12 modules
+### A. The image sampler: DONE (2026-11-20)
 
-`image_threshold` (12 uses, the most used generator), `dots`, `halftone`, `linedraw`,
-`linescan`, `longwave`, `margins`, `polyspiral`, `squiggle_lr`, `subline`, `waves` and
-`depth_displace` touch images only through `assets.asset_store.grayscale/alpha` and
-`channels.sample_rows`; after sampling they are pure Python loops (plus `marching.py` for
-`image_threshold`, itself pure Python). Port the sampler once and these become pure-loop
-ports. The sampler is: decode (`PIL.Image.open` + `ImageOps.exif_transpose`), rotate by
-quarter turns, `resize(..., LANCZOS)`, `ImageFilter.GaussianBlur`, the CMYK/RGB/HSL plate
-maths in `channels.py`, and the tone LUT in `image_processing.py` / `_pixelgen.py`. PIL 12.3
-resamples and box-blurs 8-bit images in fixed-point arithmetic (`Resample.c`, `BoxBlur.c`),
-which can be ported exactly. Decoding is the risk: PNG is lossless (any correct decoder matches);
-JPEG output depends on the decoder's IDCT, so exact parity on JPEG assets needs the same
-libjpeg-turbo build or a decoded-pixels cache. Parity for this layer should compare the
-sampled raster itself before any module on top of it.
+The foundation (`src/image/`) reproduces `assets.asset_store.grayscale / alpha / channel /
+resolve_frame` and `channels.sample_rows` exactly: decode (PNG, baseline JPEG, MPO), EXIF /
+XMP orientation, quarter-turn rotation, `convert("L" / "RGB")`, LANCZOS `resize`,
+`GaussianBlur`, band split, the CMYK / RGB / HSL plates, frame sequences (`clip#NNNN`), and the
+same caches. `parity.py --image` checks it on arrays against PIL directly (no module on top):
+
+| group | cases | result |
+|---|---|---|
+| decode: every distinct real asset (+3 frames per sequence) and synthetic PNG (all colour types, 1..16 bits, palettes, tRNS, Adam7) / JPEG (4:4:4, 4:2:2, 4:2:0, grey, restart markers, progressive, odd sizes, a 12 MP photo re-encoded progressive) / EXIF orientations 0..9 / XMP orientation; compared as `convert("L")`, `convert("RGB")` and the alpha band | 429 | identical; 1 refused as not ported (16-bit grey PNG) |
+| ops on random L / RGB / RGBA / LA arrays, 1x1 to 640x427 and 3024x2000: 7 transposes, LANCZOS up / down / to 3x2 / to 1x1 / a >100:1 tall image, GaussianBlur 0.01..60 (radius > image too), BoxBlur 1..3 passes, converts, a 3000-radius impulse sweep, the blur-contraction windows | 3540 | identical |
+| sampler: `round(x, 2)` on 6406 values (ties included), and the Rust store vs `asset_store` (every channel, black generation 0 / 0.5 / 1, blur, rotation, resize, alpha, sequences, missing and non-image assets) as raw f64 bits | 557 | identical |
+
+Ported on top of it, all bit-identical: `image_threshold`, the plotterfun family (`linescan`,
+`subline`, `margins`, `squiggle_lr`, `longwave`, `polyspiral`, `waves`, `halftone`, `dots`,
+`linedraw`), `depth_displace` (effect), and `misremembered` (numpy maths reproduced; see rule
+19). Image cases carry an assets folder through the request (`io.rs`: trailing assets dir;
+`common.use_assets` on the Python side): synthetic assets (`cases.synthetic_assets`) and
+copies of the real projects' `assets/`.
+
+What is not covered yet: 16-bit grey PNG (`I;16`), GIF / WebP / TIFF / BMP assets (Pillow
+opens them; the engine refuses), arithmetic-coded / 12-bit / CMYK JPEGs. None occurs in the
+owner's projects. Cold calls
+are slower than they need be: the Rust store builds the same full-resolution f64 planes Python
+does (a 12 MP photo: ~0.6 s cold vs ~1.9 s in Python; warm calls hit the caches on both sides).
 
 ### B. numpy modules
 
@@ -250,8 +342,9 @@ tables (those must be copied from numpy's source, `ziggurat_constants.h`, not re
 Then `np.interp`, `np.cumsum` (a sequential left fold), `np.linalg.norm` on 1-D vectors,
 `np.linspace`, `np.arange`. Any `np.sum` / `.sum()` on floats is NOT a left fold (8-way
 unrolled partial sums, pairwise above 128 elements) and must be ported as such. None of the ported modules needed numpy's RNG, so it is not in the crate yet.
-`homeostat` and `venation` sit on the same RNG plus the image sampler; `misremembered`
-needs the sampler, numpy maths and CPython `random` (already ported).
+`homeostat` and `venation` sit on the same RNG plus the image sampler (now ported): PCG64 +
+`Generator.normal` / `uniform` / `integers` is all they lack. (`misremembered`, which only
+needed numpy array maths, is ported: rule 19.)
 
 ### C. shapely / GEOS modules (10)
 
@@ -283,7 +376,9 @@ shape also reuse the ported pen flattening.
 
 `gesture_studies` (17k lines), `synthesis` (33k lines), `hand` (11k lines),
 `second_reading`, `linedraw_v3`, `fast_marching_*` (scikit-fmm + contourpy + scipy),
-`lineart_*` (scipy), `eigen_fill` (scipy eigensolvers), `mosca`. Each needs its own
+`lineart_*` (scipy `gaussian_filter` / `distance_transform_edt` + numpy PCG64; their image
+input is the ported sampler), `eigen_fill` (scipy eigensolvers), `mosca`, `text_fill`
+(skia-pathops + fontTools). Each needs its own
 numerical stack reproduced (scikit-fmm's fast marching, contourpy's marching squares,
 scipy's `gaussian_filter` and sparse eigensolvers). `second_reading` also seeds
 `random.Random` from a SHA-256 digest (`PyRandom::from_be_bytes` is ready for that) and
@@ -294,18 +389,19 @@ nondeterministic by design and cannot have a parity test at that point.
 
 | Generator | Where | In the crate |
 |---|---|---|
-| Integer lattice hashes masked to 32 bits | freehand, coherent_jitter, flowfield, eyelets, parasite_line, depth_displace | yes (`noise`, per module) |
-| CPython `random.Random(int)`: `random`, `randrange`, `randint`, `choice`, `uniform`, `gauss`, `shuffle`, `getrandbits` | continue_strokes, grammar, two_hands (ported); dots, glyphgram, linedraw, misremembered, second_reading family | yes (`pyrandom`), tested against CPython 3.13 |
+| Integer lattice hashes masked to 32 bits | freehand, coherent_jitter, flowfield, eyelets, parasite_line | yes (`noise`, per module) |
+| CPython `random.Random(int)`: `random`, `randrange`, `randint`, `choice`, `uniform`, `gauss`, `shuffle`, `getrandbits` | continue_strokes, grammar, two_hands, dots, linedraw, misremembered (ported); glyphgram, second_reading family | yes (`pyrandom`), tested against CPython 3.13 |
 | CPython `random.Random(int.from_bytes(sha256(...)))` | second_reading family | yes (`PyRandom::from_be_bytes`), tested |
 | numpy `default_rng` (SeedSequence + PCG64), `normal` (ziggurat), `uniform`, `integers` | magnetic_field, homeostat, venation, hand_drift, `_lineart`, `_eigenmode`, hand, gesture_studies and synthesis kits | no: no ported module needs it (see B) |
 | numpy's legacy GLOBAL `np.random` (unseeded) | vpype's `reloop` (the `reloop` plot-pass transform) | no: nondeterministic, see D |
 
 ## Next steps, in order of value
 
-1. The image sampler (A): one exact port, then 12 modules become pure-loop ports, including
-   the most used generator.
+1. ~~The image sampler (A)~~: done, with 13 image modules on top of it.
 2. The resolve pipeline around the modules (`compose.transform_paths`, effect stacks,
    regions, tweens), so a whole layer can resolve in Rust; ported modules already run by id.
 3. GEOS through its C API (C), starting with occlusion and `offset_fill` / `invert`.
-4. numpy's PCG64 + ziggurat (B) when a numpy-RNG module comes up.
-5. Re-run `parity.py` on the Pi before trusting any port there (libm differs).
+4. numpy's PCG64 + ziggurat (B): unlocks `magnetic_field`, `homeostat`, `venation`, and with
+   scipy's `gaussian_filter` / EDT the `lineart_*` pair (the image side is ready).
+5. Re-run `parity.py` and `parity.py --image` on the Pi before trusting any port there (libm
+   differs; the image foundation's resampling coefficients go through libm `sin`).

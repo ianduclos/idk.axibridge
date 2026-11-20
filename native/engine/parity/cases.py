@@ -282,3 +282,154 @@ def bases(mid: str) -> list[tuple[str, dict]]:
                 ("tube", {"strokes": strokes, "render": "velocity_tube", "keep_centerline": True}),
                 ("too dense (raises)", {"strokes": [[[1, 1, 0]] * 50_001]})]
     return []
+
+
+# ---------------------------------------------------------------------------
+# image generators: assets in a folder (synthetic, and copies of real projects)
+# ---------------------------------------------------------------------------
+
+#: sources that read image assets: their cases carry an assets folder
+IMAGE_SOURCES = {"image_threshold", "linescan", "subline", "margins", "squiggle_lr", "longwave", "polyspiral",
+                 "waves", "halftone", "dots", "linedraw", "misremembered"}
+
+#: effects that read image assets: their grid runs on each image base
+IMAGE_EFFECTS = {"depth_displace"}
+
+LIMITS["image_threshold"] = {"detail": (0.3, 5.0)}
+LIMITS["depth_displace"] = {"step": (0.3, 20.0)}
+
+
+def synthetic_assets() -> str:
+    """A folder of small synthetic assets: RGBA with soft transparency, a grey
+    PNG, an odd-sized 4:2:0 JPEG, a palette PNG, a 5-frame JPEG sequence, and a
+    non-image file (a "font")."""
+    from PIL import Image, ImageDraw
+    d = common.SCRATCH / "image-assets"
+    if (d / "done").exists():
+        return str(d)
+    d.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(42)
+
+    def scene(w, h, seed):
+        r = np.random.default_rng(seed)
+        im = Image.new("RGB", (w, h), (235, 228, 210))
+        dr = ImageDraw.Draw(im)
+        for _ in range(9):
+            x0, y0 = int(r.integers(0, w)), int(r.integers(0, h))
+            x1, y1 = x0 + int(r.integers(5, w // 2)), y0 + int(r.integers(5, h // 2))
+            col = tuple(int(c) for c in r.integers(0, 255, 3))
+            (dr.ellipse if r.random() < 0.5 else dr.rectangle)([x0, y0, x1, y1], fill=col)
+        a = np.asarray(im).astype(np.int16) + r.integers(-12, 12, (h, w, 3))
+        return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "RGB")
+
+    s = scene(120, 90, 1).convert("RGBA")
+    a = np.asarray(s).copy()
+    yy, xx = np.mgrid[0:90, 0:120]
+    a[..., 3] = np.clip(255 - (np.hypot(xx - 60, yy - 45) - 30) * 8, 0, 255).astype(np.uint8)
+    Image.fromarray(a, "RGBA").save(d / "shapes.png")
+    scene(64, 48, 2).convert("L").save(d / "grey.png")
+    scene(97, 61, 3).save(d / "photo.jpg", quality=82, subsampling=2)
+    scene(80, 50, 4).quantize(16).save(d / "pal.png")
+    for i in range(5):
+        scene(72, 40, 10 + i).save(d / f"seq#{i:04d}.jpg", quality=75)
+    (d / "font.ttf").write_bytes(b"\x00\x01\x00\x00 not an image")
+    (d / "done").write_text("")
+    return str(d)
+
+
+def image_bases(mid: str) -> list[tuple[str, dict, str]]:
+    d = synthetic_assets()
+    bases = [("rgba png", {"image": "shapes.png"}, d),
+             ("jpeg 4:2:0, rot 90", {"image": "photo.jpg", "rotate": 90}, d),
+             ("grey png, rot 270", {"image": "grey.png", "rotate": 270}, d),
+             ("sequence", {"image": "seq#", "frame": 0.6}, d)]
+    # the plotterfun family always works on an 800 px canvas: two bases keep
+    # the grid to minutes; the other two run as extras with defaults
+    if mid == "depth_displace":
+        # the map placed over the synthetic paths (bed 30..270 x 30..190)
+        return [("rgba png map", {"image": "shapes.png", "x": 20.0, "y": 25.0, "width": 220.0}, d),
+                ("jpeg map, rot 90, normal", {"image": "photo.jpg", "rotate": 90, "x": 60.0, "y": 10.0,
+                                              "direction": "path normal"}, d)]
+    return bases if mid == "image_threshold" else bases[:2]
+
+
+def image_extras(mid: str) -> list[tuple[str, dict, str]]:
+    """One-off cases: validators, errors, every channel, palettes."""
+    d = synthetic_assets()
+    out = []
+    if mid == "depth_displace":
+        out += [("grey map, crop outside", {"image": "grey.png", "x": 50.0, "y": 40.0, "width": 90.0,
+                                            "crop": "outside map", "rotate": 270}, d),
+                ("alpha crop", {"image": "shapes.png", "x": 20.0, "y": 25.0, "width": 220.0,
+                                "crop": "outside + transparent", "direction": "path normal"}, d),
+                ("transparent crop", {"image": "shapes.png", "x": 20.0, "y": 25.0, "width": 220.0,
+                                      "crop": "transparent", "background": 0.4, "bias": 0.5}, d),
+                ("paper anchor", {"image": "photo.jpg", "anchor": "paper", "x": 30.0, "y": 30.0}, d),
+                ("amplitude 0 (pass-through)", {"image": "photo.jpg", "amplitude": 0.0}, d),
+                ("sequence", {"image": "seq#", "frame": 0.3, "x": 30.0, "width": 240.0}, d),
+                ("no smoothing", {"image": "photo.jpg", "smoothing": 0.0, "x": 30.0, "width": 240.0}, d),
+                ("missing map (pass-through)", {"image": "nope.png"}, d),
+                ("not an image (raises)", {"image": "font.ttf"}, d)]
+        return out
+    if mid == "image_threshold":
+        out += [("legacy threshold", {"image": "shapes.png", "threshold": 0.3}, d),
+                ("legacy + threshold_max", {"image": "shapes.png", "threshold": 0.3, "threshold_max": 0.7}, d),
+                ("reversed band", {"image": "photo.jpg", "threshold_min": 0.7, "threshold_max": 0.2}, d),
+                ("band to white", {"image": "photo.jpg", "threshold_min": 0.4, "threshold_max": 1.0}, d),
+                ("palette png", {"image": "pal.png", "smoothing": 0.37}, d)]
+    else:
+        if mid == "misremembered":
+            # the grid's random settings mostly flatten the tone (a legitimate raise);
+            # these keep the tone and vary what the module itself does
+            rr = random.Random(77)
+            for k in range(10):
+                prm = {"image": rr.choice(["photo.jpg", "shapes.png", "grey.png"]),
+                       "budget": rr.choice([10, 40, 120, 400, 800]), "detail": round(rr.random(), 3),
+                       "tone": rr.choice([0.0, 0.35, 0.8, 1.0]),
+                       "mass_style": rr.choice(["scribble", "blob", "off"]), "seed": rr.randint(0, 99999)}
+                out.append((f"misremembered mix {k}", prm, d))
+        out += [("grey png, rot 270", {"image": "grey.png", "rotate": 270}, d),
+                ("sequence", {"image": "seq#", "frame": 0.6}, d),
+                ("palette png", {"image": "pal.png"}, d),
+                ("tone window", {"image": "photo.jpg", "tone_from": 0.25, "tone_to": 0.6}, d),
+                ("tone window rescaled", {"image": "photo.jpg", "tone_from": 0.6, "tone_to": 1.0,
+                                          "tone_rescale": True}, d),
+                ("invert + min/max", {"image": "shapes.png", "invert": True, "min_brightness": 40,
+                                      "max_brightness": 200}, d)]
+    out += [("rotate 90.0", {"image": "grey.png", "rotate": 90.0}, d),
+           ("rotate '90' (raises)", {"image": "grey.png", "rotate": "90"}, d),
+           ("no image (raises)", {}, d),
+           ("missing asset (raises)", {"image": "nope.png"}, d),
+           ("not an image (raises)", {"image": "font.ttf"}, d),
+           ("sequence last", {"image": "seq#", "frame": 1.0, "smoothing": 0.0}, d)]
+    for ch in ("c", "m", "y", "k", "r", "g", "b", "h", "s", "l"):
+        for bg in ((0.0, 0.42) if ch in "cmyk" else (1.0,)):
+            extra = {"threshold_max": 0.6} if mid == "image_threshold" else {}
+            out.append((f"channel {ch} bg {bg}", {"image": "shapes.png", "channel": ch, "black_generation": bg,
+                                                  **extra}, d))
+    return out
+
+
+def stored_image_params(mid: str) -> list[tuple[str, str, dict, str]]:
+    """Stored params of real layers, each with a COPY of its project's assets,
+    plus a few variations on the smaller real assets."""
+    seen, out = set(), []
+    for f in common.project_files():
+        data = json.loads(f.read_text())
+        for layer in data.get("layers", []):
+            src = layer.get("source") or {}
+            if src.get("type") == "generator" and src.get("generator") == mid:
+                params = src.get("params") or {}
+                key = (f.parent.name, json.dumps(params, sort_keys=True))
+                if key in seen:
+                    continue
+                seen.add(key)
+                adir = str(common.copy_project(f.parent) / "assets")
+                out.append((f"{f.parent.name} (stored)", "stored", params, adir))
+                big = f.parent.name in ("stone",)  # a 12 MP photo: Python's per-pixel plates take minutes
+                if not big and len([o for o in out if o[0].startswith(f.parent.name)]) == 1:
+                    for sname, var in (("frame 1, s plate", {"frame": 1.0, "channel": "s", "smoothing": 2.5}),
+                                       ("rot 0, invert, tone", {"rotate": 0, "invert": True, "gamma": 1.7,
+                                                                "contrast": 30, "brightness": -12})):
+                        out.append((f"{f.parent.name} (stored)", sname, {**params, **var}, adir))
+    return out

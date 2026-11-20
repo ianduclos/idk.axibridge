@@ -220,6 +220,17 @@ pub fn round(x: f64) -> i64 {
     x.round_ties_even() as i64
 }
 
+/// Python `round(x, ndigits)` for a float: CPython rounds the EXACT binary
+/// value to `ndigits` decimals, ties to even (`_Py_dg_dtoa` mode 3), and reads
+/// the digits back correctly rounded. Rust's `{:.N}` formatting is the same
+/// exact-decimal, ties-to-even rounding, and `parse` is correctly rounded.
+pub fn round_ndigits(x: f64, ndigits: usize) -> f64 {
+    if !x.is_finite() {
+        return x;
+    }
+    format!("{:.*}", ndigits, x).parse().unwrap()
+}
+
 /// `math.sin`: the libm call, never merged with a `cos` (see module docs).
 #[inline(never)]
 pub fn sin(x: f64) -> f64 {

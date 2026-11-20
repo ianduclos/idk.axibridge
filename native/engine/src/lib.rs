@@ -13,11 +13,15 @@
 //! * [`pyrandom`]  CPython's `random.Random` (MT19937)
 //! * [`noise`]     lattice hashes / value noise / resampling shared by modules
 //! * [`io`]        the binary request format of the parity CLI
+//! * [`image`]     PIL-exact decoding, resampling, blur and the asset store
+//! * [`marching`]  marching squares (`axibridge/marching.py`)
 
 pub mod context;
 pub mod fasthash;
 pub mod geom;
+pub mod image;
 pub mod io;
+pub mod marching;
 pub mod modules;
 pub mod noise;
 pub mod params;

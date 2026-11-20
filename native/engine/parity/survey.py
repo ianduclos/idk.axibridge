@@ -179,7 +179,8 @@ def markdown(rows) -> str:
     bf = common.SCRATCH / "bench.json"
     if bf.exists():
         for r in json.loads(bf.read_text()):
-            speed.setdefault((r["kind"], r["id"]), []).append(r)
+            if not r["case"].endswith("(cold)"):  # warm rows, as every other module's
+                speed.setdefault((r["kind"], r["id"]), []).append(r)
     lines = ["| # | id | kind | class | uses | lines (own/closure) | third-party deps | status |",
              "|---|---|---|---|---|---|---|---|"]
     order = sorted(rows, key=lambda r: (RANK.index(r["class"]), r["kind"], -r["uses"], r["id"]))
