@@ -2,6 +2,25 @@
 
 use serde_json::Value;
 
+/// How exact the polygon work must be (PORTING.md "Two modes").
+///
+/// * `Exact` (the default): every result bit-identical to the Python engine.
+/// * `Fast`: polygon routes that differ from Python by under 0.05 mm
+///   (two-sided Hausdorff of the drawn linework), never structurally;
+///   checked by `parity.py --fast`. Loop and image modules ignore it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Exactness {
+    #[default]
+    Exact,
+    Fast,
+}
+
+impl Exactness {
+    pub fn is_fast(self) -> bool {
+        self == Exactness::Fast
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct EffectContext {
     pub layer_id: String,
@@ -12,12 +31,14 @@ pub struct EffectContext {
     /// paper-guide rect (x, y, w, h); None only in hand-built contexts
     pub page: Option<(f64, f64, f64, f64)>,
     pub line_diameter_mm: f64,
+    /// not in Python's context: the resolve's mode, for modules with a Fast route
+    pub exactness: Exactness,
 }
 
 impl Default for EffectContext {
     fn default() -> Self {
         EffectContext { layer_id: String::new(), translation: (0.0, 0.0), seed: 0, page: None,
-                        line_diameter_mm: 0.2 }
+                        line_diameter_mm: 0.2, exactness: Exactness::Exact }
     }
 }
 
@@ -47,6 +68,14 @@ impl EffectContext {
         }
         if let Some(d) = m.get("line_diameter_mm") {
             c.line_diameter_mm = f(d)?;
+        }
+        // harness-only key (Python's EffectContext has no such field)
+        if let Some(e) = m.get("exactness") {
+            c.exactness = match e.as_str() {
+                Some("exact") => Exactness::Exact,
+                Some("fast") => Exactness::Fast,
+                _ => return Err("ctx.exactness must be \"exact\" or \"fast\"".into()),
+            };
         }
         Ok(c)
     }

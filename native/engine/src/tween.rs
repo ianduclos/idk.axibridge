@@ -594,6 +594,8 @@ fn materialize_inner(sc: &Scene, tween: &CanvasLayer, tj: &Value, geo: &HashMap<
             seed: if t < 0.5 { compose::layer_effect_seed(lc[seg]) } else { compose::layer_effect_seed(lc[seg + 1]) },
             page: Some(page),
             line_diameter_mm,
+            // tween geometry is source geometry: always materialised exactly
+            exactness: crate::context::Exactness::Exact,
         };
         // blend_effect_stacks: same effect-id sequence -> per-step lerp, else step whole
         let (ea, eb) = (&lc[seg].effects, &lc[seg + 1].effects);

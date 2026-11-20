@@ -23,6 +23,12 @@ bit-identical), and **the engine resolves a project from its folder alone**: `sr
 the folder alone with output identical to Python's** (load + resolve, every layer, every
 coordinate); the other 2 need scikit-fmm's fast marching (see "The compositor").
 
+Later still on 2026-11-20: **two modes, one switch** (`Exactness::Exact`, the default, every
+result still bit-identical; `Exactness::Fast`, polygon routes within 0.05 mm of Python), the
+identical-output work run in parallel (paths, levels, layers; any thread count gives the same
+bytes), and a `compose::Resolver` that keeps Python's caches across resolves. See "Two modes,
+parallelism and caching".
+
 ## Commands
 
 ```bash
@@ -36,7 +42,11 @@ export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 .venv/bin/python native/engine/parity/parity.py --svg         # the project folder's SVG reader (~70 s)
 .venv/bin/python native/engine/parity/parity.py --project     # project folder -> resolve, end to end, timed (~5 min)
 .venv/bin/python native/engine/parity/parity.py --tweens      # synthetic tween projects x master t (~50 s)
-native/engine/target/release/axengine resolve DIR [--t T] --out FILE   # a project folder, no Python
+.venv/bin/python native/engine/parity/parity.py --fast        # Exactness::Fast vs Python within 0.05 mm, pictures (~5 min)
+.venv/bin/python native/engine/parity/bench_resolve.py [--head OLD_AXENGINE]  # whole projects: Python / Exact 1 thread / parallel / Fast / one-parameter edit
+native/engine/target/release/axengine resolve DIR [--t T] --out FILE [--fast] [--threads N] [--keep-retraces]
+native/engine/target/release/axengine resolve DIR --out FILE --edit LAYER:STEP:PARAM:V1,V2,...  # cached re-resolve timing
+native/engine/target/release/axengine stress DIR N [--fast]   # N uncached resolves: distinct outputs must be 1
 native/engine/geos/fetch.sh                                   # once per machine: the GEOS 3.13.1 source (build.rs compiles it)
 .venv/bin/python native/engine/parity/bench.py          # Python vs Rust, min of 5, single thread (~70 s)
 .venv/bin/python native/engine/parity/survey.py --md    # regenerate the table below
@@ -69,7 +79,10 @@ the copy is incomplete or the original changed; files are copied with fresh time
 | `src/marching.rs` | marching squares (`axibridge/marching.py`) |
 | `src/modules/pixelgen.rs` | `_pixelgen.py`: the plotterfun params, `working_dims`, `luma_grid`, `ImageSampler`, tone LUT, `pixel_doc`, `circle` |
 | `src/geom/poly.rs` | GEOS through its C API: one function per shapely call the engine makes (see "GEOS") |
-| `src/compose.rs` | the compositor (`compose.resolve_project`, `build_mask`, `clip_paths`, regions, groups) |
+| `src/compose.rs` | the compositor (`compose.resolve_project`, `build_mask`, `clip_paths`, regions, groups), `ResolveOptions`, `Resolver`, the Fast clipping routes |
+| `src/cache.rs` | the Resolver's memo: 128-bit content keys, one LRU byte budget |
+| `src/geom/fast.rs` | Fast-mode polygon routes: i_overlay unions, the line clipper (`EdgeMask`), self-contact tests |
+| `src/tolerance.rs` | drawn-linework comparison (Hausdorff, length, unmatched pieces, filled xor) for `parity.py --fast` |
 | `src/svg.rs` | the project folder's SVG reader (`svg_io.doc_from_svg` on what the engine writes: snapshot SVGs, line-only uploads) |
 | `src/project.rs` | a project folder: `project_io.load_project` (normalised `project.json`, snapshot geometry, pens, assets) and `Session.resolved()` |
 | `src/tween.rs` | tween layers (`tween.materialize`, `Session._materialize_tweens`) |
@@ -77,10 +90,11 @@ the copy is incomplete or the original changed; files are copied with fresh time
 | `build.rs`, `geos/fetch.sh` | fetch (checksum-verified) and build GEOS 3.13.1 statically, cached in `target/geos/` |
 | `src/io.rs`, `src/bin/axengine.rs` | binary request format and the CLI the harness drives |
 | `src/modules/` | one file per ported module (or small family) |
-| `parity/` | `survey.py`, `capture.py`, `cases.py`, `parity.py`, `bench.py`, `common.py`, `image.py`, `poly.py` (GEOS ops), `compose.py` (whole resolves) |
+| `parity/` | `survey.py`, `capture.py`, `cases.py`, `parity.py`, `bench.py`, `common.py`, `image.py`, `poly.py` (GEOS ops), `compose.py` (whole resolves), `fast.py` (Fast within tolerance), `bench_resolve.py` (whole-project timing) |
 
-Two crate dependencies plus GEOS (C++, static, see "GEOS"): `serde_json` with `float_roundtrip` (see Cargo.toml for why that feature is
-load-bearing), and `png` for PNG decoding (lossless, so any correct decoder gives Pillow's
+Four crate dependencies plus GEOS (C++, static, see "GEOS"): `serde_json` with `float_roundtrip` (see Cargo.toml for why that feature is
+load-bearing), `rayon` 1.12.0 (data parallelism; never reaches the output), `i_overlay` 9.2.0
+(Fast mode only), and `png` for PNG decoding (lossless, so any correct decoder gives Pillow's
 samples; raw samples are unpacked the way Pillow's `PngImagePlugin` does). JPEG is decoded
 in-crate: no Rust JPEG decoder reproduces libjpeg-turbo's pixels (`zune-jpeg` 0.5 measured up
 to 4 levels off per channel on the owner's photos).
@@ -688,6 +702,138 @@ on both sides.
 | 1 | `sentinel` | `fast_marching_contours` (two tweens over its layers) |
 | 2 | `flat` | `fast_marching_topo` (a tween over its layers) |
 
+## Two modes, parallelism and caching (2026-11-20, later)
+
+Measured first in `native/spikes/poly-speed` (handles below are the spike's): polygon work
+(GEOS) was the engine's bottleneck, and most of it could either run in parallel with the same
+calls, or be replaced by routes that differ from Python by far less than a pen line.
+
+**The switch.** `context::Exactness::{Exact, Fast}`; Exact is the default everywhere (the parity
+harness, `resolve_project`, the CLI). It is a field of `compose::ResolveOptions` (with `threads`,
+0 = every core, and `keep_retraces`) and reaches effects through `EffectContext.exactness`
+(a key `"exactness": "fast"` in a harness ctx JSON; Python's context has no such field). Tween
+materialisation always runs Exact (its output is source geometry). CLI: `--fast`, `--threads N`,
+`--keep-retraces`.
+
+**Both modes: identical output, in parallel** (every exact parity command passes unchanged at
+any thread count; `axengine stress` checks repeated runs byte for byte):
+
+| where | what runs in parallel | why it is the same output |
+|---|---|---|
+| `compose::clip_paths` (L2) | paths; each path is subtracted only from the mask polygons whose box meets its own (one part, or a MultiPolygon of those parts) | the meets-test is the same question part by part; the subset `difference` is measured identical on every real and synthetic case (this one step is not provable by construction: the parity harness carries it) |
+| `clip_paths_inside` | paths (the same `intersection` call each) | same calls |
+| `build_mask` | per-path polygons / bands, and the fill depths (`covers` with a bounding-box reject, which cannot change a `covers` answer) | consumed in Python's order |
+| shaping (step 1) | layers: a layer's transform + effect stack depends on that layer alone | inserted in layer order |
+| occlusion (step 2) | (a) every occluder's mask, (c) every receiver's union + clip; (b) the channel unions stay a sequence | a mask depends only on its occluder's shaped geometry, a clip only on its receiver and the channels above it |
+| `fat_tube` (T1), `invert` bands | one buffer per path | taken in path order |
+| `offset_fill` (O1) | levels in batches of `threads` (each is an erosion of the same region), medial tails and ring simplification per polygon | consumed in the module's order; levels past the first empty one are discarded, with their errors |
+| `freehand`, `coherent_jitter`, `smoothen`, `continue_strokes`, `eyelets`, `parasite_line` | paths | each path's randomness is its own (`base + index * 7919` seeds, or one field sampled by position); no RNG stream runs across paths |
+
+Not parallelised: `perspective`, `multipass` (trivial), `depth_displace` (the asset store's lock),
+`hatch_fill`, `ribbon` (per-path work feeds shared GEOS state in order), regions (bottom to top
+by definition), `region_stitch_paths`.
+
+Rules that keep it identical (new exactness rules):
+
+32. **Results are assembled in input order, and the first error is the sequential first
+    error**: parallel work is collected as `Vec<Result<..>>` (rayon's indexed `collect`
+    preserves order) and consumed in order with `?`; never `collect::<Result<Vec<_>>>()` on a
+    parallel iterator (it may return any error). One exception: the occlusion phases raise a
+    mask error before a clip error of a layer above it (both still raise; messages may differ).
+33. **GEOS and threads**: every thread has its own context (the thread-local handle). A `Geom`
+    may move between threads (`Send`) but not be shared (`!Sync`): a prepared geometry builds
+    its indexes lazily. Read-only sharing goes through `poly::ReadOnly` (envelopes are computed
+    at construction; the one lazily set field, a coordinate sequence's dimension flag, is
+    settled before sharing) or `poly::Frozen` (a never-prepared geometry, as the cache holds).
+34. **Prepared state is still replayed**: dots are decided on the calling thread with the
+    prepared mask, as Python's vectorised `clip_paths` does; a shared (cached) mask gets a
+    prepared engine made for the call (`Geom::prepared_ref`), never marked on the geometry.
+
+**Fast mode only** (`Exactness::Fast`):
+
+| route | spike | where |
+|---|---|---|
+| a receiver listening to one channel is clipped by that mask, no `unary_union` | U3 | occlusion |
+| fills of the same parity folded with one `unary_union` per run; the final union as a tree | M3 | `build_mask` (GEOS) |
+| channel merges (`unary_union([prev, m])`, a receiver's channels) through i_overlay | U1 | occlusion |
+| line clipping through the purpose-built clipper (edge grid, crossings, ray cast) | L7 | occlusion; region cuts |
+| invert's stroke-band union through i_overlay (bands still GEOS buffers) | I5 | `invert` |
+
+Kept on GEOS (the spike found the pure-Rust versions structurally different): every buffer and
+erosion, `build_mask`'s fill rule, `buffer(0)` repair, `region_stitch_paths`, and three cases
+the clipper hands back to GEOS because the piece STRUCTURE matters there, not only the drawn
+lines: (1) a region's inside pieces when the region has an enabled effect (the effect redraws
+each piece, and GEOS cuts a line where it crosses itself and joins pieces across a closed path's
+seam; the clipper finds which paths touch, GEOS cuts those); (2) a filled path that crosses or
+touches itself (GEOS's node there decides which pieces come out closed, hence filled; found as a
+filled-area difference on `teste` before this rule); (3) retraces (below).
+
+**Retraces (decision).** GEOS's line `difference` dissolves the stretches a path draws twice; the
+clipper alone keeps them. Default: **dissolve, matching GEOS**: a touched path whose segments
+overlap collinearly (`fast::self_contact`, a per-path grid) goes through GEOS on its nearby mask
+polygons. Cheap: on the owner's projects the default and `--keep-retraces` measure the same
+time and the same drawn length (after the rules above, no real path takes that branch);
+on a synthetic out-and-back stroke across a mask, keep draws 14 mm where GEOS (and the default)
+draws 8 (`compose::tests::fast_clip_dissolves_retraces_like_geos`).
+
+**Tolerance check** (`parity.py --fast`, `parity/fast.py`, `axengine tolcmp`, `src/tolerance.rs`):
+per case the two-sided Hausdorff distance of the drawn linework (both sides sampled every
+0.01 mm, nearest segment of the other side), the drawn-length difference, pieces with no
+counterpart within 0.05 mm (either side), and the filled area's even-odd xor; a xor piece
+thicker than 0.05 mm (2 x area / perimeter) counts as a filled region gained or lost. A case
+fails over 0.05 mm or with any structural difference; every failing or over-0.01 mm case gets
+an overlay picture in `~/Library/Caches/axengine-parity/fast-pictures/`. Cases: every `invert`
+parity case (the module with a Fast route), the 40 synthetic compositor projects, every real
+project that resolves from its folder.
+
+Result (2026-11-20): **no case over 0.05 mm, no structural difference, no picture needed**
+(nothing over 0.01 mm either). `invert`: 29 cases, 3 identical, 26 within, worst 2.4e-6 mm.
+Synthetic compositor projects: 40, 23 identical, 17 within, worst 2.8e-6 mm. Real projects: 24,
+20 identical (no occlusion or region), 4 within (`anan` 2.2e-6 mm, `teste` 2.2e-6, `angels`
+5.7e-14, `mudra1` 2.8e-14); drawn length and filled area equal to Python's (to 1e-6 %).
+
+**Caching (`compose::Resolver`).** `Resolver::new(opts)` holds Python's caches across resolves
+(`resolve(project, source, diameters, sources_given)`, or `LoadedProject::resolve_with(&mut r,
+master_t)`); results are the uncached resolve's, byte for byte (the CLI's `--edit` checks every
+edited resolve against a fresh one). Keys are CONTENT hashes (`cache::hash_paths`, 128 bits over
+every path's flag, length and coordinate bits) where Python uses object identity, plus what
+Python's keys hold:
+
+| entry | key (Python's) | + here |
+|---|---|---|
+| shaped layer | source geometry, placed transform, effect stack (ids, enabled, params), page; with an enabled effect: pen line diameter, effect seed, asset-store version (`_shape_key`) | mode |
+| occluder mask | shaped geometry, diameter, margin (`OcclusionCache.mask`) | mode |
+| channel union | the chain of masks folded in, in order (`_Channel.sig`) | mode |
+| receiver union | its channels' signatures (`("|",) + sig`) | mode |
+| clip | receiver's shaped geometry + the union's signature (`clipped`) | retrace policy |
+
+Regions are not cached (as in Python); the layers under a region then hit the occlusion cache
+on content whenever the region's output did not change. The asset store's `version()` changes on
+every replace, as `asset_store.version()` does. Memory: one byte budget over every entry
+(default 1 GiB x `AXIBRIDGE_CACHE_BUDGET`), least-recently-used eviction, the entry just made
+always kept (Python: per-kind point budgets with LRU). An edit to one layer's effect parameter
+redoes that layer's shaping, then every mask, union and clip whose inputs changed: its own clip,
+and, if it occludes, its mask, the channel unions from it down, and the clips of every receiver
+below it; layers above, and masks of other occluders, hit.
+
+Timing (`bench_resolve.py --head`, load + resolve, min of 5, cold; 12-core Mac, load average
+2.1-2.6; "before" = the engine binary before this change; edits: min over 5 new values of
+one parameter, the resolve after a warm one):
+
+| project | Python | Rust before | Exact 1 thread | Exact parallel | Fast | one-parameter edit, Exact / Fast |
+|---|---|---|---|---|---|---|
+| teste | 2161 ms | 1153 ms | 1077 ms | 494 ms | 140 ms | mid-stack 7.5 / 4.4 ms; occluder (under a region) 318 / 128 ms |
+| anan | 10455 ms | 4925 ms | 4034 ms | 2130 ms | 323 ms | mid-stack 31 / 22 ms; occluder 1766 / 178 ms |
+| stone | 1466 ms | 1075 ms | 1082 ms | 372 ms | 374 ms | its only layer 365 / 359 ms |
+| mudra1 | 6181 ms | 163 ms | 153 ms | 92 ms | 41 ms | bottom layer 2.6 / 1.9 ms; occluder 62 / 21 ms |
+| earlobe | 65 ms | 1.8 ms | 1.7 ms | 1.9 ms | 1.9 ms | no effects |
+| anand | 18291 ms | 131 ms | 137 ms | 132 ms | 134 ms | mid-stack 33 / 33 ms |
+
+`stone` is one `offset_fill` (no occlusion: Fast has nothing to change; its levels run in
+parallel in both modes). `anand` is mostly load (SVG parsing). Every edited resolve was
+byte-identical to an uncached resolve of the edited project. Thread safety: `axengine stress`,
+50 uncached resolves each of `teste` and `anan`, Exact and Fast: one distinct output every time.
+
 ## What the app would need from this crate
 
 The public API an in-process caller has today (a list of what exists, not an integration
@@ -700,7 +846,12 @@ design):
 | `LoadedProject::merge_pen_library(&pens_json)` | `Session.pens()`: a machine pen library over the project's pens |
 | `LoadedProject::resolve() / resolve_at(master_t)` | `Session.resolved(master_t)` -> `compose::Resolve` |
 | `compose::Resolve::{Done(Vec<(layer id, Vec<Path>)>), Unsupported(Vec<String>)}` | resolved layers in Python's dict order, or what is not ported |
-| `compose::Project::from_json(&Value)`, `compose::resolve_project(project, source, diameters, sources_given)` | the compositor on caller-supplied geometry |
+| `compose::Project::from_json(&Value)`, `compose::resolve_project(project, source, diameters, sources_given)` | the compositor on caller-supplied geometry (Exact, uncached, every core) |
+| `compose::ResolveOptions { exactness, threads, keep_retraces }`, `compose::resolve_project_with(.., &opts)` | the same with a mode and a thread count |
+| `compose::Resolver::new(opts)` -> `resolve(..)`, `stats()`, `clear()`, `set_budget(bytes)`, `install(f)` | the compositor with caches across calls (and its own thread pool) |
+| `LoadedProject::resolve_with(&mut Resolver, master_t)` | a loaded project through a Resolver |
+| `context::Exactness::{Exact, Fast}`, `EffectContext.exactness` | the switch, as effects see it |
+| `tolerance::compare(a, b, filled_a, filled_b)` | drawn-linework comparison (the `--fast` harness) |
 | `image::assets::store()` (`load_dir`, `replace_all`) | the process-wide asset store the image modules read (load the project's `assets/` before resolving) |
 | `svg::read_svg(text) -> Vec<(layer id, Vec<Path>)>` | the snapshot reader on its own |
 | `tween::materialize_all(&Scene, &mut geo, master_t, &diameters)` | tween geometry into a geometry map |
@@ -708,10 +859,9 @@ design):
 | `geom::{Path, Layer, PathDocument, Pt}`, `context::EffectContext` | the IPR and the effect context |
 | `geom::poly` | GEOS 3.13.1 wrappers (shapely-exact) |
 
-Not there: caches (every resolve is cold; Python's shaped / occlusion / tween / gencache
-memos have no counterpart), saving (the crate never writes a project), plot-pass transforms,
-sheets and staging, clip-follow generators under a master t, and any thread safety beyond
-"one resolve per thread" (GEOS contexts are thread-local; the asset store is a global).
+Not there: tween and gencache memos (the Resolver caches shaping and occlusion), saving (the crate never writes a project), plot-pass transforms,
+sheets and staging, clip-follow generators under a master t, and more than one project per process at a time (the asset store is a global; a Resolver is
+`Send`, its parallel work is internal).
 
 ## RNG inventory
 
@@ -736,9 +886,8 @@ sheets and staging, clip-follow generators under a master t, and any thread safe
    scipy's `gaussian_filter` / `gaussian_filter1d` (`correlate1d`, reflect mode, truncate 4.0)
    and `distance_transform_edt`, and numpy's `tanh` / `arctan2` checked against libm. Same
    foundation as `magnetic_field`, `homeostat`, `venation` and `lineart_edges` (B).
-5. Caches: every Rust resolve is cold. A content-keyed shaped/occlusion memo like Python's is
-   the next speedup for an interactive host; tween and clip-follow regeneration already reuse
-   the ported generators.
+5. ~~Caches~~: done (`Resolver`, content-keyed). Not cached yet: regions, tween
+   materialisation, clip-follow regeneration.
 6. Re-run `parity.py`, `--image`, `--poly`, `--compose`, `--svg`, `--project` and `--tweens` on the
    Pi before trusting any port there (libm differs; the image foundation's resampling
    coefficients go through libm `sin`).

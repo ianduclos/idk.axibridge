@@ -58,12 +58,14 @@ struct Inner {
 
 pub struct AssetStore {
     inner: Mutex<Inner>,
+    /// `asset_store.version()`: bumped on every replace (cache keys use it)
+    version: std::sync::atomic::AtomicU64,
 }
 
 /// The process-wide store (`assets.asset_store`).
 pub fn store() -> &'static AssetStore {
     static S: OnceLock<AssetStore> = OnceLock::new();
-    S.get_or_init(|| AssetStore { inner: Mutex::new(Inner::default()) })
+    S.get_or_init(|| AssetStore { inner: Mutex::new(Inner::default()), version: Default::default() })
 }
 
 /// `SEQUENCE_FRAME_RE = r"^(.+#)\d{4,}\.[^.]+$"`: the prefix (with '#'), if any.
@@ -115,6 +117,12 @@ impl AssetStore {
             frames.sort();
         }
         *self.lock() = Inner { data, seq, ..Default::default() };
+        self.version.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// a counter that changes whenever the store's contents are replaced
+    pub fn version(&self) -> u64 {
+        self.version.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// `replace_all(assets)`

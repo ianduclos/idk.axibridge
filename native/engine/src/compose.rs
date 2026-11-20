@@ -19,11 +19,14 @@
 //!    every group channel it listens to; an occluder folds its mask
 //!    (`build_mask` with its margin) into each channel it targets.
 //!
-//! No caching (the Python caches are pure accelerators: their output is
-//! byte-identical to the uncached path ported here). GEOS calls go through
-//! [`crate::geom::poly`], issued in the same order with the same arguments,
-//! including shapely 2's in-place `prepare` state, which [`clip_paths`]
-//! leaves on the mask exactly as Python does.
+//! [`resolve_project`] is uncached; a [`Resolver`] holds Python's caches
+//! (content-keyed, see [`crate::cache`]) across resolves. Exact mode (the
+//! default) issues Python's GEOS calls through [`crate::geom::poly`] with the
+//! same arguments and consumes them in the same order, including shapely 2's
+//! in-place `prepare` state, which [`clip_paths`] leaves on the mask exactly
+//! as Python does; per-path and per-layer work runs in parallel and is
+//! assembled in input order. Fast mode ([`ResolveOptions::fast`]) swaps in
+//! the routes of PORTING.md "Two modes".
 //!
 //! Input: the project as `Project.model_dump(mode="json")` (= the saved
 //! `project.json` structure), pen line diameters by pen id, and the source
@@ -32,11 +35,15 @@
 //! return [`Resolve::Unsupported`] with the blocking module ids.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
+use rayon::prelude::*;
 use serde_json::Value;
 
-use crate::context::EffectContext;
-use crate::geom::poly::{self, Buffer, Geom, GeomLike, GeomOps, LINESTRING};
+use crate::cache::{paths_bytes, Hashed, Hasher128, Key, Kind, Stats, Store};
+use crate::context::{EffectContext, Exactness};
+use crate::geom::fast::{self, EdgeMask, Shapes};
+use crate::geom::poly::{self, Buffer, Frozen, Geom, GeomLike, GeomOps, ReadOnly, LINESTRING, MULTIPOLYGON, POLYGON};
 use crate::geom::{is_closed, Path, Pt};
 use crate::pyfloat;
 
@@ -278,27 +285,53 @@ pub fn apply_effect_stack(paths: Vec<Path>, steps: &[EffectStep], ctx: &EffectCo
 
 /// `compose.build_mask`: filled closed paths as even-odd polygons, every
 /// other path as a round band at the pen's half width, unioned, then
-/// buffered by the signed margin. `None` when empty.
+/// buffered by the signed margin. `None` when empty. (Exact.)
 pub fn build_mask(shaped: &[Path], line_diameter_mm: f64, margin_mm: f64) -> Result<Option<Geom>, String> {
-    let mut fill_polys: Vec<Geom> = Vec::new();
-    let mut stroke_geoms: Vec<Geom> = Vec::new();
+    build_mask_with(shaped, line_diameter_mm, margin_mm, Exactness::Exact)
+}
+
+enum MaskItem {
+    Fill(Geom),
+    Stroke(Geom),
+    Skip,
+}
+
+/// [`build_mask`] in either mode. Both: the per-path polygons / bands and the
+/// fill depths (`covers` of each fill's representative point by the larger
+/// fills, with a bounding-box reject that cannot change a `covers` answer)
+/// are computed in parallel, then consumed in Python's order, so the GEOS
+/// calls that build the mask, and the first error, are Python's. Fast also
+/// folds each run of same-parity fills with one `unary_union` (set-equal:
+/// unions commute within a run, `A - B - C = A - (B | C)`) and the final union
+/// as a tree of `unary_union`s (M3).
+pub fn build_mask_with(shaped: &[Path], line_diameter_mm: f64, margin_mm: f64, ex: Exactness)
+                       -> Result<Option<Geom>, String> {
     let half = pyfloat::max(line_diameter_mm, 0.01) / 2.0;
     // `.buffer(d)` METHOD calls: quad_segs=16 (not shapely.buffer's 8)
     let dflt = Buffer::METHOD;
-    for p in shaped {
+    let items: Vec<Result<MaskItem, String>> = shaped.par_iter().with_min_len(4).map(|p| {
         let pts = &p.points;
         if p.filled && p.is_closed() {
             let mut poly = Geom::polygon(pts)?;
             if !poly.is_valid()? {
                 poly = poly.buffer(0.0, &dflt)?;
             }
-            if !poly.is_empty() {
-                fill_polys.push(poly);
-            }
+            Ok(if poly.is_empty() { MaskItem::Skip } else { MaskItem::Fill(poly) })
         } else if pts.len() >= 2 {
-            stroke_geoms.push(Geom::line_string(pts)?.buffer(half, &dflt)?);
+            Ok(MaskItem::Stroke(Geom::line_string(pts)?.buffer(half, &dflt)?))
         } else if let Some(&(x, y)) = pts.first() {
-            stroke_geoms.push(Geom::point(x, y).buffer(half, &dflt)?);
+            Ok(MaskItem::Stroke(Geom::point(x, y).buffer(half, &dflt)?))
+        } else {
+            Ok(MaskItem::Skip)
+        }
+    }).collect();
+    let mut fill_polys: Vec<Geom> = Vec::new();
+    let mut stroke_geoms: Vec<Geom> = Vec::new();
+    for it in items {
+        match it? {
+            MaskItem::Fill(g) => fill_polys.push(g),
+            MaskItem::Stroke(g) => stroke_geoms.push(g),
+            MaskItem::Skip => {}
         }
     }
     let mut geoms: Vec<Geom> = Vec::new();
@@ -307,22 +340,55 @@ pub fn build_mask(shaped: &[Path], line_diameter_mm: f64, margin_mm: f64) -> Res
         let areas: Vec<f64> = fill_polys.iter().map(|g| g.area()).collect();
         let mut order: Vec<usize> = (0..fill_polys.len()).collect();
         order.sort_by(|&i, &j| areas[j].partial_cmp(&areas[i]).unwrap_or(std::cmp::Ordering::Equal));
-        let mut fill_mask: Option<Geom> = None;
-        for (k, &i) in order.iter().enumerate() {
-            let pt = fill_polys[i].representative_point()?;
+        let ro: Vec<ReadOnly> = fill_polys.iter().map(|g| g.read_only()).collect();
+        let boxes: Vec<(f64, f64, f64, f64)> = fill_polys.iter().map(|g| g.bounds()).collect();
+        let depths: Vec<Result<usize, String>> = (0..order.len()).into_par_iter().map(|k| {
+            let pt = ro[order[k]].get().representative_point()?;
+            let at = pt.coords().first().copied();
             let mut depth = 0usize;
             for &j in &order[..k] {
-                if fill_polys[j].covers(&pt)? {
+                if let Some((px, py)) = at {
+                    let b = boxes[j];
+                    if px < b.0 || px > b.2 || py < b.1 || py > b.3 {
+                        continue;
+                    }
+                }
+                if ro[j].get().covers_plain(&pt)? {
                     depth += 1;
                 }
             }
-            if depth % 2 == 0 {
-                fill_mask = Some(match fill_mask {
-                    None => fill_polys[i].clone(),
-                    Some(m) => m.union(&fill_polys[i])?,
-                });
-            } else if let Some(m) = fill_mask.take() {
-                fill_mask = Some(m.difference(&fill_polys[i])?);
+            Ok(depth)
+        }).collect();
+        drop(ro);
+        let mut fill_mask: Option<Geom> = None;
+        if ex.is_fast() {
+            let mut k = 0;
+            while k < order.len() {
+                let par = depths[k].clone()? % 2;
+                let mut e = k + 1;
+                while e < order.len() && matches!(depths[e], Ok(d) if d % 2 == par) {
+                    e += 1;
+                }
+                let run = if e - k == 1 { fill_polys[order[k]].clone() }
+                          else { poly::unary_union(order[k..e].iter().map(|&i| &fill_polys[i]))? };
+                fill_mask = if par == 0 {
+                    Some(match fill_mask { None => run, Some(m) => m.union(&run)? })
+                } else {
+                    match fill_mask { None => None, Some(m) => Some(m.difference(&run)?) }
+                };
+                k = e;
+            }
+        } else {
+            for (k, &i) in order.iter().enumerate() {
+                let depth = depths[k].clone()?;
+                if depth % 2 == 0 {
+                    fill_mask = Some(match fill_mask {
+                        None => fill_polys[i].clone(),
+                        Some(m) => m.union(&fill_polys[i])?,
+                    });
+                } else if let Some(m) = fill_mask.take() {
+                    fill_mask = Some(m.difference(&fill_polys[i])?);
+                }
             }
         }
         if let Some(m) = fill_mask {
@@ -335,11 +401,25 @@ pub fn build_mask(shaped: &[Path], line_diameter_mm: f64, margin_mm: f64) -> Res
     if geoms.is_empty() {
         return Ok(None);
     }
-    let mut mask = poly::unary_union(&geoms)?;
+    let mut mask = if ex.is_fast() { tree_union(&geoms)? } else { poly::unary_union(&geoms)? };
     if margin_mm != 0.0 {
         mask = mask.buffer(margin_mm, &dflt)?;
     }
     Ok(if mask.is_empty() { None } else { Some(mask) })
+}
+
+/// Fast: `unary_union` as a tree (chunks in parallel, then their union).
+/// Set-equal to one `unary_union`; vertex order and starting points differ.
+fn tree_union(geoms: &[Geom]) -> Result<Geom, String> {
+    if geoms.len() <= 64 {
+        return poly::unary_union(geoms);
+    }
+    let ro: Vec<ReadOnly> = geoms.iter().map(|g| g.read_only()).collect();
+    let chunk = (geoms.len() / (rayon::current_num_threads() * 2)).max(32);
+    let mid: Vec<Result<Geom, String>> = ro.par_chunks(chunk).map(|c| poly::unary_union(c.iter().map(|r| r.get())))
+        .collect();
+    let mid = mid.into_iter().collect::<Result<Vec<_>, _>>()?;
+    poly::unary_union(&mid)
 }
 
 /// `compose._dedupe`
@@ -364,6 +444,35 @@ fn line_pieces(g: &Geom) -> Vec<Vec<Pt>> {
         .collect()
 }
 
+fn bbox_of(pts: &[Pt]) -> (f64, f64, f64, f64) {
+    let (mut lx, mut ly, mut hx, mut hy) = (pts[0].0, pts[0].1, pts[0].0, pts[0].1);
+    for &(x, y) in &pts[1..] {
+        // np.minimum / np.maximum (no NaN in real geometry)
+        if x < lx { lx = x; }
+        if y < ly { ly = y; }
+        if x > hx { hx = x; }
+        if y > hy { hy = y; }
+    }
+    (lx, ly, hx, hy)
+}
+
+fn boxes_meet(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
+    !(a.2 < b.0 || a.0 > b.2 || a.3 < b.1 || a.1 > b.3)
+}
+
+/// GEOS line pieces as output paths: `_dedupe`, >= 2 points, the
+/// survived-closed `filled` rule.
+fn pieces_into(g: &Geom, filled: bool, out: &mut Vec<Path>) {
+    for piece in line_pieces(g) {
+        let d = dedupe(&piece);
+        if d.len() < 2 {
+            continue;
+        }
+        let f = filled && is_closed(&d);
+        out.push(Path::new(d, f));
+    }
+}
+
 /// `compose.clip_paths`: subtract a mask from pen-down geometry. Prepares the
 /// mask in place (as `shapely.prepare` does). The vectorised Python's two
 /// rejects (bounds, prepared `intersects`) are pure filters and are kept;
@@ -373,74 +482,242 @@ pub fn clip_paths(shaped: &[Path], mask: &mut Geom) -> Result<Vec<Path>, String>
         return Ok(shaped.to_vec());
     }
     mask.prepare();
-    let (mnx, mny, mxx, mxy) = mask.bounds();
-    let mut out = Vec::new();
-    for p in shaped {
+    clip_paths_shared(shaped, mask)
+}
+
+/// [`clip_paths`] on a mask that is not marked prepared afterwards (a cached
+/// one): dots go through a prepared engine made for this call, as Python's
+/// would through the mask it prepared.
+///
+/// The identical-output speedup (both modes; L2 in the spike): paths run in
+/// parallel, and a path is subtracted only from the mask's polygons whose
+/// bounding box meets its own (a MultiPolygon of those parts, or the one
+/// part). Whether the path meets the mask is the same question asked part by
+/// part. Dots are decided on the calling thread with the prepared mask, as
+/// in Python. Results are assembled in path order; the first error is the
+/// first path's.
+pub fn clip_paths_shared(shaped: &[Path], mask: &Geom) -> Result<Vec<Path>, String> {
+    if mask.is_empty() {
+        return Ok(shaped.to_vec());
+    }
+    let prep = mask.prepared_ref();
+    let mb = mask.bounds();
+    let polygonal = matches!(mask.type_id(), POLYGON | MULTIPOLYGON);
+    let parts = if polygonal { mask.parts() } else { Vec::new() };
+    let pro: Vec<ReadOnly> = parts.iter().map(|p| p.read_only()).collect();
+    let boxes: Vec<(f64, f64, f64, f64)> = parts.iter().map(|p| p.bounds()).collect();
+    let whole = mask.read_only();
+    // None = a dot inside the mask's box (decided below, on this thread)
+    let lines: Vec<Option<Result<Vec<Path>, String>>> = shaped.par_iter().with_min_len(8).map(|p| {
         let pts = &p.points;
         if pts.is_empty() {
-            return Err("clip_paths: a path has no points".into());
+            return Some(Err("clip_paths: a path has no points".into()));
         }
-        let (mut lx, mut ly, mut hx, mut hy) = (pts[0].0, pts[0].1, pts[0].0, pts[0].1);
-        for &(x, y) in &pts[1..] {
-            // np.minimum / np.maximum (no NaN in real geometry)
-            if x < lx { lx = x; }
-            if y < ly { ly = y; }
-            if x > hx { hx = x; }
-            if y > hy { hy = y; }
-        }
-        let in_box = !(hx < mnx || lx > mxx || hy < mny || ly > mxy);
-        if !in_box {
-            out.push(p.clone());
-            continue;
+        let pb = bbox_of(pts);
+        if !boxes_meet(pb, mb) {
+            return Some(Ok(vec![p.clone()]));
         }
         if pts.len() == 1 {
-            if !mask.covers(&Geom::point(pts[0].0, pts[0].1))? {
-                out.push(p.clone());
-            }
-            continue;
+            return None;
         }
-        let line = Geom::line_string(pts)?;
-        if !mask.intersects(&line)? {
-            out.push(p.clone());
-            continue;
-        }
-        let diff = line.difference(&*mask)?;
-        for piece in line_pieces(&diff) {
-            let d = dedupe(&piece);
-            if d.len() < 2 {
-                continue;
+        Some((|| {
+            let line = Geom::line_string(pts)?;
+            let mut out = Vec::new();
+            let diff = if polygonal {
+                let hits: Vec<usize> = (0..boxes.len()).filter(|&i| boxes_meet(pb, boxes[i])).collect();
+                let mut meets = false;
+                for &i in &hits {
+                    if pro[i].get().intersects_plain(&line)? {
+                        meets = true;
+                        break;
+                    }
+                }
+                if !meets {
+                    return Ok(vec![p.clone()]);
+                }
+                if hits.len() == 1 {
+                    line.difference(&pro[hits[0]].get())?
+                } else {
+                    let sub = Geom::multi(MULTIPOLYGON, hits.iter().map(|&i| pro[i].get().to_owned_geom()).collect())?;
+                    line.difference(&sub)?
+                }
+            } else {
+                if !whole.get().intersects_plain(&line)? {
+                    return Ok(vec![p.clone()]);
+                }
+                line.difference(&whole.get())?
+            };
+            pieces_into(&diff, p.filled, &mut out);
+            Ok(out)
+        })())
+    }).collect();
+    let mut out = Vec::new();
+    for (p, r) in shaped.iter().zip(lines) {
+        match r {
+            Some(r) => out.extend(r?),
+            None => {
+                if !prep.covers(&Geom::point(p.points[0].0, p.points[0].1))? {
+                    out.push(p.clone());
+                }
             }
-            let filled = p.filled && is_closed(&d);
-            out.push(Path::new(d, filled));
         }
     }
     Ok(out)
 }
 
-/// `compose.clip_paths_inside`: keep only the pieces inside the mask.
+/// `compose.clip_paths_inside`: keep only the pieces inside the mask. Lines
+/// in parallel (the same `intersection` call per path), dots on the calling
+/// thread with the mask's own (possibly prepared) predicate, in path order.
 pub fn clip_paths_inside(shaped: &[Path], mask: &Geom) -> Result<Vec<Path>, String> {
-    let mut out = Vec::new();
-    for p in shaped {
+    let whole = mask.read_only();
+    let lines: Vec<Option<Result<Vec<Path>, String>>> = shaped.par_iter().with_min_len(8).map(|p| {
         if p.points.len() == 1 {
-            if mask.covers(&Geom::point(p.points[0].0, p.points[0].1))? {
-                out.push(p.clone());
-            }
-            continue;
+            return None;
         }
-        let hit = Geom::line_string(&p.points)?.intersection(mask)?;
-        if hit.is_empty() {
-            continue;
-        }
-        for piece in line_pieces(&hit) {
-            let d = dedupe(&piece);
-            if d.len() < 2 {
-                continue;
+        Some((|| {
+            let hit = Geom::line_string(&p.points)?.intersection(&whole.get())?;
+            let mut out = Vec::new();
+            if !hit.is_empty() {
+                pieces_into(&hit, p.filled, &mut out);
             }
-            let filled = p.filled && is_closed(&d);
-            out.push(Path::new(d, filled));
+            Ok(out)
+        })())
+    }).collect();
+    let mut out = Vec::new();
+    for (p, r) in shaped.iter().zip(lines) {
+        match r {
+            Some(r) => out.extend(r?),
+            None => {
+                if mask.covers(&Geom::point(p.points[0].0, p.points[0].1))? {
+                    out.push(p.clone());
+                }
+            }
         }
     }
     Ok(out)
+}
+
+/// A mask as plain coordinates for the Fast routes, with its line clipper
+/// (built on first use) and each polygon's box (for the GEOS fallback).
+pub struct FastMask {
+    pub shapes: Shapes,
+    boxes: Vec<(f64, f64, f64, f64)>,
+    edge: std::sync::OnceLock<EdgeMask>,
+}
+
+impl FastMask {
+    pub fn new(shapes: Shapes) -> FastMask {
+        let boxes = shapes.iter().map(|s| bbox_of(&s[0])).collect();
+        FastMask { shapes, boxes, edge: std::sync::OnceLock::new() }
+    }
+    pub fn from_geom(g: &Geom) -> FastMask {
+        FastMask::new(fast::shapes_of(g))
+    }
+    pub fn edges(&self) -> &EdgeMask {
+        self.edge.get_or_init(|| EdgeMask::new(&self.shapes, 0.5))
+    }
+    pub fn coords(&self) -> usize {
+        fast::ring_count(&self.shapes)
+    }
+    /// the polygons whose box meets `b`, as GEOS (the retrace fallback)
+    fn geos_near(&self, b: (f64, f64, f64, f64)) -> Result<Option<Geom>, String> {
+        let near: Vec<Vec<Vec<Pt>>> = self.shapes.iter().zip(&self.boxes).filter(|(_, sb)| boxes_meet(b, **sb))
+            .map(|(s, _)| s.clone()).collect();
+        fast::to_geom(&near)
+    }
+}
+
+/// Fast (L7): the outside and inside pieces of every path against a mask,
+/// through the purpose-built clipper, in parallel, in path order. Untouched
+/// paths keep their object (outside) or become one deduped piece (inside),
+/// as GEOS's difference / intersection would give them. A touched path that
+/// retraces itself goes through GEOS instead (which dissolves the retrace),
+/// unless `keep_retraces`. `want_inside = false` skips building the inside.
+/// The third list: per input path, whether it touches or lies inside the mask.
+pub fn clip_fast(shaped: &[Path], mask: &FastMask, keep_retraces: bool, want_inside: bool)
+                 -> Result<(Vec<Path>, Vec<Path>, Vec<bool>), String> {
+    if mask.shapes.is_empty() {
+        return Ok((shaped.to_vec(), Vec::new(), vec![false; shaped.len()]));
+    }
+    let em = mask.edges();
+    let chunk = (shaped.len() / (rayon::current_num_threads() * 4)).max(1);
+    let res: Vec<Result<(Vec<Path>, Vec<Path>, Vec<bool>), String>> = shaped.par_chunks(chunk).map(|c| {
+        let mut s = em.scratch();
+        let (mut outside, mut inside, mut meets) = (Vec::new(), Vec::new(), Vec::with_capacity(c.len()));
+        for p in c {
+            meets.push(true);
+            let pts = &p.points;
+            if pts.is_empty() {
+                return Err("clip_paths: a path has no points".into());
+            }
+            if pts.len() == 1 {
+                if em.covers(pts[0], &mut s) { inside.push(p.clone()) } else { outside.push(p.clone()) }
+                continue;
+            }
+            let pb = bbox_of(pts);
+            if !boxes_meet(pb, em.bbox) {
+                outside.push(p.clone());
+                *meets.last_mut().unwrap() = false;
+                continue;
+            }
+            match em.split(pts, &mut s) {
+                Err(false) => {
+                    outside.push(p.clone());
+                    *meets.last_mut().unwrap() = false;
+                }
+                Err(true) => {
+                    if want_inside {
+                        let d = dedupe(pts);
+                        if d.len() >= 2 {
+                            let f = p.filled && is_closed(&d);
+                            inside.push(Path::new(d, f));
+                        }
+                    }
+                }
+                Ok(pieces) => {
+                    // GEOS on the nearby polygons for a path that meets itself
+                    // where it matters: a retrace (GEOS dissolves it, unless
+                    // `keep_retraces`), or a filled path that crosses / touches
+                    // itself (GEOS cuts it at that node, and which pieces come
+                    // out closed decides which stay filled)
+                    let (retrace, touch) = fast::self_contact(pts, p.filled);
+                    if (retrace && !keep_retraces) || touch {
+                        let line = Geom::line_string(pts)?;
+                        match mask.geos_near(pb)? {
+                            None => outside.push(p.clone()),
+                            Some(sub) => {
+                                pieces_into(&line.difference(&sub)?, p.filled, &mut outside);
+                                if want_inside {
+                                    pieces_into(&line.intersection(&sub)?, p.filled, &mut inside);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    for pc in pieces {
+                        if pc.inside && !want_inside {
+                            continue;
+                        }
+                        let d = dedupe(&pc.pts);
+                        if d.len() < 2 {
+                            continue;
+                        }
+                        let f = p.filled && is_closed(&d);
+                        if pc.inside { inside.push(Path::new(d, f)) } else { outside.push(Path::new(d, f)) }
+                    }
+                }
+            }
+        }
+        Ok((outside, inside, meets))
+    }).collect();
+    let (mut outside, mut inside, mut meets) = (Vec::new(), Vec::new(), Vec::new());
+    for r in res {
+        let (o, i, m) = r?;
+        outside.extend(o);
+        inside.extend(i);
+        meets.extend(m);
+    }
+    Ok((outside, inside, meets))
 }
 
 /// `compose.region_stitch_paths` (the 'continuous' region boundary).
@@ -551,20 +828,176 @@ pub fn unsupported(project: &Project, sources_given: bool) -> Result<Vec<String>
     Ok(missing.into_iter().collect())
 }
 
-struct Channel {
-    mask: Geom,
+/// How a resolve runs (PORTING.md "Two modes").
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolveOptions {
+    /// Exact (default): bit-identical to Python. Fast: the polygon routes
+    /// within 0.05 mm.
+    pub exactness: Exactness,
+    /// worker threads: 0 = every core (the default), 1 = one thread. Never
+    /// reaches the output.
+    pub threads: usize,
+    /// Fast only: keep the stretches of a touched path that retrace
+    /// themselves (drawn twice, faithful to the source) instead of
+    /// dissolving them as GEOS does (the default).
+    pub keep_retraces: bool,
 }
 
-/// `compose.resolve_project(project, source_geometry, pens)` without caches.
-/// `diameters`: pen id -> line diameter (mm), `Session.pens()`. With
-/// `sources_given`, generator layers resolve from the supplied geometry even
-/// when their generator is not ported (compositor-only parity).
+impl Default for ResolveOptions {
+    fn default() -> Self {
+        ResolveOptions { exactness: Exactness::Exact, threads: 0, keep_retraces: false }
+    }
+}
+
+impl ResolveOptions {
+    pub fn fast() -> Self {
+        ResolveOptions { exactness: Exactness::Fast, ..Default::default() }
+    }
+}
+
+/// A channel or receiver mask, in the mode's representation.
+#[derive(Clone)]
+pub(crate) enum Mask {
+    Exact(Arc<Frozen>),
+    Fast(Arc<FastMask>),
+}
+
+impl Mask {
+    fn bytes(&self) -> usize {
+        match self {
+            Mask::Exact(g) => 64 + 32 * fast::ring_count(&fast::shapes_of(g.get())),
+            Mask::Fast(m) => 64 + 16 * m.coords(),
+        }
+    }
+}
+
+/// what the cache holds
+#[derive(Clone)]
+pub(crate) enum CacheVal {
+    Paths(Hashed),
+    Mask(Option<Mask>),
+}
+
+fn cache_bytes(v: &CacheVal) -> usize {
+    match v {
+        CacheVal::Paths(h) => paths_bytes(&h.paths),
+        CacheVal::Mask(None) => 64,
+        CacheVal::Mask(Some(m)) => m.bytes(),
+    }
+}
+
+struct Channel {
+    mask: Mask,
+    /// content key of everything folded in, in order (Python's `_Channel.sig`)
+    sig: Key,
+}
+
+/// Default cache budget: 1 GiB, scaled like Python's budgets by the
+/// `AXIBRIDGE_CACHE_BUDGET` env float.
+pub fn default_cache_budget() -> usize {
+    let k = std::env::var("AXIBRIDGE_CACHE_BUDGET").ok().and_then(|v| v.parse::<f64>().ok())
+        .filter(|k| k.is_finite() && *k >= 0.0).unwrap_or(1.0);
+    (k * (1u64 << 30) as f64) as usize
+}
+
+/// The compositor with a memory: holds the caches (and the thread pool)
+/// across resolves, so an edit redoes only what depends on it. Keys follow
+/// Python's (see [`crate::cache`]): a layer's shaped geometry on its source,
+/// placed transform, effect stack, page, and (with an enabled effect) pen
+/// width, effect seed, asset version and mode; an occluder's mask on its
+/// shaped geometry, pen width and margin; channel unions on the masks folded
+/// in, in order; a receiver's clip on its shaped geometry and the union it
+/// receives. Results are the uncached resolve's, byte for byte.
+pub struct Resolver {
+    pub opts: ResolveOptions,
+    pool: Option<rayon::ThreadPool>,
+    store: Store<CacheVal>,
+}
+
+impl Resolver {
+    pub fn new(opts: ResolveOptions) -> Result<Resolver, String> {
+        Resolver::with_budget(opts, default_cache_budget())
+    }
+
+    pub fn with_budget(opts: ResolveOptions, budget_bytes: usize) -> Result<Resolver, String> {
+        let pool = make_pool(opts.threads)?;
+        Ok(Resolver { opts, pool, store: Store::new(budget_bytes) })
+    }
+
+    /// `compose.resolve_project` with this resolver's caches.
+    pub fn resolve(&mut self, project: &Project, source: &HashMap<String, Vec<Path>>,
+                   diameters: &HashMap<String, f64>, sources_given: bool) -> Result<Resolve, String> {
+        let opts = self.opts.clone();
+        let store = &mut self.store;
+        run_in(&self.pool, || resolve_inner(project, source, diameters, sources_given, &opts, Some(store)))
+    }
+
+    pub fn stats(&self) -> Stats {
+        self.store.stats
+    }
+
+    pub fn clear(&mut self) {
+        self.store.clear();
+    }
+
+    pub fn set_budget(&mut self, bytes: usize) {
+        self.store.set_budget(bytes);
+    }
+
+    /// run `f` on this resolver's thread pool (e.g. tween materialisation)
+    pub fn install<R: Send>(&self, f: impl FnOnce() -> R + Send) -> R {
+        run_in(&self.pool, f)
+    }
+}
+
+fn make_pool(threads: usize) -> Result<Option<rayon::ThreadPool>, String> {
+    if threads == 0 {
+        return Ok(None);
+    }
+    rayon::ThreadPoolBuilder::new().num_threads(threads).build().map(Some).map_err(|e| e.to_string())
+}
+
+fn run_in<R: Send>(pool: &Option<rayon::ThreadPool>, f: impl FnOnce() -> R + Send) -> R {
+    match pool {
+        Some(p) => p.install(f),
+        None => f(),
+    }
+}
+
+/// `compose.resolve_project(project, source_geometry, pens)` without caches,
+/// Exact, on every core. `diameters`: pen id -> line diameter (mm),
+/// `Session.pens()`. With `sources_given`, generator layers resolve from the
+/// supplied geometry even when their generator is not ported
+/// (compositor-only parity).
 pub fn resolve_project(project: &Project, source: &HashMap<String, Vec<Path>>, diameters: &HashMap<String, f64>,
                        sources_given: bool) -> Result<Resolve, String> {
+    resolve_project_with(project, source, diameters, sources_given, &ResolveOptions::default())
+}
+
+/// [`resolve_project`] with options, uncached.
+pub fn resolve_project_with(project: &Project, source: &HashMap<String, Vec<Path>>,
+                            diameters: &HashMap<String, f64>, sources_given: bool, opts: &ResolveOptions)
+                            -> Result<Resolve, String> {
+    let pool = make_pool(opts.threads)?;
+    run_in(&pool, || resolve_inner(project, source, diameters, sources_given, opts, None))
+}
+
+fn effects_key(h: &mut Hasher128, steps: &[EffectStep]) {
+    h.u64(steps.len() as u64);
+    for s in steps {
+        // serde_json's Map is ordered by key: a canonical text of the params
+        h.str(&s.effect).u64(s.enabled as u64).str(&s.params.to_string());
+    }
+}
+
+fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diameters: &HashMap<String, f64>,
+                 sources_given: bool, opts: &ResolveOptions, mut cache: Option<&mut Store<CacheVal>>)
+                 -> Result<Resolve, String> {
     let missing = unsupported(project, sources_given)?;
     if !missing.is_empty() {
         return Ok(Resolve::Unsupported(missing));
     }
+    let ex = opts.exactness;
     let placed = project.placed()?;
     let page = project.page;
     let no_source: Vec<Path> = Vec::new();
@@ -577,103 +1010,387 @@ pub fn resolve_project(project: &Project, source: &HashMap<String, Vec<Path>>, d
         seed: layer_effect_seed(l),
         page: Some(page),
         line_diameter_mm: diameter(l),
+        exactness: ex,
     };
+    let asset_version = crate::image::assets::store().version();
 
-    // 1. shape every visible layer (regions are a payload for those below)
-    let mut shaped: HashMap<&str, Vec<Path>> = HashMap::new();
-    for (l, (tf, vis)) in project.layers.iter().zip(&placed) {
-        if l.animation_owner_id.is_some() || !vis || l.region {
-            continue;
+    // 1. shape every visible layer (regions are a payload for those below),
+    // layers in parallel: each layer's shaping depends on that layer alone
+    let todo: Vec<usize> = project.layers.iter().zip(&placed).enumerate()
+        .filter(|(_, (l, (_, vis)))| !(l.animation_owner_id.is_some() || !*vis || l.region)).map(|(i, _)| i).collect();
+    let keys: Vec<Option<Key>> = if cache.is_some() {
+        todo.par_iter().map(|&i| {
+            let (l, (tf, _)) = (&project.layers[i], &placed[i]);
+            let src = source.get(&l.id).unwrap_or(&no_source);
+            let mut h = Hasher128::new();
+            h.str("shape").key(crate::cache::hash_paths(src));
+            for v in [tf.a, tf.b, tf.c, tf.d, tf.e, tf.f, page.0, page.1, page.2, page.3] {
+                h.f64(v);
+            }
+            effects_key(&mut h, &l.effects);
+            if l.effects.iter().any(|s| s.enabled) {
+                h.f64(diameter(l)).u64(layer_effect_seed(l) as u64).u64(asset_version).u64(ex as u64);
+            }
+            Some(h.finish())
+        }).collect()
+    } else {
+        vec![None; todo.len()]
+    };
+    let mut hits: Vec<Option<Hashed>> = vec![None; todo.len()];
+    if let Some(c) = cache.as_deref_mut() {
+        for (k, key) in keys.iter().enumerate() {
+            if let Some(CacheVal::Paths(h)) = c.get(Kind::Shaped, key.unwrap()) {
+                hits[k] = Some(h);
+            }
         }
-        let src = source.get(&l.id).unwrap_or(&no_source);
-        let out = apply_effect_stack(transform_paths(src, tf), &l.effects, &ctx_for(l, tf))?;
-        shaped.insert(&l.id, out);
     }
+    let computed: Vec<Option<Result<Vec<Path>, String>>> = todo.par_iter().zip(&hits).map(|(&i, hit)| {
+        if hit.is_some() {
+            return None;
+        }
+        let (l, (tf, _)) = (&project.layers[i], &placed[i]);
+        let src = source.get(&l.id).unwrap_or(&no_source);
+        Some(apply_effect_stack(transform_paths(src, tf), &l.effects, &ctx_for(l, tf)))
+    }).collect();
+    let mut shaped: HashMap<&str, Hashed> = HashMap::new();
+    for ((&i, hit), (got, key)) in todo.iter().zip(hits).zip(computed.into_iter().zip(&keys)) {
+        let l = &project.layers[i];
+        let h = match (hit, got) {
+            (Some(h), _) => h,
+            (None, Some(r)) => {
+                let paths = r?;
+                let h = if cache.is_some() { Hashed::new(paths) } else { Hashed { paths: Arc::new(paths), key: Key(0) } };
+                if let (Some(c), Some(k)) = (cache.as_deref_mut(), key) {
+                    let v = CacheVal::Paths(h.clone());
+                    let b = cache_bytes(&v);
+                    c.put(Kind::Shaped, *k, v, b);
+                }
+                h
+            }
+            (None, None) => unreachable!(),
+        };
+        shaped.insert(&l.id, h);
+    }
+    let rehash = |paths: Vec<Path>, cached: bool| -> Hashed {
+        if cached { Hashed::new(paths) } else { Hashed { paths: Arc::new(paths), key: Key(0) } }
+    };
+    let cached = cache.is_some();
 
-    // 1.5 regions, bottom -> top
+    // 1.5 regions, bottom -> top (not cached, as in Python: their output is a
+    // fresh list each resolve; the occlusion cache still hits on its content)
     for (r_idx, (region, (tf, vis))) in project.layers.iter().zip(&placed).enumerate() {
         if !(*vis && region.region) {
             continue;
         }
         let src = source.get(&region.id).unwrap_or(&no_source);
-        let Some(mut mask) = build_mask(&transform_paths(src, tf), diameter(region), 0.0)? else { continue };
+        let Some(mut mask) = build_mask_with(&transform_paths(src, tf), diameter(region), 0.0, ex)? else { continue };
+        let fmask = if ex.is_fast() { Some(FastMask::from_geom(&mask)) } else { None };
         let ctx = ctx_for(region, tf);
         for below in &project.layers[..r_idx] {
             let Some(cur) = shaped.get(below.id.as_str()) else { continue };
             if region.region_continuous {
-                let next = region_stitch_paths(cur, &mask, &region.effects, &ctx)?;
-                shaped.insert(&below.id, next);
+                let next = region_stitch_paths(&cur.paths, &mask, &region.effects, &ctx)?;
+                shaped.insert(&below.id, rehash(next, cached));
                 continue;
             }
-            let inside = clip_paths_inside(cur, &mask)?;
-            if inside.is_empty() {
-                continue;
-            }
-            let mut next = clip_paths(cur, &mut mask)?;
-            next.extend(apply_effect_stack(inside, &region.effects, &ctx)?);
-            shaped.insert(&below.id, next);
+            let mut next = if let Some(fm) = &fmask {
+                // Fast: the clipper (L7) cuts the outside pieces. The inside
+                // pieces feed the region's effect stack, whose output depends
+                // on how the pieces are cut (GEOS splits a line where it
+                // crosses itself and joins the pieces across a closed path's
+                // seam; a per-piece effect then draws them differently), so
+                // with an enabled effect they come from GEOS's own
+                // intersection, run only on the paths the clipper found
+                // touching or inside the region (the same call per path as
+                // Exact). Without an effect they are linework and the clipper
+                // gives them too.
+                let has_effects = region.effects.iter().any(|e| e.enabled);
+                let (outside, inside, meets) = clip_fast(&cur.paths, fm, opts.keep_retraces, !has_effects)?;
+                let inside = if has_effects {
+                    let near: Vec<Path> = cur.paths.iter().zip(&meets).filter(|(_, m)| **m).map(|(p, _)| p.clone()).collect();
+                    clip_paths_inside(&near, &mask)?
+                } else {
+                    inside
+                };
+                if inside.is_empty() {
+                    continue;
+                }
+                let mut next = outside;
+                next.extend(apply_effect_stack(inside, &region.effects, &ctx)?);
+                next
+            } else {
+                let inside = clip_paths_inside(&cur.paths, &mask)?;
+                if inside.is_empty() {
+                    continue;
+                }
+                let mut next = clip_paths(&cur.paths, &mut mask)?;
+                next.extend(apply_effect_stack(inside, &region.effects, &ctx)?);
+                next
+            };
+            next.shrink_to_fit();
+            shaped.insert(&below.id, rehash(next, cached));
         }
     }
 
-    // 2. occlusion, top -> bottom, per channel
-    let mut resolved: Vec<(String, Vec<Path>)> = Vec::new();
-    let mut global: Option<Channel> = None;
-    let mut groups: Vec<(String, Channel)> = Vec::new();
-    for (l, (_, vis)) in project.layers.iter().zip(&placed).rev() {
-        if l.animation_owner_id.is_some() || !vis {
-            continue;
-        }
-        if l.region {
-            resolved.push((l.id.clone(), Vec::new()));
-            continue;
-        }
-        let s = &shaped[l.id.as_str()];
-        let mut parts: Vec<&Geom> = Vec::new();
-        if let Some(g) = &global {
-            parts.push(&g.mask);
-        }
-        for g in &l.receives_groups {
-            if let Some((_, ch)) = groups.iter().find(|(k, _)| k == g) {
-                parts.push(&ch.mask);
+    // 2. occlusion, top -> bottom, per channel. A mask depends only on its
+    // occluder's shaped geometry and a clip only on its receiver's shaped
+    // geometry and the channels above it, so the work runs in three phases:
+    // (a) every occluder's mask, in parallel; (b) the channel unions, in
+    // order (each grows the one before); (c) every receiver's union and clip,
+    // in parallel. Same calls, same arguments, results in layer order.
+    let order: Vec<usize> = (0..project.layers.len()).rev()
+        .filter(|&i| project.layers[i].animation_owner_id.is_none() && placed[i].1).collect();
+
+    // (a) masks
+    let occluders: Vec<usize> = order.iter().copied()
+        .filter(|&i| !project.layers[i].region && project.layers[i].occluder).collect();
+    let mkeys: Vec<Key> = occluders.iter().map(|&i| {
+        let l = &project.layers[i];
+        Hasher128::new().str("mask").key(shaped[l.id.as_str()].key).f64(diameter(l)).f64(l.occlusion_margin_mm)
+            .u64(ex as u64).finish()
+    }).collect();
+    let mut masks: Vec<Option<Option<Mask>>> = vec![None; occluders.len()];
+    if let Some(c) = cache.as_deref_mut() {
+        for (k, key) in mkeys.iter().enumerate() {
+            if let Some(CacheVal::Mask(m)) = c.get(Kind::Mask, *key) {
+                masks[k] = Some(m);
             }
         }
-        let clipped = if l.receives_occlusion && !parts.is_empty() {
-            let mut m = poly::unary_union(parts)?;
-            clip_paths(s, &mut m)?
-        } else {
-            s.clone()
+    }
+    let built: Vec<Option<Result<Option<Mask>, String>>> = occluders.par_iter().zip(&masks).map(|(&i, hit)| {
+        if hit.is_some() {
+            return None;
+        }
+        let l = &project.layers[i];
+        Some(build_mask_with(&shaped[l.id.as_str()].paths, diameter(l), l.occlusion_margin_mm, ex).map(|b| {
+            b.map(|g| if ex.is_fast() { Mask::Fast(Arc::new(FastMask::from_geom(&g))) }
+                      else { Mask::Exact(Arc::new(Frozen::new(g))) })
+        }))
+    }).collect();
+    // consumed in layer order below, so the first error is the top-most one
+    let mut built: Vec<Option<Result<Option<Mask>, String>>> = built;
+
+    // (b) channels, top -> bottom; each receiver records what it listens to
+    struct Recv {
+        layer: usize,
+        parts: Vec<(Mask, Key)>,
+    }
+    let mut receivers: Vec<Recv> = Vec::new();
+    let mut global: Option<Channel> = None;
+    let mut groups: Vec<(String, Channel)> = Vec::new();
+    let mut occ_k = 0usize;
+    for &i in &order {
+        let l = &project.layers[i];
+        if l.region {
+            continue;
+        }
+        if l.receives_occlusion {
+            let mut parts: Vec<(Mask, Key)> = Vec::new();
+            if let Some(g) = &global {
+                parts.push((g.mask.clone(), g.sig));
+            }
+            for g in &l.receives_groups {
+                if let Some((_, ch)) = groups.iter().find(|(k, _)| k == g) {
+                    parts.push((ch.mask.clone(), ch.sig));
+                }
+            }
+            if !parts.is_empty() {
+                receivers.push(Recv { layer: i, parts });
+            }
+        }
+        if !l.occluder {
+            continue;
+        }
+        let k = occ_k;
+        occ_k += 1;
+        let m = match masks[k].take() {
+            Some(m) => m,
+            None => {
+                let m = built[k].take().unwrap()?;
+                if let Some(c) = cache.as_deref_mut() {
+                    let v = CacheVal::Mask(m.clone());
+                    let b = cache_bytes(&v);
+                    c.put(Kind::Mask, mkeys[k], v, b);
+                }
+                m
+            }
         };
-        resolved.push((l.id.clone(), if l.draw { clipped } else { Vec::new() }));
-        if l.occluder {
-            if let Some(m) = build_mask(s, diameter(l), l.occlusion_margin_mm)? {
-                let targets: Vec<Option<&String>> =
-                    if l.occlude_groups.is_empty() { vec![None] } else { l.occlude_groups.iter().map(Some).collect() };
-                for g in targets {
-                    let prev = match g {
-                        None => global.as_ref(),
-                        Some(k) => groups.iter().find(|(n, _)| n == k).map(|(_, c)| c),
+        let Some(m) = m else { continue };
+        let mkey = mkeys[k];
+        let targets: Vec<Option<&String>> =
+            if l.occlude_groups.is_empty() { vec![None] } else { l.occlude_groups.iter().map(Some).collect() };
+        for g in targets {
+            let prev = match g {
+                None => global.as_ref(),
+                Some(k) => groups.iter().find(|(n, _)| n == k).map(|(_, c)| c),
+            };
+            let merged = match prev {
+                None => Channel { mask: m.clone(), sig: Hasher128::new().str("ch").key(mkey).finish() },
+                Some(p) => {
+                    let sig = Hasher128::new().str("grow").key(p.sig).key(mkey).finish();
+                    let got = match cache.as_deref_mut() {
+                        Some(c) => match c.get(Kind::Union, sig) { Some(CacheVal::Mask(Some(m))) => Some(m), _ => None },
+                        None => None,
                     };
-                    let merged = match prev {
-                        None => m.clone(),
-                        Some(p) => poly::unary_union([&p.mask, &m])?,
+                    let mask = match got {
+                        Some(mm) => mm,
+                        None => {
+                            let mm = merge(&[&p.mask, &m])?;
+                            if let Some(c) = cache.as_deref_mut() {
+                                let v = CacheVal::Mask(Some(mm.clone()));
+                                let b = cache_bytes(&v);
+                                c.put(Kind::Union, sig, v, b);
+                            }
+                            mm
+                        }
                     };
-                    match g {
-                        None => global = Some(Channel { mask: merged }),
-                        Some(k) => match groups.iter_mut().find(|(n, _)| n == k) {
-                            Some(slot) => slot.1 = Channel { mask: merged },
-                            None => groups.push((k.clone(), Channel { mask: merged })),
-                        },
-                    }
+                    Channel { mask, sig }
+                }
+            };
+            match g {
+                None => global = Some(merged),
+                Some(k) => match groups.iter_mut().find(|(n, _)| n == k) {
+                    Some(slot) => slot.1 = merged,
+                    None => groups.push((k.clone(), merged)),
+                },
+            }
+        }
+    }
+
+    // (c) each receiver: the union it listens to (Python: unary_union(parts),
+    // also of one part; Fast skips that one, U3), then its clip
+    let rkeys: Vec<(Key, Key)> = receivers.iter().map(|r| {
+        let mut sh = Hasher128::new();
+        sh.str("|").u64(ex as u64);
+        for (_, sig) in &r.parts {
+            sh.key(*sig);
+        }
+        let usig = sh.finish();
+        let s = &shaped[project.layers[r.layer].id.as_str()];
+        (usig, Hasher128::new().str("clip").key(s.key).key(usig).u64(opts.keep_retraces as u64).finish())
+    }).collect();
+    let mut clips: Vec<Option<Arc<Vec<Path>>>> = vec![None; receivers.len()];
+    let mut unions: Vec<Option<Mask>> = vec![None; receivers.len()];
+    if let Some(c) = cache.as_deref_mut() {
+        for (k, (usig, ckey)) in rkeys.iter().enumerate() {
+            if let Some(CacheVal::Paths(h)) = c.get(Kind::Clip, *ckey) {
+                clips[k] = Some(h.paths);
+            } else if !(ex.is_fast() && receivers[k].parts.len() == 1) {
+                if let Some(CacheVal::Mask(Some(m))) = c.get(Kind::Union, *usig) {
+                    unions[k] = Some(m);
                 }
             }
         }
     }
+    let done: Vec<Option<Result<(Option<Mask>, Vec<Path>), String>>> = receivers.par_iter().zip(clips.par_iter())
+        .zip(unions.par_iter()).map(|((r, hit), uhit)| {
+            if hit.is_some() {
+                return None;
+            }
+            Some((|| {
+                let (applicable, made) = match uhit {
+                    Some(m) => (m.clone(), None),
+                    None if ex.is_fast() && r.parts.len() == 1 => (r.parts[0].0.clone(), None),
+                    None => {
+                        let m = merge(&r.parts.iter().map(|(m, _)| m).collect::<Vec<_>>())?;
+                        (m.clone(), Some(m))
+                    }
+                };
+                let s = &shaped[project.layers[r.layer].id.as_str()];
+                let out = match &applicable {
+                    Mask::Exact(g) => clip_paths_shared(&s.paths, g.get())?,
+                    Mask::Fast(m) => clip_fast(&s.paths, m, opts.keep_retraces, false)?.0,
+                };
+                Ok((made, out))
+            })())
+        }).collect();
+    let mut clipped_of: HashMap<usize, Arc<Vec<Path>>> = HashMap::new();
+    for (k, (r, d)) in receivers.iter().zip(done).enumerate() {
+        let out = match d {
+            None => clips[k].take().unwrap(),
+            Some(res) => {
+                let (made, out) = res?;
+                let out = Arc::new(out);
+                if let Some(c) = cache.as_deref_mut() {
+                    if let Some(m) = made {
+                        let v = CacheVal::Mask(Some(m));
+                        let b = cache_bytes(&v);
+                        c.put(Kind::Union, rkeys[k].0, v, b);
+                    }
+                    let v = CacheVal::Paths(Hashed { paths: out.clone(), key: Key(0) });
+                    let b = cache_bytes(&v);
+                    c.put(Kind::Clip, rkeys[k].1, v, b);
+                }
+                out
+            }
+        };
+        clipped_of.insert(r.layer, out);
+    }
+
+    let mut resolved: Vec<(String, Vec<Path>)> = Vec::new();
+    for &i in &order {
+        let l = &project.layers[i];
+        if l.region {
+            resolved.push((l.id.clone(), Vec::new()));
+            continue;
+        }
+        let paths = if !l.draw {
+            Vec::new()
+        } else {
+            match clipped_of.get(&i) {
+                Some(c) => c.as_ref().clone(),
+                None => shaped[l.id.as_str()].paths.as_ref().clone(),
+            }
+        };
+        resolved.push((l.id.clone(), paths));
+    }
     Ok(Resolve::Done(resolved))
+}
+
+/// The union of channel masks: GEOS `unary_union` (Exact), or i_overlay
+/// folded pairwise (Fast, U1).
+fn merge(parts: &[&Mask]) -> Result<Mask, String> {
+    match parts[0] {
+        Mask::Exact(_) => {
+            let gs: Vec<&Geom> = parts.iter().map(|m| match m { Mask::Exact(g) => g.get(), _ => unreachable!() }).collect();
+            Ok(Mask::Exact(Arc::new(Frozen::new(poly::unary_union(gs)?))))
+        }
+        Mask::Fast(_) => {
+            let mut acc: Shapes = Vec::new();
+            for m in parts {
+                let Mask::Fast(f) = m else { unreachable!() };
+                acc = if acc.is_empty() { f.shapes.clone() } else { fast::union(&acc, &f.shapes) };
+            }
+            Ok(Mask::Fast(Arc::new(FastMask::new(acc))))
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_clip_dissolves_retraces_like_geos() {
+        // a stroke that goes out and back over itself, crossing a square
+        let pts = vec![(0.0, 5.0), (10.0, 5.0), (2.0, 5.0)];
+        let sq = vec![(4.0, 0.0), (6.0, 0.0), (6.0, 10.0), (4.0, 10.0), (4.0, 0.0)];
+        let mut g = Geom::polygon(&sq).unwrap();
+        let exact = clip_paths(&[Path::open(pts.clone())], &mut g).unwrap();
+        let len = |v: &[Path]| v.iter().map(|p| p.length()).sum::<f64>();
+        let fm = FastMask::new(vec![vec![sq]]);
+        let (dissolved, _, _) = clip_fast(&[Path::open(pts.clone())], &fm, false, false).unwrap();
+        let (kept, _, _) = clip_fast(&[Path::open(pts)], &fm, true, false).unwrap();
+        assert_eq!(len(&dissolved), len(&exact)); // 4 + 4: the retrace drawn once
+        assert_eq!(len(&exact), 8.0);
+        assert_eq!(len(&kept), 14.0); // 4 + 4 out, 2 + 4 back: drawn twice
+    }
+
+    #[test]
+    fn resolver_can_move_between_threads() {
+        fn send<T: Send>() {}
+        send::<Resolver>();
+    }
 
     #[test]
     fn mul_turns_negative_zero_positive() {

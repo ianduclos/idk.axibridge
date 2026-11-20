@@ -3,6 +3,7 @@
 //! Catmull-Rom (Barry-Goldman pyramidal form) through each path's own points,
 //! after an optional `[1,2,1]/4` relax. `** alpha` is libm `pow` in both.
 
+use rayon::prelude::*;
 use crate::context::EffectContext;
 use crate::geom::{Path, Pt};
 use crate::params::{ge_le, FromParams, Params};
@@ -138,8 +139,9 @@ impl EffectModule for Smoothen {
     const ID: &'static str = "smoothen";
 
     fn apply(paths: &[Path], p: &SmoothenParams, _ctx: &EffectContext) -> Vec<Path> {
+        // per path, no randomness: paths in parallel, in input order
         paths
-            .iter()
+            .par_iter()
             .map(|path| {
                 let closed = path.is_closed();
                 let mut pts: &[Pt] = &path.points;

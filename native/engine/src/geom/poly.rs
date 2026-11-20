@@ -136,6 +136,7 @@ extern "C" {
     fn GEOSWKBWriter_setOutputDimension_r(h: H, w: *mut GEOSWKBWriter, d: c_int);
     fn GEOSWKBWriter_setByteOrder_r(h: H, w: *mut GEOSWKBWriter, o: c_int);
     fn GEOSWKBWriter_write_r(h: H, w: *mut GEOSWKBWriter, g: CG, size: *mut usize) -> *mut u8;
+    fn GEOSGeom_getCoordinateDimension_r(h: H, g: CG) -> c_int;
 }
 
 /// GEOS geometry type ids (`GEOSGeomTypeId`, = shapely `get_type_id`).
@@ -222,6 +223,76 @@ pub fn geos_version() -> String {
 pub struct Geom {
     g: G,
     prepared: *const GEOSPrepared,
+}
+
+// Threads (PORTING.md "Two modes"): every thread has its own GEOS context
+// (the thread-local `CTX`); a geometry is not bound to the context that made
+// it, so OWNERSHIP may move between threads (`Send`). A `Geom` is NOT `Sync`:
+// its prepared form builds its indexes lazily on first use, so two threads
+// must never query one prepared geometry. Read-only sharing of an UNPREPARED
+// geometry goes through [`ReadOnly`].
+unsafe impl Send for Geom {}
+
+/// A read-only view of an unprepared geometry that worker threads may use at
+/// once: GEOS computes every envelope at construction and constructive ops
+/// and plain predicates only read their inputs. The one lazily set field
+/// (`CoordinateSequence::m_hasdim`) is settled before sharing ([`Geom::read_only`]
+/// asks for the coordinate dimension, which walks every sequence).
+#[derive(Clone, Copy)]
+pub struct ReadOnly<'a> {
+    g: CG,
+    _owner: std::marker::PhantomData<&'a Geom>,
+}
+unsafe impl Send for ReadOnly<'_> {}
+unsafe impl Sync for ReadOnly<'_> {}
+
+/// A geometry that is never prepared, so `&Frozen` may be shared by threads
+/// (every `&self` predicate then takes the plain, stateless GEOS call). The
+/// compositor's cache holds masks this way.
+pub struct Frozen(Geom);
+unsafe impl Sync for Frozen {}
+
+impl Frozen {
+    pub fn new(mut g: Geom) -> Frozen {
+        if !g.prepared.is_null() {
+            unsafe { GEOSPreparedGeom_destroy_r(h(), g.prepared) };
+            g.prepared = ptr::null();
+        }
+        Frozen(g)
+    }
+    pub fn get(&self) -> &Geom {
+        &self.0
+    }
+}
+
+/// A prepared form made for one caller (`GEOSPrepare` of a geometry that
+/// itself stays unmarked): the predicates of a geometry that Python would
+/// have prepared in place, when the geometry here is shared.
+pub struct PreparedRef<'a> {
+    p: *const GEOSPrepared,
+    own: bool,
+    _owner: std::marker::PhantomData<&'a Geom>,
+}
+
+impl Drop for PreparedRef<'_> {
+    fn drop(&mut self) {
+        if self.own {
+            unsafe { GEOSPreparedGeom_destroy_r(h(), self.p) };
+        }
+    }
+}
+
+impl PreparedRef<'_> {
+    pub fn covers(&self, other: &impl GeomLike) -> Result<bool, String> {
+        pred(unsafe { GEOSPreparedCovers_r(h(), self.p, other.raw()) }, "covers")
+    }
+}
+
+impl<'a> ReadOnly<'a> {
+    /// the geometry as a borrowed GEOS handle on the calling thread
+    pub fn get(&self) -> GeomRef<'a> {
+        GeomRef { g: self.g, _owner: Default::default() }
+    }
 }
 
 impl Drop for Geom {
@@ -465,6 +536,62 @@ impl Geom {
         GeomRef { g: self.g, _owner: Default::default() }
     }
 
+    /// the prepared engine for predicates: the geometry's own when it is
+    /// prepared, else a fresh one that lives as long as the returned value
+    pub fn prepared_ref(&self) -> PreparedRef<'_> {
+        if self.prepared.is_null() {
+            PreparedRef { p: unsafe { GEOSPrepare_r(h(), self.g) }, own: true, _owner: Default::default() }
+        } else {
+            PreparedRef { p: self.prepared, own: false, _owner: Default::default() }
+        }
+    }
+
+    /// share this geometry read-only with worker threads (see [`ReadOnly`]).
+    /// The borrow is shared, so nothing can `prepare` it meanwhile; its
+    /// prepared form, if any, is never used through the view.
+    pub fn read_only(&self) -> ReadOnly<'_> {
+        unsafe { GEOSGeom_getCoordinateDimension_r(h(), self.g) };
+        ReadOnly { g: self.g, _owner: Default::default() }
+    }
+
+    /// a multi-geometry (`MULTIPOLYGON`, ...) that takes ownership of `parts`
+    pub fn multi(type_id: i32, parts: Vec<Geom>) -> Result<Geom, String> {
+        let mut raw: Vec<G> = parts.into_iter().map(|g| {
+            let r = g.g;
+            if !g.prepared.is_null() {
+                unsafe { GEOSPreparedGeom_destroy_r(h(), g.prepared) };
+            }
+            std::mem::forget(g);
+            r
+        }).collect();
+        Geom::own(unsafe { GEOSGeom_createCollection_r(h(), type_id, raw.as_mut_ptr(), raw.len() as c_uint) },
+                  "collection")
+    }
+
+    /// a polygon from already closed rings, taken as they are (no shapely
+    /// ring rule): for rings that came out of GEOS or i_overlay
+    pub fn polygon_from_rings(shell: &[Pt], holes: &[Vec<Pt>]) -> Result<Geom, String> {
+        unsafe {
+            let s = GEOSGeom_createLinearRing_r(h(), seq(shell));
+            if s.is_null() {
+                return Err(take_error("LinearRing"));
+            }
+            let mut hs: Vec<G> = Vec::with_capacity(holes.len());
+            for r in holes {
+                let g = GEOSGeom_createLinearRing_r(h(), seq(r));
+                if g.is_null() {
+                    GEOSGeom_destroy_r(h(), s);
+                    for g in hs {
+                        GEOSGeom_destroy_r(h(), g);
+                    }
+                    return Err(take_error("LinearRing"));
+                }
+                hs.push(g);
+            }
+            Geom::own(GEOSGeom_createPolygon_r(h(), s, hs.as_mut_ptr(), hs.len() as c_uint), "Polygon")
+        }
+    }
+
     /// `shapely.prepare(g)` (idempotent, in place).
     pub fn prepare(&mut self) {
         if self.prepared.is_null() {
@@ -536,6 +663,9 @@ pub trait GeomOps: GeomLike {
     /// plain (unprepared) predicate on a borrowed geometry
     fn intersects_plain(&self, other: &impl GeomLike) -> Result<bool, String> {
         pred(unsafe { GEOSIntersects_r(h(), self.raw(), other.raw()) }, "intersects")
+    }
+    fn covers_plain(&self, other: &impl GeomLike) -> Result<bool, String> {
+        pred(unsafe { GEOSCovers_r(h(), self.raw(), other.raw()) }, "covers")
     }
     fn contains_plain(&self, other: &impl GeomLike) -> Result<bool, String> {
         pred(unsafe { GEOSContains_r(h(), self.raw(), other.raw()) }, "contains")
@@ -657,6 +787,14 @@ pub trait GeomOps: GeomLike {
 
 impl GeomOps for Geom {}
 impl GeomOps for GeomRef<'_> {}
+
+impl<'a> GeomRef<'a> {
+    /// share this sub-geometry read-only with worker threads (see [`ReadOnly`])
+    pub fn read_only(&self) -> ReadOnly<'a> {
+        unsafe { GEOSGeom_getCoordinateDimension_r(h(), self.g) };
+        ReadOnly { g: self.g, _owner: Default::default() }
+    }
+}
 
 /// `shapely.ops.unary_union(geoms)` = `union_all`: clones into a
 /// GEOMETRYCOLLECTION, then `GEOSUnaryUnion`. An empty list gives

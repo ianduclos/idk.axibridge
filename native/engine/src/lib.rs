@@ -21,6 +21,7 @@
 //! * [`tween`]     tween layers (`tween.materialize`, `Session._materialize_tweens`)
 //! * [`project`]   a project folder: load (`project_io.load_project`) and resolve (`Session.resolved`)
 
+pub mod cache;
 pub mod compose;
 pub mod context;
 pub mod fasthash;
@@ -37,6 +38,7 @@ pub mod pyrandom;
 pub mod registry;
 pub mod sha256;
 pub mod svg;
+pub mod tolerance;
 pub mod tween;
 
 pub use context::EffectContext;

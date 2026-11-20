@@ -3,6 +3,7 @@
 //! Resample, then displace every point by a 2-D fractal value-noise field
 //! sampled at `point - layer translation`.
 
+use rayon::prelude::*;
 use crate::context::EffectContext;
 use crate::geom::{Path, Pt};
 use crate::noise::{fbm, resample};
@@ -39,7 +40,9 @@ impl EffectModule for CoherentJitter {
         let seed = (p.seed * 31 + ctx.seed) & 0x7FFF_FFFF;
         let (tx, ty) = ctx.translation;
         let inv_wl = 1.0 / p.wavelength;
-        paths.iter().map(|path| jitter_one(path, p, seed, tx, ty, inv_wl)).collect()
+        // per path, one seed for all (a field sampled by position): paths in
+        // parallel, collected in input order (identical output)
+        paths.par_iter().map(|path| jitter_one(path, p, seed, tx, ty, inv_wl)).collect()
     }
 }
 

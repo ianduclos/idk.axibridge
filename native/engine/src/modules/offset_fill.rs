@@ -6,7 +6,9 @@
 //! optional opening (`round_center`) per level. Same GEOS calls, same order.
 
 use crate::context::EffectContext;
-use crate::geom::poly::{self, Buffer, Cap, Geom, GeomLike, GeomOps, Join, POLYGON};
+use rayon::prelude::*;
+
+use crate::geom::poly::{self, Buffer, Cap, Geom, GeomLike, GeomOps, Join, ReadOnly, POLYGON};
 use crate::geom::{is_closed, Path, Pt};
 use crate::params::{ge_le, FromParams, Params};
 use crate::registry::EffectModule;
@@ -61,7 +63,7 @@ fn polygons(g: &Geom) -> Vec<Geom> {
     g.parts().into_iter().filter(|p| p.type_id() == POLYGON && !p.is_empty()).map(|p| p.to_owned_geom()).collect()
 }
 
-fn level(region: &Geom, depth: f64, p: &OffsetFillParams) -> Result<Vec<Geom>, String> {
+fn level(region: &impl GeomOps, depth: f64, p: &OffsetFillParams) -> Result<Vec<Geom>, String> {
     if p.round_center <= 0.0 {
         return Ok(polygons(&erode(region, depth, p)?));
     }
@@ -77,7 +79,7 @@ fn level(region: &Geom, depth: f64, p: &OffsetFillParams) -> Result<Vec<Geom>, S
     Ok(polygons(&erode(region, depth, p)?))
 }
 
-fn rings(poly: &Geom, p: &OffsetFillParams) -> Result<Vec<Vec<Pt>>, String> {
+fn rings(poly: &impl GeomOps, p: &OffsetFillParams) -> Result<Vec<Vec<Pt>>, String> {
     let mut out = Vec::new();
     let mut all = vec![poly.exterior()];
     all.extend(poly.interiors());
@@ -100,7 +102,7 @@ fn rings(poly: &Geom, p: &OffsetFillParams) -> Result<Vec<Vec<Pt>>, String> {
     Ok(out)
 }
 
-fn medial_tail(poly: &Geom, p: &OffsetFillParams) -> Result<Vec<Vec<Pt>>, String> {
+fn medial_tail(poly: &impl GeomOps, p: &OffsetFillParams) -> Result<Vec<Vec<Pt>>, String> {
     let (mut lo, mut hi) = (0.0f64, p.spacing);
     let mut best: Option<Geom> = None;
     for _ in 0..TAIL_STEPS {
@@ -172,29 +174,52 @@ impl EffectModule for OffsetFill {
             return Ok(out);
         }
         let region = poly::unary_union(&lvl)?;
-        for k in 1..=p.max_rings {
-            let deeper = level(&region, k as f64 * p.spacing, p)?;
+        // O1 (both modes, identical): every level is an erosion of the same
+        // region, independent of the others, so a batch of levels runs in
+        // parallel (as many as there are threads), and the medial tails and
+        // ring simplifications of one level run per polygon in parallel. Each
+        // result is consumed in the module's order, so the output and the
+        // first error are the sequential ones; levels past the first empty
+        // one are computed and discarded (their errors too).
+        let nt = rayon::current_num_threads().max(1) as i64;
+        let region_ro = region.read_only();
+        let mut pending: std::collections::VecDeque<Result<Vec<Geom>, String>> = Default::default();
+        let mut next_k = 1i64;
+        for _k in 1..=p.max_rings {
+            if pending.is_empty() {
+                let k1 = (next_k + nt - 1).min(p.max_rings);
+                let batch: Vec<Result<Vec<Geom>, String>> = (next_k..=k1).into_par_iter()
+                    .map(|k| level(&region_ro.get(), k as f64 * p.spacing, p)).collect();
+                pending.extend(batch);
+                next_k = k1 + 1;
+            }
+            let deeper = pending.pop_front().unwrap()?;
             if p.medial_tail {
-                for g in &lvl {
-                    let mut hit = false;
-                    for d in &deeper {
-                        if d.intersects(g)? {
-                            hit = true;
-                            break;
+                let lro: Vec<ReadOnly> = lvl.iter().map(|g| g.read_only()).collect();
+                let dro: Vec<ReadOnly> = deeper.iter().map(|g| g.read_only()).collect();
+                let tails: Vec<Result<Vec<Vec<Pt>>, String>> = lro.par_iter().map(|g| {
+                    let g = g.get();
+                    for d in &dro {
+                        // `d.intersects(g)`: neither is prepared, the plain call
+                        if d.get().intersects_plain(&g)? {
+                            return Ok(Vec::new());
                         }
                     }
-                    if !hit {
-                        for ring in medial_tail(g, p)? {
-                            out.push(Path::open(ring));
-                        }
+                    medial_tail(&g, p)
+                }).collect();
+                for t in tails {
+                    for ring in t? {
+                        out.push(Path::open(ring));
                     }
                 }
             }
             if deeper.is_empty() {
                 break;
             }
-            for g in &deeper {
-                for ring in rings(g, p)? {
+            let dro: Vec<ReadOnly> = deeper.iter().map(|g| g.read_only()).collect();
+            let rs: Vec<Result<Vec<Vec<Pt>>, String>> = dro.par_iter().map(|g| rings(&g.get(), p)).collect();
+            for r in rs {
+                for ring in r? {
                     out.push(Path::open(ring));
                 }
             }

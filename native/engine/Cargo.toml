@@ -17,7 +17,7 @@ name = "axengine"
 path = "src/bin/axengine.rs"
 
 [dependencies]
-# The only dependency. Module params arrive as the same JSON the Python
+# Module params arrive as the same JSON the Python
 # Pydantic models accept; we read a `serde_json::Value` and apply Pydantic's
 # coercion rules by hand (src/params.rs), so serde's derive is not needed.
 # `float_roundtrip` is REQUIRED for parity: without it serde_json's fast float
@@ -30,6 +30,19 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # decoded in-crate (src/image/jpeg.rs): no Rust decoder reproduces
 # libjpeg-turbo's pixels.
 png = "0.18"
+# Data parallelism for the identical-output speedups (per path, per level,
+# per layer; see PORTING.md "Two modes"). Every parallel loop assembles its
+# results in input order, so the thread count never reaches the output.
+# MIT/Apache-2.0. Pinned: the scheduler is not part of the output, but a
+# reviewed version is.
+rayon = "=1.12.0"
+# Polygon boolean operations for Exactness::Fast only (channel-mask merges,
+# invert's stroke-band union): measured 25x faster than GEOS's unary_union on
+# the owner's masks, within 3e-7 mm (native/spikes/poly-speed). Never used in
+# Exact mode. Default features only (no internal multithreading: its own
+# rayon feature stays off). MIT. Pinned: its integer snapping grid is part
+# of the Fast-mode output.
+i_overlay = { version = "=9.2.0", default-features = false }
 
 [profile.release]
 opt-level = 3

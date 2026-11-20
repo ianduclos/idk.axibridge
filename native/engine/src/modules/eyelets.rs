@@ -5,6 +5,7 @@
 //! length with `spacing`) and at open ends. `max(..., key=...)` keeps the
 //! first maximum, as Python's does; the candidate sort is stable.
 
+use rayon::prelude::*;
 use crate::context::EffectContext;
 use crate::geom::{Path, Pt};
 use crate::noise::{finish_hash, resample};
@@ -214,13 +215,15 @@ impl EffectModule for Eyelets {
     fn apply(paths: &[Path], p: &EyeletsParams, ctx: &EffectContext) -> Vec<Path> {
         let base_seed = (p.seed * 31 + ctx.seed) & 0x7FFF_FFFF;
         let mut out: Vec<Path> = paths.to_vec();
-        for (idx, path) in paths.iter().enumerate() {
+        // per path, each with its own seed: paths in parallel, appended in input order
+        let each: Vec<Vec<Path>> = paths.par_iter().enumerate().map(|(idx, path)| {
             if path.is_closed() && !p.on_closed {
-                continue;
+                return Vec::new();
             }
             let seed = (base_seed + idx as i64 * 7919) & 0x7FFF_FFFF;
-            out.extend(eyelets(path, p, seed));
-        }
+            eyelets(path, p, seed)
+        }).collect();
+        out.extend(each.into_iter().flatten());
         out
     }
 }

@@ -7,6 +7,7 @@
 //! ties-to-even, and the per-path `random.Random(seed)` streams are drawn in
 //! Python's order (`pyrandom`).
 
+use rayon::prelude::*;
 use std::collections::BTreeMap;
 
 use crate::fasthash::FxHashMap;
@@ -206,8 +207,10 @@ impl EffectModule for ContinueStrokes {
     fn apply(paths: &[Path], p: &ContinueStrokesParams, ctx: &EffectContext) -> Vec<Path> {
         let base_seed = (p.seed * 31 + ctx.seed) & 0x7FFF_FFFF;
         let model = fit(paths, p);
+        // the model is fitted on all paths first; then per path, each with
+        // its own seeded RNG: paths in parallel, in input order
         paths
-            .iter()
+            .par_iter()
             .enumerate()
             .map(|(idx, path)| {
                 let Some(m) = model.as_ref().filter(|_| !path.is_closed() && path.points.len() >= 2) else {

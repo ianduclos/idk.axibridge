@@ -222,11 +222,17 @@ impl LoadedProject {
     /// geometry. `Unsupported` lists unported effects, "tween", and
     /// `svg:<layer id>` for a needed layer whose file the reader refused.
     pub fn resolve(&self) -> Result<Resolve, String> {
-        self.resolve_master(None)
+        self.resolve_master(None, None)
+    }
+
+    /// [`LoadedProject::resolve`] / [`LoadedProject::resolve_at`] through a
+    /// [`compose::Resolver`]: its mode, threads and caches.
+    pub fn resolve_with(&self, r: &mut compose::Resolver, master_t: Option<f64>) -> Result<Resolve, String> {
+        self.resolve_master(master_t, Some(r))
     }
 
     /// The resolve with tweens materialised at `master_t` (None = default).
-    fn resolve_master(&self, master_t: Option<f64>) -> Result<Resolve, String> {
+    fn resolve_master(&self, master_t: Option<f64>, r: Option<&mut compose::Resolver>) -> Result<Resolve, String> {
         let needed = self.needed()?;
         let mut missing: Vec<String> = self.unreadable.iter().filter(|(id, _)| needed.contains(id))
             .map(|(id, _)| format!("svg:{id}")).collect();
@@ -250,7 +256,10 @@ impl LoadedProject {
             missing.dedup();
             return Ok(Resolve::Unsupported(missing));
         }
-        compose::resolve_project(&self.project, &geo, &self.diameters, true)
+        match r {
+            Some(r) => r.resolve(&self.project, &geo, &self.diameters, true),
+            None => compose::resolve_project(&self.project, &geo, &self.diameters, true),
+        }
     }
 }
 
@@ -258,7 +267,7 @@ impl LoadedProject {
     /// `Session.resolved(master_t)`: clip-follow generators regenerated at
     /// `master_t`, then tweens (`follow_master`) materialised at it.
     pub fn resolve_at(&self, master_t: f64) -> Result<Resolve, String> {
-        self.resolve_master(Some(master_t))
+        self.resolve_master(Some(master_t), None)
     }
 
     /// `Session._clip_overrides(master_t)`: every layer that is visible (its

@@ -5,6 +5,7 @@
 //! the Python so output is bit-identical (`math.dist`/`math.hypot` via
 //! CPython's `vector_norm`, see `pyfloat`).
 
+use rayon::prelude::*;
 use crate::context::EffectContext;
 use crate::geom::{Path, Pt};
 use crate::noise::{finish_hash, resample};
@@ -71,8 +72,10 @@ impl EffectModule for Freehand {
 
     fn apply(paths: &[Path], p: &FreehandParams, ctx: &EffectContext) -> Vec<Path> {
         let base_seed = (p.seed * 31 + ctx.seed) & 0x7FFF_FFFF;
+        // per path, each with its own seed (base + index * 7919): paths in
+        // parallel, collected in input order (identical output)
         paths
-            .iter()
+            .par_iter()
             .enumerate()
             .map(|(idx, path)| draw(path, p, (base_seed + idx as i64 * 7919) & 0x7FFF_FFFF))
             .collect()

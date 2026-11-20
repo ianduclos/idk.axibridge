@@ -5,6 +5,7 @@
 //! loops grafted on and the result chopped into dashes. `Path.length()` is
 //! the compensated builtin `sum` (`geom::Path::length`).
 
+use rayon::prelude::*;
 use crate::context::EffectContext;
 use crate::geom::{Path, Pt};
 use crate::modules::drawing::tangents;
@@ -211,16 +212,15 @@ impl EffectModule for ParasiteLine {
     fn apply(paths: &[Path], p: &ParasiteLineParams, ctx: &EffectContext) -> Vec<Path> {
         let base_seed = (p.seed * 31 + ctx.seed) & 0x7FFF_FFFF;
         let mut out: Vec<Path> = paths.to_vec();
-        for (idx, path) in paths.iter().enumerate() {
-            if path.length() < p.min_length {
-                continue;
-            }
-            if path.is_closed() && !p.on_closed {
-                continue;
+        // per path, each with its own seed: paths in parallel, appended in input order
+        let each: Vec<Vec<Path>> = paths.par_iter().enumerate().map(|(idx, path)| {
+            if path.length() < p.min_length || (path.is_closed() && !p.on_closed) {
+                return Vec::new();
             }
             let seed = (base_seed + idx as i64 * 7919) & 0x7FFF_FFFF;
-            out.extend(parasites(path, p, seed, idx));
-        }
+            parasites(path, p, seed, idx)
+        }).collect();
+        out.extend(each.into_iter().flatten());
         out
     }
 }

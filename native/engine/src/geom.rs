@@ -5,6 +5,7 @@
 //! `filled` is compose-side metadata (a solid occlusion mask) that every
 //! effect must carry through unchanged.
 
+pub mod fast;
 pub mod poly;
 
 pub type Pt = (f64, f64);

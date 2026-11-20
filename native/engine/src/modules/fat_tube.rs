@@ -5,6 +5,8 @@
 //! then its holes. `solid` unions all pipes first.
 
 use crate::context::EffectContext;
+use rayon::prelude::*;
+
 use crate::geom::poly::{self, Buffer, Cap, Geom, GeomLike, GeomOps, Join, MULTIPOLYGON, POLYGON};
 use crate::geom::Path;
 use crate::params::{ge_le, FromParams, Params};
@@ -42,17 +44,22 @@ impl EffectModule for FatTube {
         // quad_segs=smooth, cap_style="round", join_style="round"): the same
         // style either way (method defaults for the rest)
         let style = Buffer { quad_segs: p.smooth as i32, cap: Cap::Round, join: Join::Round, ..Buffer::METHOD };
-        let mut shapes: Vec<Geom> = Vec::new();
-        for path in paths {
+        // one buffer per path, in parallel (T1), taken in path order: the
+        // same calls, the same shapes, the same first error
+        let each: Vec<Option<Result<Geom, String>>> = paths.par_iter().map(|path| {
             let pts = &path.points;
             if pts.is_empty() {
-                continue;
+                return None;
             }
-            let shape = if pts.len() == 1 || pts.iter().all(|q| *q == pts[0]) {
-                Geom::point(pts[0].0, pts[0].1).buffer(r, &style)?
+            Some(if pts.len() == 1 || pts.iter().all(|q| *q == pts[0]) {
+                Geom::point(pts[0].0, pts[0].1).buffer(r, &style)
             } else {
-                Geom::line_string(pts)?.buffer(r, &style)?
-            };
+                Geom::line_string(pts).and_then(|l| l.buffer(r, &style))
+            })
+        }).collect();
+        let mut shapes: Vec<Geom> = Vec::new();
+        for shape in each.into_iter().flatten() {
+            let shape = shape?;
             if !shape.is_empty() {
                 shapes.push(shape);
             }

@@ -8,9 +8,12 @@
 //!   axengine image SPEC OUT           the image foundation alone (parity/image.py):
 //!                                      SPEC is JSON, see `image_cmd`
 //!   axengine poly SPEC OUT            GEOS operations alone (parity/poly.py): see `poly_cmd`
-//!   axengine compose REQ OUT [ITERS [given]]  resolve a whole project (parity/compose.py): see `compose_cmd`
+//!   axengine compose REQ OUT [ITERS [given] [fast]]  resolve a whole project (parity/compose.py): see `compose_cmd`
 //!   axengine resolve DIR [--t T] --out FILE [--sources FILE] [--pens PENS_JSON] [--iters N]
+//!                    [--fast] [--threads N] [--keep-retraces] [--edit LAYER:STEP:PARAM:V1,V2,..]
 //!                                      load a project folder and resolve it: see `resolve_cmd`
+//!   axengine stress DIR N [--fast] [--threads N]   resolve N times uncached; are the bytes always the same?
+//!   axengine tolcmp REF GOT REPORT PICS  compare two resolved files as drawn linework (parity --fast)
 //!   axengine svg FILE OUT              the snapshot SVG reader alone (parity/svgread.py)
 //!
 //! `run` times the module body only (params are parsed once, before timing),
@@ -56,9 +59,12 @@ fn main() {
         Some("poly") if args.len() >= 4 => poly_cmd(&args[2], &args[3]),
         Some("compose") if args.len() >= 4 => {
             let iters: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
-            compose_cmd(&args[2], &args[3], iters, args.get(5).map(String::as_str) == Some("given"))
+            let flags: Vec<&str> = args.iter().skip(5).map(String::as_str).collect();
+            compose_cmd(&args[2], &args[3], iters, flags.contains(&"given"), flags.contains(&"fast"))
         }
         Some("resolve") if args.len() >= 3 => resolve_cmd(&args[2..]),
+        Some("stress") if args.len() >= 4 => stress_cmd(&args[2..]),
+        Some("tolcmp") if args.len() >= 6 => tolcmp_cmd(&args[2], &args[3], &args[4], &args[5]),
         Some("svg") if args.len() >= 4 => svg_cmd(&args[2], &args[3]),
         _ => Err("usage: axengine list | schema | run REQ OUT [ITERS] | image SPEC OUT | poly SPEC OUT | compose REQ OUT [ITERS] | resolve DIR [--t T] --out FILE | svg FILE OUT".to_string()),
     };
@@ -330,7 +336,7 @@ fn poly_cmd(spec_path: &str, out_path: &str) -> Result<(), String> {
 ///      | optional str assets dir.   (`io` encodings)
 /// OUT: u32 n | n * (str layer id, paths), in Python's dict order.
 /// stdout: {"unsupported": [ids]} (OUT not written) or {"times_s", "min_s"}.
-fn compose_cmd(req_path: &str, out_path: &str, iters: usize, given: bool) -> Result<(), String> {
+fn compose_cmd(req_path: &str, out_path: &str, iters: usize, given: bool, fast: bool) -> Result<(), String> {
     use axibridge_engine::compose::{self, Resolve};
     use std::collections::HashMap;
     let buf = std::fs::read(req_path).map_err(|e| e.to_string())?;
@@ -357,7 +363,8 @@ fn compose_cmd(req_path: &str, out_path: &str, iters: usize, given: bool) -> Res
     let mut last = None;
     for _ in 0..iters {
         let t0 = Instant::now();
-        let res = compose::resolve_project(&project, &source, &diameters, given)?;
+        let opts = if fast { compose::ResolveOptions::fast() } else { compose::ResolveOptions::default() };
+        let res = compose::resolve_project_with(&project, &source, &diameters, given, &opts)?;
         times.push(t0.elapsed().as_secs_f64());
         match res {
             Resolve::Unsupported(ids) => {
@@ -405,11 +412,13 @@ fn write_layers(out: &mut Vec<u8>, layers: &[(String, Vec<axibridge_engine::Path
 /// stdout: `unsupported: <ids>` (exit 3, OUT not written), or
 /// {"load_s", "resolve_s", "total_s", "times_s"} where each time is min over iterations.
 fn resolve_cmd(args: &[String]) -> Result<(), String> {
-    use axibridge_engine::compose::Resolve;
+    use axibridge_engine::compose::{Resolve, ResolveOptions, Resolver};
+    use axibridge_engine::context::Exactness;
     use axibridge_engine::project;
     let mut dir = None;
-    let (mut out, mut sources, mut pens, mut t) = (None, None, None, None);
+    let (mut out, mut sources, mut pens, mut t, mut edit) = (None, None, None, None, None);
     let mut iters = 1usize;
+    let mut opts = ResolveOptions::default();
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
@@ -423,6 +432,10 @@ fn resolve_cmd(args: &[String]) -> Result<(), String> {
             "--pens" => pens = Some(val()?),
             "--t" => t = Some(val()?.parse::<f64>().map_err(|e| format!("--t: {e}"))?),
             "--iters" => iters = val()?.parse::<usize>().map_err(|e| format!("--iters: {e}"))?.max(1),
+            "--fast" => opts.exactness = Exactness::Fast,
+            "--threads" => opts.threads = val()?.parse::<usize>().map_err(|e| format!("--threads: {e}"))?,
+            "--keep-retraces" => opts.keep_retraces = true,
+            "--edit" => edit = Some(val()?),
             _ if dir.is_none() && !a.starts_with("--") => dir = Some(a.to_string()),
             _ => return Err(format!("resolve: unexpected argument {a:?}")),
         }
@@ -439,7 +452,8 @@ fn resolve_cmd(args: &[String]) -> Result<(), String> {
     let mut result = None;
     let mut loaded_keep = None;
     for _ in 0..iters {
-        // a cold run each time: the asset store's caches are emptied by the reload
+        // a cold run each time: the asset store's caches are emptied by the reload,
+        // and a fresh Resolver holds no cache
         let t0 = Instant::now();
         let mut lp = project::load(&dir)?;
         if let Some(pj) = &pens_json {
@@ -449,11 +463,9 @@ fn resolve_cmd(args: &[String]) -> Result<(), String> {
             Some(a) => axibridge_engine::image::assets::store().load_dir(a)?,
             None => axibridge_engine::image::assets::store().replace_all(Vec::new()),
         }
+        let mut r = Resolver::new(opts.clone())?;
         let t1 = Instant::now();
-        let res = match t {
-            Some(mt) => lp.resolve_at(mt)?,
-            None => lp.resolve()?,
-        };
+        let res = lp.resolve_with(&mut r, t)?;
         let t2 = Instant::now();
         best_load = best_load.min((t1 - t0).as_secs_f64());
         best_res = best_res.min((t2 - t1).as_secs_f64());
@@ -466,16 +478,164 @@ fn resolve_cmd(args: &[String]) -> Result<(), String> {
             std::process::exit(3);
         }
         result = Some(res);
-        loaded_keep = Some(lp);
+        loaded_keep = Some((lp, r));
     }
     let Some(Resolve::Done(layers)) = result else { unreachable!() };
     let mut buf = Vec::new();
     write_layers(&mut buf, &layers);
     std::fs::write(&out, buf).map_err(|e| e.to_string())?;
-    if let (Some(s), Some(lp)) = (&sources, &loaded_keep) {
-        write_sources(s, lp)?;
+    let (mut lp, mut r) = loaded_keep.unwrap();
+    if let Some(s) = &sources {
+        write_sources(s, &lp)?;
     }
-    println!("{}", json!({"load_s": best_load, "resolve_s": best_res, "total_s": best_total}));
+    let mut info = json!({"load_s": best_load, "resolve_s": best_res, "total_s": best_total,
+                          "threads": opts.threads, "exactness": format!("{:?}", opts.exactness)});
+    if let Some(spec) = edit {
+        // after the resolve above (its caches warm), change ONE effect
+        // parameter of ONE layer to each value in turn and time the next
+        // resolve; each result is checked against an uncached resolve
+        let parts: Vec<&str> = spec.splitn(4, ':').collect();
+        if parts.len() != 4 {
+            return Err("--edit LAYER:STEP:PARAM:V1,V2,...".into());
+        }
+        let step: usize = parts[1].parse().map_err(|e| format!("--edit step: {e}"))?;
+        let li = lp.project.layers.iter().position(|l| l.id == parts[0]).ok_or("--edit: no such layer")?;
+        let mut times = Vec::new();
+        let mut identical = true;
+        for v in parts[3].split(',') {
+            let val: Value = serde_json::from_str(v).map_err(|e| format!("--edit value: {e}"))?;
+            let st = lp.project.layers[li].effects.get_mut(step).ok_or("--edit: no such step")?;
+            st.params.as_object_mut().ok_or("--edit: params not an object")?.insert(parts[2].to_string(), val);
+            let t0 = Instant::now();
+            let res = lp.resolve_with(&mut r, t)?;
+            times.push(t0.elapsed().as_secs_f64());
+            let mut fresh = Resolver::new(opts.clone())?;
+            let want = lp.resolve_with(&mut fresh, t)?;
+            identical &= match (res, want) {
+                (Resolve::Done(a), Resolve::Done(b)) => same_layers(&a, &b),
+                _ => false,
+            };
+        }
+        let st = r.stats();
+        info["edit_s"] = json!(times.iter().cloned().fold(f64::INFINITY, f64::min));
+        info["edit_times_s"] = json!(times);
+        info["edit_identical_to_uncached"] = json!(identical);
+        info["cache"] = json!({"entries": st.entries, "bytes": st.bytes, "evicted": st.evicted,
+            "shaped": [st.shaped.hits, st.shaped.misses], "masks": [st.masks.hits, st.masks.misses],
+            "unions": [st.unions.hits, st.unions.misses], "clips": [st.clips.hits, st.clips.misses]});
+    }
+    println!("{info}");
+    Ok(())
+}
+
+fn same_layers(a: &[(String, Vec<axibridge_engine::Path>)], b: &[(String, Vec<axibridge_engine::Path>)]) -> bool {
+    let (mut x, mut y) = (Vec::new(), Vec::new());
+    write_layers(&mut x, a);
+    write_layers(&mut y, b);
+    x == y
+}
+
+/// Resolve a project N times, uncached (a fresh Resolver each time), and
+/// report how many distinct outputs (by bytes) came out: 1 = deterministic.
+fn stress_cmd(args: &[String]) -> Result<(), String> {
+    use axibridge_engine::compose::{Resolve, ResolveOptions, Resolver};
+    use axibridge_engine::context::Exactness;
+    let dir = std::path::PathBuf::from(&args[0]);
+    let n: usize = args[1].parse().map_err(|e| format!("N: {e}"))?;
+    let mut opts = ResolveOptions::default();
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--fast" => opts.exactness = Exactness::Fast,
+            "--threads" => {
+                i += 1;
+                opts.threads = args.get(i).and_then(|v| v.parse().ok()).ok_or("--threads N")?;
+            }
+            a => return Err(format!("stress: unexpected argument {a:?}")),
+        }
+        i += 1;
+    }
+    let lp = axibridge_engine::project::load(&dir)?;
+    match &lp.assets_dir {
+        Some(a) => axibridge_engine::image::assets::store().load_dir(a)?,
+        None => axibridge_engine::image::assets::store().replace_all(Vec::new()),
+    }
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let mut counts: Vec<usize> = Vec::new();
+    let t0 = Instant::now();
+    for _ in 0..n {
+        let mut r = Resolver::new(opts.clone())?;
+        let Resolve::Done(layers) = lp.resolve_with(&mut r, None)? else { return Err("unsupported".into()) };
+        let mut b = Vec::new();
+        write_layers(&mut b, &layers);
+        match seen.iter().position(|x| *x == b) {
+            Some(k) => counts[k] += 1,
+            None => {
+                seen.push(b);
+                counts.push(1);
+            }
+        }
+    }
+    println!("{}", json!({"runs": n, "distinct_outputs": seen.len(), "counts": counts,
+                          "bytes": seen.first().map(|b| b.len()), "seconds": t0.elapsed().as_secs_f64()}));
+    Ok(())
+}
+
+fn read_layers(path: &str) -> Result<Vec<(String, Vec<axibridge_engine::Path>)>, String> {
+    let buf = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut r = io::Reader::new(&buf);
+    let n = r.u32()? as usize;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let id = r.str()?;
+        out.push((id, io::read_paths(&mut r)?));
+    }
+    Ok(out)
+}
+
+/// Compare two resolved files (the `--out` encoding) layer by layer as drawn
+/// linework (`tolerance::compare`): REPORT gets one JSON row per layer;
+/// every layer over 0.01 mm or with a structural difference also gets a
+/// picture window (PICS/<n>-<layer>.json, rendered by parity/fast.py).
+fn tolcmp_cmd(ref_path: &str, got_path: &str, report: &str, pics: &str) -> Result<(), String> {
+    use axibridge_engine::tolerance;
+    let a = read_layers(ref_path)?;
+    let b = read_layers(got_path)?;
+    let bm: std::collections::HashMap<&str, &Vec<axibridge_engine::Path>> = b.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    let mut rows = Vec::new();
+    let order_same = a.iter().map(|x| &x.0).eq(b.iter().map(|x| &x.0));
+    for (k, (id, pa)) in a.iter().enumerate() {
+        let empty = Vec::new();
+        let pb = bm.get(id.as_str()).copied().unwrap_or(&empty);
+        let la: Vec<Vec<_>> = pa.iter().map(|p| p.points.clone()).collect();
+        let lb: Vec<Vec<_>> = pb.iter().map(|p| p.points.clone()).collect();
+        let fa: Vec<Vec<_>> = pa.iter().filter(|p| p.filled).map(|p| p.points.clone()).collect();
+        let fb: Vec<Vec<_>> = pb.iter().filter(|p| p.filled).map(|p| p.points.clone()).collect();
+        let c = tolerance::compare(&la, &lb, &fa, &fb);
+        let mut row = c.json();
+        row["layer"] = json!(id);
+        row["present"] = json!(bm.contains_key(id.as_str()));
+        if !c.identical && (c.max_d > 0.01 || c.structural() > 0) {
+            let rad = (c.max_d * 6.0).clamp(0.3, 15.0);
+            let mut w = tolerance::window(&la, &lb, c.worst, rad);
+            let pts = |v: &Vec<Vec<axibridge_engine::Pt>>| -> Vec<Vec<[f64; 2]>> {
+                v.iter().map(|p| p.iter().map(|q| [q.0, q.1]).collect()).collect()
+            };
+            w["ua"] = json!(pts(&c.ua));
+            w["ub"] = json!(pts(&c.ub));
+            w["title"] = json!(format!("layer {id}: max {:.4} mm, {} unmatched pieces{}", c.max_d, c.structural(),
+                                       if c.area_lost() { ", filled area lost/gained" } else { "" }));
+            let f = std::path::Path::new(pics).join(format!("{k:02}-{id}.json"));
+            std::fs::create_dir_all(pics).map_err(|e| e.to_string())?;
+            std::fs::write(&f, w.to_string()).map_err(|e| e.to_string())?;
+            row["picture"] = json!(f.to_string_lossy());
+        }
+        rows.push(row);
+    }
+    let extra: Vec<&String> = b.iter().map(|x| &x.0).filter(|id| !a.iter().any(|y| &y.0 == *id)).collect();
+    std::fs::write(report, serde_json::to_string_pretty(&json!({"layers": rows, "order_same": order_same,
+                                                                 "extra_layers": extra})).unwrap())
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 

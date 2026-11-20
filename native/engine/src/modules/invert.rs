@@ -6,8 +6,10 @@
 
 use crate::compose::{BED_HEIGHT, BED_WIDTH};
 use crate::context::EffectContext;
+use rayon::prelude::*;
+
 use crate::geom::poly::{self, Buffer, Cap, Geom, GeomLike, GeomOps, Join, POLYGON};
-use crate::geom::{Path, Pt};
+use crate::geom::{fast, Path, Pt};
 use crate::params::{ge_le, FromParams, Params};
 use crate::registry::EffectModule;
 
@@ -52,7 +54,7 @@ fn fill_mass(polys: &[Geom]) -> Result<Option<Geom>, String> {
     Ok(mass)
 }
 
-fn ink_mass(paths: &[Path], stroke_width: f64) -> Result<Option<Geom>, String> {
+fn ink_mass(paths: &[Path], stroke_width: f64, fast: bool) -> Result<Option<Geom>, String> {
     let mut fill: Vec<Geom> = Vec::new();
     let mut strokes: Vec<Geom> = Vec::new();
     for p in paths {
@@ -75,8 +77,20 @@ fn ink_mass(paths: &[Path], stroke_width: f64) -> Result<Option<Geom>, String> {
     if !strokes.is_empty() {
         // s.buffer(w / 2, quad_segs=8, cap_style="round", join_style="round")
         let style = Buffer { quad_segs: 8, cap: Cap::Round, join: Join::Round, ..Buffer::METHOD };
-        let bands = strokes.iter().map(|s| s.buffer(stroke_width / 2.0, &style)).collect::<Result<Vec<_>, _>>()?;
-        let band = poly::unary_union(&bands)?;
+        // one buffer per stroke, in parallel, taken in order (both modes)
+        let bands: Vec<Result<Geom, String>> = strokes.into_par_iter().map(|s| s.buffer(stroke_width / 2.0, &style))
+            .collect();
+        let bands = bands.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let band = if fast {
+            // Exactness::Fast (I5): the bands' union through i_overlay
+            let shapes: Vec<Vec<Vec<Pt>>> = bands.iter().flat_map(|b| fast::shapes_of(b)).collect();
+            match fast::to_geom(&fast::union_many(&shapes))? {
+                Some(g) => g,
+                None => return Ok(mass),
+            }
+        } else {
+            poly::unary_union(&bands)?
+        };
         mass = Some(match mass {
             None => band,
             Some(m) => m.union(&band)?,
@@ -124,7 +138,7 @@ impl EffectModule for Invert {
             return Ok(Vec::new());
         }
         let boundary = Geom::rect(px + p.margin, py + p.margin, px + pw - p.margin, py + ph - p.margin);
-        let region = match ink_mass(paths, p.stroke_width)? {
+        let region = match ink_mass(paths, p.stroke_width, ctx.exactness.is_fast())? {
             None => boundary,
             Some(m) => boundary.difference(&m)?,
         };
