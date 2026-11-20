@@ -63,6 +63,21 @@ PhotoCraft implements it, this app does not yet).
    shift-click to add; click empty paper to clear. Then move and scale the selection on the
    canvas with the same preview-then-store contract.
 
+## Window shape: Ian's picks (2026-11-20, layout page)
+
+Not a final design; the direction his answers point in.
+
+- A stack reads as a **list**, not a chain. Liked: the stack as one-line rows in the side panel
+  with one step open at a time, and parameters on the canvas (a palette for the selected step,
+  handles on the drawing for spatial ones).
+- The bottom bar is undecided ("unsure, not closed"). The device chain and the workspace
+  switcher were left unmarked.
+- The timeline is on screen only when animating. He is open to keyframes sitting to the right of
+  the parameter rows (parameter list with keyframe lanes beside it).
+- Trays: open to the plot workspace, the side panel, or their own window; not the bottom zone.
+- Instant feedback from a Rust engine might change the pick. Unanswered: what must stay visible
+  while plotting, which shape to build first, what is missing from all five.
+
 ## Known gaps to keep in view (not items yet)
 
 - Drawing very large projects: the spike held 60 fps to about 240k vertices and crashed near 2.5M
