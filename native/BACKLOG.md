@@ -75,8 +75,10 @@ Not a final design; the direction his answers point in.
 - The timeline is on screen only when animating. He is open to keyframes sitting to the right of
   the parameter rows (parameter list with keyframe lanes beside it).
 - Trays: open to the plot workspace, the side panel, or their own window; not the bottom zone.
-- Instant feedback from a Rust engine might change the pick. Unanswered: what must stay visible
-  while plotting, which shape to build first, what is missing from all five.
+- While plotting, always visible: the drawing with the pen position, the time left, the next pen
+  change, a stop button, the tray. Editing controls can go away.
+- Instant feedback from a Rust engine might change the pick. Unanswered: which shape to build
+  first, what is missing from all five.
 
 ## Known gaps to keep in view (not items yet)
 
