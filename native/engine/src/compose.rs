@@ -63,7 +63,7 @@ impl Default for Affine {
 }
 
 impl Affine {
-    fn from_json(v: Option<&Value>) -> Result<Affine, String> {
+    pub fn from_json(v: Option<&Value>) -> Result<Affine, String> {
         let mut t = Affine::default();
         if let Some(m) = v.and_then(Value::as_object) {
             for (k, slot) in [("a", &mut t.a), ("b", &mut t.b), ("c", &mut t.c), ("d", &mut t.d), ("e", &mut t.e),
@@ -235,7 +235,7 @@ impl Project {
 
     /// `groups.placed_project` (non-tween layers; tweens are unsupported):
     /// placed transform and visibility per layer, in layer order.
-    fn placed(&self) -> Result<Vec<(Affine, bool)>, String> {
+    pub fn placed(&self) -> Result<Vec<(Affine, bool)>, String> {
         let mut out = Vec::with_capacity(self.layers.len());
         for l in &self.layers {
             let ch = self.chain(l.group_id.as_deref())?;
@@ -518,7 +518,8 @@ pub enum Resolve {
 /// What this resolve would need that is not ported: the generator of every
 /// visible generator layer (svg / baked layers carry their geometry; skipped
 /// when `sources_given`, i.e. the caller supplies generated geometry), every
-/// enabled effect of a visible layer, and visible tween layers.
+/// enabled effect of a visible layer, and visible tween layers (also skipped
+/// when `sources_given`: their geometry is then the caller's, materialised).
 pub fn unsupported(project: &Project, sources_given: bool) -> Result<Vec<String>, String> {
     let placed = project.placed()?;
     let effects: BTreeSet<&str> = crate::registry::effects().iter().map(|m| m.id).collect();
@@ -529,7 +530,9 @@ pub fn unsupported(project: &Project, sources_given: bool) -> Result<Vec<String>
             continue;
         }
         match l.source_type.as_str() {
-            "tween" => { missing.insert("tween".to_string()); }
+            // tween geometry is materialised before the compositor runs
+            // (`project::LoadedProject::resolve`, or given by the caller)
+            "tween" if !sources_given => { missing.insert("tween".to_string()); }
             "generator" if !sources_given => {
                 if let Some(g) = &l.generator {
                     if !sources.contains(g.as_str()) {

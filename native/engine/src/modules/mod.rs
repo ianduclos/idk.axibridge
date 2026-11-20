@@ -14,7 +14,9 @@ pub mod fat_tube;
 pub mod flowfield;
 pub mod freehand;
 pub mod frozen;
+pub mod glyphgram;
 pub mod grammar;
+pub mod hatch_fill;
 pub mod image_threshold;
 pub mod invert;
 pub mod linedraw;
@@ -23,6 +25,9 @@ pub mod multipass;
 pub mod offset_fill;
 pub mod parasite_line;
 pub mod pen;
+pub mod ribbon;
+pub mod ribbon_geometry;
+pub mod ribbon_profile;
 pub mod pixelgen;
 pub mod plotterfun;
 pub mod perspective;
@@ -45,12 +50,15 @@ pub fn effects() -> Vec<DynEffect> {
         erase_effect::<fat_tube::FatTube>(),
         erase_effect::<offset_fill::OffsetFill>(),
         erase_effect::<invert::Invert>(),
+        erase_effect::<hatch_fill::HatchFill>(),
+        erase_effect::<ribbon::Ribbon>(),
     ]
 }
 
 pub fn sources() -> Vec<DynSource> {
     vec![
         erase_source::<shapes::Polygon>(),
+        erase_source::<glyphgram::GlyphGram>(),
         erase_source::<shapes::Rectangle>(),
         erase_source::<shapes::Grid>(),
         erase_source::<shapes::Lissajous>(),

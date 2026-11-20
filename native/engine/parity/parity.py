@@ -4,6 +4,9 @@
     .venv/bin/python native/engine/parity/parity.py --image [-v]   # the image foundation (image.py)
     .venv/bin/python native/engine/parity/parity.py --poly [-v]    # GEOS operations vs shapely (poly.py)
     .venv/bin/python native/engine/parity/parity.py --compose [-v] # whole-project resolves (compose.py)
+    .venv/bin/python native/engine/parity/parity.py --svg [-v]     # the snapshot SVG reader (project.py)
+    .venv/bin/python native/engine/parity/parity.py --project [-v] # project folder -> resolve, end to end (project.py)
+    .venv/bin/python native/engine/parity/parity.py --tweens [-v] # synthetic tween projects x master t (project.py)
 
 Builds the release CLI first. For each module: checks the Rust field
 declarations against the Python params model (names, order, defaults,
@@ -240,6 +243,15 @@ def run_module(kind, mid, real=True, verbose=False) -> dict:
 
 
 def main(argv) -> int:
+    if "--svg" in argv:
+        import project
+        return project.svg_main([a for a in argv if a != "--svg"])
+    if "--tweens" in argv:
+        import project
+        return project.tween_main([a for a in argv if a != "--tweens"])
+    if "--project" in argv:
+        import project
+        return project.project_main([a for a in argv if a != "--project"])
     if "--compose" in argv:
         import compose
         return compose.main([a for a in argv if a != "--compose"])

@@ -25,9 +25,23 @@ os.environ["AXIBRIDGE_NO_AUTOCONNECT"] = "1"
 sys.path.insert(0, str(REPO))
 
 #: scratch dir for binary I/O, project copies and captured inputs (outside the
-#: repo; kept between runs so captures are reused); override with AXENGINE_SCRATCH
-SCRATCH = P(os.environ.get("AXENGINE_SCRATCH") or P(tempfile.gettempdir()) / "axengine-parity")
+#: repo; kept between runs so captures are reused); override with AXENGINE_SCRATCH.
+#:
+#: NOT under $TMPDIR: macOS prunes files in /var/folders/.../T that have not been
+#: accessed for a few days, file by file, leaving the directories. The project
+#: copies were made with `shutil.copytree` (copy2), which carries the originals'
+#: access and modification times (months old), so every copied file looked stale
+#: to that cleaner the moment it was made: the copies were found emptied, the
+#: directories left, and the old `copy_project` skipped re-copying because the
+#: directory existed. ~/Library/Caches is not pruned by age.
+_OLD_SCRATCH = P(tempfile.gettempdir()) / "axengine-parity"
+SCRATCH = P(os.environ.get("AXENGINE_SCRATCH") or P.home() / "Library" / "Caches" / "axengine-parity")
 SCRATCH.mkdir(parents=True, exist_ok=True)
+if not os.environ.get("AXENGINE_SCRATCH") and _OLD_SCRATCH.is_dir():
+    # one-time move of reusable captures from the old $TMPDIR location
+    for _f in _OLD_SCRATCH.glob("capture-*.pkl"):
+        if not (SCRATCH / _f.name).exists():
+            shutil.copyfile(_f, SCRATCH / _f.name)
 PROJECTS_SRC = P.home() / "AxidrawProjects"
 
 
@@ -147,12 +161,50 @@ def project_files():
     return out
 
 
+_MANIFEST = ".axengine-manifest.json"
+
+
+def _manifest(src_dir: P) -> list:
+    """(relative path, size, mtime_ns) of every file in the original, sorted."""
+    out = []
+    for f in sorted(src_dir.rglob("*")):
+        if f.is_file():
+            st = f.stat()
+            out.append([str(f.relative_to(src_dir)), st.st_size, st.st_mtime_ns])
+    return out
+
+
+def _copy_complete(dst: P, manifest: list) -> bool:
+    try:
+        if json.loads((dst / _MANIFEST).read_text()) != manifest:
+            return False   # the original changed since the copy
+    except (OSError, ValueError):
+        return False
+    for rel, size, _mt in manifest:
+        try:
+            if (dst / rel).stat().st_size != size:
+                return False
+        except OSError:
+            return False   # a file was deleted from the copy
+    return (dst / "project.json").is_file()
+
+
 def copy_project(src_dir: P) -> P:
-    """A scratch copy of a real project folder (the original is never opened for write)."""
+    """A scratch copy of a real project folder (the original is never opened
+    for write). The copy is verified against the original's file manifest
+    (paths, sizes, mtimes) on every call and redone when it is incomplete or
+    stale. Files are copied with fresh timestamps (`copyfile`, not `copy2`)."""
     dst = SCRATCH / "projects" / src_dir.name
-    if not dst.exists():
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(src_dir, dst)
+    manifest = _manifest(src_dir)
+    if _copy_complete(dst, manifest):
+        return dst
+    if dst.exists():
+        shutil.rmtree(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src_dir, dst, copy_function=shutil.copyfile)
+    (dst / _MANIFEST).write_text(json.dumps(manifest))
+    if not _copy_complete(dst, manifest):
+        raise RuntimeError(f"scratch copy of {src_dir} is incomplete after copying")
     return dst
 
 

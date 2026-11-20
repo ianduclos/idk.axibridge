@@ -1,0 +1,711 @@
+//! Tween layers: `axibridge/tween.py` `materialize` and the session's
+//! `_materialize_tweens`, which fill every tween layer's source geometry
+//! before `resolve_project` runs.
+//!
+//! Ported: `TweenParams` (validation and the keys/a/b sync), pairs and
+//! keyframe chains (`chain_segment`: isometric segments, the key snap,
+//! per-segment vs global curves), sweeps (time-invariant stamps),
+//! `follow_master` with a master t (`map_window`, `map_time_curve`,
+//! `resolve_local_t`, `master_driven_curve`), nested tweens
+//! (`effective_generator`, depth 8), both compatibility routes (the parameter
+//! route regenerates through the ported generator; the structural route is
+//! `lerp_paths`), `lerp_params` (int/float/bool/str rules, the `seed` rule
+//! with `_frame_seed`'s SHA-256 of `f"{va}:{vb}:{t}"`), `lerp_affine`
+//! (decomposed, shortest arc; `math.hypot` and lone sin/cos are CPython's),
+//! `blend_effect_stacks`, and the endpoint effect stack run on the placed
+//! in-between with the tween's own ctx.
+//!
+//! `model(**p).model_dump()` (`_blend_module_params`) is reproduced from the
+//! port's field declarations ([`model_dump`]): a declared float holds a float
+//! once given (a given `3` dumps `3.0`) and its declared default otherwise
+//! (an int default stays an int, rule 8), ints and bools as coerced, strings
+//! and Literals as given, undeclared keys dropped. A module with any other
+//! field type (structured fields: pen, drawing, brush, shape, mosca2's
+//! captured geometry, whose `_blend_geometry` deep-lerp is not ported) makes
+//! the tween unsupported, as does group placement (`tween_frames` /
+//! `tween_source_correction` with groups or tween input / reference
+//! transforms). Time offsets fold through `registry::fold_time_axis`.
+//!
+//! `materialize` never raises in Python: any exception makes the tween empty.
+//! Here a Python exception (invalid params, a missing reference, an
+//! incompatible pair, a module error) likewise gives an empty tween, while
+//! something not ported is reported ("tween-groups", "tween-geometry:<id>",
+//! a module id), never guessed.
+
+use std::collections::HashMap;
+
+use serde_json::{Map, Value};
+
+use crate::compose::{self, Affine, CanvasLayer, Project};
+use crate::context::EffectContext;
+use crate::geom::Path;
+use crate::params::{self, FieldSpec, PyNum};
+use crate::pyfloat;
+
+pub const MAX_CHAIN_KEYS: usize = 24;
+const KEY_SNAP: f64 = 1e-9;
+
+/// A Python exception inside `materialize` (the tween resolves empty).
+struct PyErr;
+
+enum Fail {
+    Py,
+    Unsupported(String),
+}
+
+impl From<PyErr> for Fail {
+    fn from(_: PyErr) -> Fail {
+        Fail::Py
+    }
+}
+
+type R<T> = Result<T, Fail>;
+
+fn unsupported<T>(what: impl Into<String>) -> R<T> {
+    Err(Fail::Unsupported(what.into()))
+}
+
+// --- TweenParams ---------------------------------------------------------------
+
+pub struct TweenParams {
+    pub a: String,
+    pub b: String,
+    pub keys: Vec<String>,
+    pub t: f64,
+    pub sweep: i64,
+}
+
+/// `TweenParams(**params)`: Err = ValidationError.
+pub fn tween_params(v: &Value) -> Result<TweenParams, String> {
+    let empty = Value::Object(Map::new());
+    let v = if v.is_null() { &empty } else { v };
+    let mut r = params::Params::new(v)?;
+    let req_str = |k: &str| -> Result<String, String> {
+        match v.get(k) {
+            Some(Value::String(s)) => Ok(s.clone()),
+            _ => Err(format!("{k}: a string is required")),
+        }
+    };
+    let mut a = req_str("a")?;
+    let mut b = req_str("b")?;
+    let keys: Vec<String> = match v.get("keys") {
+        None => Vec::new(),
+        Some(Value::Array(ks)) => ks.iter().map(|k| k.as_str().map(String::from).ok_or("keys: strings"))
+            .collect::<Result<_, _>>()?,
+        Some(_) => return Err("keys: a list".into()),
+    };
+    if keys.len() > MAX_CHAIN_KEYS {
+        return Err("keys: too many".into());
+    }
+    let t = r.float("t", 0.5, params::ge_le(0.0, 1.0))?;
+    let sweep = r.int("sweep", 1, params::ge_le(1.0, 60.0))?;
+    r.bool("follow_master", false)?;
+    r.choice("time_curve", "linear", &["linear", "cosine", "cosine_pingpong"])?;
+    r.float("window_from", 0.0, params::ge_le(0.0, 1.0))?;
+    r.float("window_to", 1.0, params::ge_le(0.0, 1.0))?;
+    if !keys.is_empty() {
+        if keys.len() < 2 {
+            return Err("a keyframe chain needs at least 2 keys".into());
+        }
+        let mut u = keys.clone();
+        u.sort();
+        u.dedup();
+        if u.len() != keys.len() {
+            return Err("a keyframe chain cannot repeat a layer".into());
+        }
+        a = keys[0].clone();
+        b = keys[keys.len() - 1].clone();
+    }
+    Ok(TweenParams { a, b, keys, t, sweep })
+}
+
+/// `chain_key_ids`: the keys when 3 or more, else none (a pair).
+fn chain_keys(p: &TweenParams) -> &[String] {
+    if p.keys.len() > 2 { &p.keys } else { &[] }
+}
+
+// --- time mapping ------------------------------------------------------------------
+
+/// `map_time_curve`
+pub fn map_time_curve(local_t: f64, curve: &str) -> f64 {
+    let t = pyfloat::min(1.0, pyfloat::max(0.0, local_t));
+    match curve {
+        "cosine" => 0.5 - 0.5 * pyfloat::cos(std::f64::consts::PI * t),
+        "cosine_pingpong" => 0.5 - 0.5 * pyfloat::cos(2.0 * std::f64::consts::PI * t),
+        _ => t,
+    }
+}
+
+/// `chain_segment(u, n_keys, curve)`
+pub fn chain_segment(u: f64, n_keys: usize, curve: &str) -> (usize, f64) {
+    let n_seg = n_keys.saturating_sub(1).max(1);
+    let global = curve == "cosine_pingpong";
+    let mut g = pyfloat::min(1.0, pyfloat::max(0.0, u));
+    if global {
+        g = map_time_curve(g, curve);
+    }
+    if n_seg == 1 {
+        return (0, if global { g } else { map_time_curve(g, curve) });
+    }
+    let mut pos = g * n_seg as f64;
+    let nearest = pyfloat::round(pos) as f64;
+    if (pos - nearest).abs() < KEY_SNAP {
+        pos = nearest;
+    }
+    let seg = pos.floor() as i64;
+    let (seg, mut local) = if seg >= n_seg as i64 { (n_seg - 1, 1.0) } else { (seg as usize, pos - seg as f64) };
+    if !global {
+        local = map_time_curve(local, curve);
+    }
+    (seg, local)
+}
+
+fn num_or(v: Option<&Value>, d: f64) -> f64 {
+    v.and_then(Value::as_f64).unwrap_or(d)
+}
+
+/// `map_window`
+pub fn map_window(master_t: f64, window_from: f64, window_to: f64) -> f64 {
+    let mt = pyfloat::min(1.0, pyfloat::max(0.0, master_t));
+    if window_to > window_from {
+        return pyfloat::min(1.0, pyfloat::max(0.0, (mt - window_from) / (window_to - window_from)));
+    }
+    if mt < window_from { 0.0 } else { 1.0 }
+}
+
+/// `resolve_local_t(params, master_t)` on the RAW stored params (a stored
+/// int `t` stays an int: it reaches `_frame_seed`'s f-string).
+fn resolve_local_t(params: &Value, master_t: Option<f64>) -> PyNum {
+    if let Some(mt) = master_t {
+        if params.get("follow_master").and_then(Value::as_bool).unwrap_or(false) {
+            let local = map_window(mt, num_or(params.get("window_from"), 0.0), num_or(params.get("window_to"), 1.0));
+            let keys = params.get("keys").and_then(Value::as_array).map_or(0, Vec::len);
+            if keys > 2 {
+                return PyNum { v: local, is_int: false };
+            }
+            let curve = params.get("time_curve").and_then(Value::as_str).unwrap_or("linear");
+            return PyNum { v: map_time_curve(local, curve), is_int: false };
+        }
+    }
+    match params.get("t") {
+        Some(Value::Number(n)) if n.is_i64() || n.is_u64() => PyNum { v: n.as_f64().unwrap(), is_int: true },
+        Some(v) => PyNum { v: v.as_f64().unwrap_or(0.5), is_int: false },
+        None => PyNum { v: 0.5, is_int: false },
+    }
+}
+
+/// `master_driven_curve`
+fn master_driven_curve(params: &Value, master_t: Option<f64>) -> String {
+    if master_t.is_some() && params.get("follow_master").and_then(Value::as_bool).unwrap_or(false) {
+        params.get("time_curve").and_then(Value::as_str).unwrap_or("linear").to_string()
+    } else {
+        "linear".into()
+    }
+}
+
+// --- params dumps and lerps -------------------------------------------------------
+
+/// `Model(**given).model_dump()` from a port's field declarations (see the
+/// module doc). Err(None) = a field type this does not reproduce.
+pub fn model_dump(fields: &[FieldSpec], given: &Value) -> Result<Map<String, Value>, Option<String>> {
+    let mut out = Map::new();
+    for f in fields {
+        let v = given.get(f.name);
+        let dumped = match (f.ty, v) {
+            (_, None) => f.default.clone(),
+            ("float", Some(x)) => Value::from(params::coerce_float(f.name, x).map_err(Some)?),
+            ("int", Some(x)) => Value::from(params::coerce_int(f.name, x).map_err(Some)?),
+            ("bool", Some(x)) => Value::Bool(params::Params::coerce_bool(f.name, x).map_err(Some)?),
+            ("str", Some(x)) | ("literal", Some(x)) => x.clone(),
+            _ => return Err(None),
+        };
+        out.insert(f.name.to_string(), dumped);
+    }
+    Ok(out)
+}
+
+#[derive(Clone, Copy)]
+enum Num {
+    I(i64),
+    F(f64),
+}
+
+fn num(v: &Value) -> Option<Num> {
+    match v {
+        Value::Number(n) if n.is_i64() => Some(Num::I(n.as_i64().unwrap())),
+        Value::Number(n) if n.is_u64() => None,
+        Value::Number(n) => Some(Num::F(n.as_f64().unwrap())),
+        _ => None,
+    }
+}
+
+fn numf(n: Num) -> f64 {
+    match n {
+        Num::I(i) => i as f64,
+        Num::F(f) => f,
+    }
+}
+
+/// `_lerp_value`
+fn lerp_value(va: &Value, vb: &Value, t: f64) -> Value {
+    if va.is_boolean() || vb.is_boolean() {
+        return if t < 0.5 { va.clone() } else { vb.clone() };
+    }
+    match (num(va), num(vb)) {
+        (Some(a), Some(b)) => {
+            // va + (vb - va) * t: the int difference is exact before it meets t
+            let diff = match (a, b) {
+                (Num::I(x), Num::I(y)) => (y - x) as f64,
+                _ => numf(b) - numf(a),
+            };
+            let out = numf(a) + diff * t;
+            match (a, b) {
+                (Num::I(_), Num::I(_)) => Value::from(pyfloat::round(out)),
+                _ => Value::from(out),
+            }
+        }
+        _ => if t < 0.5 { va.clone() } else { vb.clone() },
+    }
+}
+
+/// Python `==` on two JSON-ish values (1 == 1.0, True == 1).
+fn py_eq(a: &Value, b: &Value) -> bool {
+    let n = |v: &Value| -> Option<f64> {
+        match v {
+            Value::Bool(x) => Some(if *x { 1.0 } else { 0.0 }),
+            Value::Number(n) => n.as_f64(),
+            _ => None,
+        }
+    };
+    match (n(a), n(b)) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => a == b,
+        _ => false,
+    }
+}
+
+/// `str(v)` for a param value
+fn py_str(v: &Value) -> String {
+    match v {
+        Value::Null => "None".into(),
+        Value::Bool(b) => if *b { "True".into() } else { "False".into() },
+        Value::Number(_) => match num(v) {
+            Some(Num::I(i)) => i.to_string(),
+            Some(Num::F(f)) => pyfloat::repr(f),
+            None => v.to_string(),
+        },
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// `_frame_seed(va, vb, t)`
+fn frame_seed(va: &Value, vb: &Value, t: PyNum) -> i64 {
+    let s = format!("{}:{}:{}", py_str(va), py_str(vb), t.repr());
+    let d = crate::sha256::sha256(s.as_bytes());
+    (u32::from_be_bytes([d[0], d[1], d[2], d[3]]) % 10000) as i64
+}
+
+/// `lerp_params(pa, pb, t, defaults)` over full dumps (same keys).
+fn lerp_params(pa: &Map<String, Value>, pb: &Map<String, Value>, t: PyNum, defaults: &Map<String, Value>)
+               -> Map<String, Value> {
+    let mut out = Map::new();
+    let mut keys: Vec<&String> = defaults.keys().collect();
+    for k in pa.keys().chain(pb.keys()) {
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    let null = Value::Null;
+    for key in keys {
+        let va = pa.get(key).or(defaults.get(key)).unwrap_or(&null);
+        let vb = pb.get(key).or(defaults.get(key)).unwrap_or(&null);
+        let v = if key == "seed" {
+            let nz = |v: &Value| !py_eq(v, &Value::from(0));
+            if py_eq(va, vb) {
+                va.clone()
+            } else if nz(va) && t.v <= 0.0 {
+                va.clone()
+            } else if nz(vb) && t.v >= 1.0 {
+                vb.clone()
+            } else {
+                Value::from(frame_seed(va, vb, t))
+            }
+        } else {
+            lerp_value(va, vb, t.v)
+        };
+        out.insert(key.clone(), v);
+    }
+    out
+}
+
+/// `_blend_module_params(module, pa, pb, t)` for a ported module's fields;
+/// `validate` runs the port's own validation on each side (Python's
+/// `model(**p)` raising).
+fn blend_module_params(kind: &str, id: &str, fields: &[FieldSpec], validate: &dyn Fn(&Value) -> bool,
+                       pa: &Value, pb: &Value, t: PyNum) -> R<Map<String, Value>> {
+    let empty = Value::Object(Map::new());
+    let pa = if pa.is_null() { &empty } else { pa };
+    let pb = if pb.is_null() { &empty } else { pb };
+    if !validate(pa) || !validate(pb) {
+        return Err(Fail::Py);
+    }
+    let dump = |v: &Value| model_dump(fields, v).map_err(|e| match e {
+        Some(_) => Fail::Py,
+        None => Fail::Unsupported(format!("tween-params:{kind}:{id}")),
+    });
+    let (da, db, dd) = (dump(pa)?, dump(pb)?, dump(&empty)?);
+    Ok(lerp_params(&da, &db, t, &dd))
+}
+
+fn source_blend(gen: &str, pa: &Value, pb: &Value, t: PyNum) -> R<Map<String, Value>> {
+    let Some(m) = crate::registry::get_source(gen) else { return unsupported(gen) };
+    let fields = (m.fields)();
+    let validate = |v: &Value| (m.prepare)(v).is_ok();
+    blend_module_params("source", gen, &fields, &validate, pa, pb, t)
+}
+
+fn effect_blend(eid: &str, pa: &Value, pb: &Value, t: PyNum) -> R<Map<String, Value>> {
+    let Some(m) = crate::registry::get_effect(eid) else { return unsupported(eid) };
+    let fields = (m.fields)();
+    let validate = |v: &Value| (m.prepare)(v).is_ok();
+    blend_module_params("effect", eid, &fields, &validate, pa, pb, t)
+}
+
+// --- affine lerp ------------------------------------------------------------------
+
+/// `decompose_affine`
+fn decompose(m: &Affine) -> [f64; 6] {
+    let rot = m.b.atan2(m.a); // libm atan2 (rule 13)
+    let mut sx = pyfloat::hypot(m.a, m.b);
+    if sx == 0.0 {
+        sx = 1e-12;
+    }
+    let sy = (m.a * m.d - m.b * m.c) / sx;
+    let shear = (m.a * m.c + m.b * m.d) / (sx * sx);
+    [m.e, m.f, rot, sx, sy, shear]
+}
+
+/// `compose_affine`
+fn compose_affine(v: [f64; 6]) -> Affine {
+    let [e, f, rot, sx, sy, shear] = v;
+    let (cos, sin) = (pyfloat::cos(rot), pyfloat::sin(rot));
+    Affine { a: sx * cos, b: sx * sin, c: sx * cos * shear - sy * sin, d: sx * sin * shear + sy * cos, e, f }
+}
+
+/// `lerp_affine(ma, mb, t)`
+pub fn lerp_affine(ma: &Affine, mb: &Affine, t: f64) -> Affine {
+    let (da, db) = (decompose(ma), decompose(mb));
+    let two_pi = 2.0 * std::f64::consts::PI;
+    let mut drot = db[2] - da[2];
+    if drot > std::f64::consts::PI {
+        drot -= two_pi;
+    } else if drot < -std::f64::consts::PI {
+        drot += two_pi;
+    }
+    let mut vals = [0.0; 6];
+    for i in 0..6 {
+        vals[i] = da[i] + (db[i] - da[i]) * t;
+    }
+    vals[2] = da[2] + drot * t;
+    compose_affine(vals)
+}
+
+// --- the materialiser ---------------------------------------------------------------
+
+/// Everything `materialize` reads: the normalised project JSON (for source
+/// params and tween fields) and the compositor's parsed layers.
+pub struct Scene<'a> {
+    pub json: &'a Value,
+    pub project: &'a Project,
+}
+
+impl<'a> Scene<'a> {
+    fn layer_json(&self, id: &str) -> Option<&'a Value> {
+        self.json["layers"].as_array()?.iter().find(|l| l["id"].as_str() == Some(id))
+    }
+    fn layer(&self, id: &str) -> Option<&'a CanvasLayer> {
+        self.project.layers.iter().find(|l| l.id == id)
+    }
+    fn needs_group_frames(&self) -> bool {
+        if !self.project.groups.is_empty() {
+            return true;
+        }
+        self.json["layers"].as_array().into_iter().flatten().any(|l| {
+            let tin = l.get("tween_input_transform");
+            let ident = match tin {
+                None | Some(Value::Null) => true,
+                Some(v) => Affine::from_json(Some(v)).map_or(false, |a| a == Affine::default()),
+            };
+            !ident || l.get("tween_reference_transforms").and_then(Value::as_object).map_or(false, |m| !m.is_empty())
+        })
+    }
+}
+
+/// `effective_generator(layer, project, master_t)`: Ok(None) = Python's None.
+fn effective_generator(sc: &Scene, lj: &Value, master_t: Option<f64>, depth: u32)
+                       -> R<Option<(String, Value, f64)>> {
+    if depth > 8 {
+        return Ok(None);
+    }
+    let src = &lj["source"];
+    let ty = src["type"].as_str().unwrap_or("");
+    let own = || {
+        let fo = num_or(lj.get("frame_offset"), 0.0);
+        let ff = lj.get("frame_follow").and_then(Value::as_bool).unwrap_or(false);
+        fo + match master_t { Some(m) if ff => m, _ => 0.0 }
+    };
+    if ty == "generator" {
+        if let Some(g) = src.get("generator").and_then(Value::as_str).filter(|g| !g.is_empty()) {
+            let p = match src.get("params") {
+                None | Some(Value::Null) => Value::Object(Map::new()),
+                Some(v) => v.clone(),
+            };
+            return Ok(Some((g.to_string(), p, own())));
+        }
+        return Ok(None);
+    }
+    if ty != "tween" {
+        return Ok(None);
+    }
+    let params = src.get("params").cloned().unwrap_or(Value::Null);
+    let Ok(p) = tween_params(&params) else { return Ok(None) };
+    let keys = chain_keys(&p);
+    let (ka, kb, ti) = if !keys.is_empty() {
+        let (seg, ti) = chain_segment(resolve_local_t(&params, master_t).v, keys.len(),
+                                      &master_driven_curve(&params, master_t));
+        (keys[seg].clone(), keys[seg + 1].clone(), PyNum { v: ti, is_int: false })
+    } else {
+        (p.a.clone(), p.b.clone(), resolve_local_t(&params, master_t))
+    };
+    let (Some(la), Some(lb)) = (sc.layer_json(&ka), sc.layer_json(&kb)) else { return Ok(None) };
+    let ega = effective_generator(sc, la, master_t, depth + 1)?;
+    let egb = effective_generator(sc, lb, master_t, depth + 1)?;
+    let (Some(ega), Some(egb)) = (ega, egb) else { return Ok(None) };
+    if ega.0 != egb.0 {
+        return Ok(None);
+    }
+    let blended = source_blend(&ega.0, &ega.1, &egb.1, ti)?;
+    let off = ega.2 + (egb.2 - ega.2) * ti.v;
+    Ok(Some((ega.0, Value::Object(blended), off + own())))
+}
+
+fn structures_match(ga: &[Path], gb: &[Path]) -> bool {
+    ga.len() == gb.len() && ga.iter().zip(gb).all(|(a, b)| a.points.len() == b.points.len())
+}
+
+/// `check_compatible(la, lb, geo_a, geo_b, project)`: true = compatible.
+fn compatible(sc: &Scene, la: &Value, lb: &Value, ga: &[Path], gb: &[Path]) -> R<bool> {
+    if la["id"] == lb["id"] {
+        return Ok(false);
+    }
+    let ega = effective_generator(sc, la, None, 0)?;
+    let egb = effective_generator(sc, lb, None, 0)?;
+    if let (Some(a), Some(b)) = (&ega, &egb) {
+        if a.0 == b.0 {
+            return Ok(true);
+        }
+    }
+    Ok(!ga.is_empty() && !gb.is_empty() && structures_match(ga, gb))
+}
+
+/// `_geometry_param_fields` is non-empty exactly for these ports
+/// (`json_schema_extra={"hidden": True}`): their captured-geometry morph
+/// (`_blend_geometry`) is not ported.
+const HIDDEN_GEOMETRY_SOURCES: &[&str] = &["pen", "drawing", "brush", "shape", "mosca2"];
+
+/// `_source_paths_at(la, lb, geo_a, geo_b, t, master_t, project)`
+fn source_paths_at(sc: &Scene, la: &Value, lb: &Value, ga: &[Path], gb: &[Path], t: f64, master_t: Option<f64>)
+                   -> R<Vec<Path>> {
+    let ega = effective_generator(sc, la, master_t, 0)?;
+    let egb = effective_generator(sc, lb, master_t, 0)?;
+    if let (Some(a), Some(b)) = (&ega, &egb) {
+        if a.0 == b.0 {
+            if HIDDEN_GEOMETRY_SOURCES.contains(&a.0.as_str()) {
+                return unsupported(format!("tween-geometry:{}", a.0));
+            }
+            let mut params = Value::Object(source_blend(&a.0, &a.1, &b.1, PyNum { v: t, is_int: false })?);
+            let off = a.2 + (b.2 - a.2) * t;
+            if off != 0.0 || a.2 != 0.0 || b.2 != 0.0 {
+                params = crate::registry::fold_time_axis(&a.0, &params, off).map_err(|_| Fail::Py)?;
+            }
+            let doc = crate::registry::run_source(&a.0, &params).map_err(|_| Fail::Py)?;
+            return Ok(doc.layers.into_iter().flat_map(|l| l.paths).collect());
+        }
+    }
+    // structural: pointwise lerp
+    let mut out = Vec::with_capacity(ga.len());
+    for (pa, pb) in ga.iter().zip(gb) {
+        let pts: Vec<_> = pa.points.iter().zip(&pb.points)
+            .map(|(&(ax, ay), &(bx, by))| (ax + (bx - ax) * t, ay + (by - ay) * t)).collect();
+        if pts.is_empty() {
+            return Err(Fail::Py); // Path(points=[]) raises
+        }
+        out.push(Path::new(pts, if t < 0.5 { pa.filled } else { pb.filled }));
+    }
+    Ok(out)
+}
+
+/// `materialize(layer, project, source_geometry, override_t, master_t, line_diameter_mm)`
+fn materialize_inner(sc: &Scene, tween: &CanvasLayer, tj: &Value, geo: &HashMap<String, Vec<Path>>,
+                     override_t: Option<f64>, master_t: Option<f64>, line_diameter_mm: f64) -> R<Vec<Path>> {
+    let stored = tj["source"].get("params").cloned().unwrap_or(Value::Null);
+    let p = tween_params(&stored).map_err(|_| Fail::Py)?;
+    let keys = chain_keys(&p).to_vec();
+    let ids: Vec<String> = if keys.is_empty() { vec![p.a.clone(), p.b.clone()] } else { keys.clone() };
+    let mut lj = Vec::new();
+    let mut lc = Vec::new();
+    for id in &ids {
+        let (Some(j), Some(c)) = (sc.layer_json(id), sc.layer(id)) else { return Err(Fail::Py) };
+        lj.push(j);
+        lc.push(c);
+    }
+    let empty: Vec<Path> = Vec::new();
+    let geos: Vec<&Vec<Path>> = ids.iter().map(|id| geo.get(id).unwrap_or(&empty)).collect();
+    for i in 0..ids.len() - 1 {
+        if !compatible(sc, lj[i], lj[i + 1], geos[i], geos[i + 1])? {
+            return Ok(Vec::new());
+        }
+    }
+    let mut curve = "linear".to_string();
+    let us: Vec<f64> = if p.sweep <= 1 {
+        if override_t.is_some() {
+            curve = master_driven_curve(&stored, master_t);
+        }
+        vec![override_t.unwrap_or(p.t)]
+    } else {
+        (1..=p.sweep).map(|i| i as f64 / (p.sweep + 1) as f64).collect()
+    };
+    // tween_frames without groups or tween transforms: identity input,
+    // each reference's own transform
+    if sc.needs_group_frames() {
+        return unsupported("tween-groups");
+    }
+    let page = sc.project.page;
+    let mut out = Vec::new();
+    for u in us {
+        let (seg, t) = if !keys.is_empty() { chain_segment(u, ids.len(), &curve) } else { (0, u) };
+        let paths = source_paths_at(sc, lj[seg], lj[seg + 1], geos[seg], geos[seg + 1], t, master_t)?;
+        let placement = compose::mul(&Affine::default(), &lerp_affine(&lc[seg].transform, &lc[seg + 1].transform, t));
+        let mut placed = compose::transform_paths(&paths, &placement);
+        let ctx = EffectContext {
+            layer_id: tween.id.clone(),
+            translation: (placement.e, placement.f),
+            seed: if t < 0.5 { compose::layer_effect_seed(lc[seg]) } else { compose::layer_effect_seed(lc[seg + 1]) },
+            page: Some(page),
+            line_diameter_mm,
+        };
+        // blend_effect_stacks: same effect-id sequence -> per-step lerp, else step whole
+        let (ea, eb) = (&lc[seg].effects, &lc[seg + 1].effects);
+        let same = ea.len() == eb.len() && ea.iter().zip(eb.iter()).all(|(x, y)| x.effect == y.effect);
+        let mut steps: Vec<(String, Value)> = Vec::new();
+        if !same {
+            for s in if t < 0.5 { ea } else { eb } {
+                if s.enabled {
+                    steps.push((s.effect.clone(), s.params.clone()));
+                }
+            }
+        } else {
+            for (sa, sb) in ea.iter().zip(eb.iter()) {
+                let params = effect_blend(&sa.effect, &sa.params, &sb.params, PyNum { v: t, is_int: false })?;
+                if if t < 0.5 { sa.enabled } else { sb.enabled } {
+                    steps.push((sa.effect.clone(), Value::Object(params)));
+                }
+            }
+        }
+        for (eid, params) in steps {
+            if crate::registry::get_effect(&eid).is_none() {
+                return unsupported(eid);
+            }
+            placed = crate::registry::run_effect(&eid, &params, &placed, &ctx).map_err(|_| Fail::Py)?;
+        }
+        out.extend(placed);
+    }
+    Ok(out)
+}
+
+/// The tween ids in `Session._tween_dependency_order`.
+fn dependency_order<'a>(sc: &Scene<'a>) -> Vec<&'a Value> {
+    let tweens: Vec<&'a Value> = sc.json["layers"].as_array().into_iter().flatten()
+        .filter(|l| l["source"]["type"].as_str() == Some("tween")).collect();
+    fn refs(l: &Value) -> Vec<String> {
+        let p = &l["source"]["params"];
+        match p.get("keys").and_then(Value::as_array) {
+            Some(k) if !k.is_empty() => k.iter().filter_map(|v| v.as_str().map(String::from)).collect(),
+            _ => [p.get("a"), p.get("b")].iter().filter_map(|v| v.and_then(Value::as_str).map(String::from)).collect(),
+        }
+    }
+    let mut ordered: Vec<&'a Value> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    fn visit<'v>(l: &'v Value, tweens: &[&'v Value], seen: &mut Vec<String>, stack: &mut Vec<String>,
+                 ordered: &mut Vec<&'v Value>, refs: &dyn Fn(&Value) -> Vec<String>) {
+        let id = l["id"].as_str().unwrap_or("").to_string();
+        if seen.contains(&id) || stack.contains(&id) {
+            return;
+        }
+        stack.push(id.clone());
+        for r in refs(l) {
+            if let Some(dep) = tweens.iter().find(|t| t["id"].as_str() == Some(&r)) {
+                visit(dep, tweens, seen, stack, ordered, refs);
+            }
+        }
+        stack.retain(|x| x != &id);
+        seen.push(id);
+        ordered.push(l);
+    }
+    for l in &tweens {
+        visit(l, &tweens, &mut seen, &mut Vec::new(), &mut ordered, &refs);
+    }
+    ordered
+}
+
+/// `Session._materialize_tweens(master_t, geo)`: every tween layer's geometry
+/// written into `geo`, in dependency order. Returns, per tween that could not
+/// be materialised, (tween id, what is not ported); its geometry is left
+/// empty, and the caller decides whether the resolve needed it.
+pub fn materialize_all(sc: &Scene, geo: &mut HashMap<String, Vec<Path>>, master_t: Option<f64>,
+                       diameters: &HashMap<String, f64>) -> Vec<(String, String)> {
+    let clamped = master_t.map(|m| pyfloat::min(1.0, pyfloat::max(0.0, m)));
+    let mut blocked = Vec::new();
+    for tj in dependency_order(sc) {
+        let id = tj["id"].as_str().unwrap_or("").to_string();
+        let Some(layer) = sc.layer(&id) else { continue };
+        let params = tj["source"].get("params").cloned().unwrap_or(Value::Null);
+        let override_t = match clamped {
+            Some(m) if params.get("follow_master").and_then(Value::as_bool).unwrap_or(false) =>
+                Some(resolve_local_t(&params, Some(m)).v),
+            _ => None,
+        };
+        let d = diameters.get(layer.pen_id.as_deref().unwrap_or("")).copied()
+            .unwrap_or(compose::DEFAULT_LINE_DIAMETER_MM);
+        let paths = match materialize_inner(sc, layer, tj, geo, override_t, clamped, d) {
+            Ok(p) => p,
+            Err(Fail::Py) => Vec::new(),
+            Err(Fail::Unsupported(what)) => {
+                blocked.push((id.clone(), what));
+                Vec::new()
+            }
+        };
+        geo.insert(id, paths);
+    }
+    blocked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chain_segments() {
+        assert_eq!(chain_segment(0.5, 3, "linear"), (1, 0.0));
+        assert_eq!(chain_segment(1.0, 4, "linear"), (2, 1.0));
+        assert_eq!(chain_segment(0.25, 2, "linear"), (0, 0.25));
+    }
+
+    #[test]
+    fn affine_endpoints() {
+        let a = Affine { a: 0.0, b: 1.0, c: -1.0, d: 0.0, e: 3.0, f: 4.0 };
+        let m = lerp_affine(&a, &a, 0.3);
+        assert!((m.b - 1.0).abs() < 1e-15 && (m.e - 3.0).abs() < 1e-15);
+    }
+}

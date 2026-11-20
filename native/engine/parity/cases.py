@@ -85,11 +85,41 @@ CTX_SYN = {"layer_id": "synthetic", "translation": (12.5, -7.25), "seed": 2_987_
 CTX_ZERO = {"layer_id": "", "translation": (0.0, 0.0), "seed": 0, "page": None, "line_diameter_mm": 0.2}
 
 
+def nested_shapes() -> list[tuple[list, bool]]:
+    """Filled rings for the polygon effects: a ring with a hole and an island
+    inside the hole (even-odd), a concave star, a comb with deep notches,
+    a bow-tie (invalid: buffer(0)), and two overlapping discs."""
+    def circle(cx, cy, r, n=48):
+        pts = [(cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
+        return pts + [pts[0]]
+    star = [(150 + (30 if i % 2 == 0 else 11) * math.cos(math.pi * i / 7),
+             60 + (30 if i % 2 == 0 else 11) * math.sin(math.pi * i / 7)) for i in range(14)]
+    comb = [(200.0, 150.0)]
+    for k in range(6):
+        x = 200.0 + 10 * k
+        comb += [(x + 3.0, 150.0), (x + 3.0, 110.0), (x + 7.0, 110.0), (x + 7.0, 150.0)]
+    comb += [(262.0, 150.0), (262.0, 160.0), (200.0, 160.0), (200.0, 150.0)]
+    return [(circle(60, 60, 40), True), (circle(60, 60, 22), True), (circle(60, 60, 8), True),
+            (star + [star[0]], True), (comb, True),
+            ([(20.0, 150.0), (60.0, 190.0), (60.0, 150.0), (20.0, 190.0), (20.0, 150.0)], True),
+            (circle(120, 170, 20), True), (circle(135, 175, 18), True)]
+
+
 def effect_inputs(eid: str, real: bool = True) -> list[dict]:
     """[{label, paths, ctx, stored}] for an effect: synthetic + edge + captured real."""
     small = synthetic(3_000, seed=1) + edge_paths()
     out = [{"label": "synthetic ~3k + edges", "paths": small, "ctx": CTX_SYN},
            {"label": "edges, zero ctx", "paths": edge_paths(), "ctx": CTX_ZERO}]
+    if eid == "ribbon":
+        # open strokes with sharp turns, near-reversals, a loop and short hops
+        # (corner envelopes, self masks, edge balancing)
+        zig = [(20.0 + 6 * i, 40.0 + (8.0 if i % 2 else 0.0)) for i in range(12)]
+        hair = [(150.0, 60.0), (190.0, 61.0), (150.5, 62.5), (185.0, 75.0)]
+        loop = [(100.0 + 25 * math.cos(a / 10), 140.0 + 25 * math.sin(a / 10)) for a in range(0, 70)]
+        out.append({"label": "sharp turns / reversal / loop", "ctx": CTX_SYN,
+                    "paths": [(zig, False), (hair, False), (loop, False), ([(5.0, 5.0), (5.4, 5.1)], False)]})
+    if eid in ("hatch_fill",):
+        out.append({"label": "nested / concave / invalid rings", "paths": nested_shapes(), "ctx": CTX_SYN})
     if real:
         import capture
         for c in capture.load(eid):
@@ -257,6 +287,20 @@ def bases(mid: str) -> list[tuple[str, dict]]:
                                                               {"x": 10, "y": 10, "in_handle": [0, 0]}]}]}),
                 ("with an empty subpath (raises)", {"subpaths": _pen_subpaths(rng, 3, empty=True)}),
                 ("2001 anchors (raises)", {"subpaths": [{"anchors": [{"x": i % 300, "y": 5} for i in range(2001)]}]})]
+    if mid == "glyphgram":
+        texts = [("a sentence", "the quick brown fox jumps over the lazy dog, twice over"),
+                 ("lines + blank line", "first line\n\nthird line is a good deal longer than the block is wide"),
+                 ("leading/trailing spaces", "   spaced   out\twords  "),
+                 ("one long word", "antidisestablishmentarianism" * 3),
+                 ("outside the font", "naïve café — ✓ 日本 \x7f\x1f end"),
+                 ("only unrenderable (raises)", "日本語"),
+                 ("whitespace runs", "a\x1c b\u3000c \u00a0 d")]
+        out = []
+        for label, t in texts:
+            for font in ("futural", "japanese", "music"):
+                out.append((f"{label} / {font}", {"text": t, "font": font, "width": rng.choice([40.0, 160.0, 280.0]),
+                                                  "size": rng.choice([5.0, 18.0, 80.0]), "seed": rng.randrange(99999)}))
+        return out
     if mid == "territory":
         strokes = [_walk(rng, rng.randint(1, 400), rng.uniform(0, 300), rng.uniform(0, 218), 2.0)
                    for _ in range(30)]

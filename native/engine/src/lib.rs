@@ -17,6 +17,9 @@
 //! * [`marching`]  marching squares (`axibridge/marching.py`)
 //! * [`geom::poly`] GEOS 3.13.1 (static), called exactly as shapely 2.1.2 calls it
 //! * [`compose`]   the compositor (`compose.resolve_project`), uncached
+//! * [`svg`]       the project folder's SVG reader (`svg_io.doc_from_svg` on snapshot SVGs)
+//! * [`tween`]     tween layers (`tween.materialize`, `Session._materialize_tweens`)
+//! * [`project`]   a project folder: load (`project_io.load_project`) and resolve (`Session.resolved`)
 
 pub mod compose;
 pub mod context;
@@ -28,10 +31,13 @@ pub mod marching;
 pub mod modules;
 pub mod noise;
 pub mod params;
+pub mod project;
 pub mod pyfloat;
 pub mod pyrandom;
 pub mod registry;
 pub mod sha256;
+pub mod svg;
+pub mod tween;
 
 pub use context::EffectContext;
 pub use geom::{Layer, Path, PathDocument, Pt};

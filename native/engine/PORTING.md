@@ -15,16 +15,28 @@ five shapely modules on it (`fat_tube`, `offset_fill`, `invert`, `brush`, `shape
 (`src/compose.rs`: `resolve_project`, uncached), identical on every real project it can
 resolve (see "The compositor").
 
+Update later on 2026-11-20: **40 of 64 ported** (`hatch_fill`, `ribbon`, `glyphgram` added, all
+bit-identical), and **the engine resolves a project from its folder alone**: `src/svg.rs`
+(the snapshot SVG reader), `src/project.rs` (`load_project` + `Session.resolved`),
+`src/tween.rs` (tween layers), clip-follow generators under a master t, and the CLI
+`axengine resolve DIR [--t T] --out FILE`. **24 of the owner's 26 real projects resolve from
+the folder alone with output identical to Python's** (load + resolve, every layer, every
+coordinate); the other 2 need scikit-fmm's fast marching (see "The compositor").
+
 ## Commands
 
 ```bash
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
-(cd native/engine && cargo test --release)              # Rust unit tests (56)
-.venv/bin/python native/engine/parity/parity.py         # parity for every ported module (~12 min)
+(cd native/engine && cargo test --release)              # Rust unit tests
+.venv/bin/python native/engine/parity/parity.py         # parity for every ported module (~20 min; ribbon alone ~7)
 .venv/bin/python native/engine/parity/parity.py freehand -v   # one module, one line per case
 .venv/bin/python native/engine/parity/parity.py --image       # the image foundation vs PIL (~70 s)
 .venv/bin/python native/engine/parity/parity.py --poly        # GEOS operations vs shapely (~3 s)
 .venv/bin/python native/engine/parity/parity.py --compose     # whole-project resolves, real + synthetic (~2 min)
+.venv/bin/python native/engine/parity/parity.py --svg         # the project folder's SVG reader (~70 s)
+.venv/bin/python native/engine/parity/parity.py --project     # project folder -> resolve, end to end, timed (~5 min)
+.venv/bin/python native/engine/parity/parity.py --tweens      # synthetic tween projects x master t (~50 s)
+native/engine/target/release/axengine resolve DIR [--t T] --out FILE   # a project folder, no Python
 native/engine/geos/fetch.sh                                   # once per machine: the GEOS 3.13.1 source (build.rs compiles it)
 .venv/bin/python native/engine/parity/bench.py          # Python vs Rust, min of 5, single thread (~70 s)
 .venv/bin/python native/engine/parity/survey.py --md    # regenerate the table below
@@ -33,9 +45,14 @@ native/engine/geos/fetch.sh                                   # once per machine
 
 `parity.py` and `bench.py` build the release CLI (`target/release/axengine`) first. Both set
 `AXIBRIDGE_CONFIG_DIR` to a fresh temp dir before importing axibridge, and only ever load
-COPIES of `~/AxidrawProjects` (into `$TMPDIR/axengine-parity/`, override with
+COPIES of `~/AxidrawProjects` (into `~/Library/Caches/axengine-parity/`, override with
 `AXENGINE_SCRATCH`). Captured effect inputs are cached there too; delete
-`capture-<id>.pkl` to recapture.
+`capture-<id>.pkl` to recapture. Scratch used to live in `$TMPDIR`, where macOS prunes files
+not accessed for a few days, file by file, leaving directories; `copytree`'s `copy2` carried
+the originals' months-old access times onto the copies, so they were pruned almost at once
+and the old `copy_project` (skip if the directory exists) then served empty folders. Now each
+copy carries a manifest of the original (path, size, mtime) and `copy_project` re-copies when
+the copy is incomplete or the original changed; files are copied with fresh timestamps.
 
 ## Layout
 
@@ -53,6 +70,9 @@ COPIES of `~/AxidrawProjects` (into `$TMPDIR/axengine-parity/`, override with
 | `src/modules/pixelgen.rs` | `_pixelgen.py`: the plotterfun params, `working_dims`, `luma_grid`, `ImageSampler`, tone LUT, `pixel_doc`, `circle` |
 | `src/geom/poly.rs` | GEOS through its C API: one function per shapely call the engine makes (see "GEOS") |
 | `src/compose.rs` | the compositor (`compose.resolve_project`, `build_mask`, `clip_paths`, regions, groups) |
+| `src/svg.rs` | the project folder's SVG reader (`svg_io.doc_from_svg` on what the engine writes: snapshot SVGs, line-only uploads) |
+| `src/project.rs` | a project folder: `project_io.load_project` (normalised `project.json`, snapshot geometry, pens, assets) and `Session.resolved()` |
+| `src/tween.rs` | tween layers (`tween.materialize`, `Session._materialize_tweens`) |
 | `src/sha256.rs` | SHA-256 for `compose._layer_seed` |
 | `build.rs`, `geos/fetch.sh` | fetch (checksum-verified) and build GEOS 3.13.1 statically, cached in `target/geos/` |
 | `src/io.rs`, `src/bin/axengine.rs` | binary request format and the CLI the harness drives |
@@ -203,6 +223,38 @@ itself, before any module):
     as guards in `poly`. `unary_union(gs)` is `union_all`: clone into a
     GEOMETRYCOLLECTION, then `GEOSUnaryUnion` (an empty list gives `GEOMETRYCOLLECTION EMPTY`).
 
+Project-folder rules (`src/svg.rs`, `src/project.rs`, `src/tween.rs`; checked by
+`parity.py --svg`, `--project`, `--tweens`):
+
+26. **A project load never runs a generator.** `project_io.load_project` reads every
+    generator / baked / tween layer's `sources/gen-<id>.svg` snapshot ("loading prefers the
+    snapshot"); `Session.resolved()` (master t None) re-materialises only tweens. So the
+    engine's source geometry is the snapshot, read exactly as Python reads it, not a fresh
+    generation (which would differ wherever generator code has drifted since the save).
+27. **svgelements' units, not CSS's.** A length in mm is `amount * 96.0 * 0.0393701`; the
+    reader divides by `1.0 * 96.0 * 0.0393701` (= 3.7795296, not 96/25.4). The viewBox becomes
+    a transform STRING (`viewbox_transform`, xMidYMid meet: `min(sx, sy)` and a centring
+    translate that is usually a few ulps, not 0) whose numbers go through `Length.str`
+    (`"%.12f"`, trailing zeros stripped) and are parsed back, op by op, with
+    `Matrix.pre_cat` = `matrix_multiply` term for term (`* 0` and `* 1` terms included). A
+    point is `x * a + y * c + 1 * e`.
+28. **A one-point snapshot path does not survive a load** (`_shape_to_paths` keeps subpaths of
+    2+ points). `Z` appends the first point only when it differs from the last, at the `Z`.
+29. **`model(**p).model_dump()` decides int vs float in tween lerps.** A given float field
+    dumps as a float (`3` -> `3.0`), an unvalidated int default stays an int (rule 8);
+    `_lerp_value` of two ints is `int(round(a + (b - a) * t))` (ties to even). `seed` keys use
+    `_frame_seed`: SHA-256 of `f"{va}:{vb}:{t}"`, so `str()` of each value matters (a stored
+    int `t` prints `1`, a float `1.0`).
+30. **CPython `set` iteration order is part of the output** where a set feeds a GEOS call:
+    ribbon's `self_mask` unions the blocker faces in the order it iterates a `set` of face
+    indices. `ribbon_geometry::PySetOrder` reproduces `setobject.c` for int keys (8 slots,
+    9 linear probes then perturbed probing, resize to 4x used at fill*5 >= mask*3); a mirror
+    agreed with `list(set(seq))` on 3,000 random sequences.
+31. **`shapely.affinity.rotate`** is `angle * pi / 180.0`, `cos` / `sin` snapped to 0 below
+    2.5e-16, then numpy element-wise `a * x + b * y + xoff` (unfused) on every coordinate
+    (`poly::GeomOps::rotate_deg` / `affine`). `math.fmod` is C `fmod` (Rust `%`), not Python's
+    `%` (`pyfloat::fmod`).
+
 ## Ported modules
 
 All bit-identical on every case. Times are min of 5, single thread, module body only
@@ -260,6 +312,12 @@ All bit-identical on every case. Times are min of 5, single thread, module body 
 | | | | | | stored (angels) | 14.6 ms | 12.5 ms | 1.2x |
 | 37 | `shape` | source | 120 (51) | 29,628 | 13 ops, add + subtract | 5.3 ms | 3.3 ms | 1.6x |
 | | | | | | stored (earlobe) | 0.24 ms | 0.065 ms | 4x |
+| 38 | `hatch_fill` | effect | 62 | 174,514 | synthetic 200k | 702 ms | 639 ms | 1.1x |
+| | | | | | same, cross + connect | 990 ms | 667 ms | 1.5x |
+| | | | | | largest real call | 1.04 ms | 0.40 ms | 3x |
+| 39 | `ribbon` | effect | 163 (2) | 17,794,900 | synthetic 200k, steps 1 | 5271 ms | 1234 ms | 4x |
+| 40 | `glyphgram` | source | 715 (102) | 2,306,410 | soup, defaults | 6.4 ms | 0.37 ms | 18x |
+| | | | | | 200 glyphs, size 5, 4 echoes | 190 ms | 13.4 ms | 14x |
 
 Image rows are warm (the asset store's caches hit, as min-of-5 makes them on both sides);
 `bench.py` also prints a cold row per case (first call on a fresh store). Cold, the plotterfun
@@ -315,14 +373,14 @@ too; it is not used by the modules themselves.
 | 21 | `invert` | effect | shapely | 3 | 127/127 | shapely | ported, bit-identical, 3x (GEOS-bound) |
 | 22 | `offset_fill` | effect | shapely | 3 | 296/296 | shapely | ported, bit-identical, 1.5x (GEOS-bound) |
 | 23 | `fat_tube` | effect | shapely | 2 | 72/72 | shapely | ported, bit-identical, 2x (GEOS-bound) |
-| 24 | `ribbon` | effect | shapely | 2 | 245/1250 | shapely |  |
-| 25 | `hatch_fill` | effect | shapely | 1 | 348/348 | shapely |  |
+| 24 | `ribbon` | effect | shapely | 2 | 245/1250 | shapely | ported, bit-identical (GEOS-bound) |
+| 25 | `hatch_fill` | effect | shapely | 1 | 348/348 | shapely | ported, bit-identical (GEOS-bound) |
 | 26 | `bitmap` | effect | shapely | 0 | 165/165 | shapely |  |
 | 27 | `contract_expand` | effect | shapely | 0 | 85/85 | shapely |  |
 | 28 | `offset_fill_v2` | effect | shapely | 0 | 762/1245 | numpy, shapely |  |
 | 29 | `brush` | source | shapely | 1 | 199/199 | shapely | ported, bit-identical, 1.2x (GEOS-bound) |
 | 30 | `shape` | source | shapely | 1 | 162/530 | shapely | ported, bit-identical, 1.6x (GEOS-bound) |
-| 31 | `glyphgram` | source | external | 1 | 281/281 | vpype +random |  |
+| 31 | `glyphgram` | source | external | 1 | 281/281 | vpype +random | ported, bit-identical (vpype `text_block` + 10 Hershey fonts embedded) |
 | 32 | `hand_drift` | source | external | 1 | 322/1906 | numpy, scipy, shapely |  |
 | 33 | `text` | source | external | 0 | 189/581 | fontTools, pathops, vpype |  |
 | 34 | `linemerge` | transform | external | 0 | 111/374 | numpy, svgelements, vpype, vpype_cli |  |
@@ -333,9 +391,9 @@ too; it is not used by the modules themselves.
 | 39 | `eigen_fill` | effect | image | 0 | 246/1530 | PIL, fontTools, numpy, scipy, shapely |  |
 | 40 | `hand` | effect | image | 0 | 130/11400 | PIL, numpy, scipy, shapely, skimage |  |
 | 41 | `image_threshold` | source | image | 12 | 199/951 | PIL, fontTools | ported, bit-identical, 42x |
-| 42 | `fast_marching_contours` | source | image | 9 | 262/1787 | PIL, contourpy, fontTools, numpy, scipy, skfmm |  |
+| 42 | `fast_marching_contours` | source | image | 9 | 262/1787 | PIL, contourpy, fontTools, numpy, scipy, skfmm | stopped: scikit-fmm path (see E) |
 | 43 | `gesture_studies` | source | image | 7 | 412/17023 | PIL, numpy, scipy, shapely, skimage |  |
-| 44 | `fast_marching_topo` | source | image | 3 | 171/1444 | PIL, contourpy, fontTools, numpy, scipy, skfmm |  |
+| 44 | `fast_marching_topo` | source | image | 3 | 171/1444 | PIL, contourpy, fontTools, numpy, scipy, skfmm | stopped: scikit-fmm path (see E) |
 | 45 | `lineart_hatch` | source | image | 2 | 138/1759 | PIL, fontTools, numpy, scipy |  |
 | 46 | `linedraw_v3` | source | image | 1 | 33/3890 | PIL, contourpy, fontTools, numpy, scipy, shapely |  |
 | 47 | `misremembered` | source | image | 1 | 406/1301 | PIL, fontTools, numpy +random | ported, bit-identical, 3x |
@@ -357,7 +415,7 @@ too; it is not used by the modules themselves.
 | 63 | `venation` | source | image | 0 | 224/1051 | PIL, fontTools, numpy |  |
 | 64 | `waves` | source | image | 0 | 88/983 | PIL, fontTools | ported, bit-identical, 98x |
 
-Totals: **19 pure-loop (all ported), 1 numpy, 10 shapely (5 ported), 7 external, 27 image (13 ported).**
+Totals: **19 pure-loop (all ported), 1 numpy, 10 shapely (7 ported), 7 external (1 ported), 27 image (13 ported).**
 
 ## What the rest needs
 
@@ -401,7 +459,7 @@ unrolled partial sums, pairwise above 128 elements) and must be ported as such. 
 `Generator.normal` / `uniform` / `integers` is all they lack. (`misremembered`, which only
 needed numpy array maths, is ported: rule 19.)
 
-### C. shapely / GEOS: the foundation DONE (2026-11-20), 5 of 10 modules ported
+### C. shapely / GEOS: the foundation DONE (2026-11-20), 7 of 10 modules ported
 
 **How GEOS is linked (decision).** The engine links GEOS **3.13.1, statically**, compiled
 from the official source release (`geos/fetch.sh` downloads it from download.osgeo.org and
@@ -443,9 +501,13 @@ the captured effect inputs.
 **Ported on it**: `fat_tube`, `offset_fill`, `invert`, `brush`, `shape` (bit-identical; `brush`
 and `shape` share `brush::{prepare_strokes, stamp, rings, grow}`, `shape` reuses the pen port's
 flattening), and the compositor.
-**Not yet**: `ribbon` (1250-line closure: `_ribbon_geometry`, `_ribbon_fracture`,
-`make_valid`), `hatch_fill` (`affinity.rotate`, prepared `contains`, `LinearRing`),
-`bitmap` (`make_valid`, `box` grid, prepared), `contract_expand` (`make_valid`),
+**Ported since** (same day): `hatch_fill` (`affinity.rotate` as `poly::rotate_deg`, centroid,
+`connect_strokes` with ring distance / project and prepared `covers`; 62 cases) and `ribbon`
+(all four files: Mulberry32 profiles, frames, corner envelopes, the fractured variant,
+silhouettes, `self_mask` with CPython set order (rule 30), `make_valid`; 163 cases, 17.8 M
+coordinates). `poly` gained `centroid`, `distance`, `boundary`, `make_valid` (GEOSMakeValid,
+shapely's "linework" default), `project_normalized`, `affine`, `rotate_deg`.
+**Not yet**: `bitmap` (`make_valid`, `box` grid, prepared), `contract_expand` (`make_valid`),
 `offset_fill_v2` (numpy + `orient` + prepared). `make_valid` is shapely 2.1's
 `GEOSMakeValidWithParams` (method "linework", keep_collapsed): add it to `poly` with the
 same parameters when the first of these is ported. Each is now "port the Python loops, call
@@ -461,11 +523,28 @@ inputs with `capture.py ID` first).
   seam with numpy's GLOBAL, unseeded `np.random.randint`: it is nondeterministic from one
   process to the next, so no port can match it until the Python side seeds it. They run on
   resolved geometry, so they are good candidates once the resolve path itself is in Rust.
-- `glyphgram`, `text`: Hershey / font outlines through vpype and fontTools/skia-pathops; need
-  the font data shipped and a glyph flattener matched to vpype's.
+- `glyphgram`: ported. vpype 1.15's `text_block` on the module's narrow path (left aligned, no
+  justify / hyphenation) with `_word_wrap` (Python `isspace` groups) and `LineCollection`'s
+  2+-point rule; the ten fonts of its `font` Literal are embedded (`data/hershey/*.bin`, 123 KB,
+  exported losslessly from vpype's pickles by `parity/export_fonts.py`; all values are ints).
+  715 cases incl. wrapped text, blank lines, leading spaces, over-wide words, characters
+  outside the font, Unicode whitespace, text the font cannot render (raises in both).
+- `text`: font outlines through fontTools/skia-pathops; needs the font data and a glyph
+  flattener matched to vpype's.
 - `hand_drift`: frozen research code on numpy/scipy/shapely; port only with its frozen kit.
 
 ### E. the research kits (image class, but really their own projects)
+
+**Fast marching, measured (2026-11-20): not ported, deliberately.** `_fast_marching.py` uses
+scikit-fmm when it is importable (`USE_SKFMM`, true in the pinned `.venv`), else its pure-Python
+heap solver. Run with each solver on all 12 distinct stored `fast_marching_*` layers of the
+owner's projects, the module's OUTPUT differs between the two Python paths on every one: 11 of
+12 have different path or vertex counts (e.g. `flat` 9ef92dcd: 348 paths / 312,223 points with
+scikit-fmm, 347 / 312,161 pure), and the one with equal structure (`anan` 1a137f83) differs by
+up to 1.7e-8 mm. So porting the pure solver would give parity with a path the app does not
+take; parity with the default path means reproducing scikit-fmm's C++ (order-1 travel time on
+a masked grid) and contourpy, which was not attempted. `sentinel` and `flat` stay blocked on
+this.
 
 `gesture_studies` (17k lines), `synthesis` (33k lines), `hand` (11k lines),
 `second_reading`, `linedraw_v3`, `fast_marching_*` (scikit-fmm + contourpy + scipy),
@@ -498,9 +577,10 @@ sources itself: a layer whose generator is not ported, an enabled effect that is
 a visible tween layer makes the whole resolve return `Unsupported([ids])` instead of guessing.
 With `sources_given` (CLI `compose REQ OUT N given`) generator layers resolve from the supplied
 geometry, which checks the compositor on projects whose generators are not ported yet.
-Out of scope, reported as blockers where they occur: tween layers and animation families
-(`master_t`, `_materialize_tweens`, `tween_input_transform`), sheets / staging, plot-pass
-transforms, `flatten_to_document`.
+With `sources_given` the caller's geometry is used for generator AND tween layers (tweens
+are then the caller's materialised geometry). Out of scope here: sheets / staging, plot-pass
+transforms, `flatten_to_document`. Tweens, clip-follow and the project folder are handled one
+level up (`project.rs`, `tween.rs`; next section).
 
 Parity (`parity.py --compose`, `parity/compose.py`): every real project (scratch copies) via
 `Session.resolved()` (default master t) vs Rust on the same recorded inputs, layer by layer,
@@ -534,18 +614,104 @@ occluders, sources given).
 Times are min of 3, single thread, the whole `resolve_project` (effects included) on both
 sides; Python without its session caches, as Rust has none.
 
-**Migration priority** (what blocks a full Rust resolve, by projects blocked):
-| # | blocker | projects blocked | of which blocked by it alone |
-|---|---|---|---|
-| 1 | `gesture_studies` (research kit, E) | 3 | 2 (first-compo-grammar, study-morpho-1) |
-| 2 | tween layers / animation | 3 | 2 (sentinel, untitled) |
-| 3 | `fast_marching_contours` (image kit, E) | 2 | 2 (anan, anand) |
-| 4 | `linedraw_v3` | 1 | 1 (angels) |
-| 5 | `hand_drift` | 1 | 1 (nibblepop) |
-| 6 | `second_reading` | 1 | 1 (sketchywa) |
-| 7 | `fast_marching_topo` | 1 | 0 (flat: + tween) |
-| 8 | `hatch_fill` | 1 | 0 (gest-3-incomplete: + gesture_studies) |
-| 9 | `glyphgram`, `lineart_hatch` | 1 | 0 (mudra1 needs both) |
+### From the project folder (2026-11-20, later)
+
+`axengine resolve DIR [--t T] --out FILE [--sources FILE] [--pens PENS_JSON]` loads a project
+folder and resolves it with no Python: `project::load` (rules 26-28) normalises `project.json`
+the way `Project.model_validate_json` does for the compositor (the paper-guide default, the
+`occlusion_group` migration, `_animation_families`: adopting old Animate keyframes, hiding owned
+keys, `normalize_animation_order`), reads every layer's source file with the snapshot reader
+(`svg_layer` selecting an upload's layer), takes pens from `pens_used` (`--pens` merges a
+machine library over them, as `Session.pens()` does), and points the asset store at `assets/`.
+`LoadedProject::resolve_at(t)` then does what `Session.resolved(master_t)` does: clip-follow
+generators regenerated with `master_t + frame_offset` folded into their time axis
+(`_clip_overrides`, `fold_time_axis`), tweens materialised in dependency order
+(`_materialize_tweens`, `tween.materialize`), then the compositor. A project that needs
+something not ported prints `unsupported: <ids>` and exits 3. Generator layers are never
+regenerated at the default t: Python's loaded session holds the snapshots (rule 26), so the
+"run the ported generator" path only happens where Python runs one (clip-follow, tweens).
+
+Parity (`parity.py --project`): every real project's scratch copy loaded by Python
+(`project_io.load_project` into a fresh Session) and resolved, vs `axengine resolve` on the
+folder alone; first the loaded source geometry of every layer (107 of 107 identical), then
+every resolved layer, bit for bit. `--project --t=0,0.37,1` repeats it at master t values
+(`anan`'s clip-follow `image_threshold` sequence layer and `untitled`'s follow-master tween:
+identical at every t). `parity.py --svg`: the reader on all 125 SVG files under `sources/` of
+every folder in `~/AxidrawProjects` (recovery snapshots included): 124 identical, 1 refused
+(`untitled/sources/Untitled-1.svg`, an Illustrator export with CSS classes and ellipses that no
+layer references); plus 300 synthetic snapshots, all identical. `parity.py --tweens`: 40
+synthetic tween projects (pairs, 3-4-key chains, sweeps, nested sweeps of tweens, both
+compatibility routes, mismatched stacks, transforms across the +-pi seam, int and float
+params, seeds, time offsets folded into `grammar`'s axis, own effects, pens, occluders) saved by
+`project_io.save_project` and resolved at master t None / 0 / 0.37 / 1: 160 of 160 identical
+(128 with drawn tween geometry; the rest empty in both, e.g. incompatible pairs).
+
+Real projects: **24 of 26 resolve from the folder alone, identical** (before: 14 with Python's
+source geometry handed over). Times: Python `load_project` + fresh Session + `resolved()` (all
+caches cold), min of 3; Rust `project::load` + resolve, min of 3, in one process (the load
+column is Rust's load alone):
+
+| project | layers | resolved points | Python load + resolve | Rust load + resolve (load) | speedup |
+|---|---|---|---|---|---|
+| t1 | 1 | 43 | 0.8 ms | 0.07 ms (0.06) | 12x |
+| t2 | 1 | 53 | 0.8 ms | 0.07 ms (0.07) | 11x |
+| t3 | 1 | 53 | 0.8 ms | 0.07 ms (0.07) | 12x |
+| pr0nch | 3 | 1,037 | 12.6 ms | 0.23 ms (0.21) | 56x |
+| yoyomah | 3 | 1,037 | 13.1 ms | 0.23 ms (0.22) | 56x |
+| sketchywa | 1 | 3,362 | 27.6 ms | 0.43 ms (0.41) | 64x |
+| untitled | 7 | 2,729 | 55.6 ms | 0.52 ms (0.43) | 107x |
+| study-morpho-1 | 1 | 5,226 | 65.5 ms | 0.82 ms (0.76) | 80x |
+| earlobe | 4 | 5,931 | 66.5 ms | 1.72 ms (1.55) | 39x |
+| first-compo-grammar | 3 | 7,958 | 94.4 ms | 1.26 ms (1.18) | 75x |
+| Mosca 2 _ first encounter | 1 | 12,266 | 106.1 ms | 4.82 ms (4.74) | 22x |
+| gest-3-incomplete | 4 | 11,108 | 132.1 ms | 2.13 ms (1.57) | 62x |
+| ester | 2 | 17,035 | 204.7 ms | 4.44 ms (4.28) | 46x |
+| regimes-ce-A4 | 1 | 30,491 | 309.6 ms | 1.87 ms (1.73) | 165x |
+| nibblepop | 1 | 39,158 | 410.6 ms | 3.64 ms (3.49) | 113x |
+| angels | 6 | 50,922 | 450.7 ms | 10.31 ms (4.44) | 44x |
+| firstcohen | 1 | 96,881 | 547.4 ms | 9.20 ms (1.41) | 60x |
+| stone | 1 | 25,039 | 1626.2 ms | 1159.40 ms (0.94) | 1x |
+| teste | 6 | 84,724 | 2440.1 ms | 1167.82 ms (4.09) | 2x |
+| anim test | 19 | 205,085 | 2618.9 ms | 80.90 ms (14.16) | 32x |
+| alar3 | 1 | 61,986 | 5812.2 ms | 57.84 ms (47.30) | 100x |
+| mudra1 | 11 | 137,150 | 6669.3 ms | 169.84 ms (19.41) | 39x |
+| anan | 11 | 74,957 | 10678.7 ms | 5020.15 ms (23.84) | 2x |
+| anand | 3 | 1,363,992 | 19180.2 ms | 140.06 ms (106.47) | 137x |
+
+Python's load is mostly svgelements parsing the snapshots; the projects at 1-2x (`stone`,
+`teste`, `anan`) spend their time in GEOS (`offset_fill`, `fat_tube`, occlusion), the same C++
+on both sides.
+
+**What blocks the remaining 2** (both need a module whose default path is scikit-fmm, E):
+| # | project | blocker |
+|---|---|---|
+| 1 | `sentinel` | `fast_marching_contours` (two tweens over its layers) |
+| 2 | `flat` | `fast_marching_topo` (a tween over its layers) |
+
+## What the app would need from this crate
+
+The public API an in-process caller has today (a list of what exists, not an integration
+design):
+
+| Item | What it is |
+|---|---|
+| `project::load(dir) -> Result<LoadedProject, String>` | read a project folder (read only): normalised `project.json`, snapshot geometry per layer, pens, assets dir |
+| `LoadedProject { json, project, geometry, unreadable, diameters, assets_dir }` | the loaded state; `geometry: HashMap<layer id, Vec<Path>>`, `diameters: HashMap<pen id, mm>` |
+| `LoadedProject::merge_pen_library(&pens_json)` | `Session.pens()`: a machine pen library over the project's pens |
+| `LoadedProject::resolve() / resolve_at(master_t)` | `Session.resolved(master_t)` -> `compose::Resolve` |
+| `compose::Resolve::{Done(Vec<(layer id, Vec<Path>)>), Unsupported(Vec<String>)}` | resolved layers in Python's dict order, or what is not ported |
+| `compose::Project::from_json(&Value)`, `compose::resolve_project(project, source, diameters, sources_given)` | the compositor on caller-supplied geometry |
+| `image::assets::store()` (`load_dir`, `replace_all`) | the process-wide asset store the image modules read (load the project's `assets/` before resolving) |
+| `svg::read_svg(text) -> Vec<(layer id, Vec<Path>)>` | the snapshot reader on its own |
+| `tween::materialize_all(&Scene, &mut geo, master_t, &diameters)` | tween geometry into a geometry map |
+| `registry::{effects, sources, get_effect, get_source, run_effect, run_source}` | any ported module by its Python id, params as the JSON Pydantic accepts |
+| `geom::{Path, Layer, PathDocument, Pt}`, `context::EffectContext` | the IPR and the effect context |
+| `geom::poly` | GEOS 3.13.1 wrappers (shapely-exact) |
+
+Not there: caches (every resolve is cold; Python's shaped / occlusion / tween / gencache
+memos have no counterpart), saving (the crate never writes a project), plot-pass transforms,
+sheets and staging, clip-follow generators under a master t, and any thread safety beyond
+"one resolve per thread" (GEOS contexts are thread-local; the asset store is a global).
 
 ## RNG inventory
 
@@ -560,15 +726,19 @@ sides; Python without its session caches, as Rust has none.
 ## Next steps, in order of value
 
 1. ~~The image sampler (A)~~: done, with 13 image modules on top of it.
-2. ~~The resolve pipeline~~ and ~~GEOS~~: done (compositor without tweens; 5 polygon modules).
-3. By the compositor's blocker list: `gesture_studies` and tweens (3 projects each), then
-   `fast_marching_contours` (2), then one each. Tweens (`tween.py`, `_materialize_tweens`,
-   master t) are the largest pure-engine piece left; `gesture_studies` is a research kit (E).
-   `hatch_fill` and `ribbon` are the next polygon modules; `make_valid` joins `poly` with them.
-4. Sources in Rust: the compositor still takes Python's source geometry. Running ported
-   generators inside the resolve (and the `gencache` snapshot rules) is what makes a resolve
-   need no Python at all.
-5. numpy's PCG64 + ziggurat (B): unlocks `magnetic_field`, `homeostat`, `venation`, and with
-   scipy's `gaussian_filter` / EDT the `lineart_*` pair (the image side is ready).
-6. Re-run `parity.py`, `--image`, `--poly` and `--compose` on the Pi before trusting any port there (libm
-   differs; the image foundation's resampling coefficients go through libm `sin`).
+2. ~~The resolve pipeline~~ and ~~GEOS~~: done (7 polygon modules).
+3. ~~Sources in Rust, tweens, the project folder~~: done (24 of 26 real projects from the folder
+   alone). The 2 left need scikit-fmm reproduced (`fast_marching_*`, E): its C++ order-1 solver
+   on a masked grid plus contourpy's contouring. Measure before deciding: the pure-Python
+   solver is NOT an equivalent target (it changes the output of every stored layer).
+4. `lineart_hatch` (not started; blocks no project now that sources load from snapshots):
+   needs numpy's PCG64 + `Generator.standard_normal` (ziggurat) / `integers` / `uniform`,
+   scipy's `gaussian_filter` / `gaussian_filter1d` (`correlate1d`, reflect mode, truncate 4.0)
+   and `distance_transform_edt`, and numpy's `tanh` / `arctan2` checked against libm. Same
+   foundation as `magnetic_field`, `homeostat`, `venation` and `lineart_edges` (B).
+5. Caches: every Rust resolve is cold. A content-keyed shaped/occlusion memo like Python's is
+   the next speedup for an interactive host; tween and clip-follow regeneration already reuse
+   the ported generators.
+6. Re-run `parity.py`, `--image`, `--poly`, `--compose`, `--svg`, `--project` and `--tweens` on the
+   Pi before trusting any port there (libm differs; the image foundation's resampling
+   coefficients go through libm `sin`).

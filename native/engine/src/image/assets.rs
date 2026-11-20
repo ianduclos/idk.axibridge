@@ -145,6 +145,11 @@ impl AssetStore {
         }
     }
 
+    /// `is_sequence(name)`: a known frame-sequence prefix (`clip#`) with frames
+    pub fn is_sequence(&self, name: &str) -> bool {
+        self.lock().seq.get(name).map_or(false, |f| !f.is_empty())
+    }
+
     /// `resolve_frame(name, frame)`
     pub fn resolve_frame(&self, name: &str, frame: f64) -> String {
         let g = self.lock();

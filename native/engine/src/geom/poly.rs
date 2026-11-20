@@ -126,6 +126,11 @@ extern "C" {
     fn GEOSProject_r(h: H, line: CG, p: CG) -> c_double;
     fn GEOSInterpolateNormalized_r(h: H, g: CG, d: c_double) -> G;
     fn GEOSGeom_createEmptyPoint_r(h: H) -> G;
+    fn GEOSGetCentroid_r(h: H, g: CG) -> G;
+    fn GEOSMakeValid_r(h: H, g: CG) -> G;
+    fn GEOSBoundary_r(h: H, g: CG) -> G;
+    fn GEOSProjectNormalized_r(h: H, line: CG, p: CG) -> c_double;
+    fn GEOSDistance_r(h: H, a: CG, b: CG, d: *mut c_double) -> c_int;
     fn GEOSWKBWriter_create_r(h: H) -> *mut GEOSWKBWriter;
     fn GEOSWKBWriter_destroy_r(h: H, w: *mut GEOSWKBWriter);
     fn GEOSWKBWriter_setOutputDimension_r(h: H, w: *mut GEOSWKBWriter, d: c_int);
@@ -537,6 +542,94 @@ pub trait GeomOps: GeomLike {
     }
     fn representative_point(&self) -> Result<Geom, String> {
         Geom::own(unsafe { GEOSPointOnSurface_r(h(), self.raw()) }, "representative_point")
+    }
+    /// `shapely.make_valid(g)` (method "linework": `GEOSMakeValid`)
+    fn make_valid(&self) -> Result<Geom, String> {
+        Geom::own(unsafe { GEOSMakeValid_r(h(), self.raw()) }, "make_valid")
+    }
+    /// `g.boundary` (`GEOSBoundary`; a GeometryCollection raises)
+    fn boundary(&self) -> Result<Geom, String> {
+        Geom::own(unsafe { GEOSBoundary_r(h(), self.raw()) }, "boundary")
+    }
+    /// `line.project(point, normalized=True)` (`GEOSProjectNormalized`, with
+    /// shapely's guard: an empty point gives NaN)
+    fn project_normalized(&self, point: &impl GeomLike) -> Result<f64, String> {
+        if point.is_empty() {
+            return Ok(f64::NAN);
+        }
+        let v = unsafe { GEOSProjectNormalized_r(h(), self.raw(), point.raw()) };
+        if v == -1.0 { Err(take_error("project")) } else { Ok(v) }
+    }
+    /// `g.centroid` (`GEOSGetCentroid`)
+    fn centroid(&self) -> Result<Geom, String> {
+        Geom::own(unsafe { GEOSGetCentroid_r(h(), self.raw()) }, "centroid")
+    }
+    /// `a.distance(b)` (`GEOSDistance`)
+    fn distance(&self, other: &impl GeomLike) -> Result<f64, String> {
+        let mut d = 0.0;
+        if unsafe { GEOSDistance_r(h(), self.raw(), other.raw(), &mut d) } == 0 {
+            return Err(take_error("distance"));
+        }
+        Ok(d)
+    }
+    /// `shapely.affinity.affine_transform(g, (a, b, d, e, xoff, yoff))`: the
+    /// same structure with every coordinate mapped by `x' = a*x + b*y + xoff`,
+    /// `y' = d*x + e*y + yoff` (numpy element-wise, unfused). Points, lines,
+    /// rings, polygons and their collections; an empty geometry is returned
+    /// as is (`affinity` returns it untouched).
+    fn affine(&self, m: [f64; 6]) -> Result<Geom, String> {
+        let [a, b, d, e, xoff, yoff] = m;
+        let map = |pts: Vec<Pt>| -> Vec<Pt> {
+            pts.into_iter().map(|(x, y)| (a * x + b * y + xoff, d * x + e * y + yoff)).collect()
+        };
+        if self.is_empty() {
+            return Ok(self.to_owned_geom());
+        }
+        match self.type_id() {
+            POINT => {
+                let c = map(self.coords());
+                Ok(Geom::point(c[0].0, c[0].1))
+            }
+            LINESTRING => Geom::own(unsafe { GEOSGeom_createLineString_r(h(), seq(&map(self.coords()))) }, "LineString"),
+            LINEARRING => Geom::own(unsafe { GEOSGeom_createLinearRing_r(h(), seq(&map(self.coords()))) }, "LinearRing"),
+            POLYGON => {
+                let shell = Geom::own(unsafe { GEOSGeom_createLinearRing_r(h(), seq(&map(self.exterior().coords()))) },
+                                      "LinearRing")?;
+                let mut holes = Vec::new();
+                for r in self.interiors() {
+                    holes.push(Geom::own(unsafe { GEOSGeom_createLinearRing_r(h(), seq(&map(r.coords()))) },
+                                         "LinearRing")?);
+                }
+                unsafe {
+                    let shell_raw = shell.g;
+                    std::mem::forget(shell);
+                    let mut raw: Vec<G> = holes.into_iter().map(|g| { let r = g.g; std::mem::forget(g); r }).collect();
+                    Geom::own(GEOSGeom_createPolygon_r(h(), shell_raw, raw.as_mut_ptr(), raw.len() as c_uint), "Polygon")
+                }
+            }
+            t => {
+                let parts = self.parts().iter().map(|p| p.affine(m)).collect::<Result<Vec<_>, _>>()?;
+                let mut raw: Vec<G> = parts.into_iter().map(|g| { let r = g.g; std::mem::forget(g); r }).collect();
+                Geom::own(unsafe { GEOSGeom_createCollection_r(h(), t, raw.as_mut_ptr(), raw.len() as c_uint) },
+                          "collection")
+            }
+        }
+    }
+    /// `shapely.affinity.rotate(g, angle_deg, origin=(x0, y0))`
+    fn rotate_deg(&self, angle_deg: f64, x0: f64, y0: f64) -> Result<Geom, String> {
+        if self.is_empty() {
+            return Ok(self.to_owned_geom());
+        }
+        let angle = angle_deg * std::f64::consts::PI / 180.0;
+        let mut cosp = crate::pyfloat::cos(angle);
+        let mut sinp = crate::pyfloat::sin(angle);
+        if cosp.abs() < 2.5e-16 {
+            cosp = 0.0;
+        }
+        if sinp.abs() < 2.5e-16 {
+            sinp = 0.0;
+        }
+        self.affine([cosp, -sinp, sinp, cosp, x0 - x0 * cosp + y0 * sinp, y0 - x0 * sinp - y0 * cosp])
     }
     /// `line.project(point)` (not normalized). shapely's `GEOSProjectWrapped`
     /// guard: an empty point gives NaN (GEOS would crash), -1 is an error.

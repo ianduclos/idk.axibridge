@@ -9,6 +9,9 @@
 //!                                      SPEC is JSON, see `image_cmd`
 //!   axengine poly SPEC OUT            GEOS operations alone (parity/poly.py): see `poly_cmd`
 //!   axengine compose REQ OUT [ITERS [given]]  resolve a whole project (parity/compose.py): see `compose_cmd`
+//!   axengine resolve DIR [--t T] --out FILE [--sources FILE] [--pens PENS_JSON] [--iters N]
+//!                                      load a project folder and resolve it: see `resolve_cmd`
+//!   axengine svg FILE OUT              the snapshot SVG reader alone (parity/svgread.py)
 //!
 //! `run` times the module body only (params are parsed once, before timing),
 //! single-threaded, ITERS times (default 1).
@@ -55,7 +58,9 @@ fn main() {
             let iters: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
             compose_cmd(&args[2], &args[3], iters, args.get(5).map(String::as_str) == Some("given"))
         }
-        _ => Err("usage: axengine list | schema | run REQ OUT [ITERS] | image SPEC OUT | poly SPEC OUT | compose REQ OUT [ITERS]".to_string()),
+        Some("resolve") if args.len() >= 3 => resolve_cmd(&args[2..]),
+        Some("svg") if args.len() >= 4 => svg_cmd(&args[2], &args[3]),
+        _ => Err("usage: axengine list | schema | run REQ OUT [ITERS] | image SPEC OUT | poly SPEC OUT | compose REQ OUT [ITERS] | resolve DIR [--t T] --out FILE | svg FILE OUT".to_string()),
     };
     if let Err(e) = res {
         eprintln!("axengine: {e}");
@@ -373,5 +378,133 @@ fn compose_cmd(req_path: &str, out_path: &str, iters: usize, given: bool) -> Res
     std::fs::write(out_path, out).map_err(|e| e.to_string())?;
     let min = times.iter().cloned().fold(f64::INFINITY, f64::min);
     println!("{}", json!({"times_s": times, "min_s": min}));
+    Ok(())
+}
+
+fn write_layers(out: &mut Vec<u8>, layers: &[(String, Vec<axibridge_engine::Path>)]) {
+    out.extend_from_slice(&(layers.len() as u32).to_le_bytes());
+    for (id, paths) in layers {
+        out.extend_from_slice(&(id.len() as u32).to_le_bytes());
+        out.extend_from_slice(id.as_bytes());
+        io::write_paths(out, paths);
+    }
+}
+
+/// Load a project folder and resolve it (`Session.resolved(master_t)`), from
+/// the folder alone.
+///
+///   DIR                 the project folder (read only)
+///   --out FILE          resolved geometry: u32 n | n * (str layer id, paths), Python's dict order
+///   --sources FILE      also write the loaded source geometry per layer (same encoding, layer order)
+///   --t T               master t; only None (the default) is supported yet: a project with
+///                       anything T would move (a follow_master tween, a frame_follow generator) is
+///                       reported unsupported
+///   --pens FILE         a machine pen library (`pens.json`) merged over the project's pens
+///   --iters N           resolve N times (load once more per iteration), report the minimum
+///
+/// stdout: `unsupported: <ids>` (exit 3, OUT not written), or
+/// {"load_s", "resolve_s", "total_s", "times_s"} where each time is min over iterations.
+fn resolve_cmd(args: &[String]) -> Result<(), String> {
+    use axibridge_engine::compose::Resolve;
+    use axibridge_engine::project;
+    let mut dir = None;
+    let (mut out, mut sources, mut pens, mut t) = (None, None, None, None);
+    let mut iters = 1usize;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let mut val = || -> Result<String, String> {
+            i += 1;
+            args.get(i).cloned().ok_or_else(|| format!("{a} needs a value"))
+        };
+        match a {
+            "--out" => out = Some(val()?),
+            "--sources" => sources = Some(val()?),
+            "--pens" => pens = Some(val()?),
+            "--t" => t = Some(val()?.parse::<f64>().map_err(|e| format!("--t: {e}"))?),
+            "--iters" => iters = val()?.parse::<usize>().map_err(|e| format!("--iters: {e}"))?.max(1),
+            _ if dir.is_none() && !a.starts_with("--") => dir = Some(a.to_string()),
+            _ => return Err(format!("resolve: unexpected argument {a:?}")),
+        }
+        i += 1;
+    }
+    let dir = std::path::PathBuf::from(dir.ok_or("resolve: no project folder")?);
+    let out = out.ok_or("resolve: --out FILE is required")?;
+    let pens_json: Option<Value> = match &pens {
+        Some(p) => Some(serde_json::from_str(&std::fs::read_to_string(p).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("pens: {e}"))?),
+        None => None,
+    };
+    let (mut best_load, mut best_res, mut best_total) = (f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut result = None;
+    let mut loaded_keep = None;
+    for _ in 0..iters {
+        // a cold run each time: the asset store's caches are emptied by the reload
+        let t0 = Instant::now();
+        let mut lp = project::load(&dir)?;
+        if let Some(pj) = &pens_json {
+            lp.merge_pen_library(pj);
+        }
+        match &lp.assets_dir {
+            Some(a) => axibridge_engine::image::assets::store().load_dir(a)?,
+            None => axibridge_engine::image::assets::store().replace_all(Vec::new()),
+        }
+        let t1 = Instant::now();
+        let res = match t {
+            Some(mt) => lp.resolve_at(mt)?,
+            None => lp.resolve()?,
+        };
+        let t2 = Instant::now();
+        best_load = best_load.min((t1 - t0).as_secs_f64());
+        best_res = best_res.min((t2 - t1).as_secs_f64());
+        best_total = best_total.min((t2 - t0).as_secs_f64());
+        if let Resolve::Unsupported(ids) = &res {
+            println!("unsupported: {}", ids.join(", "));
+            if let Some(s) = &sources {
+                write_sources(s, &lp)?;
+            }
+            std::process::exit(3);
+        }
+        result = Some(res);
+        loaded_keep = Some(lp);
+    }
+    let Some(Resolve::Done(layers)) = result else { unreachable!() };
+    let mut buf = Vec::new();
+    write_layers(&mut buf, &layers);
+    std::fs::write(&out, buf).map_err(|e| e.to_string())?;
+    if let (Some(s), Some(lp)) = (&sources, &loaded_keep) {
+        write_sources(s, lp)?;
+    }
+    println!("{}", json!({"load_s": best_load, "resolve_s": best_res, "total_s": best_total}));
+    Ok(())
+}
+
+fn write_sources(path: &str, lp: &axibridge_engine::project::LoadedProject) -> Result<(), String> {
+    let mut layers = Vec::new();
+    for l in &lp.project.layers {
+        if let Some(g) = lp.geometry.get(&l.id) {
+            layers.push((l.id.clone(), g.clone()));
+        }
+    }
+    let mut buf = Vec::new();
+    write_layers(&mut buf, &layers);
+    std::fs::write(path, buf).map_err(|e| e.to_string())
+}
+
+/// The SVG reader alone: OUT = u32 n | n * (str layer id as decimal, paths);
+/// a refused file prints {"err": why}.
+fn svg_cmd(file: &str, out: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+    match axibridge_engine::svg::read_svg(&text) {
+        Ok(layers) => {
+            let l: Vec<(String, Vec<axibridge_engine::Path>)> =
+                layers.into_iter().map(|(id, p)| (id.to_string(), p)).collect();
+            let mut buf = Vec::new();
+            write_layers(&mut buf, &l);
+            std::fs::write(out, buf).map_err(|e| e.to_string())?;
+            println!("{}", json!({"layers": l.len()}));
+        }
+        Err(e) => println!("{}", json!({"err": e})),
+    }
     Ok(())
 }

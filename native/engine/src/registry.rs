@@ -117,3 +117,53 @@ pub fn run_source(id: &str, params: &Value) -> Result<PathDocument, String> {
     let m = get_source(id).ok_or_else(|| format!("unknown source module: {id:?}"))?;
     (m.prepare)(params)?()
 }
+
+/// Sources that declare `time_axis` (registry `effective_time_axis`); every
+/// other source with a `frame` field falls back to it. Of the ported sources
+/// only `grammar` declares one.
+const DECLARED_TIME_AXES: &[(&str, &str)] = &[("grammar", "iterations")];
+
+/// `registry.effective_time_axis(src)` for a ported source.
+pub fn effective_time_axis(source_id: &str) -> Option<&'static str> {
+    let m = get_source(source_id)?;
+    let fields = (m.fields)();
+    if let Some((_, axis)) = DECLARED_TIME_AXES.iter().find(|(id, _)| *id == source_id) {
+        if fields.iter().any(|f| f.name == *axis) {
+            return Some(axis);
+        }
+    }
+    fields.iter().any(|f| f.name == "frame").then_some("frame")
+}
+
+/// `registry.fold_time_axis(src, params, shift)`: `params` with `shift`
+/// (normalised 0..1 across the axis's own `ge`/`le`) folded into the time
+/// axis; unchanged without a shift, an axis or both bounds. Err = the
+/// source is not ported.
+pub fn fold_time_axis(source_id: &str, params: &Value, shift: f64) -> Result<Value, String> {
+    let mut out = match params {
+        Value::Object(m) => m.clone(),
+        _ => serde_json::Map::new(),
+    };
+    if shift == 0.0 {
+        return Ok(Value::Object(out));
+    }
+    let m = get_source(source_id).ok_or_else(|| format!("no source {source_id:?}"))?;
+    let Some(axis) = effective_time_axis(source_id) else { return Ok(Value::Object(out)) };
+    let fields = (m.fields)();
+    let f = fields.iter().find(|f| f.name == axis).expect("axis field");
+    let (Some(lo), Some(hi)) = (f.bounds.ge, f.bounds.le) else { return Ok(Value::Object(out)) };
+    let span = hi - lo;
+    let current = out.get(axis).cloned().unwrap_or_else(|| f.default.clone());
+    let cur = crate::params::coerce_float(axis, &current)?;
+    let norm = if span != 0.0 { (cur - lo) / span } else { 0.0 };
+    let mut value = lo + crate::pyfloat::min(1.0, crate::pyfloat::max(0.0, norm + shift)) * span;
+    value = crate::pyfloat::min(hi, crate::pyfloat::max(lo, value));
+    let v = if f.ty == "int" {
+        let r = crate::pyfloat::round(value);
+        Value::from(hi.floor().min(lo.ceil().max(r as f64)) as i64)
+    } else {
+        Value::from(value)
+    };
+    out.insert(axis.to_string(), v);
+    Ok(Value::Object(out))
+}
