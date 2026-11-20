@@ -42,8 +42,10 @@ def check_allowed(method: str, path: str, target: str) -> None:
     p = normalize(path)
     if not p.startswith("/api/"):
         raise ToolError(f"refused: {p!r} is not an /api/ path")
-    rules = _MOTION + (_LIVE_ONLY if target == "live" else [])
-    if target == "live" and method.upper() != "GET":
+    # `native` is Ian's open document as `live` is his open project: the same refusals
+    shared = target in ("live", "native")
+    rules = _MOTION + (_LIVE_ONLY if shared else [])
+    if shared and method.upper() != "GET":
         rules = rules + _LIVE_WRITE_ONLY
     for rx, why in rules:
         if rx.match(p):

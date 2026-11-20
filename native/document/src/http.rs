@@ -1,0 +1,42 @@
+//! The Python engine's HTTP edit endpoints, as document operations: the app's existing
+//! requests (`server::Change::Call`) and an agent's `call_api`-shaped requests reach the
+//! document through this one table, so neither needs a second vocabulary. Answers keep the
+//! endpoint's shape where the app or the MCP reads it (`{"id"}` of a new layer, `{"targets"}`,
+//! `{"group": {"id"}}`, `{"deleted"}`).
+
+use serde_json::{json, Value};
+
+/// The operation a request stands for, or why it has none in this build.
+pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
+    let path = path.split('?').next().unwrap_or(path);
+    let parts: Vec<&str> = path.trim_start_matches('/').trim_start_matches("api/").split('/').collect();
+    let get = |k: &str| body.get(k).cloned().unwrap_or(Value::Null);
+    let op = match (method, parts.as_slice()) {
+        ("PATCH", ["layers", id]) => json!({ "op": "patch_layer", "id": id, "patch": body }),
+        ("POST", ["layers", "generate"]) => json!({ "op": "add_generator_layer", "module": get("module"), "params": get("params") }),
+        ("POST", ["layers", "delete"]) => json!({ "op": "delete_layers", "ids": get("ids"), "cascade": body.get("cascade").cloned().unwrap_or(json!(true)) }),
+        ("POST", ["layers", "order"]) => json!({ "op": "reorder_layers", "ids": get("ids") }),
+        ("POST", ["layers", id, "regenerate"]) => json!({ "op": "regenerate", "id": id, "params": get("params"), "coalesce": get("coalesce") }),
+        ("POST", ["layers", id, "duplicate"]) => json!({ "op": "duplicate_layer", "id": id }),
+        ("POST", ["compose", "groups"]) => {
+            json!({ "op": "group_targets", "targets": get("targets"), "name": body.get("name").cloned().unwrap_or(json!("Group")) })
+        }
+        ("PATCH", ["compose", "groups", id]) => json!({ "op": "patch_group", "id": id, "patch": body }),
+        ("POST", ["compose", "groups", id, "ungroup"]) => json!({ "op": "ungroup_targets", "targets": [{ "kind": "group", "id": id }] }),
+        ("POST", ["compose", "selection", "transform"]) => json!({ "op": "transform_targets", "targets": get("targets"), "delta": get("delta") }),
+        ("POST", ["compose", "selection", "reparent"]) => {
+            json!({ "op": "reparent_targets", "targets": get("targets"), "parent_id": get("parent_id"), "before_id": get("before_id") })
+        }
+        ("POST", ["compose", "selection", "duplicate"]) => json!({ "op": "duplicate_targets", "targets": get("targets") }),
+        ("POST", ["compose", "selection", "delete"]) => json!({ "op": "delete_targets", "targets": get("targets") }),
+        ("POST", ["compose", "selection", "ungroup"]) => json!({ "op": "ungroup_targets", "targets": get("targets") }),
+        ("PUT", ["project"]) => json!({ "op": "update_project", "patch": body }),
+        ("POST", ["undo"]) => json!({ "op": "undo" }),
+        ("POST", ["redo"]) => json!({ "op": "redo" }),
+        ("POST", ["project", "save"]) | ("POST", ["project", "new"]) | ("POST", ["recovery", ..]) => {
+            return Err("this build does not save; use engine mode (--engine) to keep work".into())
+        }
+        _ => return Err(format!("{method} {path} is not a document operation in this build")),
+    };
+    Ok(op)
+}

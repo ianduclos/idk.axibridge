@@ -1,0 +1,32 @@
+# The open document in Rust (native/DOCUMENT.md): state, undo history, the edit operations
+# the app performs, import of an old project folder, and the threads that edit and resolve it.
+# The engine stays a geometry library; this crate owns state, history and threads.
+[package]
+name = "axibridge-document"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone, like the engine: own target/ (git-ignored).
+[workspace]
+
+[lib]
+name = "axibridge_document"
+path = "src/lib.rs"
+
+[[bin]]
+name = "axdoc"
+path = "src/bin/axdoc.rs"
+
+[dependencies]
+axibridge-engine = { path = "../engine" }
+# `float_roundtrip` as the engine requires; `preserve_order` as the app has it, so the
+# crate is tested the way the app links it (DOCUMENT.md H2), and Python-shaped JSON keeps
+# Python's field order.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+[profile.release]
+opt-level = 3
+debug = 1
+codegen-units = 1
+lto = "fat"

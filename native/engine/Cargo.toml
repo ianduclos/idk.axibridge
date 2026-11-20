@@ -44,8 +44,23 @@ rayon = "=1.12.0"
 # of the Fast-mode output.
 i_overlay = { version = "=9.2.0", default-features = false }
 
+[features]
+# Builds the engine as a crate that links it sees it: an app enabling
+# serde_json's `preserve_order` turns it on for the engine too (Cargo unifies
+# features), so every JSON map iterates in insertion order instead of sorted.
+# The engine must give the same output either way; `AXENGINE_BUILD=app` in the
+# parity harness builds with this feature and the `app` profile to prove it
+# (native/DOCUMENT.md risk H2).
+preserve_order = ["serde_json/preserve_order"]
+
 [profile.release]
 opt-level = 3
 debug = false
 codegen-units = 1
 lto = "fat"
+
+# The profile an app linking the engine uses (native/app copies these settings):
+# release with line tables, for the parity harness's `AXENGINE_BUILD=app`.
+[profile.app]
+inherits = "release"
+debug = 1

@@ -18,7 +18,19 @@ native/app/bundle.sh          # builds native/app/dist/AxiBridge Native.app
 open "native/app/dist/AxiBridge Native.app"
 ```
 
-The first build fetches and compiles the Craft libraries (several minutes).
+The first build fetches and compiles the Craft libraries (several minutes). The release profile is
+the engine's (`lto = "fat"`, one codegen unit): a full build takes about ten minutes.
+
+## Document mode and engine mode
+
+Since stage 1 of `DOCUMENT.md` the window holds the open project itself by default (document
+mode, crate `native/document`): `--open NAME` imports `<projects folder>/NAME` read-only (the
+folder is never written), edits, undo and resolves run in-process, and nothing is saved. With no
+`--open` it starts on an empty document; File > Open imports. A project the Rust engine cannot
+resolve opens in engine mode instead, with the reason in the status bar. `--engine` (or `--url`)
+is the old way: the window edits the Python engine's project over HTTP, as described below.
+Agents reach a document-mode window through the control channel's `doc.*` methods
+(`src/control.rs`) and the MCP's `native` target (`docs/MCP.md`).
 
 ## How it finds the engine
 

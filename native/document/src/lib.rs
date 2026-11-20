@@ -1,0 +1,27 @@
+//! The open document in Rust (native/DOCUMENT.md, stage 1): the document in memory.
+//!
+//! * [`model`]: the state, Python's `Project` as Python-shaped JSON with each layer and group
+//!   behind an `Arc`, source geometry as immutable blocks;
+//! * [`ops`]: [`Document`] and the edit operations the app performs (B3 rows 1-16), each the
+//!   `Session` method it replaces, validate-then-commit;
+//! * [`history`]: undo and redo with Python's rules, coalescing included;
+//! * [`groups`]: `groups.py` and `group_session.py`;
+//! * [`import`]: an old project folder through the engine's loader;
+//! * [`resolve`]: the state through the engine's caching resolver;
+//! * [`catalog`]: every module's form, generated from the Python registry;
+//! * [`host`]: the document host and resolver threads the app talks to;
+//! * [`replay`]: the edit-script runner the parity harness drives (`axdoc replay`).
+
+pub mod affine;
+pub mod catalog;
+pub mod groups;
+pub mod history;
+pub mod host;
+pub mod http;
+pub mod import;
+pub mod model;
+pub mod ops;
+pub mod replay;
+pub mod resolve;
+
+pub use ops::{Applied, Coalesce, Document};

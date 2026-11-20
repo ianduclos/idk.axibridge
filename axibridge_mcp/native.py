@@ -1,0 +1,206 @@
+"""The `native` target: the open document of Ian's native app (document mode), reached
+through the app's control channel (loopback + token, `native/app/src/control.rs`) instead
+of the engine's HTTP API. Ian sees every edit at once, as on `live`, and his cmd-Z undoes
+yours (one history).
+
+`NativeClient` answers the HTTP-shaped calls the tools make (`get`, `post`, `patch`, ...), so
+the tools speak one vocabulary on every target: reads come from `doc.state`, `doc.resolved`
+and `doc.catalog`; edits go to `doc.request`, which maps each engine edit endpoint to the
+same document operation the app's own window uses. Anything else, motion above all, is
+refused here: the native app has no machine and no route to one.
+
+The app listens only when started with `--control-port N --control-token-file F`. The port
+and token file come from AXIBRIDGE_MCP_NATIVE_PORT (default 2943) and
+AXIBRIDGE_MCP_NATIVE_TOKEN_FILE (default ~/.axibridge/native-control-token).
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import socket
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+DEFAULT_PORT = 2943
+DEFAULT_TOKEN_FILE = "~/.axibridge/native-control-token"
+
+
+class NativeResponse:
+    """The parts of an httpx.Response the tools read."""
+
+    def __init__(self, data: Any = None, content: bytes | None = None, ctype: str = "application/json"):
+        self.status_code = 200
+        self.headers = {"content-type": ctype}
+        self._data = data
+        self.content = content if content is not None else json.dumps(data).encode()
+        self.text = self.content.decode(errors="replace") if ctype != "image/png" else ""
+
+    def json(self) -> Any:
+        return self._data
+
+
+class NativeClient:
+    label = "native"
+
+    def __init__(self, port: int | None = None, token_file: str | None = None, timeout: float = 120.0) -> None:
+        self.port = int(port or os.environ.get("AXIBRIDGE_MCP_NATIVE_PORT") or DEFAULT_PORT)
+        self.token_file = Path(token_file or os.environ.get("AXIBRIDGE_MCP_NATIVE_TOKEN_FILE") or DEFAULT_TOKEN_FILE).expanduser()
+        self.base_url = f"native-control://127.0.0.1:{self.port}"
+        self.timeout = timeout
+        self._sock: socket.socket | None = None
+        self._lines = None
+        self._next = 1
+        self._lock = threading.RLock()
+
+    # -- the channel ---------------------------------------------------------------------
+
+    def _hint(self) -> str:
+        return (f"the native app isn't listening on 127.0.0.1:{self.port} — start it with "
+                f"--control-port {self.port} --control-token-file {self.token_file}")
+
+    def _connect(self) -> None:
+        try:
+            token = self.token_file.read_text().strip()
+        except OSError:
+            raise ToolError(f"{self._hint()} (no token file)") from None
+        try:
+            self._sock = socket.create_connection(("127.0.0.1", self.port), timeout=self.timeout)
+        except OSError:
+            raise ToolError(self._hint()) from None
+        self._lines = self._sock.makefile("r", encoding="utf-8", newline="\n")
+        if not self._send("auth", {"token": token}).get("ok"):
+            self.close()
+            raise ToolError("native: the control token was refused")
+
+    def _send(self, method: str, params: dict) -> dict:
+        rid = self._next
+        self._next += 1
+        self._sock.sendall((json.dumps({"id": rid, "method": method, "params": params}) + "\n").encode())
+        while True:
+            line = self._lines.readline()
+            if not line:
+                raise ConnectionError("the native app closed the connection")
+            reply = json.loads(line)
+            if reply.get("id") in (None, rid):
+                return reply
+
+    def call(self, method: str, params: dict | None = None) -> Any:
+        """One control-channel call; an error reply becomes a ToolError."""
+        with self._lock:
+            for attempt in (0, 1):
+                if self._sock is None:
+                    self._connect()
+                try:
+                    reply = self._send(method, params or {})
+                    break
+                except (OSError, ConnectionError):
+                    self.close()
+                    if attempt:
+                        raise ToolError(self._hint()) from None
+            if not reply.get("ok"):
+                raise ToolError(f"native: {reply.get('error')}")
+            return reply.get("result")
+
+    # -- the HTTP-shaped surface ---------------------------------------------------------
+
+    def _project(self) -> dict:
+        return self.call("doc.state")["project"]
+
+    def _resolved(self, wait: float = 60.0) -> dict:
+        deadline = time.monotonic() + wait
+        while True:
+            r = self.call("doc.resolved", {"points": True})
+            if r.get("ready"):
+                break
+            if r.get("unsupported"):
+                raise ToolError(f"native: the drawing needs the Python engine ({', '.join(r['unsupported'])})")
+            if time.monotonic() > deadline:
+                raise ToolError("native: the drawing did not resolve in time")
+            time.sleep(0.05)
+        project = self._project()
+        meta = {l["id"]: l for l in project["layers"]}
+        layers = []
+        for l in r["layers"]:
+            m = meta.get(l["id"], {})
+            paths = l.get("paths", [])
+            layers.append({**l, "name": m.get("name"), "visible": m.get("visible", True), "pen_id": m.get("pen_id"),
+                           "region": m.get("region", False), "occluder": m.get("occluder", False),
+                           "stats": {"paths": len(paths), "points": sum(len(p["points"]) for p in paths)}})
+        return {"layers": layers, "bed": r["bed"], "rev": r["rev"], "exact": r["exact"]}
+
+    def _state(self) -> dict:
+        catalog = self.call("doc.catalog")
+        state = self.call("doc.state")
+        return {
+            "modules": {**catalog["modules"], "transforms": []},
+            "project": state["project"],
+            "project_dir": None,
+            "pens": [],
+            "assets": state.get("assets", []),
+            "machine": {"backend": "none (native document)", "connected": False, "job_state": None, "position": None},
+        }
+
+    def request(self, method: str, path: str, body: Any = None, params: dict[str, Any] | None = None) -> NativeResponse:
+        m = method.upper()
+        if m == "GET":
+            if path == "/api/project":
+                return NativeResponse(self._project())
+            if path == "/api/state":
+                return NativeResponse(self._state())
+            if path == "/api/compose/resolved":
+                if (params or {}).get("t") is not None:
+                    raise ToolError("native: scrubbing the master timeline is not in this build")
+                return NativeResponse(self._resolved())
+            if path == "/api/projects":
+                return NativeResponse([])
+            raise ToolError(f"native: GET {path} is not available on the native document")
+        return NativeResponse(self.call("doc.request", {"method": m, "path": path, "body": body if body is not None else {}}))
+
+    def json(self, method: str, path: str, body: Any = None, params: dict[str, Any] | None = None) -> Any:
+        return self.request(method, path, body, params).json()
+
+    def get(self, path: str, **params: Any) -> Any:
+        return self.json("GET", path, params={k: v for k, v in params.items() if v is not None} or None)
+
+    def post(self, path: str, body: Any = None) -> Any:
+        return self.json("POST", path, {} if body is None else body)
+
+    def put(self, path: str, body: Any) -> Any:
+        return self.json("PUT", path, body)
+
+    def patch(self, path: str, body: Any) -> Any:
+        return self.json("PATCH", path, body)
+
+    def delete(self, path: str) -> Any:
+        return self.json("DELETE", path)
+
+    def screenshot(self) -> bytes:
+        """The native window as a PNG (`ui.screenshot`)."""
+        r = self.call("ui.screenshot", {})
+        data = r.get("png") or r.get("data") or r.get("base64") if isinstance(r, dict) else r
+        if not isinstance(data, str):
+            raise ToolError(f"native: unexpected screenshot reply {str(r)[:120]}")
+        return base64.b64decode(data)
+
+    def alive(self) -> bool:
+        try:
+            self.call("doc.state")
+            return True
+        except ToolError:
+            return False
+
+    def close(self) -> None:
+        with self._lock:
+            if self._sock is not None:
+                try:
+                    self._sock.close()
+                except OSError:
+                    pass
+            self._sock = None
+            self._lines = None

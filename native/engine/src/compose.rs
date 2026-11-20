@@ -985,8 +985,10 @@ pub fn resolve_project_with(project: &Project, source: &HashMap<String, Vec<Path
 fn effects_key(h: &mut Hasher128, steps: &[EffectStep]) {
     h.u64(steps.len() as u64);
     for s in steps {
-        // serde_json's Map is ordered by key: a canonical text of the params
-        h.str(&s.effect).u64(s.enabled as u64).str(&s.params.to_string());
+        // a canonical (key-sorted) text of the params: serde_json's map order
+        // is insertion order when a crate linking the engine enables
+        // `preserve_order` (Cargo unifies features), sorted otherwise
+        h.str(&s.effect).u64(s.enabled as u64).str(&crate::params::canonical_json(&s.params));
     }
 }
 

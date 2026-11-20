@@ -1,6 +1,8 @@
 """Where tools point. `live` is Ian's running app — attach-only, never
 started or killed here. `sandbox` is a server this process owns: temp port,
-temp config, temp projects folder, killed on close()."""
+temp config, temp projects folder, killed on close(). `native` is the open
+document of Ian's native app (document mode), through its control channel —
+attach-only like `live` (see native.py)."""
 
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ from .client import ApiClient
 REPO = Path(__file__).resolve().parent.parent
 PYTHON = REPO / ".venv" / "bin" / "python"
 DEFAULT_LIVE_URL = "http://127.0.0.1:2942"
-TargetName = Literal["live", "sandbox"]
+TargetName = Literal["live", "sandbox", "native"]
 
 
 def _free_port() -> int:
@@ -162,6 +164,7 @@ class Targets:
             self.live_url, "live",
             lambda: f"the live app isn't running at {self.live_url} — open AxiBridge.app")
         self._sandbox_client: ApiClient | None = None
+        self._native = None
         self._live_checked = False
         self._lock = threading.RLock()
         self._warning: str | None = None
@@ -189,7 +192,12 @@ class Targets:
                     url, "sandbox",
                     lambda: "the sandbox server died:\n" + self.sandbox.log_tail())
             return self._sandbox_client
-        raise ToolError(f"unknown target {target!r} — use 'live' or 'sandbox'")
+        if target == "native":
+            if self._native is None:
+                from .native import NativeClient
+                self._native = NativeClient()
+            return self._native
+        raise ToolError(f"unknown target {target!r} — use 'live', 'sandbox' or 'native'")
 
     def live_only(self, target: TargetName) -> ApiClient:
         if target != "live":
@@ -208,3 +216,6 @@ class Targets:
             if self._sandbox_client is not None:
                 self._sandbox_client.close()
                 self._sandbox_client = None
+            if self._native is not None:
+                self._native.close()
+                self._native = None

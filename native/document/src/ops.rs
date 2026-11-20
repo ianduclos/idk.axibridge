@@ -1,0 +1,1154 @@
+//! The open document and its edit operations (DOCUMENT.md B3 rows 1-16), each the Python
+//! `Session` method it replaces, ported line for line, with one rule changed on purpose:
+//! every operation builds the candidate state first and commits only a valid one (B2), so a
+//! refused edit leaves no undo step and no revision (Python's `update_layer` checkpoints before
+//! it checks the patch keys).
+//!
+//! Generation runs the Rust engine's port of the module. A module the engine lacks, or one
+//! whose stored params Python completes (`complete_params`), is refused with a message naming
+//! it: in stage 1 such a layer's source params are read-only (the app falls back to engine
+//! mode to edit it).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use axibridge_engine::{registry, Path};
+use serde_json::{json, Map, Value};
+
+use crate::affine::{inverse, invert, mul, Affine};
+use crate::catalog::{effect_completes, source_ported, SourceInfo};
+use crate::groups::{
+    chain, descendants, frames_before, group, group_id, layer_effect_seed, normalize, normalize_animation_order, parent,
+    preserve_frames, prune_empty_groups, siblings, target_layers, validate_hierarchy, world, Target,
+};
+use crate::history::{Budget, CoalesceKey, History};
+use crate::model::{
+    complete_group, complete_layer, complete_tween_params, get_bool, get_str, id_of, source, source_type, transform, tween_ref_ids,
+    tween_refs, Block, Geo, Obj, State,
+};
+
+/// `BED_WIDTH`, `BED_HEIGHT`.
+pub const BED: (f64, f64) = (300.0, 218.0);
+/// `tween.MAX_CHAIN_KEYS`
+const MAX_CHAIN_KEYS: usize = 24;
+
+const PATCHABLE: [&str; 17] = [
+    "name", "visible", "inherited_visible", "draw", "transform", "effects", "pen_id", "occluder", "receives_occlusion",
+    "occlusion_margin_mm", "occlude_groups", "receives_groups", "region", "region_boundary", "frame_offset", "frame_follow",
+    "effect_seed",
+];
+
+/// `_MASTER_OCCLUSION_FIELDS`
+const MASTER_OCCLUSION: [&str; 7] =
+    ["occluder", "receives_occlusion", "occlusion_margin_mm", "occlude_groups", "receives_groups", "region", "region_boundary"];
+
+/// What a committed operation reports: a word for the status bar, what to select now, and
+/// the answer Python's endpoint gives (the layer, the targets, the removed ids).
+#[derive(Clone, Debug)]
+pub struct Applied {
+    pub what: &'static str,
+    pub select: Option<Vec<String>>,
+    pub answer: Value,
+}
+
+/// How a regenerate folds into the undo run before it (`_regen_coalesce_key`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Coalesce {
+    No,
+    /// One run per layer (the bench's latched live edit).
+    Layer,
+    /// One run per (layer, token): a gesture.
+    Token(String),
+}
+
+impl Coalesce {
+    pub fn from_json(v: Option<&Value>) -> Coalesce {
+        match v {
+            Some(Value::Bool(true)) => Coalesce::Layer,
+            Some(Value::String(s)) if !s.is_empty() => Coalesce::Token(s.clone()),
+            _ => Coalesce::No,
+        }
+    }
+
+    fn key(&self, layer: &str) -> Option<CoalesceKey> {
+        match self {
+            Coalesce::No => None,
+            Coalesce::Layer => Some(vec!["regen".into(), layer.into()]),
+            Coalesce::Token(t) => Some(vec!["regen".into(), layer.into(), t.clone()]),
+        }
+    }
+}
+
+pub type IdSource = Box<dyn FnMut() -> String + Send>;
+/// `random.randint(a, b)` for the seed roll.
+pub type SeedSource = Box<dyn FnMut(i64, i64) -> i64 + Send>;
+
+/// A fresh id as `uuid.uuid4().hex[:8]` gives one.
+pub fn random_id() -> String {
+    format!("{:08x}", random_u64() as u32)
+}
+
+fn random_u64() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_nanos()));
+    h.finish()
+}
+
+/// The open document: the current state, its history, and what is outside history.
+pub struct Document {
+    state: State,
+    history: History,
+    rev: u64,
+    /// The machine pen library (`CONFIG_DIR/pens.json`'s pens, completed); read only.
+    pub pens: Vec<Value>,
+    /// Layers whose imported geometry the reader refused: (layer id, why).
+    pub unreadable: Vec<(String, String)>,
+    /// The old project folder this document was imported from.
+    pub imported_from: Option<std::path::PathBuf>,
+    ids: IdSource,
+    seeds: SeedSource,
+}
+
+impl Document {
+    pub fn new(state: State) -> Document {
+        Document {
+            state,
+            history: History::new(Budget::default()),
+            rev: 0,
+            pens: Vec::new(),
+            unreadable: Vec::new(),
+            imported_from: None,
+            ids: Box::new(random_id),
+            seeds: Box::new(|a, b| a + (random_u64() % ((b - a + 1).max(1) as u64)) as i64),
+        }
+    }
+
+    /// Pins ids and seed rolls (the parity harness replays Python with the same sequences).
+    pub fn pin(&mut self, ids: IdSource, seeds: SeedSource) {
+        self.ids = ids;
+        self.seeds = seeds;
+    }
+
+    pub fn set_budget(&mut self, budget: Budget) {
+        self.history.budget = budget;
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    /// `Session.pens()` diameters.
+    pub fn diameters(&self) -> HashMap<String, f64> {
+        self.state.diameters(&self.pens)
+    }
+
+    /// `_checkpoint(coalesce)` then the candidate becomes current: one undo step (or a
+    /// continuation of the running coalesced one), one revision.
+    fn commit(&mut self, candidate: State, coalesce: Option<CoalesceKey>) {
+        self.history.checkpoint(&self.state, coalesce);
+        self.state = candidate;
+        self.rev += 1;
+    }
+
+    pub fn undo(&mut self) -> Result<Applied, String> {
+        let back = self.history.undo(&self.state).ok_or("nothing to undo")?;
+        self.state = back;
+        self.rev += 1;
+        Ok(Applied { what: "undo", select: None, answer: json!({"ok": true}) })
+    }
+
+    pub fn redo(&mut self) -> Result<Applied, String> {
+        let forward = self.history.redo(&self.state).ok_or("nothing to redo")?;
+        self.state = forward;
+        self.rev += 1;
+        Ok(Applied { what: "redo", select: None, answer: json!({"ok": true}) })
+    }
+
+    fn new_id(&mut self) -> String {
+        loop {
+            let id = (self.ids)();
+            if self.state.layer_index(&id).is_none() && self.state.group_index(&id).is_none() {
+                return id;
+            }
+        }
+    }
+
+    // -- generation -----------------------------------------------------------------------
+
+    /// `gencache.generate_cached(src, params)` with the Rust port of `module`.
+    fn generate(module: &str, params: &Value) -> Result<axibridge_engine::PathDocument, String> {
+        if !source_ported(module) {
+            return Err(format!("generator {module} is not in the Rust engine yet; edit this layer in engine mode"));
+        }
+        registry::run_source(module, params)
+    }
+
+    fn flatten(doc: axibridge_engine::PathDocument) -> Vec<Path> {
+        doc.layers.into_iter().flat_map(|l| l.paths).collect()
+    }
+
+    /// `_completed(src, params)`: identity unless the module pins its params in Python.
+    fn completed_source(module: &str, params: Obj) -> Result<Obj, String> {
+        match SourceInfo::get(module) {
+            Some(info) if info.completes() => Err(format!("{module} completes its params in Python; edit this layer in engine mode")),
+            _ => Ok(params),
+        }
+    }
+
+    /// `_effective_gen_params(layer)`: the stored params with `frame_offset` folded into the
+    /// generator's time axis.
+    fn effective_gen_params(l: &Obj) -> Result<Value, String> {
+        let src = source(l);
+        let params = Value::Object(src.get("params").and_then(Value::as_object).cloned().unwrap_or_default());
+        let ty = source_type(l);
+        let Some(gen) = get_str(src, "generator").filter(|g| !g.is_empty()) else { return Ok(params) };
+        if ty != "generator" && ty != "baked" {
+            return Ok(params);
+        }
+        let shift = l.get("frame_offset").and_then(Value::as_f64).unwrap_or(0.0);
+        if shift == 0.0 {
+            return Ok(params);
+        }
+        if !source_ported(gen) {
+            return Err(format!("generator {gen} is not in the Rust engine yet"));
+        }
+        registry::fold_time_axis(gen, &params, shift)
+    }
+
+    // -- row 1, 11: patch_layer -----------------------------------------------------------
+
+    /// `update_layer(id, patch)`.
+    pub fn patch_layer(&mut self, id: &str, patch: &Obj) -> Result<Applied, String> {
+        let mut patch = patch.clone();
+        if patch.contains_key("visible") {
+            patch.insert("inherited_visible".into(), json!(true));
+        }
+        if patch.contains_key("group_id") {
+            return Err("use reparent for layer membership".into());
+        }
+        // Validated before anything changes (Python checks the keys after its checkpoint).
+        if let Some(k) = patch.keys().find(|k| !PATCHABLE.contains(&k.as_str())) {
+            return Err(format!("field not patchable: {k}"));
+        }
+        let idx = self.state.layer_index(id).ok_or_else(|| format!("unknown layer: '{id}'"))?;
+        let layer = self.state.layers[idx].clone();
+        let truthy = |v: Option<&Value>| match v {
+            None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+            Some(Value::Number(n)) => n.as_f64() != Some(0.0),
+            Some(Value::String(s)) => !s.is_empty(),
+            Some(Value::Array(a)) => !a.is_empty(),
+            Some(Value::Object(o)) => !o.is_empty(),
+            _ => true,
+        };
+        if get_str(&layer, "animation_owner_id").is_some() && (truthy(patch.get("visible")) || MASTER_OCCLUSION.iter().any(|k| patch.contains_key(*k))) {
+            return Err("visibility and occlusion belong to the animation master".into());
+        }
+        let mut p = self.state.clone();
+        let mut effective = patch.clone();
+        if effective.contains_key("transform") && source_type(&layer) == "tween" {
+            let keyframes = self.animation_keyframes_for(&self.state, &layer);
+            if !keyframes.is_empty() {
+                let requested = Affine::from_json(&effective["transform"])?;
+                let delta = mul(&requested, &invert(&transform(&layer))?);
+                for k in keyframes {
+                    let ki = p.layer_index(&k).unwrap();
+                    let t = mul(&delta, &transform(&p.layers[ki]));
+                    p.layer_mut(ki).insert("transform".into(), t.to_json());
+                }
+                effective.insert("transform".into(), transform(&layer).to_json());
+            }
+        }
+        if let Some(steps) = effective.get("effects").cloned() {
+            effective.insert("effects".into(), completed_effects(&steps)?);
+        }
+        let mut data = (*layer).clone();
+        for (k, v) in effective {
+            data.insert(k, v);
+        }
+        let updated = complete_layer(&Value::Object(data), None)?;
+        let pen = get_str(&updated, "pen_id").map(String::from);
+        let regen = patch.contains_key("frame_offset")
+            && updated.get("frame_offset") != layer.get("frame_offset")
+            && source_type(&updated) == "generator"
+            && crate::model::generator(&updated).and_then(|g| SourceInfo::get(g)).is_some_and(|info| info.time_axis().is_some());
+        if regen {
+            let gen = crate::model::generator(&updated).unwrap().to_string();
+            let doc = Self::generate(&gen, &Self::effective_gen_params(&updated)?)?;
+            p.geometry.insert(id.to_string(), Block::new(Self::flatten(doc)));
+        }
+        *p.layer_mut(idx) = updated.clone();
+        self.snapshot_pen(&mut p, pen.as_deref());
+        self.commit(p, None);
+        Ok(Applied { what: word_of_patch(&patch), select: None, answer: Value::Object(updated) })
+    }
+
+    /// `_snapshot_pen`: a library pen a layer starts using travels with the project.
+    fn snapshot_pen(&self, p: &mut State, pen: Option<&str>) {
+        let Some(pen) = pen.filter(|p| !p.is_empty()) else { return };
+        let Some(found) = self.pens.iter().find(|x| x.get("id").and_then(Value::as_str) == Some(pen)) else { return };
+        let meta = Arc::make_mut(&mut p.meta);
+        let used = meta.entry("pens_used").or_insert_with(|| json!({}));
+        if let Some(used) = used.as_object_mut() {
+            used.insert(pen.to_string(), found.clone());
+        }
+    }
+
+    // -- row 2: regenerate ----------------------------------------------------------------
+
+    /// `regenerate_layer(id, params, coalesce)`: generates against the candidate first, so a
+    /// failed generation changes nothing.
+    pub fn regenerate(&mut self, id: &str, params: Option<Obj>, coalesce: Coalesce) -> Result<Applied, String> {
+        let idx = self.state.layer_index(id).ok_or_else(|| format!("unknown layer: '{id}'"))?;
+        let layer = self.state.layers[idx].clone();
+        let ty = source_type(&layer);
+        let Some(gen) = crate::model::generator(&layer).map(String::from).filter(|_| ty == "generator" || ty == "baked") else {
+            return Err("layer was not generated; nothing to regenerate".into());
+        };
+        let params = match params {
+            Some(params) => Some(Self::completed_source(&gen, params)?),
+            None => None,
+        };
+        let mut candidate = (*layer).clone();
+        if let Some(params) = &params {
+            let src = candidate.get_mut("source").and_then(Value::as_object_mut).ok_or("source")?;
+            src.insert("params".into(), Value::Object(params.clone()));
+        }
+        let doc = Self::generate(&gen, &Self::effective_gen_params(&candidate)?)?;
+        let mut p = self.state.clone();
+        {
+            let l = p.layer_mut(idx);
+            let src = l.get_mut("source").and_then(Value::as_object_mut).ok_or("source")?;
+            if let Some(params) = params {
+                src.insert("params".into(), Value::Object(params));
+            }
+            src.insert("type".into(), json!("generator"));
+            src.insert("file".into(), Value::Null);
+        }
+        p.geometry.insert(id.to_string(), Block::new(Self::flatten(doc)));
+        let answer = Value::Object((*p.layers[idx]).clone());
+        self.commit(p, coalesce.key(id));
+        Ok(Applied { what: "regenerated", select: None, answer })
+    }
+
+    // -- row 4: add a generator layer -----------------------------------------------------
+
+    /// `add_generated_layer(module, params)`.
+    pub fn add_generator_layer(&mut self, module: &str, params: &Obj) -> Result<Applied, String> {
+        let info = SourceInfo::get(module).ok_or_else(|| format!("unknown source module: '{module}'"))?;
+        if info.placement_frame() || module == "mosca" {
+            return Err(format!("{module} is placed by Python; add it in engine mode"));
+        }
+        let mut params = params.clone();
+        if let Some(top) = info.seed_top() {
+            if !params.contains_key("seed") {
+                let s = (self.seeds)(0, top);
+                params.insert("seed".into(), json!(s));
+            }
+        }
+        let params = Self::completed_source(module, params)?;
+        let pv = Value::Object(params.clone());
+        let doc = Self::generate(module, &pv)?;
+        let (w, h) = (doc.width, doc.height);
+        let paths = Self::flatten(doc);
+        let placement = self.placement_transform(&info, &params, w, h, &paths);
+        let id = self.new_id();
+        let layer = complete_layer(
+            &json!({
+                "id": id,
+                "name": info.label(),
+                "source": {"type": "generator", "generator": module, "params": pv},
+                "transform": placement.to_json(),
+                "frame_follow": sequence_driven(&info, &params),
+            }),
+            None,
+        )?;
+        let mut p = self.state.clone();
+        p.layers.push(Arc::new(layer.clone()));
+        p.geometry.insert(id.clone(), Block::new(paths));
+        self.commit(p, None);
+        Ok(Applied { what: "layer added", select: Some(vec![id]), answer: Value::Object(layer) })
+    }
+
+    /// `_placement_transform` (without `placement_frame`, which only Python modules declare).
+    fn placement_transform(&self, info: &SourceInfo, params: &Obj, w: Option<f64>, h: Option<f64>, paths: &[Path]) -> Affine {
+        let base = match (w, h) {
+            (Some(w), Some(h)) if info.has_field("image") && !sequence_driven(info, params) => {
+                Affine { e: (BED.0 - w) / 2.0, f: (BED.1 - h) / 2.0, ..Affine::IDENTITY }
+            }
+            _ => Affine::IDENTITY,
+        };
+        if self.state.view() != "portrait" || info.orientation() != Some("geometry") {
+            return base;
+        }
+        let pts: Vec<(f64, f64)> = paths.iter().flat_map(|p| p.points.iter().copied()).collect();
+        if pts.is_empty() {
+            return base;
+        }
+        let turn = Affine { a: 0.0, b: -1.0, c: 1.0, d: 0.0, e: 0.0, f: BED.1 };
+        let turned = mul(&turn, &base);
+        let pymin = |it: &mut dyn Iterator<Item = f64>| it.fold(f64::INFINITY, |m, v| if v < m { v } else { m });
+        let pymax = |it: &mut dyn Iterator<Item = f64>| it.fold(f64::NEG_INFINITY, |m, v| if v > m { v } else { m });
+        let xs = [pymin(&mut pts.iter().map(|p| p.0)), pymax(&mut pts.iter().map(|p| p.0))];
+        let ys = [pymin(&mut pts.iter().map(|p| p.1)), pymax(&mut pts.iter().map(|p| p.1))];
+        let mut corners = Vec::new();
+        for x in xs {
+            for y in ys {
+                corners.push(turned.apply(x, y));
+            }
+        }
+        let cx: Vec<f64> = corners.iter().map(|c| c.0).collect();
+        let cy: Vec<f64> = corners.iter().map(|c| c.1).collect();
+        Affine { e: turned.e + nudge_onto(&cx, BED.0), f: turned.f + nudge_onto(&cy, BED.1), ..turned }
+    }
+
+    // -- rows 5, 6: delete ----------------------------------------------------------------
+
+    /// `_animation_keyframes_for(layer)`: the ids of the keys an animation master owns.
+    fn animation_keyframes_for(&self, p: &State, l: &Obj) -> Vec<String> {
+        animation_keyframes_for(p, l)
+    }
+
+    /// `delete_layers(ids, cascade)`.
+    pub fn delete_layers(&mut self, ids: &[String], cascade: bool) -> Result<Applied, String> {
+        let mut p = self.state.clone();
+        let removed = delete_layers_in(&mut p, ids, cascade)?;
+        self.commit(p, None);
+        Ok(Applied { what: "deleted", select: None, answer: json!({ "deleted": removed }) })
+    }
+
+    /// `delete_selection(targets)`: the targets' layers through `delete_layers`, then the
+    /// groups left empty, all one step.
+    pub fn delete_targets(&mut self, targets: &[Target]) -> Result<Applied, String> {
+        let ts = normalize(&self.state, targets)?;
+        if ts.is_empty() {
+            return Err("empty selection".into());
+        }
+        let mut ids: Vec<String> = Vec::new();
+        for t in &ts {
+            for i in target_layers(&self.state, t)? {
+                let id = id_of(&self.state.layers[i]).to_string();
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        let mut p = self.state.clone();
+        let removed = delete_layers_in(&mut p, &ids, true)?;
+        prune_empty_groups(&mut p)?;
+        self.commit(p, None);
+        Ok(Applied { what: "deleted", select: None, answer: json!({ "removed": removed }) })
+    }
+
+    // -- rows 7, 8: duplicate -------------------------------------------------------------
+
+    /// `duplicate_layer(id)`: a complete family, or an owned key copied into its own chain.
+    pub fn duplicate_layer(&mut self, id: &str) -> Result<Applied, String> {
+        let layer = self.state.layer(id)?.clone();
+        let owner = match get_str(&layer, "animation_owner_id") {
+            Some(o) => Some(self.state.layer(o)?.clone()),
+            None => None,
+        };
+        if let Some(o) = &owner {
+            if chain_keys(o)?.len() >= MAX_CHAIN_KEYS {
+                return Err("animation has reached its keyframe limit".into());
+            }
+        }
+        let mut p = self.state.clone();
+        let kids = animation_keyframes_for(&p, &layer);
+        let copy_id = self.clone_layer(&mut p, &layer, owner.is_none())?;
+        let at = p.layer_index(id).unwrap();
+        let copy = p.layers.pop().unwrap();
+        p.layers.insert(at + 1, copy);
+        if !kids.is_empty() {
+            let mut dup_ids = Vec::new();
+            for k in &kids {
+                let kl = p.layer(k)?.clone();
+                let kid = self.clone_layer(&mut p, &kl, false)?;
+                let ki = p.layer_index(&kid).unwrap();
+                p.layer_mut(ki).insert("animation_owner_id".into(), json!(copy_id));
+                dup_ids.push(kid);
+            }
+            let ci = p.layer_index(&copy_id).unwrap();
+            set_chain_keys(&mut p, ci, &dup_ids)?;
+        } else if let Some(o) = &owner {
+            let mut keys = chain_keys(o)?;
+            let at = keys.iter().position(|k| k == id).ok_or("key not in its chain")?;
+            keys.insert(at + 1, copy_id.clone());
+            let oi = p.layer_index(id_of(o)).unwrap();
+            set_chain_keys(&mut p, oi, &keys)?;
+        }
+        normalize_animation_order(&mut p);
+        let answer = Value::Object((**p.layers.iter().find(|l| id_of(l) == copy_id).unwrap()).clone());
+        self.commit(p, None);
+        Ok(Applied { what: "duplicated", select: Some(vec![copy_id]), answer })
+    }
+
+    /// `clone(original, independent)` inside `duplicate_layer`: appended at the end of `p`.
+    fn clone_layer(&mut self, p: &mut State, original: &Obj, independent: bool) -> Result<String, String> {
+        let mut data = original.clone();
+        data.shift_remove("id");
+        let name = format!("{} copy", get_str(&data, "name").unwrap_or(""));
+        data.insert("name".into(), json!(name));
+        data.insert("effect_seed".into(), if independent { Value::Null } else { json!(layer_effect_seed(original)) });
+        let id = self.new_id();
+        data.insert("id".into(), json!(id));
+        let mut copy = complete_layer(&Value::Object(data), None)?;
+        // `id` was removed and re-added: Python's model puts it first.
+        let mut ordered = Obj::new();
+        ordered.insert("id".into(), json!(id));
+        for (k, v) in std::mem::take(&mut copy) {
+            if k != "id" {
+                ordered.insert(k, v);
+            }
+        }
+        if let Some(src) = ordered.get_mut("source").and_then(Value::as_object_mut) {
+            src.insert("file".into(), Value::Null);
+        }
+        let geo = p.geometry.get(id_of(original)).cloned().unwrap_or_else(|| Block::new(Vec::new()));
+        p.geometry.insert(id.clone(), geo);
+        p.layers.push(Arc::new(ordered));
+        Ok(id)
+    }
+
+    /// `duplicate_selection(targets)`: each selected block copied next to itself.
+    pub fn duplicate_targets(&mut self, targets: &[Target]) -> Result<Applied, String> {
+        let ts = normalize(&self.state, targets)?;
+        if ts.is_empty() {
+            return Err("empty selection".into());
+        }
+        let mut p = self.state.clone();
+        let mut ids: HashSet<String> = HashSet::new();
+        for t in &ts {
+            for i in target_layers(&p, t)? {
+                ids.insert(id_of(&p.layers[i]).to_string());
+            }
+        }
+        let mut gids: Vec<String> = Vec::new();
+        for g in &p.groups {
+            let c = chain(&p, Some(id_of(g)))?;
+            if ts.iter().any(|t| t.kind == "group" && c.contains(&t.id)) {
+                gids.push(id_of(g).to_string());
+            }
+        }
+        let mut remap: HashMap<String, String> = HashMap::new();
+        let mut all: Vec<String> = p.layers.iter().map(|l| id_of(l).to_string()).filter(|i| ids.contains(i)).collect();
+        all.extend(gids.iter().cloned());
+        for i in all {
+            let n = self.new_id();
+            remap.insert(i, n);
+        }
+        let re = |id: Option<&str>| -> Value {
+            match id {
+                Some(i) => json!(remap.get(i).cloned().unwrap_or_else(|| i.to_string())),
+                None => Value::Null,
+            }
+        };
+        let mut newgroups = Vec::new();
+        for g in &p.groups {
+            if !gids.contains(&id_of(g).to_string()) {
+                continue;
+            }
+            let mut copy = (**g).clone();
+            copy.insert("id".into(), json!(remap[id_of(g)]));
+            copy.insert("parent_id".into(), re(get_str(g, "parent_id")));
+            copy.insert("name".into(), json!(format!("{} copy", get_str(g, "name").unwrap_or(""))));
+            newgroups.push(Arc::new(copy));
+        }
+        p.groups.extend(newgroups);
+        let mut copies: HashMap<String, Arc<Obj>> = HashMap::new();
+        for l in p.layers.clone() {
+            let lid = id_of(&l).to_string();
+            if !ids.contains(&lid) {
+                continue;
+            }
+            let mut copy = (*l).clone();
+            copy.insert("id".into(), json!(remap[&lid]));
+            copy.insert("name".into(), json!(format!("{} copy", get_str(&l, "name").unwrap_or(""))));
+            copy.insert("effect_seed".into(), json!(layer_effect_seed(&l)));
+            copy.insert("group_id".into(), re(get_str(&l, "group_id")));
+            copy.insert("animation_owner_id".into(), re(get_str(&l, "animation_owner_id")));
+            if source_type(&l) == "tween" {
+                if let Some(Value::Object(params)) = copy.get_mut("source").and_then(|s| s.get_mut("params")) {
+                    for k in ["a", "b"] {
+                        let v = params.get(k).and_then(Value::as_str).map(String::from);
+                        params.insert(k.into(), re(v.as_deref()));
+                    }
+                    let keys = params.get("keys").and_then(Value::as_array).filter(|k| !k.is_empty()).cloned();
+                    if let Some(keys) = keys {
+                        params.insert("keys".into(), Value::Array(keys.iter().map(|k| match k.as_str() { Some(s) => re(Some(s)), None => k.clone() }).collect()));
+                    }
+                }
+                for field in ["tween_reference_transforms", "tween_reference_baselines"] {
+                    if let Some(Value::Object(m)) = copy.get(field).cloned() {
+                        let mut out = Map::new();
+                        for (k, v) in m {
+                            out.insert(remap.get(&k).cloned().unwrap_or(k), v);
+                        }
+                        copy.insert(field.into(), Value::Object(out));
+                    }
+                }
+            }
+            let geo = p.geometry.get(&lid).cloned().unwrap_or_else(|| Block::new(Vec::new()));
+            p.geometry.insert(remap[&lid].clone(), geo);
+            copies.insert(lid, Arc::new(copy));
+        }
+        let mut order: Vec<(usize, Target)> = Vec::new();
+        for t in &ts {
+            let first = *target_layers(&p, t)?.first().ok_or("empty target")?;
+            order.push((first, t.clone()));
+        }
+        order.sort_by_key(|(i, _)| *i);
+        for (_, t) in order.iter().rev() {
+            let members = target_layers(&p, t)?;
+            let idx = members.iter().max().copied().ok_or("empty target")? + 1;
+            let block: Vec<Arc<Obj>> = members.iter().map(|&i| copies[id_of(&p.layers[i])].clone()).collect();
+            p.layers.splice(idx..idx, block);
+        }
+        validate_hierarchy(&p)?;
+        let out: Vec<Value> = ts.iter().map(|t| json!({"kind": t.kind, "id": remap[&t.id]})).collect();
+        let select = ts.iter().map(|t| remap[&t.id].clone()).collect();
+        self.commit(p, None);
+        Ok(Applied { what: "duplicated", select: Some(select), answer: json!({ "targets": out }) })
+    }
+
+    // -- rows 9, 10, 12, 13, 15: groups ---------------------------------------------------
+
+    /// `_commit_hierarchy`: the candidate is validated, then committed.
+    fn commit_hierarchy(&mut self, p: State) -> Result<(), String> {
+        validate_hierarchy(&p)?;
+        self.commit(p, None);
+        Ok(())
+    }
+
+    /// `create_group(targets, name)`.
+    pub fn group_targets(&mut self, targets: &[Target], name: &str) -> Result<Applied, String> {
+        let ts = normalize(&self.state, targets)?;
+        if ts.is_empty() {
+            return Err("select neighboring items to group".into());
+        }
+        let pid = parent(&self.state, &ts[0])?;
+        for t in &ts {
+            if parent(&self.state, t)? != pid {
+                return Err("group only consecutive siblings".into());
+            }
+        }
+        let order = siblings(&self.state, pid.as_deref())?;
+        let mut indices = Vec::new();
+        for t in &ts {
+            indices.push(order.iter().position(|o| o == t).ok_or("group only consecutive siblings")?);
+        }
+        indices.sort();
+        if indices.iter().enumerate().any(|(k, &i)| i != indices[0] + k) {
+            return Err("group only consecutive siblings".into());
+        }
+        let mut p = self.state.clone();
+        let gid = self.new_id();
+        let g = complete_group(&json!({"id": gid, "name": name, "parent_id": pid}), None)?;
+        // `LayerGroup(name=..., parent_id=...)`: the model's field order.
+        p.groups.push(Arc::new(g.clone()));
+        for t in &ts {
+            if t.kind == "group" {
+                let gi = p.group_index(&t.id).unwrap();
+                Arc::make_mut(&mut p.groups[gi]).insert("parent_id".into(), json!(gid));
+            } else {
+                for i in target_layers(&p, t)? {
+                    p.layer_mut(i).insert("group_id".into(), json!(gid));
+                }
+            }
+        }
+        self.commit_hierarchy(p)?;
+        Ok(Applied { what: "grouped", select: Some(vec![gid]), answer: json!({ "group": Value::Object(g) }) })
+    }
+
+    /// `update_group(gid, patch)`.
+    pub fn patch_group(&mut self, gid: &str, patch: &Obj) -> Result<Applied, String> {
+        if patch.keys().any(|k| !["name", "visible", "transform"].contains(&k.as_str())) {
+            return Err("use reparent for group membership".into());
+        }
+        let mut p = self.state.clone();
+        let old = group(&p, gid)?.clone();
+        let mut data = old.clone();
+        for (k, v) in patch {
+            data.insert(k.clone(), v.clone());
+        }
+        let mut updated = complete_group(&Value::Object(data), None)?;
+        if patch.contains_key("visible") {
+            updated.insert("inherited_visible".into(), json!(true));
+        }
+        let gi = p.group_index(gid).unwrap();
+        p.groups[gi] = Arc::new(updated);
+        self.commit_hierarchy(p)?;
+        let what = if patch.len() == 1 && patch.contains_key("visible") { "visibility" } else if patch.len() == 1 && patch.contains_key("name") { "renamed" } else { "stored" };
+        Ok(Applied { what, select: None, answer: json!({}) })
+    }
+
+    /// `ungroup_selection(targets)`.
+    pub fn ungroup_targets(&mut self, targets: &[Target]) -> Result<Applied, String> {
+        let ts = normalize(&self.state, targets)?;
+        if ts.is_empty() || ts.iter().any(|t| t.kind != "group") {
+            return Err("select groups to ungroup".into());
+        }
+        let frames = frames_before(&self.state)?;
+        let mut p = self.state.clone();
+        let mut result: Vec<Target> = Vec::new();
+        for target in &ts {
+            let g = group(&p, &target.id)?.clone();
+            let gt = transform(&g);
+            let gvis = get_bool(&g, "visible", true) && get_bool(&g, "inherited_visible", true);
+            let gparent = g.get("parent_id").cloned().unwrap_or(Value::Null);
+            let children = siblings(&p, Some(&target.id))?;
+            result.extend(children.iter().cloned());
+            for t in &children {
+                if t.kind == "group" {
+                    let ci = p.group_index(&t.id).unwrap();
+                    let child = Arc::make_mut(&mut p.groups[ci]);
+                    let ct = mul(&gt, &transform(child));
+                    child.insert("transform".into(), ct.to_json());
+                    let iv = get_bool(child, "inherited_visible", true) && gvis;
+                    child.insert("inherited_visible".into(), json!(iv));
+                    child.insert("parent_id".into(), gparent.clone());
+                } else {
+                    for i in target_layers(&p, t)? {
+                        let l = p.layer_mut(i);
+                        if source_type(l) != "tween" {
+                            let lt = mul(&gt, &transform(l));
+                            l.insert("transform".into(), lt.to_json());
+                        }
+                        let iv = get_bool(l, "inherited_visible", true) && gvis;
+                        l.insert("inherited_visible".into(), json!(iv));
+                        l.insert("group_id".into(), gparent.clone());
+                    }
+                }
+            }
+            let gi = p.group_index(&target.id).unwrap();
+            p.groups.remove(gi);
+        }
+        preserve_frames(&mut p, &frames)?;
+        self.commit_hierarchy(p)?;
+        let select = result.iter().map(|t| t.id.clone()).collect();
+        Ok(Applied { what: "ungrouped", select: Some(select), answer: json!({ "targets": result.iter().map(Target::to_json).collect::<Vec<_>>() }) })
+    }
+
+    /// `transform_selection(targets, delta)`.
+    pub fn transform_targets(&mut self, targets: &[Target], delta: &Value) -> Result<Applied, String> {
+        let delta = Affine::from_json(delta)?;
+        inverse(&delta)?;
+        let ts = normalize(&self.state, targets)?;
+        if ts.is_empty() {
+            return Err("empty selection".into());
+        }
+        let mut p = self.state.clone();
+        for t in &ts {
+            if t.kind == "group" {
+                let gi = p.group_index(&t.id).ok_or_else(|| format!("unknown group: {}", t.id))?;
+                let pw = world(&p, get_str(&p.groups[gi], "parent_id"))?;
+                let gtf = mul(&mul(&mul(&inverse(&pw)?, &delta), &pw), &transform(&p.groups[gi]));
+                Arc::make_mut(&mut p.groups[gi]).insert("transform".into(), gtf.to_json());
+            } else {
+                let i = p.layer_index(&t.id).ok_or_else(|| format!("unknown layer: '{}'", t.id))?;
+                let l = p.layers[i].clone();
+                let lt = transform(&l);
+                if source_type(&l) == "tween" {
+                    let base = mul(&inverse(&lt)?, &mul(&world(&p, group_id(&l))?, &lt));
+                    let conjugated = mul(&inverse(&lt)?, &mul(&delta, &lt));
+                    let tit = crate::model::affine_field(&l, "tween_input_transform");
+                    let new = mul(&inverse(&base)?, &mul(&conjugated, &mul(&base, &tit)));
+                    inverse(&new)?;
+                    p.layer_mut(i).insert("tween_input_transform".into(), new.to_json());
+                } else {
+                    let pw = world(&p, group_id(&l))?;
+                    let new = mul(&mul(&mul(&inverse(&pw)?, &delta), &pw), &lt);
+                    inverse(&new)?;
+                    p.layer_mut(i).insert("transform".into(), new.to_json());
+                }
+            }
+        }
+        self.commit_hierarchy(p)?;
+        Ok(Applied { what: "placement", select: None, answer: json!({ "targets": ts.iter().map(Target::to_json).collect::<Vec<_>>() }) })
+    }
+
+    /// `reparent_selection(targets, parent_id, before_id)`.
+    pub fn reparent_targets(&mut self, targets: &[Target], parent_id: Option<&str>, before_id: Option<&str>) -> Result<Applied, String> {
+        let parent_id = parent_id.filter(|s| !s.is_empty());
+        let before_id = before_id.filter(|s| !s.is_empty());
+        let ts = normalize(&self.state, targets)?;
+        if ts.is_empty() {
+            return Err("empty selection".into());
+        }
+        if let Some(pid) = parent_id {
+            group(&self.state, pid)?;
+            let c = chain(&self.state, Some(pid))?;
+            if ts.iter().any(|t| t.kind == "group" && c.contains(&t.id)) {
+                return Err("group cycle".into());
+            }
+        }
+        let frames = frames_before(&self.state)?;
+        let mut p = self.state.clone();
+        let dest = world(&p, parent_id)?;
+        let mut moved: HashSet<String> = HashSet::new();
+        for t in &ts {
+            for i in target_layers(&p, t)? {
+                moved.insert(id_of(&p.layers[i]).to_string());
+            }
+        }
+        let block_ids: Vec<String> = p.layers.iter().map(|l| id_of(l).to_string()).filter(|i| moved.contains(i)).collect();
+        let pid_value = parent_id.map(|s| json!(s)).unwrap_or(Value::Null);
+        for t in &ts {
+            if t.kind == "group" {
+                let old_world = world(&p, Some(&t.id))?;
+                let gi = p.group_index(&t.id).unwrap();
+                let g = Arc::make_mut(&mut p.groups[gi]);
+                g.insert("parent_id".into(), pid_value.clone());
+                g.insert("transform".into(), mul(&inverse(&dest)?, &old_world).to_json());
+            } else {
+                for i in target_layers(&p, t)? {
+                    let l = p.layers[i].clone();
+                    let old_world = mul(&world(&p, group_id(&l))?, &transform(&l));
+                    let lm = p.layer_mut(i);
+                    if source_type(&l) != "tween" {
+                        lm.insert("transform".into(), mul(&inverse(&dest)?, &old_world).to_json());
+                    }
+                    lm.insert("group_id".into(), pid_value.clone());
+                }
+            }
+        }
+        let block: Vec<Arc<Obj>> = block_ids.iter().map(|id| p.layers[p.layer_index(id).unwrap()].clone()).collect();
+        let remaining: Vec<Arc<Obj>> = p.layers.iter().filter(|l| !moved.contains(id_of(l))).cloned().collect();
+        let idx = if let Some(before) = before_id {
+            let target = siblings(&p, parent_id)?.into_iter().find(|t| t.id == before);
+            let Some(target) = target.filter(|_| !ts.iter().any(|t| t.id == before)) else {
+                return Err("invalid reorder destination".into());
+            };
+            let first_i = *target_layers(&p, &target)?.first().ok_or("invalid reorder destination")?;
+            let first = id_of(&p.layers[first_i]).to_string();
+            remaining.iter().position(|l| id_of(l) == first).ok_or("invalid reorder destination")?
+        } else if let Some(pid) = parent_id {
+            let ids: HashSet<String> = descendants(&p, pid)?.into_iter().map(|i| id_of(&p.layers[i]).to_string()).filter(|i| !moved.contains(i)).collect();
+            remaining.iter().enumerate().filter(|(_, l)| ids.contains(id_of(l))).map(|(i, _)| i + 1).max().unwrap_or(remaining.len())
+        } else {
+            remaining.len()
+        };
+        let mut layers = remaining[..idx].to_vec();
+        layers.extend(block);
+        layers.extend(remaining[idx..].iter().cloned());
+        p.layers = layers;
+        prune_empty_groups(&mut p)?;
+        preserve_frames(&mut p, &frames)?;
+        self.commit_hierarchy(p)?;
+        let select = ts.iter().map(|t| t.id.clone()).collect();
+        Ok(Applied { what: "moved", select: Some(select), answer: json!({ "targets": ts.iter().map(Target::to_json).collect::<Vec<_>>() }) })
+    }
+
+    // -- row 14: reorder ------------------------------------------------------------------
+
+    /// `reorder_layers(ids)`.
+    pub fn reorder_layers(&mut self, ordered: &[String]) -> Result<Applied, String> {
+        let mut a: Vec<&str> = ordered.iter().map(String::as_str).collect();
+        let mut b: Vec<&str> = self.state.layers.iter().map(|l| id_of(l)).collect();
+        a.sort();
+        b.sort();
+        if a != b {
+            return Err("order must contain exactly the current layer ids".into());
+        }
+        let mut p = self.state.clone();
+        let by_id: HashMap<&str, Arc<Obj>> = self.state.layers.iter().map(|l| (id_of(l), l.clone())).collect();
+        p.layers = ordered.iter().map(|i| by_id[i.as_str()].clone()).collect();
+        normalize_animation_order(&mut p);
+        validate_hierarchy(&p)?;
+        self.commit(p, None);
+        Ok(Applied { what: "reordered", select: None, answer: json!({ "ids": self.state.layers.iter().map(|l| id_of(l)).collect::<Vec<_>>() }) })
+    }
+
+    // -- project settings (`PUT /api/project`) -------------------------------------------
+
+    /// `update_project(patch)` behind `ProjectPatch`: `name`, `guide`, `plot_options`, and
+    /// `view`, which re-orients every live geometry-oriented generator layer (`set_view`).
+    /// Nothing to change is no step, as in Python.
+    pub fn update_project(&mut self, patch: &Obj) -> Result<Applied, String> {
+        let mut values = Obj::new();
+        for k in ["name", "guide", "plot_options"] {
+            match patch.get(k) {
+                None | Some(Value::Null) => {}
+                Some(v) => {
+                    let v = match k {
+                        "name" => json!(v.as_str().ok_or("name: Input should be a valid string")?),
+                        "guide" => crate::model::complete_guide(Some(v))?,
+                        _ => crate::model::complete_plot_options(Some(v))?,
+                    };
+                    values.insert(k.into(), v);
+                }
+            }
+        }
+        let view = patch
+            .get("view")
+            .and_then(Value::as_str)
+            .filter(|v| (*v == "portrait" || *v == "landscape") && *v != self.state.view())
+            .map(String::from);
+        if values.is_empty() && view.is_none() {
+            return Ok(Applied { what: "project", select: None, answer: json!({}) });
+        }
+        let mut p = self.state.clone();
+        {
+            let meta = Arc::make_mut(&mut p.meta);
+            for (k, v) in values {
+                meta.insert(k, v);
+            }
+        }
+        if let Some(view) = view {
+            let old = p.view().to_string();
+            let mut step = Affine { a: 0.0, b: -1.0, c: 1.0, d: 0.0, e: 0.0, f: BED.1 };
+            if old == "portrait" {
+                step = invert(&step)?;
+            }
+            for i in 0..p.layers.len() {
+                let l = p.layers[i].clone();
+                if source_type(&l) != "generator" {
+                    continue;
+                }
+                let Some(info) = crate::model::generator(&l).and_then(SourceInfo::get) else { continue };
+                if info.orientation() != Some("geometry") {
+                    continue;
+                }
+                if info.placement_frame() {
+                    return Err(format!("{} is placed by Python; change the view in engine mode", info.label()));
+                }
+                let t = mul(&step, &transform(&l));
+                p.layer_mut(i).insert("transform".into(), t.to_json());
+            }
+            Arc::make_mut(&mut p.meta).insert("view".into(), json!(view));
+        }
+        self.commit(p, None);
+        Ok(Applied { what: "project", select: None, answer: json!({}) })
+    }
+
+    // -- row 17: assets (outside history) -------------------------------------------------
+
+    /// `asset_store.put(name, bytes)`: not an undo step, as in Python. The engine's store is
+    /// process-wide (risk H4): callers serialise this against running resolves.
+    pub fn put_asset(&mut self, name: &str, bytes: Vec<u8>) {
+        axibridge_engine::image::assets::store().put(name, bytes);
+    }
+}
+
+/// `_completed_effects(steps, before)`: identity for every effect the Rust engine runs; a step
+/// whose module completes its params in Python is refused.
+fn completed_effects(steps: &Value) -> Result<Value, String> {
+    if let Some(list) = steps.as_array() {
+        for s in list {
+            if let Some(e) = s.get("effect").and_then(Value::as_str) {
+                if effect_completes(e) {
+                    return Err(format!("effect {e} completes its params in Python; edit it in engine mode"));
+                }
+            }
+        }
+    }
+    Ok(steps.clone())
+}
+
+/// `_sequence_driven(generator, params)`.
+fn sequence_driven(info: &SourceInfo, params: &Obj) -> bool {
+    if !info.has_field("frame") {
+        return false;
+    }
+    match params.get("image").and_then(Value::as_str) {
+        Some(image) => axibridge_engine::image::assets::store().is_sequence(image),
+        None => false,
+    }
+}
+
+/// `_nudge_onto(coords, extent)`.
+fn nudge_onto(coords: &[f64], extent: f64) -> f64 {
+    let lo = coords.iter().copied().fold(f64::INFINITY, |m, v| if v < m { v } else { m });
+    let hi = coords.iter().copied().fold(f64::NEG_INFINITY, |m, v| if v > m { v } else { m });
+    if hi - lo > extent {
+        return (extent - (lo + hi)) / 2.0;
+    }
+    if lo < 0.0 {
+        return -lo;
+    }
+    if hi > extent {
+        return extent - hi;
+    }
+    0.0
+}
+
+/// The status word for a layer patch (`edits.rs` `word_of_patch`).
+fn word_of_patch(patch: &Obj) -> &'static str {
+    let only = |k: &str| patch.len() == 1 && patch.contains_key(k)
+        || (patch.len() == 2 && k == "visible" && patch.contains_key("visible") && patch.contains_key("inherited_visible"));
+    if only("name") {
+        "renamed"
+    } else if only("visible") {
+        "visibility"
+    } else if only("transform") {
+        "placement"
+    } else if only("pen_id") {
+        "pen"
+    } else if only("effects") {
+        "effects"
+    } else if patch.keys().all(|k| MASTER_OCCLUSION.contains(&k.as_str()) || k == "draw") {
+        "occlusion"
+    } else {
+        "stored"
+    }
+}
+
+/// `_animation_keyframes_for(layer)`: the keys a master owns, by id, or none.
+pub fn animation_keyframes_for(p: &State, l: &Obj) -> Vec<String> {
+    if source_type(l) != "tween" {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for r in tween_refs(l) {
+        let Some(id) = r.as_str() else { return Vec::new() };
+        let Some(k) = p.layer_index(id) else { return Vec::new() };
+        if get_str(&p.layers[k], "animation_owner_id") != Some(id_of(l)) {
+            return Vec::new();
+        }
+        out.push(id.to_string());
+    }
+    out
+}
+
+/// `_chain_keys(layer)`
+fn chain_keys(l: &Obj) -> Result<Vec<String>, String> {
+    if source_type(l) != "tween" {
+        return Err("not an interpolation layer".into());
+    }
+    Ok(tween_ref_ids(l))
+}
+
+/// `_set_chain_keys(layer, keys)`: two keys are stored as a plain pair.
+fn set_chain_keys(p: &mut State, i: usize, keys: &[String]) -> Result<(), String> {
+    let l = p.layer_mut(i);
+    let src = l.get_mut("source").and_then(Value::as_object_mut).ok_or("source")?;
+    let mut params = src.get("params").and_then(Value::as_object).cloned().unwrap_or_default();
+    params.insert("keys".into(), if keys.len() > 2 { json!(keys) } else { json!([]) });
+    params.insert("a".into(), json!(keys[0]));
+    params.insert("b".into(), json!(keys[keys.len() - 1]));
+    src.insert("params".into(), complete_tween_params(&params)?);
+    Ok(())
+}
+
+/// `_restore_animation_key(master, survivor)`.
+fn restore_animation_key(p: &mut State, master_id: &str, survivor_id: &str) -> Result<(), String> {
+    let master = p.layer(master_id)?.clone();
+    let (input, refs) = crate::groups::tween_frames(p, &master)?;
+    let si = p.layer_index(survivor_id).ok_or("survivor")?;
+    let survivor = p.layers[si].clone();
+    let rf = refs.iter().find(|(k, _)| k == survivor_id).map(|(_, a)| *a).ok_or_else(|| format!("'{survivor_id}'"))?;
+    let t = mul(&inverse(&world(p, group_id(&survivor))?)?, &mul(&transform(&master), &mul(&input, &rf)));
+    {
+        let s = p.layer_mut(si);
+        s.insert("transform".into(), t.to_json());
+        for k in ["inherited_visible", "visible", "name", "draw"] {
+            s.insert(k.into(), master.get(k).cloned().unwrap_or(Value::Null));
+        }
+        s.insert("animation_owner_id".into(), Value::Null);
+        for k in MASTER_OCCLUSION {
+            s.insert(k.into(), master.get(k).cloned().unwrap_or(Value::Null));
+        }
+    }
+    let moved = p.layers.remove(si);
+    let mi = p.layer_index(master_id).unwrap();
+    p.layers.insert(mi, moved);
+    for di in 0..p.layers.len() {
+        let d = p.layers[di].clone();
+        if source_type(&d) != "tween" || id_of(&d) == master_id {
+            continue;
+        }
+        let refs = tween_refs(&d);
+        if refs.iter().any(|r| r.as_str() == Some(master_id)) {
+            let keys: Vec<String> = refs.iter().map(|r| if r.as_str() == Some(master_id) { survivor_id.to_string() } else { r.as_str().unwrap_or("").to_string() }).collect();
+            set_chain_keys(p, di, &keys)?;
+        }
+    }
+    Ok(())
+}
+
+/// `delete_layers(ids, cascade)` on a candidate; returns the removed ids in drawing order.
+fn delete_layers_in(p: &mut State, ids: &[String], cascade: bool) -> Result<Vec<String>, String> {
+    let mut direct: HashSet<String> = HashSet::new();
+    for i in ids {
+        direct.insert(id_of(p.layer(i)?).to_string());
+    }
+    let mut doomed = direct.clone();
+    let tween_ids = |p: &State| -> Vec<String> { p.layers.iter().filter(|l| source_type(l) == "tween").map(|l| id_of(l).to_string()).collect() };
+    let families: Vec<(String, Vec<String>)> =
+        tween_ids(p).into_iter().map(|t| { let kids = animation_keyframes_for(p, p.layer(&t).unwrap()); (t, kids) }).collect();
+    let family = |id: &str| families.iter().find(|(t, _)| t == id).map(|(_, k)| k.clone()).unwrap_or_default();
+    if !cascade {
+        for tw in tween_ids(p) {
+            let l = p.layer(&tw)?;
+            if !doomed.contains(&tw) && family(&tw).is_empty() && tween_ref_ids(l).iter().any(|k| doomed.contains(k)) {
+                return Err("layer is referenced by interpolation layer".into());
+            }
+        }
+    }
+    for (mid, kids) in &families {
+        if kids.is_empty() {
+            continue;
+        }
+        if direct.contains(mid) {
+            doomed.extend(kids.iter().cloned());
+        } else if kids.iter().any(|k| direct.contains(k)) {
+            let remaining: Vec<String> = kids.iter().filter(|k| !direct.contains(*k)).cloned().collect();
+            if remaining.len() >= 2 {
+                let mi = p.layer_index(mid).unwrap();
+                set_chain_keys(p, mi, &remaining)?;
+            } else {
+                doomed.insert(mid.clone());
+                if let Some(first) = remaining.first() {
+                    restore_animation_key(p, mid, first)?;
+                }
+            }
+        }
+    }
+    if cascade {
+        loop {
+            let before = doomed.clone();
+            for tw in tween_ids(p) {
+                let l = p.layer(&tw)?;
+                if tween_refs(l).iter().any(|k| k.as_str().is_some_and(|k| doomed.contains(k))) {
+                    doomed.insert(tw.clone());
+                }
+                if doomed.contains(&tw) {
+                    for k in family(&tw) {
+                        if p.layer(&k).ok().and_then(|kl| get_str(kl, "animation_owner_id")) == Some(tw.as_str()) {
+                            doomed.insert(k);
+                        }
+                    }
+                }
+            }
+            if before == doomed {
+                break;
+            }
+        }
+    }
+    let removed: Vec<String> = p.layers.iter().map(|l| id_of(l).to_string()).filter(|i| doomed.contains(i)).collect();
+    p.layers.retain(|l| !doomed.contains(id_of(l)));
+    for id in &removed {
+        p.geometry.remove(id);
+    }
+    normalize_animation_order(p);
+    prune_empty_groups(p)?;
+    Ok(removed)
+}
+
+/// Geometry handle for callers (the resolver, the app).
+pub fn geometry_of(p: &State, id: &str) -> Option<Geo> {
+    p.geometry.get(id).cloned()
+}

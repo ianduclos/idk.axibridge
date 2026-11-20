@@ -1,0 +1,108 @@
+//! Operations as JSON (`{"op": "patch_layer", "id": ..., "patch": {...}}`): one dispatcher for
+//! the parity harness's edit scripts (`axdoc replay`) and for agents on the app's control
+//! channel (`doc.apply`), so both speak the same vocabulary. A string `"@N"` names the id of
+//! the layer at position N (bottom first) in the current state, `"@gN"` the group at N, so a
+//! script can address layers an earlier step created.
+
+use serde_json::{json, Map, Value};
+
+use crate::groups::Target;
+use crate::model::id_of;
+use crate::ops::{Applied, Coalesce, Document};
+
+/// Every operation name `apply` accepts.
+pub const OPS: [&str; 17] = [
+    "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets", "duplicate_layer",
+    "duplicate_targets", "group_targets", "ungroup_targets", "transform_targets", "patch_group", "reorder_layers",
+    "reparent_targets", "update_project", "undo", "redo", "noop",
+];
+
+/// `"@N"` / `"@gN"` references replaced by ids, everywhere in `v`.
+pub fn bind(doc: &Document, v: &Value) -> Value {
+    match v {
+        Value::String(s) if s.starts_with('@') => {
+            let st = doc.state();
+            let (groups, n) = match s.strip_prefix("@g") {
+                Some(n) => (true, n),
+                None => (false, &s[1..]),
+            };
+            let Ok(i) = n.parse::<isize>() else { return v.clone() };
+            let list = if groups { &st.groups } else { &st.layers };
+            let i = if i < 0 { list.len() as isize + i } else { i };
+            match list.get(i as usize) {
+                Some(o) => json!(id_of(o)),
+                None => v.clone(),
+            }
+        }
+        Value::Array(a) => Value::Array(a.iter().map(|x| bind(doc, x)).collect()),
+        Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), bind(doc, x))).collect()),
+        other => other.clone(),
+    }
+}
+
+fn s<'a>(op: &'a Value, k: &str) -> Result<&'a str, String> {
+    op.get(k).and_then(Value::as_str).ok_or_else(|| format!("`{k}`: a string is required"))
+}
+
+fn obj(op: &Value, k: &str) -> Result<Map<String, Value>, String> {
+    op.get(k).and_then(Value::as_object).cloned().ok_or_else(|| format!("`{k}`: an object is required"))
+}
+
+fn strings(op: &Value, k: &str) -> Result<Vec<String>, String> {
+    let a = op.get(k).and_then(Value::as_array).ok_or_else(|| format!("`{k}`: a list of ids is required"))?;
+    a.iter().map(|x| x.as_str().map(String::from).ok_or_else(|| format!("`{k}`: ids are strings"))).collect()
+}
+
+fn targets(op: &Value) -> Result<Vec<Target>, String> {
+    let a = op.get("targets").and_then(Value::as_array).ok_or("`targets`: a list of {kind, id} is required")?;
+    a.iter().map(Target::from_json).collect()
+}
+
+/// Applies one operation (references already bound or not: they are bound here).
+pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
+    let op = bind(doc, op);
+    let name = s(&op, "op")?;
+    match name {
+        "patch_layer" => doc.patch_layer(s(&op, "id")?, &obj(&op, "patch")?),
+        "regenerate" => {
+            let params = match op.get("params") {
+                None | Some(Value::Null) => None,
+                Some(Value::Object(m)) => Some(m.clone()),
+                Some(_) => return Err("`params`: an object or null".into()),
+            };
+            doc.regenerate(s(&op, "id")?, params, Coalesce::from_json(op.get("coalesce")))
+        }
+        "add_generator_layer" => doc.add_generator_layer(s(&op, "module")?, &op.get("params").and_then(Value::as_object).cloned().unwrap_or_default()),
+        "delete_layers" => doc.delete_layers(&strings(&op, "ids")?, op.get("cascade").and_then(Value::as_bool).unwrap_or(true)),
+        "delete_targets" => doc.delete_targets(&targets(&op)?),
+        "duplicate_layer" => doc.duplicate_layer(s(&op, "id")?),
+        "duplicate_targets" => doc.duplicate_targets(&targets(&op)?),
+        "group_targets" => doc.group_targets(&targets(&op)?, op.get("name").and_then(Value::as_str).unwrap_or("Group")),
+        "ungroup_targets" => doc.ungroup_targets(&targets(&op)?),
+        "transform_targets" => doc.transform_targets(&targets(&op)?, op.get("delta").ok_or("`delta`: {a..f} is required")?),
+        "patch_group" => doc.patch_group(s(&op, "id")?, &obj(&op, "patch")?),
+        "reorder_layers" => doc.reorder_layers(&strings(&op, "ids")?),
+        "reparent_targets" => doc.reparent_targets(&targets(&op)?, op.get("parent_id").and_then(Value::as_str), op.get("before_id").and_then(Value::as_str)),
+        "update_project" => doc.update_project(&obj(&op, "patch")?),
+        "undo" => doc.undo(),
+        "redo" => doc.redo(),
+        "noop" => Ok(Applied { what: "noop", select: None, answer: Value::Null }),
+        other => Err(format!("unknown op `{other}` (ops: {})", OPS.join(", "))),
+    }
+}
+
+/// SHA-256 over a drawing's raw bits: per path a filled byte, its point count (u64 LE), then
+/// x, y as f64 LE; hex. The harness computes the same on the Python side.
+pub fn paths_sha(paths: &[axibridge_engine::Path]) -> String {
+    let mut bytes = Vec::with_capacity(paths.iter().map(|p| 9 + 16 * p.points.len()).sum::<usize>() + 8);
+    bytes.extend_from_slice(&(paths.len() as u64).to_le_bytes());
+    for p in paths {
+        bytes.push(p.filled as u8);
+        bytes.extend_from_slice(&(p.points.len() as u64).to_le_bytes());
+        for &(x, y) in &p.points {
+            bytes.extend_from_slice(&x.to_le_bytes());
+            bytes.extend_from_slice(&y.to_le_bytes());
+        }
+    }
+    axibridge_engine::sha256::sha256(&bytes).iter().map(|b| format!("{b:02x}")).collect()
+}

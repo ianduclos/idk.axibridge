@@ -377,14 +377,55 @@ impl<'a> Params<'a> {
     /// field; any key that is not a declared field is an error.
     pub fn forbid_extra(&self) -> Result<(), String> {
         if let Some(m) = self.obj {
-            for k in m.keys() {
-                if !self.specs.iter().any(|s| s.name == k) {
-                    return Err(format!("extra field not permitted: {k}"));
-                }
+            // the first extra key in sorted order, whatever the map's order
+            // (insertion order under serde_json's `preserve_order`)
+            let mut extra: Vec<&String> = m.keys().filter(|k| !self.specs.iter().any(|s| s.name == k.as_str())).collect();
+            extra.sort();
+            if let Some(k) = extra.first() {
+                return Err(format!("extra field not permitted: {k}"));
             }
         }
         Ok(())
     }
+}
+
+/// A JSON text with every object's keys sorted, whatever the map's own order:
+/// serde_json keeps insertion order when any crate in the build enables its
+/// `preserve_order` feature (Cargo unifies features), and sorted order
+/// otherwise. Use this wherever a text of a value feeds a key or a hash.
+pub fn canonical_json(v: &Value) -> String {
+    fn write(v: &Value, out: &mut String) {
+        match v {
+            Value::Object(m) => {
+                let mut keys: Vec<&String> = m.keys().collect();
+                keys.sort();
+                out.push('{');
+                for (i, k) in keys.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&Value::String(k.clone()).to_string());
+                    out.push(':');
+                    write(&m[k.as_str()], out);
+                }
+                out.push('}');
+            }
+            Value::Array(a) => {
+                out.push('[');
+                for (i, x) in a.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write(x, out);
+                }
+                out.push(']');
+            }
+            other => out.push_str(&other.to_string()),
+        }
+    }
+    let mut out = String::new();
+    write(v, &mut out);
+    out
 }
 
 /// Pydantic lax `float` from one JSON value.

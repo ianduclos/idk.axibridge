@@ -17,7 +17,11 @@ from pathlib import Path as P
 PARITY = P(__file__).resolve().parent
 ENGINE = PARITY.parent
 REPO = ENGINE.parents[1]
-BIN = ENGINE / "target" / "release" / "axengine"
+#: `AXENGINE_BUILD=app` checks the engine as the native app links it: serde_json's
+#: `preserve_order` on (Cargo unifies it in from the app) and the `app` profile
+#: (native/DOCUMENT.md risk H2). The binary is then target/app/axengine.
+APP_BUILD = os.environ.get("AXENGINE_BUILD") == "app"
+BIN = ENGINE / "target" / ("app" if APP_BUILD else "release") / "axengine"
 
 _cfg = tempfile.mkdtemp(prefix="axb-engine-parity-cfg-")
 os.environ["AXIBRIDGE_CONFIG_DIR"] = _cfg

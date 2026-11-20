@@ -21,9 +21,17 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 ureq = { version = "2", default-features = false, features = ["json"] }
 libc = "0.2"
+# The open document in Rust (document mode) and the engine it resolves with (native/DOCUMENT.md).
+axibridge-document = { path = "../document" }
+axibridge-engine = { path = "../engine" }
 
+# The engine's release profile (native/engine/Cargo.toml): a dependency does not bring its own,
+# and the parity harness proves the engine under exactly these settings (`AXENGINE_BUILD=app`).
 [profile.release]
+opt-level = 3
 debug = 1
+codegen-units = 1
+lto = "fat"
 
 # The framework is built against its own forks of egui and winit and vendors a few crates.
 # [patch] only applies at the workspace root, so a consumer repeats the framework's patch block.

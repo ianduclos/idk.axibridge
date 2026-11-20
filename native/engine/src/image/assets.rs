@@ -130,6 +130,20 @@ impl AssetStore {
         self.set(assets.into_iter().map(|(n, b)| (n, Src::Bytes(Arc::new(b)))).collect());
     }
 
+    /// `put(name, data)`: one asset added or replaced, every other kept (an upload).
+    pub fn put(&self, name: &str, bytes: Vec<u8>) {
+        let mut data = self.lock().data.clone();
+        data.insert(name.to_string(), Src::Bytes(Arc::new(bytes)));
+        self.set(data);
+    }
+
+    /// The stored names, sorted.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.lock().data.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
     /// `replace_all` with every file of a project's `assets/` folder
     /// (`project_io.load_project`: name = file name), read lazily.
     pub fn load_dir(&self, dir: &FsPath) -> Result<(), String> {

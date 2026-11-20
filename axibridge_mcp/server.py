@@ -17,7 +17,8 @@ INSTRUCTIONS = """\
 axibridge is Ian's pen-plotter compositor (AxiDraw V3). Coordinates are
 millimetres in the machine frame (x right <= 300, y down <= 218).
 Targets: 'live' is Ian's open app — he sees every edit, and his cmd-Z undoes
-yours. 'sandbox' is a private server for experiments and dev checks.
+yours. 'native' is the open document of his native app (document mode), the
+same promise. 'sandbox' is a private server for experiments and dev checks.
 Start with `state`, look with `see`, tune with `try_generator`/`try_effects`.
 Motion tools (plot, pen, jog, go_home) are live-only and Ian approves each
 call: show him `see` + `estimate` first. `stop` is always safe.

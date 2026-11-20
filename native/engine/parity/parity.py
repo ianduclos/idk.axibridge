@@ -42,7 +42,8 @@ ENGINE = common.ENGINE
 def build() -> None:
     env = dict(**__import__("os").environ)
     env["PATH"] = "/opt/homebrew/opt/rustup/bin:" + env.get("PATH", "")
-    subprocess.run(["cargo", "build", "--release", "-q"], cwd=ENGINE, check=True, env=env)
+    args = ["--profile", "app", "--features", "preserve_order"] if common.APP_BUILD else ["--release"]
+    subprocess.run(["cargo", "build", *args, "-q"], cwd=ENGINE, check=True, env=env)
 
 
 def rust_modules() -> list[tuple[str, str]]:

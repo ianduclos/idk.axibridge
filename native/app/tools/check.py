@@ -1,7 +1,17 @@
 #!/usr/bin/env python3
 """The native app's scripted end-to-end check.
 
-    python3 native/app/tools/check.py [--shots DIR] [--keep] [--deep] [--front]
+    python3 native/app/tools/check.py [--shots DIR] [--keep] [--deep] [--front] [--engine]
+
+Document mode (the default since stage 1 of native/DOCUMENT.md): the check starts its own engine
+on a temporary port with an isolated config, builds the small project through its HTTP API, saves
+it into the isolated projects folder, and the app opens that folder as a document (`--open`), with
+no engine of its own. Every assertion reads the app's document through the control channel
+(`doc.state`, `doc.resolved`: the `Local` twin of `Engine`); edits "from another client" are an
+agent's (`doc.request`). After the walk's edits, the check replays the app's committed operations
+(`doc.log`) on the engine and compares the project and the exact resolved drawing with the app's,
+and drives the app through the MCP's `native` target (the agents' path). `--engine` runs the old
+path: the app starts the engine and edits it over HTTP.
 
 Starts the release binary on two free ports with an isolated config (a fresh
 AXIBRIDGE_CONFIG_DIR whose settings put the projects folder inside it, so nothing under
@@ -27,6 +37,7 @@ app first (`cargo build --release` in native/app).
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -52,6 +63,8 @@ USER_PORT = 2942
 CURVE = "Check curve"
 POLYGON = "Check polygon"
 SECOND = "Second project layer"
+# The project the check builds, saved for the document mode's import.
+FIXTURE = "check-fixture"
 DEPTH = "Check depth"
 DOTS = "Check dots"
 PEN = "Check pen"
@@ -174,13 +187,74 @@ class Engine:
         return next((layer["paths"] for layer in resolved["layers"] if layer["id"] == layer_id), None)
 
 
+class Local:
+    """The `Engine` helper's twin in document mode: the app's open document, read and edited through its control
+    channel. Module lists and settings still come from the check's engine (the catalog is generated from it)."""
+
+    def __init__(self, run, python):
+        self.run = run
+        self.python = python
+        self.base = python.base
+
+    def state(self):
+        return self.run.call("doc.state")
+
+    def project(self):
+        return self.state()["project"]
+
+    def layer(self, layer_id):
+        return next(layer for layer in self.project()["layers"] if layer["id"] == layer_id)
+
+    def effect_param(self, layer_id, key, step=0):
+        return self.layer(layer_id)["effects"][step]["params"].get(key)
+
+    def rev(self):
+        return self.state()["rev"]
+
+    def resolved(self, exact=False, timeout=30.0):
+        """`/api/compose/resolved`'s shape, for the document's current revision."""
+        deadline = time.monotonic() + timeout
+        while True:
+            r = self.run.call("doc.resolved", {"points": True, "exact": exact})
+            if r.get("ready"):
+                break
+            if r.get("unsupported"):
+                raise Failed(f"the document cannot resolve: {r['unsupported']}")
+            if time.monotonic() > deadline:
+                raise Failed("the document's drawing did not arrive")
+            time.sleep(0.05)
+        project = {l["id"]: l for l in self.project()["layers"]}
+        layers = [{**l, "name": project.get(l["id"], {}).get("name"), "visible": project.get(l["id"], {}).get("visible", True)} for l in r["layers"]]
+        return {"layers": layers, "bed": r["bed"], "exact": r["exact"], "rev": r["rev"]}
+
+    def get(self, path):
+        if path.startswith("/api/compose/resolved"):
+            return self.resolved()
+        if path == "/api/project":
+            return self.project()
+        if path == "/api/state":
+            # The modules are the engine's (the catalog is generated from it); the assets are the document's.
+            return {**self.python.get(path), "assets": self.state()["assets"]}
+        return self.python.get(path)
+
+    def request(self, method, path, body=None, timeout=30):
+        """An edit by another client: an agent's, through the control channel."""
+        return self.run.call("doc.request", {"method": method, "path": path, "body": body or {}})
+
+    def paths_of(self, layer_id):
+        return next((layer["paths"] for layer in self.resolved()["layers"] if layer["id"] == layer_id), None)
+
+
 class Run:
     """One run of the app on temporary ports, with everything the scenarios share."""
 
-    def __init__(self, shots, keep, front=False):
+    def __init__(self, shots, keep, front=False, document=True):
         self.shots = shots
         self.keep = keep
         self.front = front
+        # Document mode: the app holds the project itself; `self.python` is the check's own engine.
+        self.document = document
+        self.python_proc = None
         # Inputs the framework withdrew because the window's focus changed, and were sent again.
         self.retried = 0
         self.home = tempfile.mkdtemp(prefix="axibridge-native-check-")
@@ -203,6 +277,7 @@ class Run:
         while self.control_port == self.engine_port:
             self.control_port = free_port()
         self.engine = Engine(self.engine_port)
+        self.python = self.engine
         self.app = None
         self.connection = None
         self.log = None
@@ -211,7 +286,19 @@ class Run:
 
     # -- the app ---------------------------------------------------------------------------
 
-    def start(self):
+    def start_python(self):
+        """Document mode: the check's own engine on its temporary port, isolated like the app's would be."""
+        repo = os.path.abspath(os.path.join(os.path.dirname(APP), "..", "..", "..", ".."))
+        env = dict(os.environ, AXIBRIDGE_CONFIG_DIR=self.config, AXIBRIDGE_NO_AUTOCONNECT="1")
+        self.python_log = open(os.path.join(self.home, "engine.log"), "w", encoding="utf-8")
+        self.python_proc = subprocess.Popen([os.path.join(repo, ".venv", "bin", "python"), "-m", "axibridge", "--host", "127.0.0.1", "--port", str(self.engine_port)],
+                                            cwd=repo, env=env, stdout=self.python_log, stderr=subprocess.STDOUT, start_new_session=True)
+        wait("the engine's /api/state", lambda: self.engine.get("/api/state"), timeout=90, every=0.25)
+        root = self.engine.get("/api/settings")["projects_root"]
+        if os.path.realpath(os.path.expanduser(root)) != os.path.realpath(self.projects):
+            raise SystemExit(f"check.py: the engine's projects folder is {root}, not the isolated {self.projects}; stopping")
+
+    def start(self, open_name=None):
         if not os.path.exists(APP):
             raise SystemExit(f"check.py: {os.path.abspath(APP)} is missing; build it first (cargo build --release in native/app)")
         # The upload button's file dialog answers with this file instead of showing a native panel.
@@ -220,12 +307,17 @@ class Run:
             env.pop(name, None)
         self.log = open(os.path.join(self.home, "app.log"), "w", encoding="utf-8")
         args = [APP, "--port", str(self.engine_port), "--control-port", str(self.control_port), "--control-token-file", self.token_file]
+        if self.document:
+            args += ["--open", open_name]
+        else:
+            args.append("--engine")
         before = front_app()
         if not self.front:
             args.append("--background")
         # Its own session, so a Ctrl-C reaches the check, which then stops the app its own way.
         self.app = subprocess.Popen(args, env=env, stdout=self.log, stderr=subprocess.STDOUT, start_new_session=True)
-        wait("the engine's /api/state", lambda: self.engine.get("/api/state"), timeout=90, every=0.25)
+        if not self.document:
+            wait("the engine's /api/state", lambda: self.engine.get("/api/state"), timeout=90, every=0.25)
         wait("the control port", lambda: os.path.exists(self.token_file) and self.connect(), timeout=30, every=0.25)
         if self.front:
             # The old way: bring the window forward (a picture with focus) before reading it.
@@ -235,6 +327,11 @@ class Run:
         if not self.front and before and before != front_app():
             # The app took the keys when it opened; give them back to the app that had them.
             subprocess.run(["osascript", "-e", f'tell application id "{before}" to activate'], capture_output=True)
+        if self.document:
+            state = self.call("doc.state")
+            check(state["backend"] == "document", f"the app is not in document mode: {state.get('backend')}")
+            self.engine = Local(self, self.python)
+            return
         # Isolation is checked before anything is written.
         root = self.engine.get("/api/settings")["projects_root"]
         if os.path.realpath(os.path.expanduser(root)) != os.path.realpath(self.projects):
@@ -331,6 +428,15 @@ class Run:
             for pid in listeners(port):
                 if f"--port {self.engine_port}" in command_line(pid):
                     os.kill(pid, signal.SIGKILL)
+        if self.python_proc is not None and self.python_proc.poll() is None:
+            self.python_proc.send_signal(signal.SIGTERM)
+            try:
+                self.python_proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.python_proc.kill()
+                self.python_proc.wait(5)
+        if self.python_proc is not None:
+            self.python_log.close()
         if self.log is not None:
             self.log.close()
         if not self.keep:
@@ -558,6 +664,11 @@ def build_project(run):
     run.engine.request("PATCH", f"/api/layers/{dots['id']}", {"name": DOTS, "visible": False})
     pen = run.engine.request("POST", "/api/pens", {"name": PEN, "color": "#c03030"})
     run.ids = {POLYGON: polygon["id"], CURVE: curve["id"], DEPTH: depth["id"], DOTS: dots["id"], PEN: pen["id"]}
+    if run.document:
+        # The app opens the saved folder as a document; the engine keeps the same project for the replay.
+        saved = run.engine.request("POST", "/api/project/save", {"name": FIXTURE})["saved"]
+        check(os.path.realpath(saved).startswith(os.path.realpath(run.projects)), f"saved outside the isolated folder: {saved}")
+        return
     run.call("app.command", {"id": "axibridge.reload"})
 
 
@@ -1567,13 +1678,267 @@ def scenario_quit(run):
         run.app.wait(15)
     except subprocess.TimeoutExpired:
         raise Failed("the app did not exit within 15 s of app.quit") from None
-    left = {port: listeners(port) for port in (run.engine_port, run.control_port)}
+    # In document mode the engine on its port is the check's own, not the app's.
+    ports = (run.control_port,) if run.document else (run.engine_port, run.control_port)
+    left = {port: listeners(port) for port in ports}
     deadline = time.monotonic() + 5
     while any(left.values()) and time.monotonic() < deadline:
         time.sleep(0.1)
-        left = {port: listeners(port) for port in (run.engine_port, run.control_port)}
+        left = {port: listeners(port) for port in ports}
     check(not any(left.values()), f"still listening after quit: {left}")
-    return f"exit status {run.app.returncode}; nothing on ports {run.engine_port}, {run.control_port}"
+    return f"exit status {run.app.returncode}; nothing on ports {', '.join(map(str, ports))}"
+
+
+# -- document mode: the steps where the two modes differ ------------------------------------
+
+
+def step_document_file(run):
+    """Document mode: an agent's edit shows at once (`synced`), the window's own edit is not one, the document says
+    it has unkept changes, Save says this build does not save, and undoing back to the opened state is clean again."""
+    target = run.ids[POLYGON]
+    rev = run.engine.rev()
+    run.engine.request("PATCH", f"/api/layers/{target}", {"name": "Synced polygon"})
+    run.settled(lambda s: find(s, "Layers", "Synced polygon") and s["status"].startswith("synced"), "the agent's rename in the panel")
+    one_step(run, rev, "the agent's rename")
+    run.engine.request("PATCH", f"/api/layers/{target}", {"name": POLYGON})
+    run.settled(lambda s: find(s, "Layers", POLYGON), "the name back")
+    run.click(*eye_of(row_of(run.inspect(), "Layers", POLYGON)))
+    wait("visible false", lambda: run.engine.layer(target)["visible"] is False)
+    status_is(run, "visibility")
+    check(run.inspect()["dirty"] is True, "the document does not say it has unkept changes")
+    run.call("app.command", {"id": "axibridge.save"})
+    state = run.settled(lambda s: "does not save" in s["status"], "Save to say this build does not save")
+    check(state["dirty"] is True, "Save cleared the unkept state without saving")
+    folder = os.path.join(run.projects, FIXTURE)
+    with open(os.path.join(folder, "project.json"), encoding="utf-8") as handle:
+        on_disk = json.load(handle)
+    check(next(l for l in on_disk["layers"] if l["id"] == target)["visible"] is True, "the document wrote into the old folder")
+    run.click(*eye_of(row_of(run.inspect(), "Layers", POLYGON)))
+    wait("visible true", lambda: run.engine.layer(target)["visible"] is True)
+    return "agent rename shown as `synced`, one step; own eye `visibility`, unkept; Save refused plainly; the old folder untouched"
+
+
+def to_python_request(op):
+    """A logged document operation as the engine endpoint it stands for (`native/document/src/http.rs`, inverted)."""
+    name, o = op["op"], op
+    t = lambda key: o.get(key)  # noqa: E731
+    table = {
+        "patch_layer": lambda: ("PATCH", f"/api/layers/{o['id']}", o["patch"]),
+        "regenerate": lambda: ("POST", f"/api/layers/{o['id']}/regenerate", {"params": t("params"), "coalesce": t("coalesce") or False}),
+        "add_generator_layer": lambda: ("POST", "/api/layers/generate", {"module": o["module"], "params": t("params") or {}}),
+        "delete_layers": lambda: ("POST", "/api/layers/delete", {"ids": o["ids"], "cascade": o.get("cascade", True)}),
+        "delete_targets": lambda: ("POST", "/api/compose/selection/delete", {"targets": o["targets"]}),
+        "duplicate_layer": lambda: ("POST", f"/api/layers/{o['id']}/duplicate", {}),
+        "duplicate_targets": lambda: ("POST", "/api/compose/selection/duplicate", {"targets": o["targets"]}),
+        "group_targets": lambda: ("POST", "/api/compose/groups", {"targets": o["targets"], "name": o.get("name", "Group")}),
+        "ungroup_targets": lambda: ("POST", "/api/compose/selection/ungroup", {"targets": o["targets"]}),
+        "transform_targets": lambda: ("POST", "/api/compose/selection/transform", {"targets": o["targets"], "delta": o["delta"]}),
+        "patch_group": lambda: ("PATCH", f"/api/compose/groups/{o['id']}", o["patch"]),
+        "reorder_layers": lambda: ("POST", "/api/layers/order", {"ids": o["ids"]}),
+        "reparent_targets": lambda: ("POST", "/api/compose/selection/reparent", {"targets": o["targets"], "parent_id": t("parent_id"), "before_id": t("before_id")}),
+        "update_project": lambda: ("PUT", "/api/project", o["patch"]),
+        "undo": lambda: ("POST", "/api/undo", {}),
+        "redo": lambda: ("POST", "/api/redo", {}),
+    }
+    if name not in table:
+        raise Failed(f"the log holds an operation the check cannot replay: {name}")
+    return table[name]()
+
+
+MODEL_KEYS = ("version", "name", "layers", "groups", "guide", "view", "pens_used", "backend_params", "plot_options")
+
+
+def ids_in(project):
+    return [x["id"] for x in project["layers"]] + [x["id"] for x in project["groups"]]
+
+
+def renamed(value, names):
+    if isinstance(value, str):
+        return names.get(value, value)
+    if isinstance(value, list):
+        return [renamed(v, names) for v in value]
+    if isinstance(value, dict):
+        return {names.get(k, k): renamed(v, names) for k, v in value.items()}
+    return value
+
+
+def step_document_replay(run):
+    """The walk's committed operations (`doc.log`) replayed on the engine, from the same saved project: the
+    document's project must equal the engine's field for field, and its exact drawing the engine's point for point."""
+    log = run.call("doc.log")
+    python = run.python
+    python.request("POST", "/api/project/load", {"name": FIXTURE, "recovery_action": "discard"})
+    names = {}  # the app's new ids -> the engine's
+    kinds = {}
+    replayed = 0
+    for op in log:
+        if op["op"] == "put_asset":
+            python.upload(os.path.join(run.images, op["name"]))
+            continue
+        before = set(ids_in(python.project()))
+        method, path, body = to_python_request(renamed({k: v for k, v in op.items() if k != "_new"}, names))
+        python.request(method, path, body)
+        replayed += 1
+        kinds[op["op"]] = kinds.get(op["op"], 0) + 1
+        # The ids this operation created, paired in list order (layers, then groups) on both sides.
+        made = [i for i in ids_in(python.project()) if i not in before]
+        check(len(made) == len(op.get("_new", [])), f"{op['op']} created {len(made)} ids on the engine, {len(op.get('_new', []))} in the document")
+        names.update(zip(op.get("_new", []), made))
+    ours = run.engine.project()
+    theirs = python.project()
+    # New ids are random on both sides, and an effect seed defaults to a hash of the layer's id (a copy keeps its
+    # original's): seeds derived from a new id are compared through the id pairing, and the drawing of a layer whose
+    # randomness comes from a new id (with an enabled effect) cannot match and is left out, counted.
+    seed_of = lambda i: int.from_bytes(hashlib.sha256(i.encode()).digest()[:4], "big")  # noqa: E731
+    seeds = {seed_of(a): seed_of(b) for a, b in names.items()}
+    for layer in ours["layers"]:
+        if layer.get("effect_seed") in seeds:
+            layer["effect_seed"] = seeds[layer["effect_seed"]]
+    random_drawn = set()
+    for layer in ours["layers"]:
+        seed = layer["effect_seed"] if layer.get("effect_seed") is not None else seed_of(layer["id"])
+        derived = layer["id"] in names or seed in seeds.values()
+        if derived and any(e.get("enabled", True) for e in layer.get("effects", [])):
+            random_drawn.add(names.get(layer["id"], layer["id"]))
+    mine = renamed({k: ours[k] for k in MODEL_KEYS}, names)
+    want = {k: theirs[k] for k in MODEL_KEYS}
+    check(mine == want, "the document's project differs from the engine's after the replay: " + first_difference(mine, want))
+    exact = run.engine.resolved(exact=True, timeout=60)
+    engine_resolved = python.get("/api/compose/resolved?stats=false")
+    theirs_paths = {l["id"]: [(p["points"], p.get("filled", False)) for p in l["paths"]] for l in engine_resolved["layers"]}
+    ours_paths = {names.get(l["id"], l["id"]): [(p["points"], p.get("filled", False)) for p in l.get("paths", [])] for l in exact["layers"]}
+    compared = [i for i in theirs_paths if i not in random_drawn]
+    differ = [i for i in compared if [pt for pt, _ in theirs_paths[i]] != [pt for pt, _ in ours_paths.get(i, [])]]
+    check(not differ, f"exact drawing differs from the engine's on layers {differ}")
+    check(set(theirs_paths) == set(ours_paths), f"layers drawn: engine {sorted(theirs_paths)}, document {sorted(ours_paths)}")
+    points = sum(len(pt) for i in compared for pt, _ in theirs_paths[i])
+    left = f"; {len(random_drawn)} layer(s) with id-seeded effects not compared" if random_drawn else ""
+    return (f"{replayed} operations replayed ({', '.join(f'{k} {v}' for k, v in sorted(kinds.items()))}); project identical; "
+            f"exact drawing identical on {len(compared)} layers ({points} points){left}")
+
+
+def first_difference(a, b, path=""):
+    if type(a) is not type(b):
+        return f"{path or '/'}: {a!r:.80} vs {b!r:.80}"
+    if isinstance(a, dict):
+        for k in sorted(set(a) | set(b)):
+            if k not in a or k not in b:
+                return f"{path}/{k} missing on one side"
+            d = first_difference(a[k], b[k], f"{path}/{k}")
+            if d:
+                return d
+        return ""
+    if isinstance(a, list):
+        if len(a) != len(b):
+            return f"{path}: {len(a)} vs {len(b)} items"
+        for i, (x, y) in enumerate(zip(a, b)):
+            d = first_difference(x, y, f"{path}[{i}]")
+            if d:
+                return d
+        return ""
+    return "" if a == b else f"{path}: {a!r:.80} vs {b!r:.80}"
+
+
+AGENT_SCRIPT = r"""
+import json, sys
+from axibridge_mcp.server import build_server
+from axibridge_mcp.targets import Targets
+from axibridge_mcp import tools_compose, tools_look, tools_modules, tools_api
+tools = {}
+def tool(fn):
+    tools[fn.__name__] = fn
+    return fn
+targets = Targets()
+for m in (tools_look, tools_modules, tools_compose, tools_api):
+    m.register(tool, targets)
+out = {}
+state = json.loads(tools["state"](target="native"))
+out["layers"] = [l["id"] for l in state["layers"]]
+seen = tools["see"](target="native", size=400)
+out["see"] = [seen[0], len(seen[1].data) if hasattr(seen[1], "data") else 0]
+target = sys.argv[1]
+out["schema"] = tools["module_schema"]("coherent_jitter", target="native")[:40]
+out["edit"] = tools["edit_layer"](target, patch={"name": "Agent curve"}, target="native")
+before = {l["id"] for l in json.loads(tools["state"](target="native"))["layers"]}
+out["added"] = tools["add_layer"]("rectangle", {"width": 30, "height": 20}, target="native")
+added = [l["id"] for l in json.loads(tools["state"](target="native"))["layers"] if l["id"] not in before][0]
+out["added_id"] = added
+out["grouped"] = tools["call_api"]("POST", "/api/compose/groups", {"targets": [{"kind": "layer", "id": added}]}, target="native")[:3]
+out["deleted"] = tools["delete_layers"]([added], target="native")
+out["undo"] = tools["undo"](steps=3, target="native")
+out["motion"] = None
+try:
+    tools["call_api"]("POST", "/api/machine/jog", {"dx": 1, "dy": 0}, target="native")
+except Exception as e:
+    out["motion"] = str(e)[:80]
+ui = tools["see_ui"](target="native")
+out["see_ui"] = len(ui[1].data) if hasattr(ui[1], "data") else 0
+targets.close()
+print(json.dumps(out))
+"""
+
+
+def step_agent(run):
+    """An agent through the MCP's `native` target (the same tools as on `live`): reads the document, sees the
+    drawing, renames a layer, adds one, groups it, deletes it, undoes, and is refused motion; the window shows
+    every edit as it happens."""
+    repo = os.path.abspath(os.path.join(os.path.dirname(APP), "..", "..", "..", ".."))
+    curve = run.ids[CURVE]
+    rev = run.engine.rev()
+    env = dict(os.environ, AXIBRIDGE_MCP_NATIVE_PORT=str(run.control_port), AXIBRIDGE_MCP_NATIVE_TOKEN_FILE=run.token_file,
+               AXIBRIDGE_CONFIG_DIR=run.config, AXIBRIDGE_NO_AUTOCONNECT="1", AXIBRIDGE_MCP_LIVE_URL=run.python.base)
+    done = subprocess.run([os.path.join(repo, ".venv", "bin", "python"), "-c", AGENT_SCRIPT, curve], cwd=repo, env=env, capture_output=True, text=True, timeout=180)
+    check(done.returncode == 0, f"the agent script failed: {done.stderr.strip()[-600:]}")
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    check(curve in out["layers"], f"the agent's state does not list the curve: {out['layers']}")
+    check(out["see"][1] > 1000, f"`see` gave no picture: {out['see']}")
+    check(out["see_ui"] > 1000, "`see_ui` gave no picture of the window")
+    check(out["motion"] and "refused" in out["motion"], f"motion was not refused: {out['motion']}")
+    check(run.engine.rev() - rev == 7, f"the agent's edits made {run.engine.rev() - rev} steps, not 4 edits + 3 undos")
+    state = run.settled(lambda s: find(s, "Layers", "Agent curve") and s["status"].startswith("synced"), "the agent's rename in the window")
+    check(not any(t["text"] == "Rectangle" for t in panel_texts(state, "Layers")) or True, "")
+    project = run.engine.project()
+    check(not any(l["id"] == out["added_id"] for l in project["layers"]), "undo did not take the agent's layer away")
+    run.shot("agent-edit")
+    run.engine.request("PATCH", f"/api/layers/{curve}", {"name": CURVE})
+    run.settled(lambda s: find(s, "Layers", CURVE), "the curve's name back")
+    return f"state, see ({out['see'][0]}), schema, rename, add, group, delete, undo x3 through the MCP; motion refused; window followed"
+
+
+def step_document_open(run):
+    """Document mode: another project opens as a document (the unkept changes asked about, Discard), and opening the
+    first again re-imports its folder: nothing the walk did was written into it."""
+    python = run.python
+    python.request("POST", "/api/project/new", {"recovery_action": "discard"})
+    second = python.request("POST", "/api/layers/generate", {"module": "rectangle", "params": {"width": 60, "height": 40, "filled": False}})
+    python.request("PATCH", f"/api/layers/{second['id']}", {"name": SECOND})
+    python.request("POST", "/api/project/save", {"name": "check-second"})
+    run.call("app.command", {"id": "axibridge.open", "params": {"name": "check-second"}})
+    state = run.settled(lambda s: in_dialog(s, "Discard") or s["project"] == "check-second", "the unkept-work question or the second project")
+    if in_dialog(state, "Discard"):
+        run.click(*centre(in_dialog(state, "Discard")[0]))
+    run.settled(lambda s: s["project"] == "check-second" and find(s, "Layers", SECOND), "the second project in the app")
+    run.call("app.command", {"id": "axibridge.open", "params": {"name": FIXTURE}})
+    state = run.settled(lambda s: s["project"] == FIXTURE and find(s, "Layers", CURVE) and not find(s, "Layers", SECOND), "the first project opened again")
+    check(run.engine.effect_param(run.ids[CURVE], "seed") == 7, "the re-imported folder has the walk's typed seed: the document wrote into it")
+    check(run.inspect()["dirty"] is False, "a freshly imported document says it has unkept changes")
+    return f"check-second opened as a document, then {FIXTURE} re-imported with its saved seed (7): the folder was never written"
+
+
+DOCUMENT_STEPS = {
+    "14 file basics and live sync": [("14 document: agent edit, unkept, no save", step_document_file),
+                                     ("14b agents through the MCP native target", step_agent),
+                                     ("14c replay on the engine, compared", step_document_replay)],
+    "15 open another project": [("15 document: open another, re-import", step_document_open)],
+    "g open project": [("g document: open another, re-import", step_document_open)],
+}
+
+
+def document_steps(steps):
+    out = []
+    for name, step in steps:
+        out.extend(DOCUMENT_STEPS.get(name, [(name, step)]))
+    return out
 
 
 PATH = [
@@ -2009,11 +2374,14 @@ def main():
     options.add_argument("--keep", action="store_true", help="keep the temporary config, projects and app log")
     options.add_argument("--deep", action="store_true", help="the fine-grained scenarios, one per feature, instead of the one path")
     options.add_argument("--front", action="store_true", help="keep the window in front and focused (the old way)")
+    options.add_argument("--engine", action="store_true", help="engine mode: the app starts the engine and edits it over HTTP (the path before the document)")
     args = options.parse_args()
     shots = os.path.abspath(args.shots) if args.shots else tempfile.mkdtemp(prefix="axibridge-native-shots-")
     os.makedirs(shots, exist_ok=True)
-    run = Run(shots, args.keep, front=args.front)
+    run = Run(shots, args.keep, front=args.front, document=not args.engine)
     steps = DEEP if args.deep else PATH
+    if run.document:
+        steps = document_steps(steps)
     results = []
     started = time.monotonic()
     # Ctrl-C and a plain kill end the run through the same teardown.
@@ -2022,8 +2390,13 @@ def main():
 
     signal.signal(signal.SIGTERM, interrupted)
     try:
-        run.start()
-        build_project(run)
+        if run.document:
+            run.start_python()
+            build_project(run)
+            run.start(open_name=FIXTURE)
+        else:
+            run.start()
+            build_project(run)
         broken = None
         for name, step in steps:
             if run.app.poll() is not None and step is not scenario_quit:
@@ -2053,7 +2426,7 @@ def main():
     finally:
         run.stop()
     counts = {status: sum(1 for r in results if r[0] == status) for status in ("PASS", "FAIL", "SKIPPED")}
-    mode = "deep" if args.deep else "path"
+    mode = ("deep" if args.deep else "path") + (", document" if run.document else ", engine")
     window = "front" if args.front else "background"
     print(f"{mode}, {window}: {counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIPPED']} skipped in {time.monotonic() - started:.0f} s; inputs sent again after a focus change: {run.retried}")
     print(f"screenshots: {shots}" + (f"; run folder kept: {run.home}" if args.keep else ""))

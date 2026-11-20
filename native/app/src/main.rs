@@ -14,6 +14,7 @@
 //! while the window runs (`control.rs`); with `--background` the window opens below every other window, so a
 //! scripted check can drive it without taking the screen.
 
+mod backend;
 mod browser;
 mod canvas;
 mod control;
@@ -25,6 +26,7 @@ mod inspector;
 mod layer_form;
 mod layers;
 mod lines;
+mod local;
 mod ops;
 mod prompt;
 mod server;
@@ -151,7 +153,9 @@ struct Scene {
     preview: Option<(usize, Vec<Line>, std::sync::Arc<lines::Geometry>)>,
     /// Selecting and placing on the canvas: the gesture, what it shows, the selection box.
     edit: canvas::CanvasEdit,
-    worker: Worker,
+    worker: backend::Backend,
+    /// Document mode could not open a project (its name, why): the window reopens it in engine mode.
+    fallback: Option<(String, String)>,
     status: String,
     status_item: StatusItem,
     view: CanvasView,
@@ -261,6 +265,22 @@ impl Scene {
                         self.take(at, edit);
                     }
                 }
+                Outcome::Drawing { plot, note } => {
+                    // Only a drawing of the layers shown: one that arrives after they changed is stale.
+                    if plot.1.len() == self.layers.len() {
+                        (self.plot, self.pens) = plot;
+                        self.preview = None;
+                        if !note.is_empty() {
+                            self.status = note;
+                        }
+                    }
+                }
+                Outcome::Status(note) => self.status = note,
+                Outcome::Then(..) => {}
+                Outcome::Fallback(name, why) => {
+                    self.status = format!("{name}: {why}; opening it in engine mode");
+                    self.fallback = Some((name, why));
+                }
                 Outcome::Failed(error) => {
                     self.status = error;
                     // A placement shown here that the engine may not hold: read the project again.
@@ -299,7 +319,7 @@ impl Scene {
         if !self.external.load(Ordering::SeqCst) {
             return;
         }
-        let busy = self.worker.pending > 0
+        let busy = self.worker.pending() > 0
             || self.unsaved.is_some()
             || self.edit.busy()
             || ctx.input(|input| input.pointer.any_down())
@@ -327,13 +347,23 @@ struct State {
 
 /// What the window shows: nothing yet while the engine starts, the reason it could not, or the project.
 enum Phase {
-    Starting(Receiver<Result<(String, Loaded), String>>),
+    Starting(Receiver<Result<Start, String>>),
     Failed(String),
     Ready(Box<State>),
 }
 
+/// What the window starts on: the engine's project (engine mode), or a project folder imported
+/// as a document (document mode).
+enum Start {
+    /// The engine's URL, what it sent, and a note for the status bar (why engine mode).
+    Engine(String, Loaded, Option<String>, Option<String>),
+    Document(local::Opened),
+}
+
 struct App {
     phase: Phase,
+    /// The engine's port when engine mode starts one (`--port`, else the user port).
+    port: u16,
     /// The engine's URL once it answers.
     base: Option<String>,
     select: Option<String>,
@@ -412,12 +442,43 @@ impl App {
         let Phase::Starting(started) = &self.phase else { return };
         let Ok(result) = started.try_recv() else { return };
         self.phase = match result {
-            Ok((url, mut loaded)) => {
+            Ok(Start::Engine(url, mut loaded, note, open)) => {
                 self.base = Some(url.clone());
+                if open.is_some() {
+                    self.open = open;
+                }
                 let recoveries = std::mem::take(&mut loaded.recoveries);
-                let mut state = state_of(url, loaded, self.select.take(), ctx);
+                let wake = ctx.clone();
+                let worker = backend::Backend::Engine(Worker::start(url.clone(), move || wake.request_repaint()));
+                let status = match note {
+                    Some(note) => note,
+                    None if engine::owns() => format!("engine started on {url}"),
+                    None => format!("attached to the engine on {url}"),
+                };
+                let mut state = state_of(worker, loaded, self.select.take(), ctx, status, Some(url));
                 state.scene.offer_recoveries(recoveries);
                 Phase::Ready(Box::new(state))
+            }
+            Ok(Start::Document(opened)) => {
+                self.base = None;
+                let local::Opened { document, name, drawing } = opened;
+                let project: server::Project = match serde_json::from_value(document.state().to_python_json()) {
+                    Ok(project) => project,
+                    Err(error) => {
+                        self.phase = Phase::Failed(format!("project: {error}"));
+                        return;
+                    }
+                };
+                let plot = local::plot_for(document.state(), &drawing, Some(&project));
+                let catalog = local::catalog(document.state());
+                let loaded = Loaded { project, recoveries: Vec::new(), projects: local::project_names(), modules: local::modules(), catalog, plot };
+                let wake = ctx.clone();
+                let worker = local::Worker::start(document, move || {
+                    wake.request_repaint();
+                    wake.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+                });
+                let status = if name.is_empty() { "document mode: a new document (this build does not save)".to_owned() } else { format!("document mode: {name} imported (this build does not save)") };
+                Phase::Ready(Box::new(state_of(backend::Backend::Document(Box::new(worker)), loaded, self.select.take(), ctx, status, None)))
             }
             Err(error) => Phase::Failed(error),
         };
@@ -524,7 +585,7 @@ impl ShellApp for App {
             }
             // A window in the back runs no pass of its own: while a script drives it, the engine's answers and the
             // edits waiting on them still reach the panels.
-            let busy = matches!(&self.phase, Phase::Ready(state) if state.scene.worker.pending > 0 || state.scene.unsaved.is_some());
+            let busy = matches!(&self.phase, Phase::Ready(state) if state.scene.worker.pending() > 0 || state.scene.unsaved.is_some());
             if busy && !WindowHost::of(ctx).visible() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));
@@ -553,6 +614,16 @@ impl ShellApp for App {
                 state.scene.receive();
                 if let Some(name) = self.open.take() {
                     state.scene.worker.change(Change::Open(name));
+                }
+                if let Some(control) = self.control.as_mut() {
+                    control.doc = state.scene.worker.remote();
+                }
+                if let Some((name, why)) = state.scene.fallback.take() {
+                    // A project the document cannot hold: the engine opens it, as before this build.
+                    self.phase = Phase::Starting(start_engine(self.port, Some(format!("engine mode: {name} {why}")), ui.ctx().clone()));
+                    self.open = Some(name);
+                    ui.ctx().request_repaint();
+                    return;
                 }
                 AppShell::new(WindowKey::main())
                     .title_bar_if(true, |ui, _, state: &mut State| title_bar(ui, state))
@@ -623,7 +694,7 @@ impl ShellApp for App {
                     selected: scene.selection_ids(),
                     project: scene.name.clone(),
                     status: scene.status.clone(),
-                    pending: scene.worker.pending,
+                    pending: scene.worker.pending(),
                     dirty: scene.dirty,
                     canvas: scene.canvas_state(),
                     pass_ms,
@@ -670,7 +741,7 @@ fn status_bar(ui: &mut Ui, state: &mut State) {
         Divider::vertical().show(ui);
         Text::new(format!("{:.0} × {:.0} mm", bed.width, bed.height)).show(ui);
         Divider::vertical().show(ui);
-        let working = if scene.worker.pending > 0 { "working… " } else { "" };
+        let working = if scene.worker.pending() > 0 { "working… " } else { "" };
         Text::new(format!("{working}{}", scene.status)).show(ui);
     });
     if let Some(item) = picked {
@@ -769,7 +840,7 @@ fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
         catalog: &scene.catalog,
         portrait: scene.portrait,
         generation: scene.generation,
-        may_rebuild: scene.unsaved.is_none() && scene.worker.pending == 0,
+        may_rebuild: scene.unsaved.is_none() && scene.worker.pending() == 0,
         empty: if scene.group_lead { "A group: select one of its layers to edit it" } else { "Select a layer" },
     };
     let layer = lead.map(|at| &mut scene.layers[at]);
@@ -796,13 +867,12 @@ fn default_selection(layers: &[ProjectLayer], named: Option<String>) -> Vec<usiz
 }
 
 /// The project's window, from the engine's first answer.
-fn state_of(url: String, loaded: Loaded, select: Option<String>, ctx: &egui::Context) -> State {
+fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ctx: &egui::Context, status: String, follow: Option<String>) -> State {
     let project = loaded.project;
     let (plot, pens) = loaded.plot;
     let options = NavigationOptions::default();
     let center = Point::new(plot.bed.width / 2.0, plot.bed.height / 2.0);
     let portrait = project.view.as_deref() == Some("portrait");
-    let wake = ctx.clone();
     let selected = default_selection(&project.layers, select);
     let fx_open: HashSet<String> = selected.iter().map(|at| project.layers[*at].id.clone()).collect();
     // No thumbnails: the layers are line work the panel has no pictures of.
@@ -811,12 +881,13 @@ fn state_of(url: String, loaded: Loaded, select: Option<String>, ctx: &egui::Con
     layers_settings.show_filters = false;
     // Live sync: the engine's event stream says when another client changed the project.
     let external = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let woken = ctx.clone();
-    server::follow(url.clone(), external.clone(), move || {
-        woken.request_repaint();
-        woken.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
-    });
-    let status = if engine::owns() { format!("engine started on {url}") } else { format!("attached to the engine on {url}") };
+    if let Some(url) = follow {
+        let woken = ctx.clone();
+        server::follow(url, external.clone(), move || {
+            woken.request_repaint();
+            woken.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        });
+    }
     State {
         workspace: workspace(),
         scene: Scene {
@@ -845,7 +916,8 @@ fn state_of(url: String, loaded: Loaded, select: Option<String>, ctx: &egui::Con
             uploads: VecDeque::new(),
             preview: None,
             edit: canvas::CanvasEdit::default(),
-            worker: Worker::start(url, move || wake.request_repaint()),
+            worker,
+            fallback: None,
             status,
             status_item: StatusItem::default(),
             view: CanvasView::new(egui::Rect::NOTHING, center, 1.0).rotation(turn_of(portrait)),
@@ -915,6 +987,26 @@ fn run_app(spec: AppSpec, make: impl FnOnce(&egui::Context) -> App + 'static) ->
     )
 }
 
+/// Starts (or finds) the engine on `port` and loads what it has open, behind the window.
+fn start_engine(port: u16, note: Option<String>, ctx: egui::Context) -> Receiver<Result<Start, String>> {
+    let (report, started) = channel();
+    std::thread::spawn(move || {
+        let _ = report.send(engine::start(port).and_then(|base| server::load(&base).map(|loaded| Start::Engine(base, loaded, note, None))));
+        ctx.request_repaint();
+    });
+    started
+}
+
+/// Attaches to the engine at `url` (`--url`).
+fn attach(url: String, ctx: egui::Context) -> Receiver<Result<Start, String>> {
+    let (report, started) = channel();
+    std::thread::spawn(move || {
+        let _ = report.send(server::load(&url).map(|loaded| Start::Engine(url, loaded, None, None)));
+        ctx.request_repaint();
+    });
+    started
+}
+
 fn main() -> eframe::Result {
     // Before any thread starts: a TERM, INT or HUP stops an engine this process starts.
     engine::stop_on_signals();
@@ -929,23 +1021,47 @@ fn main() -> eframe::Result {
     let settle = value("--screenshot-after").and_then(|frames| frames.parse().ok()).unwrap_or(40u32);
     let control = control::options(&value);
     let background = args.iter().any(|arg| arg == "--background");
+    // Document mode unless `--engine` (or `--url`, which names an engine to attach to).
+    let engine_mode = args.iter().any(|arg| arg == "--engine") || url.is_some();
     // The window draws its own title bar; on macOS the traffic lights stay and sit over its start.
     let decision = decide_for(Prefix::new("AXIBRIDGE"), Backend::from_env(), TitleBarPref::Integrated);
     let spec = AppSpec::new("axibridge-native", "AxiBridge", Defaults::new([1440.0, 900.0], [800.0, 520.0])).frame(decision);
     let outcome = run_app(spec, move |ctx| {
-        // The window opens at once; the engine starts (or is found) and the project loads behind it.
-        let (report, started) = channel();
-        let wake = ctx.clone();
-        std::thread::spawn(move || {
-            let base = match url {
-                Some(url) => Ok(url),
-                None => engine::start(port),
-            };
-            let _ = report.send(base.and_then(|base| server::load(&base).map(|loaded| (base, loaded))));
-            wake.request_repaint();
-        });
+        // The window opens at once; the project loads behind it: in engine mode the engine starts (or is found),
+        // in document mode the project folder is imported (or a new document starts), and a project the document
+        // cannot hold opens in engine mode instead.
+        let mut open = open;
+        let started = if engine_mode {
+            match url {
+                Some(url) => attach(url, ctx.clone()),
+                None => start_engine(port, None, ctx.clone()),
+            }
+        } else {
+            let (report, started) = channel();
+            let wake = ctx.clone();
+            let name = open.take();
+            std::thread::spawn(move || {
+                let opened = match &name {
+                    Some(name) => local::open(name),
+                    None => Ok(local::Opened { document: local::empty(), name: String::new(), drawing: axibridge_document::resolve::Drawing { layers: Vec::new() } }),
+                };
+                let result = match opened {
+                    Ok(opened) => Ok(Start::Document(opened)),
+                    Err(why) => {
+                        // The engine opens the project the document could not hold, once the window is ready.
+                        let name = name.unwrap_or_default();
+                        let note = format!("engine mode: {name} {why}");
+                        engine::start(port).and_then(|base| server::load(&base).map(|loaded| Start::Engine(base, loaded, Some(note), Some(name))))
+                    }
+                };
+                let _ = report.send(result);
+                wake.request_repaint();
+            });
+            started
+        };
         App {
             phase: Phase::Starting(started),
+            port,
             base: None,
             select,
             #[cfg(target_os = "macos")]

@@ -8,7 +8,19 @@
 //!   app.command {id, params?}                                   fires a command as the native menu does
 //!   app.bench {motion, frames, zoom?, center?}                  the canvas pans or zooms by itself, timed
 //!   app.quit                                                    asks the window to close
+//!   doc.state                                                   the open document (document mode)
+//!   doc.resolved {points?, exact?}                              its resolved drawing
+//!   doc.apply {op, ...}                                         one document operation, as the owner's own
+//!   doc.request {method, path, body?}                           an engine HTTP edit, as that operation
+//!   doc.catalog                                                 every module's form
+//!   doc.log                                                     the operations committed since the import
 //!   methods                                                     this list
+//!
+//! The `doc.*` methods are the agents' door to the open document (DOCUMENT.md decision D11):
+//! an agent reads the project, sees the drawing, edits layers, adds and deletes them and
+//! undoes, and the window shows each edit at once ("synced" in the status bar), as the MCP's
+//! `live` target allows on the engine. They answer only in document mode; in engine mode an
+//! agent uses the engine's HTTP API, as before. Motion (plot, pen, jog) is not reachable here.
 //!
 //! `ui.inspect` answers `{texts, selected, project, status, pending, dirty, canvas, window}`: every text the last
 //! finished pass painted with its rect in egui points (`{text, x, y, w, h, layer}`, texts wholly
@@ -43,11 +55,17 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Every method the channel answers; anything else is an error reply that names these.
-const METHODS: [&str; 13] = [
+const METHODS: [&str; 19] = [
     "app.bench",
     "app.command",
     "app.quit",
     "app.window",
+    "doc.apply",
+    "doc.catalog",
+    "doc.log",
+    "doc.request",
+    "doc.resolved",
+    "doc.state",
     "methods",
     "ui.click",
     "ui.inspect",
@@ -125,6 +143,8 @@ pub struct Control {
     /// A benchmark asked for and not yet taken by the app: the motion, the number of frames, and the zoom and centre
     /// (millimetres) to start from when given.
     pub bench: Option<(String, u32, Option<f64>, Option<[f64; 2]>)>,
+    /// The open document, in document mode (set by the window every pass).
+    pub doc: Option<axibridge_document::host::Remote>,
 }
 
 impl Control {
@@ -138,7 +158,7 @@ impl Control {
         let (requests, server) = listen(port, token.clone(), WindowHost::of(ctx)).unwrap_or_else(|error| usage(format!("cannot listen on 127.0.0.1:{port}: {error}")));
         eprintln!("axibridge-native: {}", options.token_notice(&token));
         eprintln!("axibridge-native: control server listening on {}", server.addr);
-        Some(Self { channel: ControlChannel::new(requests), _server: server, next_capture: 0, state: AppState::default(), texts: Vec::new(), window: (0.0, 0.0), bench: None })
+        Some(Self { channel: ControlChannel::new(requests), _server: server, next_capture: 0, state: AppState::default(), texts: Vec::new(), window: (0.0, 0.0), bench: None, doc: None })
     }
 
     /// Before each pass, also while the window is hidden: collects the pictures that arrived, then
@@ -257,6 +277,14 @@ impl Control {
                 Reply::from_result(Ok(json!({ "motion": motion, "frames": frames })))
             }
             "app.window" => Reply::from_result(window(ctx, &request.params)),
+            m if m.starts_with("doc.") => {
+                let Some(doc) = self.doc.as_ref() else {
+                    return Reply::from_result(Err(format!("`{m}`: the window is in engine mode; use the engine's HTTP API")));
+                };
+                let answer = document(doc, m, &request.params);
+                ctx.request_repaint();
+                Reply::from_result(answer)
+            }
             // No document coordinates: every point is a screen point, in egui points.
             _ => match input_method(method, &request.params, &WindowHost::of(ctx), ViewportId::ROOT, &|_| None) {
                 Some(Ok(())) => Reply::AfterInput,
@@ -379,5 +407,71 @@ fn collect_texts(shape: &Shape, clip: Rect, to_screen: TSTransform, layer: &str,
             out.push(json!({ "text": words, "x": round(rect.min.x), "y": round(rect.min.y), "w": round(rect.width()), "h": round(rect.height()), "layer": layer }));
         }
         _ => {}
+    }
+}
+
+/// The `doc.*` methods.
+fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value) -> Result<Value, String> {
+    match method {
+        "doc.state" => {
+            let p = doc.published();
+            let mut project = p.state.to_python_json();
+            if let Some(o) = project.as_object_mut() {
+                o.insert("edit_rev".into(), json!(p.rev));
+                o.insert("dirty".into(), json!(p.dirty));
+            }
+            let unsupported = p.unsupported.as_ref().filter(|(rev, _)| *rev == p.rev).map(|(_, what)| what.clone());
+            let assets: Vec<Value> = crate::local::assets()
+                .iter()
+                .map(|a| json!({ "name": a.name, "width": a.width, "height": a.height, "frames": a.frames }))
+                .collect();
+            Ok(json!({ "project": project, "rev": p.rev, "can_undo": p.can_undo, "can_redo": p.can_redo, "dirty": p.dirty,
+                       "backend": "document", "unsupported": unsupported, "assets": assets }))
+        }
+        "doc.resolved" => {
+            let p = doc.published();
+            let points = params.get("points").and_then(Value::as_bool).unwrap_or(false);
+            let want_exact = params.get("exact").and_then(Value::as_bool).unwrap_or(false);
+            let Some((rev, exact, drawing)) = p.drawing.as_ref().filter(|(rev, exact, _)| *rev == p.rev && (*exact || !want_exact)) else {
+                let unsupported = p.unsupported.as_ref().filter(|(rev, _)| *rev == p.rev).map(|(_, what)| what.clone());
+                return Ok(json!({ "ready": false, "rev": p.rev, "unsupported": unsupported }));
+            };
+            let resolved = crate::local::resolved_of(&p.state, drawing, &crate::local::pen_library());
+            let shas: std::collections::HashMap<&str, String> =
+                drawing.layers.iter().map(|(id, paths)| (id.as_str(), axibridge_document::replay::paths_sha(paths))).collect();
+            let by_id: std::collections::HashMap<&str, &std::sync::Arc<Vec<axibridge_engine::Path>>> = drawing.layers.iter().map(|(id, p)| (id.as_str(), p)).collect();
+            let layers: Vec<Value> = resolved
+                .layers
+                .iter()
+                .map(|l| {
+                    let mut out = json!({ "id": l.id, "color": l.color, "line_diameter_mm": l.line_diameter_mm,
+                                          "points": l.paths.iter().map(|p| p.points.len()).sum::<usize>(), "sha": shas.get(l.id.as_str()) });
+                    if points {
+                        let filled = by_id.get(l.id.as_str());
+                        let paths: Vec<Value> = l.paths.iter().enumerate().map(|(i, p)| {
+                            let f = filled.and_then(|f| f.get(i)).is_some_and(|f| f.filled);
+                            json!({ "points": p.points, "filled": f })
+                        }).collect();
+                        out["paths"] = Value::Array(paths);
+                    }
+                    out
+                })
+                .collect();
+            Ok(json!({ "ready": true, "rev": rev, "exact": exact, "layers": layers, "bed": { "width": resolved.bed.width, "height": resolved.bed.height } }))
+        }
+        "doc.apply" => doc.apply(params.clone()),
+        "doc.request" => {
+            let method = params.get("method").and_then(Value::as_str).unwrap_or("GET").to_ascii_uppercase();
+            let path = params.get("path").and_then(Value::as_str).ok_or("`path` is required")?;
+            let body = params.get("body").cloned().unwrap_or(json!({}));
+            let op = axibridge_document::http::op_of(&method, path, &body)?;
+            doc.apply(op).map(|done| done.get("answer").cloned().unwrap_or(Value::Null))
+        }
+        "doc.catalog" => {
+            let c = axibridge_document::catalog::catalog();
+            Ok(json!({ "modules": { "sources": c.sources, "effects": c.effects } }))
+        }
+        "doc.log" => Ok(json!(doc.published().log)),
+        other => Err(format!("unknown method `{other}`")),
     }
 }

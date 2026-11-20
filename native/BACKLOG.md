@@ -138,3 +138,20 @@ format is untouched.
   framework's accent line, not a faint one. No floating parameter palette yet (it would attach to the selection box,
   beside its top edge, and show the open inspector row's spatial params). Paper-anchored effects change shape on
   release (a 4 mm paper-anchored depth displace: 0.5 mm mean, 0.9 mm max); layer-anchored ones do not.
+
+## Document in Rust, stage one: state after the build (2026-11-20)
+
+Built as `native/DOCUMENT.md` stage 1 describes. To keep in view:
+
+- **Document mode is the app's default and it cannot save yet** (saving is stage 2). `--engine`
+  starts the old path through the Python engine, which saves as before.
+- Intermittent check failures, causes unknown: in engine mode, step 13 "layer operations" failed
+  twice in five runs (`Check curve` not in the Layers panel); in document mode `--deep` failed once
+  in four (the Inspector had the Generator row open where the scenario expected the effect).
+- A stale resolve is not cancelled mid-flight; it finishes and is discarded.
+- Opening a project the Rust engine cannot resolve from the Open menu restarts the window in
+  engine mode. An old folder's stored undo history is not imported.
+- Tweens in a project with groups do not resolve in Rust yet.
+- Agent operations run on the UI thread. The MCP's `native` target expects the app started with
+  `--control-port` (default 2943, token in `~/.axibridge/native-control-token`); the bundle does
+  not pass that flag yet.

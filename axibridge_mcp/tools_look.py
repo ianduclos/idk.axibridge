@@ -97,5 +97,10 @@ def register(tool, targets: Targets) -> None:
         separate browser, not Ian's window — but clicks are real edits on the
         target, so dogfood on the sandbox."""
         c = targets.client(target)
+        if target == "native":
+            # the native window itself, as Ian sees it (its control channel's ui.screenshot)
+            if tab or steps:
+                raise ToolError("native: tabs and steps belong to the web UI; the native window is shown as it is")
+            return ["native window", png(c.screenshot())]
         data = screenshot(c.base_url, tab, steps or [], width, height)
         return [f"{target} UI{f' — {tab} tab' if tab else ''}", png(data)]

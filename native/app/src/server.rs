@@ -425,7 +425,7 @@ pub enum Pick {
 
 impl Pick {
     /// The ids to select from the engine's `answer`; `None` keeps the selection.
-    fn ids(&self, answer: &Value) -> Option<Vec<String>> {
+    pub(crate) fn ids(&self, answer: &Value) -> Option<Vec<String>> {
         let text = |value: &Value| value.as_str().map(str::to_owned);
         match self {
             Pick::Keep => None,
@@ -461,6 +461,16 @@ pub enum Outcome {
     /// An asset was stored under `name`; `assets` is the project's list after it.
     Uploaded { name: String, assets: Vec<Asset> },
     Failed(String),
+    /// Document mode: a new drawing of the layers already shown (a drag's candidate, the exact
+    /// pass after a fast one), and what the status bar says about it.
+    Drawing { plot: (Plot, Vec<(egui::Color32, f64)>), note: String },
+    /// Document mode: an outcome, then a word for the status bar about it.
+    Then(Box<Outcome>, String),
+    /// A word for the status bar, nothing else.
+    Status(String),
+    /// Document mode: the project `0` cannot be opened as a document (`1` says why); open it in
+    /// engine mode instead.
+    Fallback(String, String),
 }
 
 #[derive(Default)]

@@ -26,6 +26,23 @@ Every tool takes `target`:
   the MCP exits. `sandbox(action="start", seed_project=...)` opens a COPY of
   a saved project; the seed name must be a plain folder name (no `/`, no
   `..`). Use it for dev checks, experiments and `see_ui` clicking.
+- `native` — the open document of Ian's native app in document mode
+  (`native/DOCUMENT.md`, decision D11), through the app's control channel:
+  loopback plus a token, port `AXIBRIDGE_MCP_NATIVE_PORT` (default 2943),
+  token file `AXIBRIDGE_MCP_NATIVE_TOKEN_FILE` (default
+  `~/.axibridge/native-control-token`); the app listens only when started with
+  `--control-port N --control-token-file F`. Attach-only, like `live`: edits
+  show in his window at once (status `synced`) and his ⌘Z undoes them (one
+  history). The same tools and vocabulary: `state`, `see`, `modules`,
+  `module_schema`, `add_layer`, `edit_layer`, `delete_layers`,
+  `reorder_layers`, `undo`, `redo`, and `call_api` for the other edit
+  endpoints (groups, selection transform/reparent/duplicate/delete); each
+  becomes the same document operation the window uses
+  (`native/document/src/http.rs`). `see_ui` returns the native window itself.
+  Not on `native` in stage 1: saving, opening projects, `try_generator` /
+  `try_effects` (they need the engine's preview endpoints), the timeline `t`,
+  and everything that moves the machine (refused, and there is no route to
+  one: the native document has no machine).
 
 ## Safety
 
