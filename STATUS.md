@@ -1,19 +1,34 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-11-19
+updated: 2026-11-20
 machine: mac+pi
-summary: The web app is tagged web-v0.2.0 with a frozen runnable copy; a native Rust app (native/app) now owns its engine, opens projects and can be driven by script; its basics are to be built in an automated loop, in batches, from native/BACKLOG.md; the 2 November sidebar and selection-tools work is still open.
+summary: The native Rust app (native/app) has the four backlog basics (list inspector, layer operations and files, canvas selection, GPU line drawing) and Ian has decided the engine moves to Rust; native/engine holds 32 modules bit-identical to Python, with the polygon library and compositor in progress; the web app stays the tagged checkpoint.
 next:
-  - Fresh session — follow native/BACKLOG.md: write the scripted check (step 0), then the first batch (full inspector, layer operations), then stop and show Ian
-  - Ian — say what "could not select anything" was in the native app (canvas click is not built; row selection passes the scripted check)
-  - Region-step memo (about 950 ms per resolve on "teste"); the shaped-cache asset fix it waited on is in
-  - Diagnose test_fill_tool_ui quick_click_with_gap [built]: fails in every full-suite run since 2 November, passes with its own file
+  - Ian — try the native app by hand (native/BACKLOG.md lists what scripts could not judge) and rule on the helpers' "choices made"
+  - Engine — polygon library (GEOS) and compositor in native/engine, then wire the Rust engine into the app (a design step to take with Ian)
+  - App — the window shape Ian picked (rows with keyframe lanes when animating, a Plot arrangement); plot panel is the next big piece
+  - Diagnose test_fill_tool_ui quick_click_with_gap [built]; region-step memo; Python reloop uses an unseeded random source
   - Ian — review the selection/eraser/scissor spec's three proposed decisions before implementation
 handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**20 November, native app basics and the Rust engine decision:** Ian said to
+keep building through helpers while he plans with the main session, to test one
+broad path per checkpoint, not feature by feature, and that the engine moving
+to Rust is "obvious" after a spike ported freehand and coherent_jitter
+bit-identically at 45 to 250 times the speed. In `native/app`: a scripted check
+that runs behind other windows (`tools/check.py`, 16 steps in about 30 s;
+`--deep` for fine scenarios), the inspector as one-line rows with one open, layer
+operations with groups, New/Open/Save with the unkept-work dialogue and live
+sync, selection and transform on the canvas, and lines drawn on the GPU (a
+million vertices at about 5 ms a frame). In `native/engine`: the engine crate, a
+parity harness against Python, 19 loop modules and 13 image modules ported, all
+bit-identical, and `PORTING.md` mapping the rest. His layout picks (a stack is a
+list; timeline only when animating; tray only when used) are in
+[native/BACKLOG.md](native/BACKLOG.md). Nothing from this day is pushed.
 
 **19 November, later, the native app:** Ian chose to go on. `native/app` is the
 real app ("AxiBridge Native.app" via `native/app/bundle.sh`): it follows the web

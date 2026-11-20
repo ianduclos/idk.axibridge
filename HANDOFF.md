@@ -1,14 +1,14 @@
 ---
 project: idk.axibridge
-updated: 2026-11-19
+updated: 2026-11-20
 entries: 39
 ---
 
-### Native app: build the basics in an automated loop — opened 2026-11-19, owner: claude
-- done: `native/app` owns its engine, opens projects, draws them, edits effect sliders, and is drivable by script (`--control-port`, `tools/ctl.py`). Web app tagged `web-v0.2.0` and pushed, frozen copy in `~/Applications/idk.axibridge-checkpoints/`. Ian tried the app and asked for the basics to be automated in batches.
-- next: In a fresh session, follow `native/BACKLOG.md`: step 0 (scripted check), then items 1 and 2, then stop and show Ian.
-- blockers: none. Needs Rust 1.95+ (`PATH="/opt/homebrew/opt/rustup/bin:$PATH"`). Ian has not said what he clicked when he "could not select anything".
-- context: `native/BACKLOG.md`, `native/README.md`, `docs/research/native-frontend-survey-2026-11-19.md`; ROADMAP.md "Far / undecided — a native frontend in Rust".
+### Native app and Rust engine: basics built, engine port under way — opened 2026-11-19, updated 2026-11-20, owner: ian
+- done: `native/app` has the four backlog items (list inspector, layer operations and file basics, canvas selection, GPU lines) behind a scripted check that passes; `native/engine` has 32 modules bit-identical to Python and a parity harness. Ian decided the engine moves to Rust and picked a window shape. All committed locally, nothing pushed.
+- next: Ian tries the app by hand and rules on the "choices made" lists. Then: finish GEOS and the compositor in `native/engine`, and decide with Ian how the app uses the Rust engine (in-process resolve, project file format).
+- blockers: none. Rust via `PATH="/opt/homebrew/opt/rustup/bin:$PATH"`. Building runs in helpers, one compile per crate at a time; the main session stays free to plan with Ian.
+- context: `native/BACKLOG.md` (loop, his picks, known gaps), `native/README.md`, `native/engine/PORTING.md`, `native/spikes/effects-port/`.
 
 ### Sidebar direction: documented for later — opened 2026-11-02, owner: ian
 - done: Ian asked for a review/brainstorm because the sidebar is painful, and asked the lead to diagnose it first, then show mockups. Current native app inspected; isolated five-layer/three-effect fixture reviewed at 1440×900. Compose has 568 px usable height versus 1,634 px content (collapsed effects), 2,087 px with Hatch open. Six findings include competing creation/editing scope, lost target context, cramped layers, weak action hierarchy, duplicate discovery routes and keyboard/name gaps. Bounded Sol source review substantiated accessibility risks; no VoiceOver reproduction.
