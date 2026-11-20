@@ -80,6 +80,26 @@ impl Coalesce {
 }
 
 pub type IdSource = Box<dyn FnMut() -> String + Send>;
+
+/// One asset's bytes: held, or the file of an imported folder they are read from when needed
+/// (a folder's `assets/` can hold whole frame sequences).
+#[derive(Clone, Debug)]
+pub enum Asset {
+    Bytes(Arc<Vec<u8>>),
+    File(std::path::PathBuf),
+}
+
+impl Asset {
+    pub fn bytes(&self) -> Result<Arc<Vec<u8>>, String> {
+        match self {
+            Asset::Bytes(b) => Ok(b.clone()),
+            Asset::File(p) => std::fs::read(p).map(Arc::new).map_err(|e| format!("{}: {e}", p.display())),
+        }
+    }
+}
+
+/// Asset name -> bytes, sorted by name.
+pub type AssetTable = std::collections::BTreeMap<String, Asset>;
 /// `random.randint(a, b)` for the seed roll.
 pub type SeedSource = Box<dyn FnMut(i64, i64) -> i64 + Send>;
 
@@ -106,6 +126,15 @@ pub struct Document {
     pub unreadable: Vec<(String, String)>,
     /// The old project folder this document was imported from.
     pub imported_from: Option<std::path::PathBuf>,
+    /// Asset name -> bytes (or the old folder's file they are read from): outside history,
+    /// as in Python; every saved state records the table (D6). Mirrors what this document put
+    /// into the engine's process-wide store.
+    pub assets: AssetTable,
+    /// The last resolved drawing read from a package (C3): shown first on open.
+    pub last_resolved: Option<crate::package::SavedDrawing>,
+    /// What the package this document was read from holds beyond the state: its saves, note
+    /// and keys this build does not know (written back unchanged).
+    pub file: crate::package::FileMeta,
     ids: IdSource,
     seeds: SeedSource,
 }
@@ -119,6 +148,9 @@ impl Document {
             pens: Vec::new(),
             unreadable: Vec::new(),
             imported_from: None,
+            assets: AssetTable::new(),
+            last_resolved: None,
+            file: Default::default(),
             ids: Box::new(random_id),
             seeds: Box::new(|a, b| a + (random_u64() % ((b - a + 1).max(1) as u64)) as i64),
         }
@@ -148,6 +180,20 @@ impl Document {
 
     pub fn can_redo(&self) -> bool {
         self.history.can_redo()
+    }
+
+    /// Both stacks, oldest first; the next undo is the last of `undo`, the next redo the
+    /// last of `redo`.
+    pub fn stacks(&self) -> (Vec<&State>, Vec<&State>) {
+        self.history.stacks()
+    }
+
+    /// A document read from a package: `state` current, its stacks restored, no coalesced
+    /// run open.
+    pub fn restored(state: State, undo: Vec<State>, redo: Vec<State>) -> Document {
+        let mut doc = Document::new(state);
+        doc.history.restore(undo, redo);
+        doc
     }
 
     /// `Session.pens()` diameters.
@@ -287,7 +333,7 @@ impl Document {
         if regen {
             let gen = crate::model::generator(&updated).unwrap().to_string();
             let doc = Self::generate(&gen, &Self::effective_gen_params(&updated)?)?;
-            p.geometry.insert(id.to_string(), Block::new(Self::flatten(doc)));
+            p.geometry.insert(id.to_string(), Block::generated(Self::flatten(doc), &gen));
         }
         *p.layer_mut(idx) = updated.clone();
         self.snapshot_pen(&mut p, pen.as_deref());
@@ -337,7 +383,7 @@ impl Document {
             src.insert("type".into(), json!("generator"));
             src.insert("file".into(), Value::Null);
         }
-        p.geometry.insert(id.to_string(), Block::new(Self::flatten(doc)));
+        p.geometry.insert(id.to_string(), Block::generated(Self::flatten(doc), &gen));
         let answer = Value::Object((*p.layers[idx]).clone());
         self.commit(p, coalesce.key(id));
         Ok(Applied { what: "regenerated", select: None, answer })
@@ -377,7 +423,7 @@ impl Document {
         )?;
         let mut p = self.state.clone();
         p.layers.push(Arc::new(layer.clone()));
-        p.geometry.insert(id.clone(), Block::new(paths));
+        p.geometry.insert(id.clone(), Block::generated(paths, module));
         self.commit(p, None);
         Ok(Applied { what: "layer added", select: Some(vec![id]), answer: Value::Object(layer) })
     }
@@ -939,7 +985,9 @@ impl Document {
     /// `asset_store.put(name, bytes)`: not an undo step, as in Python. The engine's store is
     /// process-wide (risk H4): callers serialise this against running resolves.
     pub fn put_asset(&mut self, name: &str, bytes: Vec<u8>) {
-        axibridge_engine::image::assets::store().put(name, bytes);
+        let bytes = Arc::new(bytes);
+        self.assets.insert(name.to_string(), Asset::Bytes(bytes.clone()));
+        axibridge_engine::image::assets::store().put(name, (*bytes).clone());
     }
 }
 

@@ -9,6 +9,8 @@
 //! * [`import`]: an old project folder through the engine's loader;
 //! * [`resolve`]: the state through the engine's caching resolver;
 //! * [`catalog`]: every module's form, generated from the Python registry;
+//! * [`pieces`], [`package`]: the file (stage 2): the content-addressed store and the package
+//!   folder, written atomically;
 //! * [`host`]: the document host and resolver threads the app talks to;
 //! * [`replay`]: the edit-script runner the parity harness drives (`axdoc replay`).
 
@@ -21,6 +23,8 @@ pub mod http;
 pub mod import;
 pub mod model;
 pub mod ops;
+pub mod package;
+pub mod pieces;
 pub mod replay;
 pub mod resolve;
 

@@ -96,6 +96,19 @@ impl History {
         Some(forward)
     }
 
+    /// Both stacks, oldest first.
+    pub fn stacks(&self) -> (Vec<&State>, Vec<&State>) {
+        (self.undo.iter().collect(), self.redo.iter().collect())
+    }
+
+    /// Stacks read back from a file, oldest first. No coalesced run is open after it (a run
+    /// never continues across a reopen), and nothing is trimmed: they were trimmed when kept.
+    pub fn restore(&mut self, undo: Vec<State>, redo: Vec<State>) {
+        self.undo = undo.into();
+        self.redo = redo.into();
+        self.coalesce = None;
+    }
+
     pub fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();
