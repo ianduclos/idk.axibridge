@@ -1,14 +1,20 @@
 ---
 project: idk.axibridge
 updated: 2026-11-20
-entries: 39
+entries: 40
 ---
 
-### Native app and Rust engine: basics built, engine port under way — opened 2026-11-19, updated 2026-11-20, owner: ian
-- done: `native/app` has the four backlog items (list inspector, layer operations and file basics, canvas selection, GPU lines) behind a scripted check that passes; `native/engine` has 32 modules bit-identical to Python and a parity harness. Ian decided the engine moves to Rust and picked a window shape. All committed locally, nothing pushed.
-- next: Ian tries the app by hand and rules on the "choices made" lists. Then: finish GEOS and the compositor in `native/engine`, and decide with Ian how the app uses the Rust engine (in-process resolve, project file format).
-- blockers: none. Rust via `PATH="/opt/homebrew/opt/rustup/bin:$PATH"`. Building runs in helpers, one compile per crate at a time; the main session stays free to plan with Ian.
-- context: `native/BACKLOG.md` (loop, his picks, known gaps), `native/README.md`, `native/engine/PORTING.md`, `native/spikes/effects-port/`.
+### Document in Rust, stage one: helper mid-build at wrapup — opened 2026-11-19, updated 2026-11-20, owner: claude
+- done: native app basics and the Rust engine are committed (see STATUS, 20 November). `native/DOCUMENT.md` holds the design and Ian's rulings. Everything up to `04b9e8f` is verified and committed locally; nothing is pushed.
+- next: Stage one of `native/DOCUMENT.md` (section A stage 1, section J): the replay harness against Python's `Session` first, then the `native/document` crate, the app resolving in-process, and an agent surface on the native document (ruling D11). A helper started this at wrapup: anything uncommitted under `native/document/`, `native/app/`, `native/engine/` or `axibridge_mcp/` is its unreviewed work. Review it against the stage's verification list (replay green per operation, engine parity in the app's build configuration, `check.py` in both paths) before committing, or discard and restart.
+- blockers: none. Rust needs `PATH="/opt/homebrew/opt/rustup/bin:$PATH"`, also for `parity.py`. One compile per crate at a time. Ian's standing wishes: helpers build while the main session plans with him; one broad test path per checkpoint; helpers may consult a Fable advisor; never port 2942 or `~/AxidrawProjects` in checks.
+- context: `native/DOCUMENT.md`, `native/BACKLOG.md`, `native/engine/PORTING.md`, `native/README.md`, `native/app/tools/check.py`.
+
+### Native app: Ian's hands-on verdicts pending — opened 2026-11-20, owner: ian
+- done: list inspector, layer operations and file basics, canvas selection, GPU lines; each passes the scripted check. Bundle: `native/app/bundle.sh`, then `open "native/app/dist/AxiBridge Native.app"`.
+- next: Ian tries it and rules on what scripts cannot judge: dragging an effect row to reorder, the feel of the accordion, rotate from the corner band, the small jump on release for layers with paper-anchored effects, round line ends, the rename prompt, the footer's unused buttons.
+- blockers: none.
+- context: `native/BACKLOG.md` "Known gaps" and the per-item notes.
 
 ### Sidebar direction: documented for later — opened 2026-11-02, owner: ian
 - done: Ian asked for a review/brainstorm because the sidebar is painful, and asked the lead to diagnose it first, then show mockups. Current native app inspected; isolated five-layer/three-effect fixture reviewed at 1440×900. Compose has 568 px usable height versus 1,634 px content (collapsed effects), 2,087 px with Hatch open. Six findings include competing creation/editing scope, lost target context, cramped layers, weak action hierarchy, duplicate discovery routes and keyboard/name gaps. Bounded Sol source review substantiated accessibility risks; no VoiceOver reproduction.

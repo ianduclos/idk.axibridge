@@ -3,32 +3,49 @@ project: idk.axibridge
 state: active
 updated: 2026-11-20
 machine: mac+pi
-summary: The native Rust app (native/app) has the four backlog basics (list inspector, layer operations and files, canvas selection, GPU line drawing) and Ian has decided the engine moves to Rust; native/engine holds 32 modules bit-identical to Python, with the polygon library and compositor in progress; the web app stays the tagged checkpoint.
+summary: The native Rust app has its basics (list inspector, layer operations and files, canvas selection, GPU lines) and the Rust engine resolves 24 of 26 real projects identically to Python, 15 to 140 times faster, with a fast polygon mode inside 0.05 mm; the document in Rust is designed (native/DOCUMENT.md) with Ian's rulings and stage one was being built by a helper at wrapup; the web app stays as the tagged checkpoint and the lab.
 next:
-  - Ian — try the native app by hand (native/BACKLOG.md lists what scripts could not judge) and rule on the helpers' "choices made"
-  - Engine — polygon library (GEOS) and compositor in native/engine, then wire the Rust engine into the app (a design step to take with Ian)
-  - App — the window shape Ian picked (rows with keyframe lanes when animating, a Plot arrangement); plot panel is the next big piece
-  - Diagnose test_fill_tool_ui quick_click_with_gap [built]; region-step memo; Python reloop uses an unseeded random source
-  - Ian — review the selection/eraser/scissor spec's three proposed decisions before implementation
+  - Stage one of the document in Rust (native/DOCUMENT.md, section J and "Rulings") — a helper was mid-build at wrapup; review what it left in the working tree, or restart it from the brief in HANDOFF
+  - Ian — try the native app by hand and rule on the helpers' "choices made" (native/BACKLOG.md)
+  - Engine — the two blocked projects need the fast-marching generators (try them under the 0.05 mm tolerance); lineart_hatch and the research benches remain
+  - Plot arrangement of the window, with Ian present
+  - Older open items — test_fill_tool_ui quick_click_with_gap, region-step memo, Python reloop's unseeded random source, the selection/eraser/scissor spec
 handoff_for: ian
 ---
 
 # idk.axibridge — status
 
-**20 November, native app basics and the Rust engine decision:** Ian said to
-keep building through helpers while he plans with the main session, to test one
-broad path per checkpoint, not feature by feature, and that the engine moving
-to Rust is "obvious" after a spike ported freehand and coherent_jitter
-bit-identically at 45 to 250 times the speed. In `native/app`: a scripted check
-that runs behind other windows (`tools/check.py`, 16 steps in about 30 s;
-`--deep` for fine scenarios), the inspector as one-line rows with one open, layer
-operations with groups, New/Open/Save with the unkept-work dialogue and live
-sync, selection and transform on the canvas, and lines drawn on the GPU (a
-million vertices at about 5 ms a frame). In `native/engine`: the engine crate, a
-parity harness against Python, 19 loop modules and 13 image modules ported, all
-bit-identical, and `PORTING.md` mapping the rest. His layout picks (a stack is a
-list; timeline only when animating; tray only when used) are in
-[native/BACKLOG.md](native/BACKLOG.md). Nothing from this day is pushed.
+**20 November, native app basics, the Rust engine, the document design:** Ian
+said to keep building through helpers while he plans with the main session, to
+test one broad path per checkpoint, and that the engine moving to Rust is
+"obvious" after a spike ported two effects bit-identically at 45 to 250 times
+the speed. Python and the web app stay as the lab for fast prototyping.
+
+- `native/app`: a scripted check that runs behind other windows
+  (`tools/check.py`, 16 steps in about 30 s; `--deep`), the inspector as one-line
+  rows with one open, layer operations with groups, New/Open/Save with the
+  unkept-work dialogue and live sync, selection and transform on the canvas,
+  lines drawn on the GPU (a million vertices at about 5 ms a frame), and an
+  owned engine that stops when the app dies.
+- `native/engine`: 40 of 64 modules bit-identical to Python (loops, images with
+  an exact JPEG decoder, GEOS 3.13.1 built from source, tweens), the compositor,
+  a loader that resolves a project folder with no Python, a caching `Resolver`,
+  parallel resolve, and a fast polygon mode. 24 of 26 real projects resolve
+  identically; `anand` loads and resolves in 0.14 s against 19 s. Fast mode is
+  within 0.000003 mm of Python on every project (Ian's limit is 0.05 mm).
+  `PORTING.md` is the map; `parity/parity.py` is the proof (needs the rustup
+  toolchain on PATH).
+- Decisions recorded: the window shape (a stack is a list; timeline only when
+  animating; tray only when used) and the new project file direction in
+  [native/BACKLOG.md](native/BACKLOG.md); the document design and his rulings
+  (explicit Save with recovery inside the file, named snapshots plus a dated
+  list, old projects open as a new document beside the original, agents kept in
+  from the start) in [native/DOCUMENT.md](native/DOCUMENT.md).
+- Found on the way: undo history folders are 611 MB of the 930 MB projects
+  folder; the web app's save is not atomic; GEOS is LGPL-2.1 (matters only if
+  the app is distributed).
+
+Nothing from this day is pushed (23 local commits).
 
 **19 November, later, the native app:** Ian chose to go on. `native/app` is the
 real app ("AxiBridge Native.app" via `native/app/bundle.sh`): it follows the web
