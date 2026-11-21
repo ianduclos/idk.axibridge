@@ -41,15 +41,18 @@ impl Scene {
         self.prompt = Some(NamePrompt { purpose: Purpose::Rename { id: id.clone(), group }, name, open: true, overwrite: None });
     }
 
-    /// Opens Save As with the project's name.
+    /// Opens Save As with the project's name (document mode: the document's, or the folder it was imported from).
     pub fn ask_save_as(&mut self) {
-        let name = if self.name.is_empty() { "untitled".to_owned() } else { self.name.clone() };
+        let name = self.save_as_name();
         self.prompt = Some(NamePrompt { purpose: Purpose::SaveAs, name, open: true, overwrite: None });
     }
 }
 
 /// Shows the prompt while it is open and carries out its answer.
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
+    // What Save As's overwrite question reads, taken before the prompt is borrowed.
+    let document = scene.is_document();
+    let doc_file = scene.doc_file.clone();
     let Some(prompt) = scene.prompt.as_mut() else { return };
     // Enter does not reach the dialog's buttons from its field in this app: it is read here, before the dialog runs.
     let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -73,6 +76,10 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let accepted = (enter && *open) || shown.picked == Some(0) || (shown.picked.is_none() && matches!(shown.closed, Some(CloseReason::Enter)));
     if !accepted {
         if !*open || shown.closed.is_some() {
+            if scene.prompt.as_ref().is_some_and(|p| p.purpose == Purpose::SaveAs) {
+                // A replacement waiting on this save does not happen.
+                scene.after_save = None;
+            }
             scene.prompt = None;
         }
         return;
@@ -90,16 +97,24 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             if text.is_empty() {
                 return;
             }
-            // The engine writes over an existing folder without asking: ask here, once.
+            // The engine writes over an existing folder without asking: ask here, once. Document mode: over an
+            // existing document other than this one's own file.
             let folder = folder_of(&text);
-            let taken = folder != scene.name && scene.projects.contains(&folder);
+            let taken = if document {
+                let target = crate::file::save_path_in(&doc_file, &text);
+                let own = doc_file.get("path").and_then(serde_json::Value::as_str).map(std::path::PathBuf::from);
+                target.exists() && own.as_deref() != Some(target.as_path())
+            } else {
+                folder != scene.name && scene.projects.contains(&folder)
+            };
             if taken && prompt.overwrite.as_deref() != Some(folder.as_str()) {
                 prompt.overwrite = Some(folder);
                 prompt.open = true;
                 return;
             }
+            let replace = prompt.overwrite.is_some();
             scene.prompt = None;
-            scene.save_as(&text);
+            scene.save_as(&text, replace);
         }
     }
 }

@@ -443,3 +443,237 @@ the edit script). Packages total 289 MB with history, against 193 MB without. an
 - **The 30 s default timer** was tested at 0.3 s. Writing a point for `anand` costs about a save
   (0.1 to 0.4 s, on the host thread).
 - **Opening from Finder (H5)** is phase C's spike.
+
+# Stage 2, phase C: the app, agents, the check, docs (results, 2026-11-21)
+
+`native/DOCUMENT.md` section K, tasks 11 to 16. Nothing was committed. `axibridge/` (the Python
+app) and `native/engine/` were not changed.
+
+## What was built, file by file
+
+- **Task 11, the spike (H5), time-boxed, from source.** The pinned winit
+  (`storytold/winit@a517b38`) delivers no open-file or open-URL event. Its `platform/macos.rs`
+  says winit registers no application delegate, and it shows how an app registers its own
+  (`application:openURLs:`). Neither Craft nor the egui fork registers one, so that route is
+  open. It was not built: it needs objc2/objc2-app-kit as direct dependencies, and proving it
+  takes a Finder double-click, which would open the app on Ian's screen. Recorded in DOCUMENT.md
+  H5. File > Open and Open Recent are the ways in.
+- `native/document/src/host.rs`:
+  - `Command::Then { command, reply }` and `Remote::file(command, timeout)`: a file command that
+    a caller on another thread waits for (the control channel).
+  - The old folder's stored history is attached whenever `Document::open` made the document
+    (`FileState::history_pending`), so `--open` of a folder attaches it too.
+  - Save As's rename `Changed` carries the save's word.
+- `native/document/src/file.rs`:
+  - `openable(root)` lists a projects folder's documents and old folders.
+  - `path_for(root, name)` prefers `NAME.axibridge` over the old folder `NAME`.
+  - `discard_untitled(path)` refuses anything outside the untitled store or held by another app.
+  - `discard_recovery` also serves the unkept-work question's Discard: it removes the package's
+    `recovery.json` unless the package is open read-only.
+  - `write_recovery_point` removes a point this session wrote once the document is clean again.
+    This fixes the bug the check found (below). An earlier session's point is never touched.
+  - One unit test extended.
+- `native/app/src/server.rs`: `Change::File(FileOp)` with `FileOp` = New, Open(path), Save,
+  SaveAs{path, replace}, Restore, Discard, Checkpoint, Refresh. Engine mode refuses it and keeps
+  its HTTP calls. New outcomes `Outcome::File(facts)` and `Outcome::FileDone(what, info)`.
+- `native/app/src/local.rs` (the document worker):
+  - The host now runs with the 30 s recovery timer (`AXIBRIDGE_RECOVERY_SECONDS` overrides it for
+    the check), switched on together with the offer UI in `file.rs`.
+  - Opens go through `Command::Open` (a package, an old folder, an untitled package). An old
+    folder whose first resolve is unsupported still falls back to engine mode, as in stage 1.
+  - File ops map to host commands; host file events become `Outcome::File` and `FileDone`.
+  - `recent()` and `remember()` keep `CONFIG_DIR/recent.json`; `save_path(name)`.
+  - The "this build does not save" wording is removed.
+- `native/app/src/file.rs` (the window's file basics), document-mode branches throughout:
+  - **Save:** a document with no file, or open read-only, asks for a name. Save As proposes the
+    imported folder's name, beside it.
+  - **The unkept-work question's four answers:**
+    - Save saves, and replaces only once `saved` has arrived; a failure or a cancelled prompt
+      replaces nothing.
+    - Continue with recovery writes a recovery point, then replaces.
+    - Discard removes the document's recovery points, then replaces.
+    - Cancel leaves everything as it is.
+  - **Open:** lists documents and "(old project)" folders, with an "Other location…" button that
+    opens the macOS folder panel (`AXIBRIDGE_OPEN_DOCUMENT_ANSWER` answers it in a script).
+  - **Two offers:**
+    - an opened package with a newer recovery point: "Restore unsaved work?" with Restore, Discard
+      and Keep for later, shown once per open;
+    - at start, the untitled store's documents: "Recover unsaved document" with Restore, Start
+      fresh and Keep for later.
+  - Open Recent rows.
+- `native/app/src/prompt.rs`: in document mode Save As asks before replacing an existing document
+  file other than its own, and cancelling the prompt cancels a waiting replacement.
+- `native/app/src/main.rs`:
+  - New commands: View > Update Drawing (D6 (a)) and File > Open Other Location….
+  - Open Recent lists recent documents in document mode.
+  - The title shows the document's name, the unsaved mark, and "(read-only)" when another app
+    holds the package.
+  - Close writes a recovery point when there is unkept work (a failed one asks to close again).
+  - `--open` in document mode starts on a new document and opens on the host once the window is
+    ready, so a package shows its stored drawing at once.
+  - Untitled offers are shown at start.
+- `native/app/src/engine.rs`: the signal thread calls `Remote::checkpoint` (10 s) for the open
+  document before it exits, through `engine::set_document` (cleared on engine fallback).
+- `native/app/src/control.rs` (task 14): `doc.file`, `doc.save`, `doc.save_as {name|path,
+  replace}`, `doc.open {name|path, recovery_action}`, `doc.new {recovery_action}`. Replacing
+  unkept work without `recovery_action` is refused, as the engine's `_guard_replacement` does.
+  `save` is refused for a document with no file yet; `recover` writes a point; `discard` drops it.
+- `native/app/bundle.sh` (task 13): `UTExportedTypeDeclarations` (`local.axibridge.project`,
+  conforming to `com.apple.package`, extension `axibridge`, kind "AxiBridge Project") and
+  `CFBundleDocumentTypes` (Editor, Owner, `LSTypeIsPackage`), plus `plutil -lint` of the plist.
+- `axibridge_mcp/native.py`: `/api/project/save` maps to `doc.save` (with a name, to
+  `doc.save_as` replacing, as the engine replaces a folder), `/api/project/load` to `doc.open`,
+  `/api/project/new` to `doc.new`, `/api/projects` and `/api/recovery` to `doc.file`, and the
+  state's `project_dir` is the document's path. `docs/MCP.md` follows. New file
+  `tests/test_mcp_native.py`, 7 tests against a recording channel.
+- `native/app/tools/check.py` (task 15), one broad path:
+  - Step 14 keeps the agent edit and the unkept mark.
+  - New step 14d, after the agent and replay steps, which read the session's log:
+    1. Save on the imported fixture asks for a name and proposes `check-fixture` beside the folder.
+    2. Save As `check-doc`.
+    3. Eye on (dirty), eye off (clean again, by content).
+    4. The package's drawing is exact.
+    5. The old folder's `project.json` is unchanged.
+    6. Quit, start again with `--open check-doc`: project and exact drawing equal to what was
+       saved, clean, `can_undo`.
+    7. Undo twice past the reopen (the rename, then the eye).
+    8. The timer's point (2 s), then kill -9 and a restart: the offer; Restore gives the unkept
+       project exactly; Save removes `recovery.json`.
+    9. An edit, then SIGTERM: exit 143, a point written, `document.json` untouched; restart, the
+       offer, Discard: the saved state, clean, the point gone.
+  - Run.start appends to the app log across restarts; `AXIBRIDGE_RECOVERY_SECONDS=2`.
+- Docs (task 16): `native/README.md` (document mode, the File menu, recovery, the check's path,
+  the new answer variable); `native/BACKLOG.md` (stage-one items updated, a new "stage two: state
+  after the build" section); `native/DOCUMENT.md` (H5 answered, stages 1 and 2 marked built,
+  section K's status line).
+
+## Commands run and their results
+
+Every run of the app was the check's own: an isolated `AXIBRIDGE_CONFIG_DIR`, an isolated
+projects folder, free ports (never 2942 and never 2943), the window in the back. `AxiBridge.app`
+and any running "AxiBridge Native" were not touched. The bundle was built and not opened.
+Afterwards `~/.axibridge` has no `untitled/` and no `recent.json`, and `~/AxidrawProjects` has
+no `.axibridge` package.
+
+| # | Command | Result |
+|---|---|---|
+| 1 | `cargo build --release` (app), first time | **failed**: borrow error in `prompt.rs` (scene borrowed while the prompt was held); fixed by taking the doc facts first |
+| 2 | `cargo build --release` | **failed**: `METHODS: [&str; 19]` with 24 entries; fixed (this edit was the one interrupted; it had applied as intended) |
+| 3 | `cargo build --release` | clean |
+| 4 | `pytest -q tests/test_mcp_*.py` | 126 passed |
+| 5 | check.py (document), run 1 | **1 fail, step 12 canvas select** ("empty paper clears the selection"): the stage-1 intermittent; nothing in the file code touches it; it passed in every later run |
+| 6 | run 2 | **1 fail, step 14**: my assertion was wrong (the walk's earlier edits keep the document dirty); the clean-by-content check moved into 14d |
+| 7 | run 3 | **1 fail, 14d**: the status ended on "renamed": Save As's rename `Changed` was shown after the save's word; the host now gives it the save's word (`saved`) |
+| 8 | run 4 | **1 fail, 14d**: undo past the reopen expected the eye, but the last saved step is the Save As rename; the check now undoes twice |
+| 9 | run 5 | 19 passed, 0 failed; pictures looked at (below) |
+| 10 | runs 6, 7 | 19/19 each |
+| 11 | run 8 | **1 fail, 14d**: `edit.undo` disabled after the reopen, because the recovery offer was open. **A real bug:** a point the 2 s timer wrote while the eye was on survived the eye going off (clean again), and the next open offered work nobody had any more. Fixed in `write_recovery_point` (a stale own point is removed once clean), with a unit test |
+| 12 | runs 9, 10, 11 (final binary) | **19/19, 19/19, 19/19** (about 30 s each) |
+| 13 | `check.py --engine` (final binary) | **16/16** |
+| 14 | `pytest -q tests/test_mcp_*.py` (final) | **126 passed** |
+| 15 | `docops.py` (final) | **17/17, "all scripts identical"** |
+| 16 | `filelife.py` (final) | **26 checks, all scenarios passed** |
+| 17 | `cargo test --release` (document, final) | **18 passed** |
+| 18 | `native/app/bundle.sh` (final) | built `dist/AxiBridge Native.app`; `Info.plist: OK`; not opened |
+
+**Intermittent failures, as they were:**
+- One canvas-click failure (run 1, step 12) in the eleven document runs; the same step passed in
+  the other ten.
+- The OS-pointer counts per run (3 to 43) are focus changes as the check takes and gives back the
+  keys.
+
+## The pictures (looked at)
+
+- **The saved document** (run 5, `16-saved-document.png`): titled "check-doc" with no unsaved
+  mark, status "visibility" (the eye toggle that came back to clean), the polygon hidden as
+  saved.
+- **The reopened document** (`17-…`): the same layers and drawing, status "opened (26 ms)", no
+  unsaved mark.
+- **The recovery offer** (`18-…`): "Restore unsaved work?" — "This document has changes from
+  2026-11-20 23:48:33 UTC that were never saved…", with Discard, Keep for later and Restore.
+- **Failures:** run 1's `failed-12.png` showed the selection box still on Check depth after the
+  empty-paper click. Run 3's `failed-14d.png` showed the save done (title check-doc, clean) with
+  the status reading "renamed".
+
+## Choices made (phase C)
+
+1. **H5 is answered "no" from the source** rather than with a bundle opened on screen, which the
+   rules exclude. The custom-delegate route is written down, not built.
+2. **`--open` opens on the host after the window is up** (not before, as stage 1 did), so a
+   package shows its stored drawing at once and an old folder attaches its history. The window
+   shows the empty document for the moment the open takes.
+3. **The 30 s timer and the offers came together** (rule 3). Command::Open is used for every app
+   open; `Command::Replace` stays for compatibility but the app no longer sends it.
+4. **Save As goes into the projects folder** (D2 (a)), or beside the imported folder when that
+   is where it came from (D8). Its name is `folder_of(name)` as the engine's. A document file
+   that exists is replaced only after the prompt asks. Saving into an arbitrary place (a save
+   panel) is not built; "Other location…" is for opening.
+5. **The unkept-work question:**
+   - Save waits for `saved` before replacing; a document with no file goes through Save As first.
+   - "Continue with recovery" writes a point (into the document's package, or the untitled store).
+   - Discard also removes the document's recovery points, so it is not offered again.
+6. **"Keep for later"** leaves the point; the offer comes back at the next open or start.
+7. **Agents:**
+   - A file command blocks the window's thread until the host is done, as `doc.apply` already did
+     (anand's save is about 0.3 s).
+   - `doc.save_as` with a name replaces a document of that name without asking, as the engine's
+     Save with a name replaces a folder. The window's own Save As asks.
+8. **Close** writes a recovery point (20 s timeout); a failure holds the close once with the
+   reason, and closing again quits. **Signals:** a 10 s timeout, then exit 128 + n, as before.
+9. **The old-history status word is silent** (Undo simply reaches further), so it never
+   overwrites a word the user or the check is waiting on.
+10. **The check's recovery timer is 2 s** (`AXIBRIDGE_RECOVERY_SECONDS`); the app's default is
+    30 s.
+
+## What Ian should try by hand
+
+Open the app the usual way (`native/app/bundle.sh`, then open `dist/AxiBridge Native.app`); it
+uses the real `~/AxidrawProjects` and `~/.axibridge`.
+
+1. File > Open…: the list shows the projects folder's old projects marked "(old project)". Open a
+   copy-worthy one (angels or teste). Edit something; the title gets the unsaved mark.
+2. File > Save: it asks for a name and proposes the folder's. Save. `<name>.axibridge` appears
+   beside the old folder (a folder in Finder until Launch Services knows the app), and the old
+   folder is unchanged.
+3. Quit, start again, File > Open Recent (or Open…, which now lists the document): the drawing
+   shows at once, and Undo reaches back past the reopen into the session before it, and into the
+   folder's old history.
+4. Edit, wait over 30 s, then force-quit the app (Activity Monitor). Start it again and open the
+   document: "Restore unsaved work?" appears. Try Restore, and another time Discard.
+5. Edit a New document without saving, wait 30 s, force-quit, start again: "Recover unsaved
+   document" lists it.
+6. The unkept-work question on New or Open, with each of its four answers.
+7. Open a document in two windows at once (start a second copy): the second says "(read-only)",
+   and its Save asks for a new name.
+8. Open sentinel or flat: they still open in engine mode, as before.
+
+## What only Ian can judge
+
+- **The words and placement** of the two recovery dialogs, the unkept-work question in document
+  mode ("Replace unsaved document?"), the "(old project)" marking, and "Open Other Location…" as
+  a menu item and a button.
+- **Whether 30 s is the right recovery interval**, and whether a document's points should also
+  be offered when it is opened from Open Recent (they are; it is the same open).
+- **Save As defaults:** into the projects folder or beside the imported folder. And whether he
+  wants a real macOS save panel.
+- **The bundle's document type:** that Finder shows `.axibridge` as one "AxiBridge Project" file
+  once he has opened the app. This was not checked, since the bundle was not opened.
+- **Whether opening from Finder (H5)** is worth the custom-delegate work.
+- **The D6 (a) status line** ("N layer(s) keep their saved drawing…", View > Update Drawing): it
+  has only been seen in a test, never on a real module change.
+
+## What is unverified (phase C)
+
+- **The bundle** was built and its plist linted, but never opened. Launch Services registration
+  and the Finder appearance are untested.
+- **Open Other Location…** was not driven by the check. Its answer variable exists; the macOS
+  panel itself is untested.
+- **The read-only title and Save refusal across two app windows** was tested at the library level
+  (filelife, two `axdoc session` processes), not with two app windows.
+- **The untitled offer at start** was tested through the host (filelife), not in the app's
+  dialog.
+- **Continue with recovery and the four-answer question in document mode** were not driven by
+  the check; the code path is shared with the tested Save, recovery and Discard paths.
+- **Agent file commands** were tested by unit tests of the mapping, and indirectly by the check's
+  agent step (no file call there). `doc.save` and `doc.open` were not run against a live window
+  by an MCP client.

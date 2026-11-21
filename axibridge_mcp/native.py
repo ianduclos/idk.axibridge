@@ -6,8 +6,13 @@ yours (one history).
 `NativeClient` answers the HTTP-shaped calls the tools make (`get`, `post`, `patch`, ...), so
 the tools speak one vocabulary on every target: reads come from `doc.state`, `doc.resolved`
 and `doc.catalog`; edits go to `doc.request`, which maps each engine edit endpoint to the
-same document operation the app's own window uses. Anything else, motion above all, is
-refused here: the native app has no machine and no route to one.
+same document operation the app's own window uses. The project endpoints map onto the
+document's file commands (stage 2): `/api/project/save` to `doc.save` (with a name,
+`doc.save_as` into the projects folder, replacing a document of that name as the engine
+replaces a folder), `/api/project/load` to `doc.open`, `/api/project/new` to `doc.new` (both
+with the engine's `recovery_action` rule for unsaved work), `/api/projects` and
+`/api/recovery` to `doc.file`. Anything else, motion above all, is refused here: the native
+app has no machine and no route to one.
 
 The app listens only when started with `--control-port N --control-token-file F`. The port
 and token file come from AXIBRIDGE_MCP_NATIVE_PORT (default 2943) and
@@ -134,13 +139,16 @@ class NativeClient:
                            "stats": {"paths": len(paths), "points": sum(len(p["points"]) for p in paths)}})
         return {"layers": layers, "bed": r["bed"], "rev": r["rev"], "exact": r["exact"]}
 
+    def _file(self) -> dict:
+        return self.call("doc.file")
+
     def _state(self) -> dict:
         catalog = self.call("doc.catalog")
         state = self.call("doc.state")
         return {
             "modules": {**catalog["modules"], "transforms": []},
             "project": state["project"],
-            "project_dir": None,
+            "project_dir": (self._file().get("file") or {}).get("path"),
             "pens": [],
             "assets": state.get("assets", []),
             "machine": {"backend": "none (native document)", "connected": False, "job_state": None, "position": None},
@@ -158,9 +166,32 @@ class NativeClient:
                     raise ToolError("native: scrubbing the master timeline is not in this build")
                 return NativeResponse(self._resolved())
             if path == "/api/projects":
-                return NativeResponse([])
+                names = sorted({d["name"] for d in self._file().get("documents", [])})
+                return NativeResponse(names)
+            if path == "/api/recovery":
+                return NativeResponse({"offer": (self._file().get("file") or {}).get("recovery")})
             raise ToolError(f"native: GET {path} is not available on the native document")
-        return NativeResponse(self.call("doc.request", {"method": m, "path": path, "body": body if body is not None else {}}))
+        body = body if body is not None else {}
+        if m == "POST" and path in ("/api/project/save", "/api/project/load", "/api/project/new"):
+            return NativeResponse(self._project_call(path, body))
+        return NativeResponse(self.call("doc.request", {"method": m, "path": path, "body": body}))
+
+    def _project_call(self, path: str, body: dict) -> Any:
+        """The engine's project endpoints as the document's file commands."""
+        action = body.get("recovery_action")
+        if path == "/api/project/save":
+            name = body.get("name")
+            if name:
+                return self.call("doc.save_as", {"name": name, "replace": True})
+            return self.call("doc.save")
+        if path == "/api/project/new":
+            return self.call("doc.new", {"recovery_action": action} if action else {})
+        name = body.get("name")
+        if not name:
+            raise ToolError("native: open needs a name")
+        params = {"name": name, **({"recovery_action": action} if action else {})}
+        self.call("doc.open", params)
+        return self._project()
 
     def json(self, method: str, path: str, body: Any = None, params: dict[str, Any] | None = None) -> Any:
         return self.request(method, path, body, params).json()

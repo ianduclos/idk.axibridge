@@ -24,13 +24,36 @@ the engine's (`lto = "fat"`, one codegen unit): a full build takes about ten min
 ## Document mode and engine mode
 
 Since stage 1 of `DOCUMENT.md` the window holds the open project itself by default (document
-mode, crate `native/document`): `--open NAME` imports `<projects folder>/NAME` read-only (the
-folder is never written), edits, undo and resolves run in-process, and nothing is saved. With no
-`--open` it starts on an empty document; File > Open imports. A project the Rust engine cannot
-resolve opens in engine mode instead, with the reason in the status bar. `--engine` (or `--url`)
-is the old way: the window edits the Python engine's project over HTTP, as described below.
-Agents reach a document-mode window through the control channel's `doc.*` methods
-(`src/control.rs`) and the MCP's `native` target (`docs/MCP.md`).
+mode, crate `native/document`); since stage 2 it keeps it in a file of its own, a `NAME.axibridge`
+package (`DOCUMENT.md` section D). The window starts on a new document and `--open NAME` opens
+`<projects folder>/NAME.axibridge`, else the old project folder `NAME` (or a path).
+
+- **Old project folders** open as a new untitled document named after the folder, with the
+  folder's stored undo history attached once the drawing shows; the folder is never written.
+  The first Save asks for a name, proposing the folder's, and writes `NAME.axibridge` beside it.
+  A folder the Rust engine cannot resolve (today `sentinel` and `flat`) opens in engine mode
+  instead, with the reason in the status bar.
+- **File menu:** New, Open… (the projects folder's documents and old folders, and "Other
+  location…" for the macOS panel), Open Other Location…, Open Recent (`CONFIG_DIR/recent.json`),
+  Save, Save As (into the projects folder; replacing an existing document is asked first).
+  Replacing unkept work asks Save, Continue with recovery, Discard or Cancel, as the web app
+  does. The title bar shows the document's name, the unsaved mark and "(read-only)" when another
+  app has the package open.
+- **Recovery:** while there is unkept work a recovery point is written every 30 s
+  (`AXIBRIDGE_RECOVERY_SECONDS` overrides, for the check), on close, and on SIGTERM, SIGINT or
+  SIGHUP. It goes into the document's package (`recovery.json`, `document.json` untouched), or,
+  for a document never saved, into `CONFIG_DIR/untitled/`. Opening a package with a newer
+  recovery point offers Restore, Discard or Keep for later; at start the never-saved documents
+  are offered the same way.
+- **Opened drawing:** a package shows its stored drawing at once. If today's exact resolve
+  draws some layers differently (a module changed since), those layers keep their saved drawing
+  and the status bar says so until they are edited or View > Update Drawing is chosen.
+
+`--engine` (or `--url`) is the old way: the window edits the Python engine's project over
+HTTP, as described below. Agents reach a document-mode window through the control channel's
+`doc.*` methods (`src/control.rs`, including `doc.save`, `doc.save_as`, `doc.open`, `doc.new`
+and `doc.file`) and the MCP's `native` target (`docs/MCP.md`). A double-clicked `.axibridge`
+in Finder does not reach the window yet (`DOCUMENT.md` risk H5); File > Open is the way in.
 
 ## How it finds the engine
 
@@ -112,8 +135,12 @@ ctl quit                              # the window's own close path
   the selected layer, eye and reload, layer operations (New Layer browser, rename, row menu,
   multi-selection duplicate and delete, drag, groups, an engine refusal, footer drop and Delete), canvas selection
   and a drag stored as one change in landscape and portrait, undone,
-  file basics and live sync (Save, Save As, the unkept-work question, Open), open a second project,
-  quit; about 25 s), takes ten pictures and stops everything it started. `--deep` runs the older scenario per feature instead
+  file basics and live sync (in document mode: an agent's edit, the MCP's `native` target, the
+  window's operations replayed on the engine and compared, then the document's file path: Save As
+  of the imported folder, dirty by content, quit and start again on the document, compared with
+  what was saved, undo past the reopen, a recovery point by the timer and kill -9, the offer and
+  Restore, a SIGTERM and Discard; in engine mode: Save, Save As, the unkept-work question, Open),
+  open a second project, quit; about 30 s), takes its pictures and stops everything it started. `--deep` runs the older scenario per feature instead
   (about 30 s). Look at the pictures, not only at the PASS lines.
 - **The window stays in the back.** The check starts the app with `--background` (the window
   opens below every other window) and gives the keys back to the app that was in front. Input,
@@ -135,8 +162,9 @@ ctl quit                              # the window's own close path
   the pointer is, and Edit › Undo goes to a focused text field first. The inspector lets go of the
   focus when a value is committed with Enter, and when the pointer is off the focused control
   while nothing is being typed (focus that came by Tab stays).
-- **File dialogs.** `AXIBRIDGE_OPEN_FILE_ANSWER=PATH` answers every Open panel with `PATH`
+- **File dialogs.** `AXIBRIDGE_OPEN_FILE_ANSWER=PATH` answers every upload panel with `PATH`
   instead of showing it (a native panel takes no synthetic input); the check uploads through it.
+  `AXIBRIDGE_OPEN_DOCUMENT_ANSWER=PATH` does the same for File > Open Other Location….
 
 - **Points, not pixels.** Positions are egui points: the window is 1440 × 900 of them by default,
   while a screenshot on a Retina display is 2880 × 1800. Halve a screenshot's coordinates.

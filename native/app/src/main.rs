@@ -102,6 +102,12 @@ pub enum AppCmd {
     /// Wraps the selection in a new group (the web app's Cmd+G).
     #[command(label = "Group Layers", default = "Cmd+G")]
     Group,
+    /// Document mode: layers that keep their saved drawing (a module changed since it was saved) show today's.
+    #[command(label = "Update Drawing")]
+    RefreshDrawing,
+    /// Document mode: opens a document or an old project folder anywhere, through the macOS panel.
+    #[command(label = "Open Other Location…")]
+    OpenOther,
     /// Dissolves the selected groups (the web app's Cmd+Shift+G).
     #[command(label = "Ungroup", default = "Cmd+Shift+G")]
     Ungroup,
@@ -164,6 +170,16 @@ struct Scene {
     portrait: bool,
     /// The saved projects the File menu offers.
     projects: Vec<String>,
+    /// Document mode: the document's file facts as the host last published them (`Document::file_json`).
+    doc_file: Value,
+    /// Document mode: what replaces the document once the save in flight is done (the unkept-work question's Save).
+    after_save: Option<file::Replace>,
+    /// Document mode: the package whose recovery offer was shown (offered once per open).
+    offered: Option<String>,
+    /// Document mode: recently opened and saved documents (Open Recent).
+    recent: Vec<std::path::PathBuf>,
+    /// Document mode: the Open panel of "Other location…".
+    open_dialogs: Dialogs<()>,
 }
 
 impl Scene {
@@ -281,7 +297,14 @@ impl Scene {
                     self.status = format!("{name}: {why}; opening it in engine mode");
                     self.fallback = Some((name, why));
                 }
+                Outcome::File(facts) => self.file_facts(facts),
+                Outcome::FileDone(what, info) => self.file_done(what, &info),
                 Outcome::Failed(error) => {
+                    if self.after_save.take().is_some() {
+                        // The save before a replacement failed: nothing is replaced.
+                        self.status = format!("{error}; the document was not replaced");
+                        continue;
+                    }
                     self.status = error;
                     // A placement shown here that the engine may not hold: read the project again.
                     if self.edit.refused() {
@@ -477,8 +500,12 @@ impl App {
                     wake.request_repaint();
                     wake.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 });
-                let status = if name.is_empty() { "document mode: a new document (this build does not save)".to_owned() } else { format!("document mode: {name} imported (this build does not save)") };
-                Phase::Ready(Box::new(state_of(backend::Backend::Document(Box::new(worker)), loaded, self.select.take(), ctx, status, None)))
+                let status = if name.is_empty() { "document mode: a new document".to_owned() } else { format!("document mode: opening {name}…") };
+                engine::set_document(Some(worker.remote()));
+                let mut state = state_of(backend::Backend::Document(Box::new(worker)), loaded, self.select.take(), ctx, status, None);
+                // Never-saved documents an earlier session left, offered once at start.
+                state.scene.offer_untitled();
+                Phase::Ready(Box::new(state))
             }
             Err(error) => Phase::Failed(error),
         };
@@ -510,7 +537,9 @@ impl ShellApp for App {
         let open = CommandRef::from(AppCmd::Open).id;
         for fired in output.fired {
             if fired.command.id == open {
-                if let Some(name) = fired.command.params.get("name").and_then(Value::as_str) {
+                if let Some(path) = fired.command.params.get("path").and_then(Value::as_str) {
+                    scene.replace(file::Replace::Path(path.into()));
+                } else if let Some(name) = fired.command.params.get("name").and_then(Value::as_str) {
                     scene.replace(file::Replace::Load(name.to_owned()));
                 }
                 continue;
@@ -528,6 +557,8 @@ impl ShellApp for App {
                 Some(AppCmd::Rename) => scene.ask_rename(selection.last()),
                 Some(AppCmd::Group) => scene.group_ids(&selection),
                 Some(AppCmd::Ungroup) => scene.ungroup_selection(),
+                Some(AppCmd::RefreshDrawing) => scene.refresh_drawing(),
+                Some(AppCmd::OpenOther) => scene.ask_open_other(),
                 _ => {}
             }
             match EditCommands::from_ref(&fired.command) {
@@ -553,6 +584,19 @@ impl ShellApp for App {
             }
             _ => None,
         };
+        // Document mode: unkept work gets a recovery point before the window goes (offered at the next open).
+        let refusal = refusal.or_else(|| {
+            let remote = match &self.phase {
+                Phase::Ready(state) => state.scene.worker.remote(),
+                _ => None,
+            }?;
+            if self.close_warned {
+                return None;
+            }
+            let failed = remote.checkpoint(std::time::Duration::from_secs(20)).err();
+            self.close_warned = failed.is_some();
+            failed.map(|error| format!("the recovery point was not written ({error}). Close again to quit anyway."))
+        });
         let Some(reason) = refusal else {
             engine::stop();
             return CloseDecision::Close;
@@ -618,7 +662,19 @@ impl ShellApp for App {
                 if let Some(control) = self.control.as_mut() {
                     control.doc = state.scene.worker.remote();
                 }
+                for (_, answer) in state.scene.open_dialogs.take_answers() {
+                    match answer {
+                        Answer::Paths(paths) => {
+                            if let Some(path) = paths.into_iter().next() {
+                                state.scene.replace(file::Replace::Path(path));
+                            }
+                        }
+                        Answer::Unavailable(why) => state.scene.status = why,
+                        _ => {}
+                    }
+                }
                 if let Some((name, why)) = state.scene.fallback.take() {
+                    engine::set_document(None);
                     // A project the document cannot hold: the engine opens it, as before this build.
                     self.phase = Phase::Starting(start_engine(self.port, Some(format!("engine mode: {name} {why}")), ui.ctx().clone()));
                     self.open = Some(name);
@@ -638,6 +694,7 @@ impl ShellApp for App {
                 state.scene.store_when_released(ui.ctx());
                 // An Open panel needs no parent window; it shows free-standing on macOS.
                 state.scene.dialogs.show_pending(None::<&eframe::Frame>);
+                state.scene.open_dialogs.show_pending(None::<&eframe::Frame>);
                 true
             }
             Phase::Starting(_) => waiting(ui, "Starting the engine…"),
@@ -645,11 +702,11 @@ impl ShellApp for App {
         };
         #[cfg(target_os = "macos")]
         {
-            let projects = match &self.phase {
-                Phase::Ready(state) => state.scene.projects.as_slice(),
-                _ => &[],
+            let rows = match &self.phase {
+                Phase::Ready(state) => state.scene.recent_rows(),
+                _ => Vec::new(),
             };
-            let layout = native_layout(ui.ctx(), projects);
+            let layout = native_layout(ui.ctx(), &rows);
             if let Some(menu) = self.native_menu.as_mut() {
                 let _ = menu.sync(layout);
             }
@@ -721,10 +778,17 @@ fn turn_of(portrait: bool) -> f64 {
 }
 
 /// The window's own title bar: on macOS the traffic lights sit over its start and the menus are in
-/// the system menu bar, so it carries only the project's name.
+/// the system menu bar, so it carries only the project's name (in document mode the document's, and whether it is
+/// open read-only).
 fn title_bar(ui: &mut Ui, state: &mut State) {
     let scene = &state.scene;
-    let name = if scene.name.is_empty() { "Untitled".to_owned() } else { scene.name.clone() };
+    let mut name = scene.doc_file.get("title").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_owned).unwrap_or_else(|| scene.name.clone());
+    if name.is_empty() {
+        name = "Untitled".to_owned();
+    }
+    if scene.doc_file.get("read_only").and_then(Value::as_bool) == Some(true) {
+        name.push_str(" (read-only)");
+    }
     // Unsaved: the engine says the project changed since its last save, or an edit here has not reached it yet.
     let title = if scene.dirty || scene.unsaved.is_some() { Title::unsaved(name) } else { Title::new(name) };
     let _ = TitleBar::new().show_titled(ui, title, |_, _| {}, |_, _| {});
@@ -751,7 +815,7 @@ fn status_bar(ui: &mut Ui, state: &mut State) {
 
 /// The menus of the system menu bar, built from the same commands the keys fire.
 #[cfg(target_os = "macos")]
-fn native_layout(ctx: &egui::Context, projects: &[String]) -> craft::menu::Layout {
+fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu::Layout {
     use craft::menu::{Item, LayoutOptions, Menu, MenuBar, MenuRole, Node, mac_layout};
     let item = |command: CommandRef| {
         let resolved = commands::resolve(ctx, command.clone());
@@ -767,15 +831,16 @@ fn native_layout(ctx: &egui::Context, projects: &[String]) -> craft::menu::Layou
     let clip = [EditCommands::Cut, EditCommands::Copy, EditCommands::Paste].map(|command| item(command.into()));
     let zoom = [ViewCommands::ZoomIn, ViewCommands::ZoomOut, ViewCommands::FitOnScreen, ViewCommands::PrintSize].map(|command| item(command.into()));
     let turn = [ViewCommands::RotateClockwise, ViewCommands::RotateCounterclockwise, ViewCommands::ResetRotation].map(|command| item(command.into()));
-    // One row per saved project, each the Open command with that project's name.
+    // One row per recent document (document mode) or saved project (engine mode), each the Open command with it.
     let open = CommandRef::from(AppCmd::Open).id;
-    let saved = projects.iter().map(|name| Node::from(Item::new(CommandRef::with_params(open.clone(), json!({ "name": name })), name.clone()))).collect();
+    let saved = recent.iter().map(|(label, params)| Node::from(Item::new(CommandRef::with_params(open.clone(), params.clone()), label.clone()))).collect();
     let bar = MenuBar::new(vec![
         Menu::new(
             "File",
             vec![
                 item(AppCmd::New.into()),
                 item(AppCmd::OpenDialog.into()),
+                item(AppCmd::OpenOther.into()),
                 Node::submenu("Open Recent", saved),
                 Node::Separator,
                 item(AppCmd::Save.into()),
@@ -787,7 +852,7 @@ fn native_layout(ctx: &egui::Context, projects: &[String]) -> craft::menu::Layou
         .role(MenuRole::File),
         Menu::new("Edit", edit.into_iter().chain([Node::Separator]).chain(clip).chain([item(EditCommands::Delete.into())]).collect()).role(MenuRole::Edit),
         Menu::new("Layer", layer.into_iter().chain([Node::Separator]).chain(group).collect()),
-        Menu::new("View", zoom.into_iter().chain([Node::Separator]).chain(turn).collect()).role(MenuRole::View),
+        Menu::new("View", zoom.into_iter().chain([Node::Separator]).chain(turn).chain([Node::Separator, item(AppCmd::RefreshDrawing.into())]).collect()).role(MenuRole::View),
         Menu::new("Window", Vec::new()).role(MenuRole::Window),
     ]);
     let keys = |chord: &craft::menu::Chord| commands::holder(ctx, chord);
@@ -924,6 +989,11 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             momentary: Momentary::new(options),
             portrait,
             projects: loaded.projects,
+            doc_file: Value::Null,
+            after_save: None,
+            offered: None,
+            recent: local::recent(),
+            open_dialogs: file::open_dialogs(ctx),
         },
     }
 }
@@ -1053,31 +1123,22 @@ fn main() -> eframe::Result {
         // The window opens at once; the project loads behind it: in engine mode the engine starts (or is found),
         // in document mode the project folder is imported (or a new document starts), and a project the document
         // cannot hold opens in engine mode instead.
-        let mut open = open;
+        let open = open;
         let started = if engine_mode {
             match url {
                 Some(url) => attach(url, ctx.clone()),
                 None => start_engine(port, None, ctx.clone()),
             }
         } else {
+            // Document mode starts on a new document; `--open NAME` then opens on the host once the window is ready
+            // (`App::open`), so a package shows its stored drawing at once and an old folder the Rust engine cannot
+            // resolve still falls back to engine mode.
             let (report, started) = channel();
             let wake = ctx.clone();
-            let name = open.take();
+            let name = open.clone().unwrap_or_default();
             std::thread::spawn(move || {
-                let opened = match &name {
-                    Some(name) => local::open(name),
-                    None => Ok(local::Opened { document: local::empty(), name: String::new(), drawing: axibridge_document::resolve::Drawing { layers: Vec::new() } }),
-                };
-                let result = match opened {
-                    Ok(opened) => Ok(Start::Document(opened)),
-                    Err(why) => {
-                        // The engine opens the project the document could not hold, once the window is ready.
-                        let name = name.unwrap_or_default();
-                        let note = format!("engine mode: {name} {why}");
-                        engine::start(port).and_then(|base| server::load(&base).map(|loaded| Start::Engine(base, loaded, Some(note), Some(name))))
-                    }
-                };
-                let _ = report.send(result);
+                let opened = local::Opened { document: local::empty(), name, drawing: axibridge_document::resolve::Drawing { layers: Vec::new() } };
+                let _ = report.send(Ok(Start::Document(opened)));
                 wake.request_repaint();
             });
             started

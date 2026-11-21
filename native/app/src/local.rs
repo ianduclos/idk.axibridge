@@ -11,19 +11,25 @@
 //! `Outcome::Drawing`; the release stores one operation, one undo step. Interactive resolves
 //! are Fast; about a second after the last change the Exact drawing replaces it.
 //!
-//! Not in this build: saving (the app says so), plotting, recoveries, and editing a layer
-//! whose generator or effects the Rust engine lacks (the operation is refused with the reason).
+//! File work (stage 2 of `native/DOCUMENT.md`) runs on the document host: Open (a `.axibridge`
+//! package, an old project folder imported as a new untitled document, or an untitled package),
+//! New, Save, Save As, the recovery offers' answers, and a recovery point every 30 s while there
+//! is unkept work, in the document's package or, never saved, in `CONFIG_DIR/untitled`. The
+//! window offers those points back (`file.rs`): the timer and the offers come together.
+//!
+//! Not in this build: plotting, and editing a layer whose generator or effects the Rust engine
+//! lacks (the operation is refused with the reason). An old folder the Rust engine cannot
+//! resolve is opened in engine mode instead, as in stage 1.
 
 use crate::canvas::{Plot, plot_of};
-use crate::server::{Asset, Bed, Catalog, Change, Module, Modules, Outcome, Pen, Pick, Preview, Project, Resolved, ResolvedLayer, ResolvedPath};
-use axibridge_document::host::{Command, Event, Handle, Remote};
+use crate::server::{Asset, Bed, Catalog, Change, FileOp, Module, Modules, Outcome, Pen, Pick, Preview, Project, Resolved, ResolvedLayer, ResolvedPath};
+use axibridge_document::host::{Command, Event, Handle, HostOptions, Remote};
 use axibridge_document::model::{State, get_str, id_of, source_type};
 use axibridge_document::resolve::Drawing;
 use axibridge_document::{Document, import};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
 /// `CONFIG_DIR` as the engine reads it.
@@ -48,17 +54,38 @@ pub fn projects_root() -> PathBuf {
     }
 }
 
-/// The saved projects, by name: folders of the projects folder with a `project.json`.
+/// The saved projects, by name: documents (`NAME.axibridge`) and old project folders (`NAME/project.json`) of the
+/// projects folder, each name once (a document and its old folder share one).
 pub fn project_names() -> Vec<String> {
-    let mut out: Vec<String> = std::fs::read_dir(projects_root())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.path().join("project.json").is_file())
-        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .collect();
-    out.sort();
+    let mut out: Vec<String> = axibridge_document::file::openable(&projects_root()).into_iter().map(|(name, _, _)| name).collect();
+    out.dedup();
     out
+}
+
+/// The path a name or a path opens: `axibridge_document::file::path_for` in the projects folder.
+pub fn path_for(name: &str) -> Option<PathBuf> {
+    axibridge_document::file::path_for(&projects_root(), name)
+}
+
+/// Recently opened and saved documents (`CONFIG_DIR/recent.json`), newest first, those still there.
+pub fn recent() -> Vec<PathBuf> {
+    let text = std::fs::read_to_string(config_dir().join("recent.json")).unwrap_or_default();
+    let list: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
+    list.into_iter().map(PathBuf::from).filter(|p| p.exists()).collect()
+}
+
+/// Puts `path` first in the recent list (ten kept). Written by rename; losing it loses a menu, not work.
+pub fn remember(path: &Path) {
+    let mut list = recent();
+    list.retain(|p| p != path);
+    list.insert(0, path.to_path_buf());
+    list.truncate(10);
+    let text = serde_json::to_string(&list).unwrap_or_else(|_| "[]".into());
+    let dir = config_dir();
+    let tmp = dir.join("recent.json.tmp");
+    if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, dir.join("recent.json"));
+    }
 }
 
 /// The machine pen library (`CONFIG_DIR/pens.json`), as `Pen.model_dump()`s.
@@ -118,31 +145,13 @@ pub struct Opened {
     pub drawing: Drawing,
 }
 
-/// Imports `<projects folder>/<name>` and resolves it once: a project the Rust engine cannot
-/// resolve is refused with the reason, for the caller to open in engine mode instead.
-pub fn open(name: &str) -> Result<Opened, String> {
-    let dir = projects_root().join(crate::file::folder_of(name));
-    open_dir(&dir).map(|(document, drawing)| Opened { name: name.to_owned(), document, drawing })
-}
-
-pub fn open_dir(dir: &Path) -> Result<(Document, Drawing), String> {
-    if !dir.join("project.json").is_file() {
-        return Err(format!("no project at {}", dir.display()));
-    }
-    let document = import::import_folder(dir, pen_library())?;
-    let mut resolver = axibridge_engine::compose::Resolver::new(axibridge_engine::compose::ResolveOptions::fast())?;
-    match axibridge_document::resolve::resolve(document.state(), &document.pens, &document.unreadable, &mut resolver, None)? {
-        Ok(drawing) => Ok((document, drawing)),
-        Err(what) => Err(format!("needs the Python engine: {}", what.join(", "))),
-    }
-}
-
-/// An empty, untitled document (File > New in document mode).
+/// An empty, untitled document (File > New in document mode), clean.
 pub fn empty() -> Document {
-    let mut document = Document::new(State::from_python_json(&json!({})).expect("an empty project"));
-    document.pens = pen_library();
-    axibridge_engine::image::assets::store().replace_all(Vec::new());
-    document
+    Document::untitled(pen_library()).unwrap_or_else(|_| {
+        let mut document = Document::new(State::from_python_json(&json!({})).expect("an empty project"));
+        document.pens = pen_library();
+        document
+    })
 }
 
 /// A change shown once its drawing arrives.
@@ -167,8 +176,9 @@ pub struct Worker {
     shown: Option<(u64, State)>,
     /// The newest drawing of each layer, to keep showing what cannot be resolved now.
     last: Option<Drawing>,
-    /// Imports running in the background: their answer arrives here.
-    opening: Option<(Receiver<Result<Opened, (String, String)>>, Instant)>,
+    /// An old folder being opened (its name for engine mode, should the Rust engine not resolve it), and the
+    /// revision it opened as once known.
+    opening: Option<(String, Option<u64>)>,
     /// When the last change was sent, for the status bar's timing.
     sent: Option<Instant>,
     /// Outcomes decided when a change was sent (a refusal), given out at the next poll.
@@ -177,7 +187,14 @@ pub struct Worker {
 
 impl Worker {
     pub fn start(document: Document, wake: impl Fn() + Send + Sync + Clone + 'static) -> Worker {
-        let handle = Handle::start(document, wake);
+        // The recovery timer (30 s; `AXIBRIDGE_RECOVERY_SECONDS` for a scripted check) runs because the window offers
+        // its points back (`file.rs`).
+        let every = std::env::var("AXIBRIDGE_RECOVERY_SECONDS").ok().and_then(|s| s.parse::<f64>().ok()).filter(|s| *s > 0.0);
+        let options = match every {
+            Some(seconds) => HostOptions { recovery_every: Some(std::time::Duration::from_secs_f64(seconds)) },
+            None => HostOptions::default(),
+        };
+        let handle = Handle::start_with(document, wake, options);
         Worker { handle, picks: HashMap::new(), uploads: HashMap::new(), waiting: None, shown: None, last: None, opening: None, sent: None, queued: Vec::new() }
     }
 
@@ -221,6 +238,7 @@ impl Worker {
             Change::Undo => self.apply(json!({ "op": "undo" }), Pick::Keep, None),
             Change::Redo => self.apply(json!({ "op": "redo" }), Pick::Keep, None),
             Change::Open(name) => self.open(name),
+            Change::File(op) => self.file(op),
             Change::Reload | Change::Sync => {
                 self.sent = Some(Instant::now());
                 self.handle.send(Command::Reload { tag: 0 });
@@ -235,8 +253,12 @@ impl Worker {
                     let name = body.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
                     self.open(name);
                 } else if path.starts_with("/api/project/new") {
-                    self.sent = Some(Instant::now());
-                    self.handle.send(Command::Replace { doc: Box::new(empty()), tag: 0 });
+                    self.file(FileOp::New);
+                } else if path.starts_with("/api/project/save") {
+                    match body.get("name").and_then(Value::as_str) {
+                        Some(name) => self.file(FileOp::SaveAs { path: save_path(name), replace: true }),
+                        None => self.file(FileOp::Save),
+                    }
                 } else {
                     match axibridge_document::http::op_of(method, &path, &body) {
                         Ok(op) => self.apply(op, pick, Some(what)),
@@ -248,13 +270,42 @@ impl Worker {
         None
     }
 
-    /// Imports a saved project in the background.
+    /// Opens a saved project by name (or path) on the host: its document when it has one, else its old folder.
     fn open(&mut self, name: String) {
-        let (report, answer) = channel();
-        std::thread::spawn(move || {
-            let _ = report.send(open(&name).map_err(|why| (name.clone(), why)));
-        });
-        self.opening = Some((answer, Instant::now()));
+        match path_for(&name) {
+            Some(path) => {
+                if path.join("project.json").is_file() {
+                    self.opening = Some((name, None));
+                }
+                self.file(FileOp::Open(path));
+            }
+            None => self.queued.push(Outcome::Failed(format!("no document or project called {name} in {}", projects_root().display()))),
+        }
+    }
+
+    /// A file command on the host.
+    fn file(&mut self, op: FileOp) {
+        self.sent = Some(Instant::now());
+        let command = match op {
+            FileOp::New => Command::New { tag: 0 },
+            FileOp::Open(path) => {
+                if path.join("project.json").is_file() && self.opening.is_none() {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    self.opening = Some((name, None));
+                }
+                Command::Open { path, tag: 0 }
+            }
+            FileOp::Save => Command::Save { tag: 0 },
+            FileOp::SaveAs { path, replace } => Command::SaveAs { path, replace, tag: 0 },
+            FileOp::Restore => Command::RestoreRecovery { tag: 0 },
+            FileOp::Discard => Command::DiscardRecovery { tag: 0 },
+            FileOp::Refresh => Command::Refresh { layers: None, tag: 0 },
+            FileOp::Checkpoint => {
+                self.handle.send(Command::Checkpoint { reply: None });
+                return;
+            }
+        };
+        self.handle.send(command);
     }
 
     pub fn preview(&mut self, preview: Preview) {
@@ -265,21 +316,17 @@ impl Worker {
     /// The outcomes since the last call, in order.
     pub fn poll(&mut self) -> Vec<Outcome> {
         let mut out: Vec<Outcome> = std::mem::take(&mut self.queued);
-        if let Some((answer, _)) = &self.opening {
-            if let Ok(result) = answer.try_recv() {
-                self.opening = None;
-                match result {
-                    Ok(opened) => {
-                        self.sent = Some(Instant::now());
-                        self.handle.send(Command::Replace { doc: Box::new(opened.document), tag: 0 });
-                    }
-                    Err((name, why)) => out.push(Outcome::Fallback(name, why)),
-                }
-            }
-        }
         for event in self.handle.poll() {
             match event {
-                Event::Changed { rev, state, what, answer, dirty, tag, external, .. } => {
+                Event::Changed { rev, state, what, answer, dirty, tag, external, file, .. } => {
+                    out.push(Outcome::File(file));
+                    if what == "opened" {
+                        // An old folder's import: its first resolve decides whether it stays a document.
+                        match self.opening.as_mut() {
+                            Some((_, at)) if at.is_none() => *at = Some(rev),
+                            _ => self.opening = None,
+                        }
+                    }
                     let (pick, word) = self.picks.remove(&tag).map_or((None, None), |(p, w)| (Some(p), w));
                     let select = pick.and_then(|pick| pick.ids(&answer));
                     let (what, select) = if external { ("synced", None) } else { (word.unwrap_or(what), select) };
@@ -299,6 +346,9 @@ impl Worker {
                             out.push(Outcome::Drawing { plot, note: format!("preview {:.0} ms", seconds * 1000.0) });
                         }
                         continue;
+                    }
+                    if self.opening.as_ref().is_some_and(|(_, at)| *at == Some(rev)) {
+                        self.opening = None;
                     }
                     match self.waiting.take() {
                         Some(w) if w.rev == rev => {
@@ -320,6 +370,12 @@ impl Worker {
                     }
                 }
                 Event::Unsupported { rev, what } => {
+                    if let Some((name, _)) = self.opening.take_if(|(_, at)| *at == Some(rev)) {
+                        // As in stage 1: an old folder the Rust engine cannot resolve opens in engine mode.
+                        self.waiting = None;
+                        out.push(Outcome::Fallback(name, format!("needs the Python engine: {}", what.join(", "))));
+                        continue;
+                    }
                     let note = format!("not resolvable in this build ({}): the last drawing stays", what.join(", "));
                     match self.waiting.take() {
                         Some(w) if w.rev == rev => {
@@ -338,8 +394,17 @@ impl Worker {
                     self.picks.remove(&tag);
                     out.push(Outcome::Failed(error));
                 }
-                // File work (stage 2): this build sends no file commands yet.
-                Event::File { .. } => {}
+                Event::File { what, info, .. } => {
+                    if let Some(file) = info.get("file") {
+                        out.push(Outcome::File(file.clone()));
+                    }
+                    if what == "saved" {
+                        if let Some(path) = info.get("path").and_then(Value::as_str) {
+                            remember(Path::new(path));
+                        }
+                    }
+                    out.push(Outcome::FileDone(what, info));
+                }
             }
         }
         out
@@ -354,14 +419,14 @@ impl Worker {
         project.dirty = w.dirty;
         let plot = plot_for(&w.state, drawing, Some(&project));
         let lists = w.lists.then(|| (pens_of(&w.state), assets()));
-        let projects = matches!(w.what, "opened" | "reloaded" | "new project").then(project_names);
+        let projects = matches!(w.what, "opened" | "reloaded" | "new project" | "saved").then(project_names);
         self.shown = Some((w.rev, w.state));
         let mut seconds = w.started.elapsed().as_secs_f64();
         if note.is_some() {
             seconds = 0.0;
         }
         let what = w.what;
-        let note = note.or_else(|| (what == "opened").then(|| format!("opened as a document ({:.0} ms); this build does not save", seconds * 1000.0)));
+        let note = note.or_else(|| (what == "opened").then(|| format!("opened ({:.0} ms)", seconds * 1000.0)));
         let outcome = Outcome::Project { project, plot, what, seconds, lists, select: w.select, projects };
         match note {
             Some(note) => Outcome::Then(Box::new(outcome), note),
@@ -444,4 +509,9 @@ pub fn resolved_of(state: &State, drawing: &Drawing, library: &[Value]) -> Resol
 /// The catalog the inspector's pickers read in document mode.
 pub fn catalog(state: &State) -> Catalog {
     Catalog { pens: pens_of(state), assets: assets(), fonts: Vec::new(), hands: None }
+}
+
+/// Where Save As puts a document called `name`: `<projects folder>/<name>.axibridge` (D2 (a)).
+pub fn save_path(name: &str) -> PathBuf {
+    projects_root().join(format!("{}.{}", crate::file::folder_of(name), axibridge_document::file::EXTENSION))
 }

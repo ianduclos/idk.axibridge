@@ -74,6 +74,10 @@ pub enum Command {
     /// Writes a recovery point now if there is unkept work (a signal handler's call);
     /// answered on `reply` when given.
     Checkpoint { reply: Option<Sender<Result<Value, String>>> },
+    /// Runs `command` and answers on `reply` with what it produced: the `Failed` event's error,
+    /// else a summary of its event (or of the file facts when it sent its events itself, as
+    /// Open does). For callers on other threads that must wait (the control channel).
+    Then { command: Box<Command>, reply: Sender<Result<Value, String>> },
     /// From the resolver: an exact drawing of `rev` is published.
     #[doc(hidden)]
     Landed { rev: u64 },
@@ -202,6 +206,14 @@ impl Remote {
         let (reply, answer) = channel();
         self.commands.send(Command::Remote { op, reply }).map_err(|_| "the document host has stopped".to_string())?;
         answer.recv_timeout(Duration::from_secs(120)).map_err(|_| "the document host did not answer".to_string())?
+    }
+
+    /// A file command (Open, New, Save, Save As, the recovery answers) after everything
+    /// queued before it; blocks until the host has done it (`Command::Then`).
+    pub fn file(&self, command: Command, timeout: Duration) -> Result<Value, String> {
+        let (reply, answer) = channel();
+        self.commands.send(Command::Then { command: Box::new(command), reply }).map_err(|_| "the document host has stopped".to_string())?;
+        answer.recv_timeout(timeout).map_err(|_| "the document host did not answer".to_string())?
     }
 
     /// A recovery point now, if there is unkept work; blocks until it is on disk (a signal
@@ -537,8 +549,9 @@ impl Host {
             }
             None => post(&self.shared, rev, self.doc.state().clone(), false),
         }
-        if let (Some(dir), true) = (self.doc.imported_from.clone(), self.doc.path().is_none() && self.doc.disk.untitled.is_none()) {
-            if attach_history && dir.join("history").is_dir() {
+        let attach = (attach_history || std::mem::take(&mut self.doc.disk.history_pending)) && self.doc.path().is_none() && self.doc.disk.untitled.is_none();
+        if let (Some(dir), true) = (self.doc.imported_from.clone(), attach) {
+            if dir.join("history").is_dir() {
                 let serial = self.serial;
                 let current = self.doc.state().clone();
                 let to_host = self.shared.to_host.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -569,8 +582,9 @@ impl Host {
         match result {
             Ok(report) => {
                 if self.doc.rev() != rev_before {
-                    // Save As renamed the project: one undo step, shown as any edit.
-                    let event = self.changed("renamed", None, Value::Null, 0, false, Some(json!({"op": "update_project", "patch": {"name": self.doc.title()}})));
+                    // Save As renamed the project: one undo step, shown as any edit, under the save's word (the
+                    // window shows it after the save is done).
+                    let event = self.changed("saved", None, Value::Null, 0, false, Some(json!({"op": "update_project", "patch": {"name": self.doc.title()}})));
                     self.send(event);
                     post(&self.shared, self.doc.rev(), self.doc.state().clone(), false);
                 }
@@ -646,6 +660,10 @@ fn host_loop(doc: Document, inbox: Receiver<Command>, report: Sender<Event>, sha
             }
         };
         let shared = Arc::clone(&host.shared);
+        let (command, then) = match command {
+            Command::Then { command, reply } => (*command, Some(reply)),
+            other => (other, None),
+        };
         let event = match command {
             Command::Apply { op, tag } => {
                 let bound = crate::replay::bind(&host.doc, &op);
@@ -792,6 +810,10 @@ fn host_loop(doc: Document, inbox: Receiver<Command>, report: Sender<Event>, sha
                     None => r.err().map(|error| Event::Failed { error: format!("recovery point: {error}"), tag: 0 }),
                 }
             }
+            Command::Then { reply, .. } => {
+                let _ = reply.send(Err("a Then inside a Then".into()));
+                None
+            }
             Command::Landed { rev } => host.landed(rev),
             Command::History { serial, result } => {
                 if serial != host.serial {
@@ -808,6 +830,18 @@ fn host_loop(doc: Document, inbox: Receiver<Command>, report: Sender<Event>, sha
                 }
             }
         };
+        if let Some(reply) = then {
+            let answer = match &event {
+                Some(Event::Failed { error, .. }) => Err(error.clone()),
+                Some(e) => {
+                    let mut d = describe(e);
+                    d["file"] = file_info(&host.doc);
+                    Ok(d)
+                }
+                None => Ok(json!({"rev": host.doc.rev(), "file": file_info(&host.doc)})),
+            };
+            let _ = reply.send(answer);
+        }
         if let Some(event) = event {
             if !host.send(event) {
                 return;

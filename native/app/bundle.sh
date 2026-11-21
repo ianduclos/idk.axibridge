@@ -34,7 +34,53 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
+	<!-- The document type (native/DOCUMENT.md D10; extension and kind name, D1 (a)): an .axibridge package,
+	     one file in Finder once Launch Services knows the app. Until then it shows as a folder. Whether a
+	     double-clicked document reaches the window is risk H5: winit delivers no open-file event (DOCUMENT.md). -->
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>local.axibridge.project</string>
+			<key>UTTypeDescription</key>
+			<string>AxiBridge Project</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.package</string>
+				<string>public.composite-content</string>
+			</array>
+			<key>UTTypeIconFile</key>
+			<string>AxiBridge.icns</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>axibridge</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>AxiBridge Project</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSTypeIsPackage</key>
+			<true/>
+			<key>CFBundleTypeIconFile</key>
+			<string>AxiBridge.icns</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>local.axibridge.project</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
 PLIST
+plutil -lint "$APP/Contents/Info.plist"
 echo "built $PWD/$APP"

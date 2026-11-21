@@ -13,7 +13,17 @@
 //!   doc.apply {op, ...}                                         one document operation, as the owner's own
 //!   doc.request {method, path, body?}                           an engine HTTP edit, as that operation
 //!   doc.catalog                                                 every module's form
-//!   doc.log                                                     the operations committed since the import
+//!   doc.log                                                     the operations committed since the open
+//!   doc.file                                                    path, title, dirty, read-only, recovery offer,
+//!                                                               proposed path, and what the projects folder holds
+//!   doc.save                                                    saves over the document's package
+//!   doc.save_as {name | path, replace?}                         saves as <projects folder>/<name>.axibridge (or path)
+//!   doc.open {name | path, recovery_action?}                    a document, an old project folder, an untitled package
+//!   doc.new {recovery_action?}                                  a new empty document
+//!
+//! `doc.open` and `doc.new` refuse to replace unkept work unless `recovery_action` says what happens to it, as the
+//! engine's `_guard_replacement` does: `save` (saved first; refused for a document with no file yet), `recover` (a
+//! recovery point first, offered when it is opened again) or `discard`.
 //!   methods                                                     this list
 //!
 //! The `doc.*` methods are the agents' door to the open document (DOCUMENT.md decision D11):
@@ -41,6 +51,7 @@
 //! settling when it starts; and at its end the replies waiting on injected input are answered and
 //! the pictures that are due are issued.
 
+use axibridge_document::host::Command;
 use craft::automation::args::{ControlOptions, EnvNames, FlagNames, Source, Sources, USAGE_EXIT_CODE};
 use craft::automation::control::{ControlChannel, ControlRequest, Reply};
 use craft::automation::screenshot::{Finished, settle_ms};
@@ -55,16 +66,21 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Every method the channel answers; anything else is an error reply that names these.
-const METHODS: [&str; 19] = [
+const METHODS: [&str; 24] = [
     "app.bench",
     "app.command",
     "app.quit",
     "app.window",
     "doc.apply",
     "doc.catalog",
+    "doc.file",
     "doc.log",
+    "doc.new",
+    "doc.open",
     "doc.request",
     "doc.resolved",
+    "doc.save",
+    "doc.save_as",
     "doc.state",
     "methods",
     "ui.click",
@@ -472,6 +488,65 @@ fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value
             Ok(json!({ "modules": { "sources": c.sources, "effects": c.effects } }))
         }
         "doc.log" => Ok(json!(doc.published().log)),
+        "doc.file" => {
+            let p = doc.published();
+            let root = crate::local::projects_root();
+            let documents: Vec<Value> = axibridge_document::file::openable(&root)
+                .into_iter()
+                .map(|(name, path, is_doc)| json!({ "name": name, "path": path, "document": is_doc }))
+                .collect();
+            Ok(json!({ "file": p.file, "rev": p.rev, "projects_root": root, "documents": documents }))
+        }
+        "doc.save" => file(doc, Command::Save { tag: 0 }),
+        "doc.save_as" => {
+            let path = match (params.get("path").and_then(Value::as_str), params.get("name").and_then(Value::as_str)) {
+                (Some(path), _) => std::path::PathBuf::from(path),
+                (None, Some(name)) => crate::local::save_path(name),
+                (None, None) => return Err("`name` or `path` is required".into()),
+            };
+            let replace = params.get("replace").and_then(Value::as_bool).unwrap_or(false);
+            file(doc, Command::SaveAs { path, replace, tag: 0 })
+        }
+        "doc.open" | "doc.new" => {
+            let then = if method == "doc.new" {
+                Command::New { tag: 0 }
+            } else {
+                let path = match (params.get("path").and_then(Value::as_str), params.get("name").and_then(Value::as_str)) {
+                    (Some(path), _) => std::path::PathBuf::from(path),
+                    (None, Some(name)) => crate::local::path_for(name).ok_or_else(|| format!("no document or project called {name}"))?,
+                    (None, None) => return Err("`name` or `path` is required".into()),
+                };
+                Command::Open { path, tag: 0 }
+            };
+            settle_unkept(doc, params.get("recovery_action").and_then(Value::as_str))?;
+            file(doc, then)
+        }
         other => Err(format!("unknown method `{other}`")),
+    }
+}
+
+/// A file command on the document host, waited for (`Remote::file`).
+fn file(doc: &axibridge_document::host::Remote, command: Command) -> Result<Value, String> {
+    doc.file(command, std::time::Duration::from_secs(120))
+}
+
+/// Unkept work before a replacement: refused without a `recovery_action`, else saved, kept as a recovery point, or
+/// discarded with its recovery points (the engine's `_guard_replacement` and its three answers).
+fn settle_unkept(doc: &axibridge_document::host::Remote, action: Option<&str>) -> Result<(), String> {
+    if !doc.published().dirty {
+        return Ok(());
+    }
+    match action {
+        None => Err("unsaved work: pass recovery_action \"save\", \"recover\" or \"discard\"".into()),
+        Some("save") => {
+            let has_file = doc.published().file.get("path").is_some_and(|p| p.is_string());
+            if !has_file {
+                return Err("unsaved work in a document with no file yet: doc.save_as it first, or pass \"recover\" or \"discard\"".into());
+            }
+            file(doc, Command::Save { tag: 0 }).map(drop)
+        }
+        Some("recover") => doc.checkpoint(std::time::Duration::from_secs(60)).map(drop),
+        Some("discard") => file(doc, Command::DiscardRecovery { tag: 0 }).map(drop),
+        Some(other) => Err(format!("recovery_action: \"save\", \"recover\" or \"discard\", not \"{other}\"")),
     }
 }

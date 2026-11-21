@@ -304,10 +304,12 @@ class Run:
         if not os.path.exists(APP):
             raise SystemExit(f"check.py: {os.path.abspath(APP)} is missing; build it first (cargo build --release in native/app)")
         # The upload button's file dialog answers with this file instead of showing a native panel.
-        env = dict(os.environ, AXIBRIDGE_CONFIG_DIR=self.config, AXIBRIDGE_TRACE_POINTER="1", AXIBRIDGE_OPEN_FILE_ANSWER=os.path.join(self.images, IMAGES[2]))
+        env = dict(os.environ, AXIBRIDGE_CONFIG_DIR=self.config, AXIBRIDGE_TRACE_POINTER="1", AXIBRIDGE_OPEN_FILE_ANSWER=os.path.join(self.images, IMAGES[2]),
+                   AXIBRIDGE_RECOVERY_SECONDS="2")
         for name in ("AXIBRIDGE_CONTROL_PORT", "AXIBRIDGE_CONTROL_TOKEN", "AXIBRIDGE_CONTROL_TOKEN_FILE"):
             env.pop(name, None)
-        self.log = open(os.path.join(self.home, "app.log"), "w", encoding="utf-8")
+        # Appended: the document file step starts the app again, more than once.
+        self.log = open(os.path.join(self.home, "app.log"), "a", encoding="utf-8")
         args = [APP, "--port", str(self.engine_port), "--control-port", str(self.control_port), "--control-token-file", self.token_file]
         if self.document:
             args += ["--open", open_name]
@@ -1710,8 +1712,8 @@ def scenario_quit(run):
 
 
 def step_document_file(run):
-    """Document mode: an agent's edit shows at once (`synced`), the window's own edit is not one, the document says
-    it has unkept changes, Save says this build does not save, and undoing back to the opened state is clean again."""
+    """Document mode: an agent's edit shows at once (`synced`), the window's own edit is not one, and the document
+    says it has unkept changes."""
     target = run.ids[POLYGON]
     rev = run.engine.rev()
     run.engine.request("PATCH", f"/api/layers/{target}", {"name": "Synced polygon"})
@@ -1723,16 +1725,124 @@ def step_document_file(run):
     wait("visible false", lambda: run.engine.layer(target)["visible"] is False)
     status_is(run, "visibility")
     check(run.inspect()["dirty"] is True, "the document does not say it has unkept changes")
-    run.call("app.command", {"id": "axibridge.save"})
-    state = run.settled(lambda s: "does not save" in s["status"], "Save to say this build does not save")
-    check(state["dirty"] is True, "Save cleared the unkept state without saving")
-    folder = os.path.join(run.projects, FIXTURE)
-    with open(os.path.join(folder, "project.json"), encoding="utf-8") as handle:
-        on_disk = json.load(handle)
-    check(next(l for l in on_disk["layers"] if l["id"] == target)["visible"] is True, "the document wrote into the old folder")
     run.click(*eye_of(row_of(run.inspect(), "Layers", POLYGON)))
     wait("visible true", lambda: run.engine.layer(target)["visible"] is True)
-    return "agent rename shown as `synced`, one step; own eye `visibility`, unkept; Save refused plainly; the old folder untouched"
+    return "agent rename shown as `synced`, one step; own eye `visibility`, unkept"
+
+
+def doc_view(run):
+    """The document as a reopen must give it back: the project (without the session's rev) and the exact drawing."""
+    state = run.call("doc.state")
+    project = dict(state["project"])
+    project.pop("edit_rev", None)
+    project.pop("dirty", None)
+    resolved = run.engine.resolved(exact=True)
+    return project, {layer["id"]: layer["sha"] for layer in resolved["layers"]}, state
+
+
+def doc_file(run):
+    return run.call("doc.file")["file"]
+
+
+def offer_dialog(run, timeout=30.0):
+    return run.settled(lambda s: in_dialog(s, "Restore unsaved work?"), "the recovery offer", timeout=timeout)
+
+
+def step_document_save_reopen(run):
+    """Document mode, the file path: an edit, Save (no file yet: Save As proposes the folder's name), the package in
+    the isolated projects folder; quit, start again on the document: the same project and the same exact drawing,
+    clean, and undo goes on past the reopen. Then unkept work kept by the recovery timer survives a kill -9 and is
+    offered at the next start (Restore, then Save); unkept work at a SIGTERM is kept by the signal handler and offered
+    (Discard)."""
+    target = run.ids[POLYGON]
+    old_folder = os.path.join(run.projects, FIXTURE)
+    with open(os.path.join(old_folder, "project.json"), encoding="utf-8") as handle:
+        folder_before = handle.read()
+    run.click(*eye_of(row_of(run.inspect(), "Layers", POLYGON)))
+    wait("visible false", lambda: run.engine.layer(target)["visible"] is False)
+    run.settled(lambda s: s["dirty"] is True, "unkept after the eye")
+    proposed = doc_file(run)["proposed"]
+    check(proposed == os.path.join(run.projects, f"{FIXTURE}.axibridge"), f"Save proposes {proposed}, not beside the old folder")
+    run.call("app.command", {"id": "axibridge.save"})
+    state = run.settled(lambda s: in_dialog(s, "Save Project As"), "Save of a document with no file to ask for a name")
+    check(any(t["text"] == FIXTURE for t in state["texts"]), f"the Save As prompt does not start on `{FIXTURE}`")
+    run.key("A", command=True)
+    run.call("ui.type", {"text": "check-doc"})
+    run.key("Enter")
+    package = os.path.join(run.projects, "check-doc.axibridge")
+    run.settled(lambda s: s["project"] == "check-doc" and s["status"].startswith("saved") and not s["dirty"], "saved as check-doc")
+    check(os.path.isfile(os.path.join(package, "document.json")), f"no document at {package}")
+    # Dirty is by content: the eye on is unkept, the eye off again is the saved document, clean.
+    run.click(*eye_of(row_of(run.inspect(), "Layers", POLYGON)))
+    run.settled(lambda s: s["dirty"] is True, "unkept after the eye on")
+    run.click(*eye_of(row_of(run.inspect(), "Layers", POLYGON)))
+    run.settled(lambda s: s["dirty"] is False, "clean again with the saved content")
+    run.shot("saved-document")
+    # The package's drawing is the exact one before the window goes (a save right after an edit is rewritten).
+    saved_project, saved_drawing, _ = doc_view(run)
+
+    def drawing_settled():
+        with open(os.path.join(package, "document.json"), encoding="utf-8") as handle:
+            resolved = json.load(handle).get("resolved") or {}
+        return resolved.get("exactness") == "exact" and not resolved.get("stale")
+    wait("the package's exact drawing", drawing_settled, timeout=30)
+    with open(os.path.join(old_folder, "project.json"), encoding="utf-8") as handle:
+        check(handle.read() == folder_before, "the save wrote into the old folder")
+    # Quit, start again on the document.
+    run.call("app.quit")
+    run.app.wait(20)
+    run.start(open_name="check-doc")
+    run.settled(lambda s: s["project"] == "check-doc" and find(s, "Layers", POLYGON) and s["status"].startswith("opened"), "the document reopened")
+    project, drawing, state = doc_view(run)
+    check(project == saved_project, f"the reopened project differs: {first_difference(saved_project, project)}")
+    check(drawing == saved_drawing, "the reopened exact drawing differs from the saved one")
+    check(state["dirty"] is False and state["can_undo"] is True, f"reopened: dirty {state['dirty']}, can_undo {state['can_undo']}")
+    run.shot("reopened-document")
+    # Undo past the reopen: first the Save As rename (one undo step, as the engine's Save with a new name), then the
+    # eye, the edit before the save.
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the rename undone", lambda: run.engine.project()["name"] == FIXTURE)
+    run.call("app.command", {"id": "edit.undo"})
+    wait("undo past the reopen", lambda: run.engine.layer(target)["visible"] is True)
+    run.settled(lambda s: s["dirty"] is True, "unkept after the undo")
+    unkept, _, _ = doc_view(run)
+    # The recovery timer (2 s in the check) keeps it; a kill -9 loses nothing kept.
+    recovery = os.path.join(package, "recovery.json")
+    wait("a recovery point by the timer", lambda: os.path.isfile(recovery), timeout=20)
+    time.sleep(0.5)
+    run.app.kill()
+    run.app.wait(10)
+    run.start(open_name="check-doc")
+    state = offer_dialog(run)
+    run.shot("recovery-offer")
+    run.click(*centre(in_dialog(state, "Restore")[0]))
+    run.settled(lambda s: not in_dialog(s, "Restore unsaved work?") and s["dirty"] is True, "the recovered work, unkept")
+    wait("the polygon's eye restored", lambda: run.engine.layer(target)["visible"] is True)
+    restored, _, _ = doc_view(run)
+    check(restored == unkept, f"the restored project differs from the unkept one: {first_difference(unkept, restored)}")
+    run.call("app.command", {"id": "axibridge.save"})
+    run.settled(lambda s: s["status"].startswith("saved") and not s["dirty"], "Save after Restore")
+    check(not os.path.exists(recovery), "Save left the recovery point")
+    # Unkept work at a SIGTERM: the signal handler writes the point; Discard drops it.
+    run.click(*eye_of(row_of(run.inspect(), "Layers", POLYGON)))
+    wait("visible false again", lambda: run.engine.layer(target)["visible"] is False)
+    run.settled(lambda s: s["dirty"] is True, "unkept before the SIGTERM")
+    saved_mtime = os.path.getmtime(os.path.join(package, "document.json"))
+    if os.path.exists(recovery):
+        os.utime(recovery, (0, 0))
+    run.app.send_signal(signal.SIGTERM)
+    code = run.app.wait(20)
+    check(code == 128 + signal.SIGTERM, f"exit {code} after SIGTERM, not {128 + signal.SIGTERM}")
+    check(os.path.isfile(recovery) and os.path.getmtime(recovery) > 0, "SIGTERM wrote no recovery point")
+    check(os.path.getmtime(os.path.join(package, "document.json")) == saved_mtime, "the recovery point touched document.json")
+    run.start(open_name="check-doc")
+    state = offer_dialog(run)
+    run.click(*centre(in_dialog(state, "Discard")[0]))
+    run.settled(lambda s: not in_dialog(s, "Restore unsaved work?") and s["dirty"] is False, "Discard: the saved document, clean")
+    check(run.engine.layer(target)["visible"] is True, "Discard did not keep the saved state")
+    check(not os.path.exists(recovery), "Discard left the recovery point")
+    return ("Save As check-doc (proposed beside the folder), eye on/off back to clean, reopened equal (project and exact drawing), undo past the "
+            "reopen; timer point + kill -9 -> offer, Restore equal, Save clears it; SIGTERM -> 143 and a point, Discard")
 
 
 def to_python_request(op):
@@ -1943,9 +2053,10 @@ def step_document_open(run):
 
 
 DOCUMENT_STEPS = {
-    "14 file basics and live sync": [("14 document: agent edit, unkept, no save", step_document_file),
+    "14 file basics and live sync": [("14 document: agent edit, unkept", step_document_file),
                                      ("14b agents through the MCP native target", step_agent),
-                                     ("14c replay on the engine, compared", step_document_replay)],
+                                     ("14c replay on the engine, compared", step_document_replay),
+                                     ("14d document: save, reopen, undo, recovery", step_document_save_reopen)],
     "15 open another project": [("15 document: open another, re-import", step_document_open)],
     "g open project": [("g document: open another, re-import", step_document_open)],
 }

@@ -145,8 +145,8 @@ format is untouched.
 
 Built as `native/DOCUMENT.md` stage 1 describes. To keep in view:
 
-- **Document mode is the app's default and it cannot save yet** (saving is stage 2). `--engine`
-  starts the old path through the Python engine, which saves as before.
+- **Document mode is the app's default.** It saves since stage 2 (below). `--engine` starts the
+  old path through the Python engine, which saves as before.
 - Intermittent check failures (2026-11-20). **Engine mode, step 13, found and fixed (in the check):**
   after Ungroup, undo and redo, the check waited for the engine to have redone and then read the
   Layers panel at once. The engine redoes before the app has read the project and its drawing back
@@ -167,8 +167,39 @@ Built as `native/DOCUMENT.md` stage 1 describes. To keep in view:
   a failure saves `ui.inspect` beside its picture: read those on the next failure.
 - A stale resolve is not cancelled mid-flight; it finishes and is discarded.
 - Opening a project the Rust engine cannot resolve from the Open menu restarts the window in
-  engine mode. An old folder's stored undo history is not imported.
+  engine mode. (An old folder's stored undo history is imported since stage 2.)
 - Tweens in a project with groups do not resolve in Rust yet.
 - Agent operations run on the UI thread. The MCP's `native` target expects the app started with
   `--control-port` (default 2943, token in `~/.axibridge/native-control-token`); the bundle does
   not pass that flag yet.
+
+## Document in Rust, stage two: state after the build (2026-11-20)
+
+Built as `native/DOCUMENT.md` section K describes (phases A, B, C); the full report, with the
+commands run, the tables and the choices made, is `native/document/parity/RESULTS-stage2.md`.
+To keep in view:
+
+- **The file.** A document is a `NAME.axibridge` package: `document.json` plus content-addressed
+  pieces, saved atomically (pieces, a full flush, then `document.json` by rename). Undo and redo
+  stacks and a `saves` entry per Save are kept; browsing versions, named snapshots, thinning, the
+  size cap and garbage collection are stage 3. Nothing deletes a piece yet: leftover temporary
+  files and unreferenced pieces stay until then (`axdoc verify` counts them).
+- **Open from Finder does not work** (risk H5): winit delivers no open-file event; a custom
+  `NSApplicationDelegate` would, but needs objc2 code and a hand test. File > Open is the way in.
+  The bundle registers the document type anyway, so Finder shows a package as one file once
+  Launch Services knows the app.
+- **Recovery** points every 30 s while unkept, on close and on SIGTERM/SIGINT/SIGHUP. A kill -9
+  loses at most the last 30 s. The check proves the offer after a kill -9 and after a SIGTERM.
+- **Agents** save, open and start documents through `doc.save`, `doc.save_as`, `doc.open`,
+  `doc.new`, `doc.file` and the MCP's `native` target. They run on the window's thread, so a
+  large save (anand: about 0.3 s) holds the window that long.
+- **Dirty is by content**, assets included: an edit undone, or a toggle toggled back, is clean.
+- **D6 (a), a module that changed since a save**, keeps the saved drawing for the layers it
+  would change, says so in the status bar and updates on View > Update Drawing or an edit of
+  that layer. Only tested with a doctored package: no module has changed since packages exist.
+- **Save As renames the project** to the file's name, one undo step, as the web app's Save with
+  a new name does; Save As over another document asks first.
+- **Open Recent** lists documents opened or saved in this app (`CONFIG_DIR/recent.json`); the
+  Open dialog lists the projects folder's documents and old folders.
+- Intermittent check failures, as before: canvas clicks that do not take (one run of the first
+  five stopped at step 12; the step passed in the next run).

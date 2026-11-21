@@ -58,6 +58,9 @@ pub struct FileState {
     pub recovery: Option<RecoveryInfo>,
     /// Content id of the last recovery point written, so a timer writes only new work.
     pub last_point: Option<Hash>,
+    /// Opened from an old folder whose stored history the host is still to read and attach
+    /// (`import::folder_history`, after the drawing is shown).
+    pub history_pending: bool,
     lock: Option<Lock>,
     untitled_lock: Option<Lock>,
 }
@@ -73,6 +76,57 @@ impl UntitledOffer {
     pub fn to_json(&self) -> Value {
         json!({"path": self.path, "recovery": self.info.to_json()})
     }
+}
+
+/// Removes an untitled package without opening it (the start offer's Start fresh). Refused
+/// for anything outside the untitled store and for a package another app holds.
+pub fn discard_untitled(path: &FsPath) -> Result<(), String> {
+    if !path.starts_with(untitled_dir()) || path.extension().is_none_or(|x| x != EXTENSION) {
+        return Err(format!("{} is not in the untitled store", path.display()));
+    }
+    let _lock = package::lock(path)?.ok_or("another app has that untitled document open")?;
+    fs::remove_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// What a projects folder offers to open: every document package (`NAME.axibridge`) and
+/// every old project folder (`NAME/project.json`), sorted by name; (name, path, is_document).
+pub fn openable(root: &FsPath) -> Vec<(String, PathBuf, bool)> {
+    let mut out: Vec<(String, PathBuf, bool)> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            if is_package(&p) && p.extension().is_some_and(|x| x == EXTENSION) {
+                Some((p.file_stem()?.to_string_lossy().into_owned(), p, true))
+            } else if is_old_folder(&p) {
+                Some((name, p, false))
+            } else {
+                None
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0).then(b.2.cmp(&a.2)));
+    out
+}
+
+/// The path a name opens in a projects folder: `NAME.axibridge` when that document exists
+/// (it is the newer of the two), else the old folder `NAME`; an absolute path as it is.
+pub fn path_for(root: &FsPath, name: &str) -> Option<PathBuf> {
+    let p = FsPath::new(name);
+    if p.is_absolute() {
+        return p.exists().then(|| p.to_path_buf());
+    }
+    let doc = root.join(format!("{name}.{EXTENSION}"));
+    if is_package(&doc) {
+        return Some(doc);
+    }
+    let folder = root.join(name);
+    if is_old_folder(&folder) || is_package(&folder) {
+        return Some(folder);
+    }
+    None
 }
 
 /// Every untitled document with a recovery point that no running app holds, newest first.
@@ -116,6 +170,7 @@ impl Document {
         if is_old_folder(path) {
             let mut doc = crate::import::import_folder(path, pens)?;
             doc.disk.saved = Some(package::content_id(&doc)?);
+            doc.disk.history_pending = path.join("history").is_dir();
             return Ok(doc);
         }
         if !is_package(path) && path.starts_with(untitled_dir()) && path.join(package::RECOVERY).is_file() {
@@ -274,9 +329,21 @@ impl Document {
     /// Writes a recovery point when there is work no save or earlier point holds (D7). Into
     /// the document's own package, or, never saved or read-only, into its untitled package
     /// (made on the first point, locked while this document is open). Returns where.
+    ///
+    /// Clean again (the work undone or toggled back to the saved state) with a point this session
+    /// wrote still in the package: that point holds work nobody has any more, and would be offered
+    /// on the next open; it is removed. A point an earlier session left is never touched here.
     pub fn write_recovery_point(&mut self) -> Result<Option<PathBuf>, String> {
         let now = package::content_id(self)?;
-        if self.disk.saved == Some(now) || self.disk.last_point == Some(now) {
+        if self.disk.saved == Some(now) {
+            let stale = self.disk.last_point.is_some_and(|p| Some(p) != self.disk.saved);
+            if let (true, Some(path), false) = (stale, &self.disk.path, self.disk.read_only) {
+                package::remove_recovery(path)?;
+                self.disk.last_point = self.disk.saved;
+            }
+            return Ok(None);
+        }
+        if self.disk.last_point == Some(now) {
             return Ok(None);
         }
         let dir = match (&self.disk.path, self.disk.read_only) {
@@ -315,14 +382,14 @@ impl Document {
         Ok(())
     }
 
-    /// Discard of the recovery offer, or of this never-saved document's untitled package:
-    /// `recovery.json` is removed (its pieces stay until stage 3's GC); an untitled package is
-    /// removed whole, the one deletion stage 2 makes.
+    /// Discard of the recovery offer, or of the unkept work (the unkept-work question's
+    /// Discard): the package's `recovery.json` is removed (its pieces stay until stage 3's GC)
+    /// unless the package is open read-only (another app's point); a never-saved document's
+    /// untitled package is removed whole, the one deletion stage 2 makes.
     pub fn discard_recovery(&mut self) -> Result<(), String> {
-        if let Some(path) = &self.disk.path {
-            if self.disk.recovery.take().is_some() {
-                package::remove_recovery(path)?;
-            }
+        self.disk.recovery = None;
+        if let (Some(path), false) = (&self.disk.path, self.disk.read_only) {
+            package::remove_recovery(path)?;
         }
         if let Some(u) = self.disk.untitled.take() {
             self.disk.untitled_lock = None;
@@ -441,6 +508,26 @@ mod tests {
         drop(o);
         let o = Document::open(&path, Vec::new()).unwrap();
         assert!(o.disk.recovery.is_none());
+        drop(o);
+        // Work written as a point, then undone back to the saved state: the point goes with it.
+        let mut d = Document::open(&path, Vec::new()).unwrap();
+        let patch: Obj = serde_json::from_value(json!({"name": "brief"})).unwrap();
+        d.patch_layer("aaaaaaaa", &patch).unwrap();
+        assert!(d.write_recovery_point().unwrap().is_some());
+        assert!(path.join(package::RECOVERY).exists());
+        d.undo().unwrap();
+        assert_eq!(d.write_recovery_point().unwrap(), None);
+        assert!(!path.join(package::RECOVERY).exists(), "a point of undone work stayed");
+        drop(d);
+        // A point an earlier session left (not taken yet) is kept while this one stays clean.
+        let mut e = Document::open(&path, Vec::new()).unwrap();
+        e.patch_layer("aaaaaaaa", &patch).unwrap();
+        e.write_recovery_point().unwrap();
+        drop(e);
+        let mut f = Document::open(&path, Vec::new()).unwrap();
+        assert!(f.disk.recovery.is_some());
+        assert_eq!(f.write_recovery_point().unwrap(), None);
+        assert!(path.join(package::RECOVERY).exists(), "an earlier session's point was removed");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

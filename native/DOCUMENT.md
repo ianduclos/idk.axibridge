@@ -49,6 +49,8 @@ takes a feature away.
 
 ### Stage 1: the document in memory
 
+**Built 2026-11-20** (`native/BACKLOG.md` "stage one").
+
 A `Document` type in a new crate, the edit operations the app performs today (section B, table
 B3), undo/redo with Python's semantics, in-process resolve on a worker thread, a module catalog
 so the inspector renders without Python. Opened by importing an old project folder; never saved.
@@ -66,6 +68,10 @@ so the inspector renders without Python. Opened by importing an old project fold
   parity on copies of all 26 real projects through the document, not just the loader.
 
 ### Stage 2: the file
+
+**Built 2026-11-20** (section K, phases A to C; report: `native/document/parity/RESULTS-stage2.md`,
+state and open items: `native/BACKLOG.md` "stage two"). Not done from the list below: opening
+from Finder (H5).
 
 The package format (section D): New, Open, Save, Save As, the unkept-work question, recovery points
 inside the document, the recovery offer, import of old projects as new documents, the last
@@ -780,6 +786,16 @@ and plot options are document state. Estimates (`/api/plan`) follow the same pat
 5. **Opening a document from Finder.** Whether the Craft framework's winit fork delivers macOS's
    open-file event is unknown. Retire with a one-day spike at the start of stage 2; the fallback is
    File > Open only, which still works.
+   **Answered 2026-11-20 (stage 2 spike, time-boxed, from source):** it does not. The pinned winit
+   (`storytold/winit@a517b38`) has no open-file or open-URL event; `src/platform/macos.rs` says
+   winit registers no application delegate and shows how an app registers its own with
+   `application:openURLs:` (objc2 `declare_class!`, `NSApplication::setDelegate`), "you _might_
+   have to bundle your application". Neither the Craft libraries nor the egui fork register a
+   delegate, so that route is open; it was not built: it needs objc2/objc2-app-kit as direct
+   dependencies and can only be proved by double-clicking a document in Finder, which this build
+   could not do without opening the app on Ian's screen. File > Open (and Open Recent) is the way
+   in. The bundle declares the document type (`bundle.sh`), so Finder shows a package as one
+   file once Launch Services knows the app.
 6. **Exact resolves are slow on a few projects.** `anan` 5.0 s, `teste` 1.2 s, `stone` 1.2 s
    (`PORTING.md:673-678`), all GEOS. Save writes the exact drawing; a save right after an edit must
    not wait 5 s. Retire: save writes the latest exact result it has and marks the drawing as
@@ -1035,6 +1051,9 @@ a never-saved untitled document, which removes its whole package.
     kill the app, start again and take the recovery offer. One broad path, not one per control.
 16. Docs: `native/README.md`, `native/BACKLOG.md` (a "stage two: state after the build" section
     with choices made and what is unverified), this note's stage list.
+
+Status 2026-11-20: tasks 1-16 built; task 11 answered "no" (H5). The rest of this paragraph's
+conditions are met except Ian's own save and reopen of a real project, which is his to do.
 
 Stage 2 is done when the round trip and the kill loop are green, `check.py` passes in document
 mode with the new file scenario, `docops.py` and the MCP tests still pass, and Ian has saved and

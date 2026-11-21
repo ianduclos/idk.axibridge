@@ -406,6 +406,26 @@ pub enum Change {
     /// Any other stored change: one request (`method` on `path` with `body`), one undo step on the engine. `what`
     /// names it for the status bar; `pick` says what is selected once it is stored.
     Call { method: &'static str, path: String, body: Value, what: &'static str, pick: Pick },
+    /// Document mode's file work (`native/DOCUMENT.md` stage 2), done on the document host. Engine mode keeps its
+    /// HTTP calls (`Call` on `/api/project/...`) and refuses these.
+    File(FileOp),
+}
+
+/// A document's file command.
+#[derive(Clone, Debug)]
+pub enum FileOp {
+    New,
+    /// A package, an old project folder (imported as a new untitled document) or an untitled package.
+    Open(std::path::PathBuf),
+    Save,
+    SaveAs { path: std::path::PathBuf, replace: bool },
+    /// The recovery offer's answers, and the unkept-work question's Discard (its recovery points go too).
+    Restore,
+    Discard,
+    /// A recovery point now, when there is unkept work (Continue with recovery, the close).
+    Checkpoint,
+    /// Layers keeping their saved drawing (a module changed since) show today's (D6 (a)).
+    Refresh,
 }
 
 /// What a [`Change::Call`] selects once it is stored, read from the engine's answer where it says which.
@@ -471,6 +491,11 @@ pub enum Outcome {
     /// Document mode: the project `0` cannot be opened as a document (`1` says why); open it in
     /// engine mode instead.
     Fallback(String, String),
+    /// Document mode: the document's file facts (`Document::file_json`: path, title, dirty, read-only, untitled
+    /// package, proposed path, recovery offer), after any change to them.
+    File(Value),
+    /// Document mode: a file command was done (`saved`, `recovery discarded`, ...).
+    FileDone(&'static str, Value),
 }
 
 #[derive(Default)]
@@ -528,6 +553,7 @@ impl Worker {
                         Change::Reload => (Ok(None), "reloaded"),
                         Change::Sync => (Ok(None), "synced"),
                         Change::Call { method, path, body, what, pick } => (send(method, &format!("{base}{path}"), body).map(|answer| pick.ids(&answer)), what),
+                        Change::File(_) => (Err("engine mode keeps its own file commands".to_owned()), "file"),
                     };
                     let read = sent.and_then(|select| {
                         let project = project(&base)?;

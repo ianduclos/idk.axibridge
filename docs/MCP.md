@@ -39,10 +39,20 @@ Every tool takes `target`:
   endpoints (groups, selection transform/reparent/duplicate/delete); each
   becomes the same document operation the window uses
   (`native/document/src/http.rs`). `see_ui` returns the native window itself.
-  Not on `native` in stage 1: saving, opening projects, `try_generator` /
-  `try_effects` (they need the engine's preview endpoints), the timeline `t`,
-  and everything that moves the machine (refused, and there is no route to
-  one: the native document has no machine).
+  Projects work on `native` too (stage 2): `save_project` saves the document's
+  package (with `name`, as `<projects folder>/<name>.axibridge`, replacing a
+  document of that name as the engine replaces a folder), and `project` lists
+  the projects folder's documents and old project folders, opens one (an old
+  folder opens as a new untitled document, never written), starts a new
+  document, and reports the recovery offer. Opening or starting over unsaved
+  work needs `recovery_action`, as on the engine: `save` (a document with no
+  file yet must be saved under a name first), `recover` (a recovery point,
+  offered when it opens again) or `discard`. They map onto the control
+  channel's `doc.save`, `doc.save_as`, `doc.open`, `doc.new` and `doc.file`.
+  Not on `native`: `try_generator` / `try_effects` (they need the engine's
+  preview endpoints), the timeline `t`, and everything that moves the machine
+  (refused, and there is no route to one: the native document has no
+  machine).
 
 ## Safety
 

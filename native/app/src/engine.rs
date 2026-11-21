@@ -140,6 +140,14 @@ fn checkpoint_within(base: &str, timeout: Duration) -> Result<(), String> {
 /// The write end of the pipe the signal handler wakes the signal thread through.
 static SIGNALLED: AtomicI32 = AtomicI32::new(-1);
 
+/// Document mode: the open document's host, for the signal thread's recovery point.
+static DOCUMENT: Mutex<Option<axibridge_document::host::Remote>> = Mutex::new(None);
+
+/// Names the document host a signal writes a recovery point through (`None` in engine mode).
+pub fn set_document(remote: Option<axibridge_document::host::Remote>) {
+    *DOCUMENT.lock().unwrap_or_else(PoisonError::into_inner) = remote;
+}
+
 extern "C" fn on_signal(signal: libc::c_int) {
     let byte = signal as u8;
     // SAFETY: write(2) is async-signal-safe; the descriptor is the pipe's write end, open for the process's life.
@@ -148,9 +156,10 @@ extern "C" fn on_signal(signal: libc::c_int) {
     }
 }
 
-/// SIGTERM, SIGINT and SIGHUP end the process the way a close does, without asking: an owned server is checkpointed
-/// for recovery and stopped (left running while a plot is, as a close would refuse), then the process exits with the
-/// signal's status. The handler only writes to a pipe; a thread does the rest. Call once, early in `main`.
+/// SIGTERM, SIGINT and SIGHUP end the process the way a close does, without asking: in document mode the document's
+/// unkept work gets a recovery point (`Remote::checkpoint`); an owned server is checkpointed for recovery and stopped
+/// (left running while a plot is, as a close would refuse); then the process exits with the signal's status. The
+/// handler only writes to a pipe; a thread does the rest. Call once, early in `main`.
 pub fn stop_on_signals() {
     let mut ends = [0 as libc::c_int; 2];
     // SAFETY: plain pipe and fcntl calls on descriptors this function owns.
@@ -176,6 +185,12 @@ pub fn stop_on_signals() {
                 continue;
             }
             return;
+        }
+        let document = DOCUMENT.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(remote) = document {
+            if let Err(error) = remote.checkpoint(Duration::from_secs(10)) {
+                eprintln!("axibridge-native: signal {byte}: no recovery point: {error}");
+            }
         }
         if owns() {
             let base = OWNED_BASE.lock().unwrap_or_else(PoisonError::into_inner).clone();
