@@ -1,11 +1,12 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-11-20
+updated: 2026-11-21
 machine: mac+pi
-summary: The native Rust app has its basics (list inspector, layer operations and files, canvas selection, GPU lines) and the Rust engine resolves 24 of 26 real projects identically to Python, 15 to 140 times faster, with a fast polygon mode inside 0.05 mm; the document in Rust is designed (native/DOCUMENT.md) and its first stage is built: the app holds the project in Rust, resolves in-process and lets agents in, but cannot save in that mode yet; the web app stays as the tagged checkpoint and the lab.
+summary: The native Rust app holds the project in Rust, resolves in-process, lets agents in, and since stage two of the document design saves and reopens it as a .axibridge package with recovery points inside; the scripted check passes but Ian has not saved a real project by hand yet; the web app stays as the tagged checkpoint and the lab.
 next:
-  - Fresh session — stage two of the document in Rust (native/DOCUMENT.md section D and Rulings): the file, Save, Open, recovery points inside it; Ian has given the go; document mode cannot save until then
+  - Ian — save and reopen a real project by hand in the native app (the eight steps in native/document/parity/RESULTS-stage2.md, phase C); stage two is done only after that
+  - Fresh session — stage three of the document in Rust (versions, named snapshots, the size cap, garbage collection), after Ian's hand test
   - Ian — try the native app by hand and rule on the helpers' "choices made" (native/BACKLOG.md)
   - Engine — the two blocked projects need the fast-marching generators (try them under the 0.05 mm tolerance); lineart_hatch and the research benches remain
   - Plot arrangement of the window, with Ian present
@@ -14,6 +15,34 @@ handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**21 November, the document's file (stage two of native/DOCUMENT.md):** built
+by one Opus helper in three phases, each reviewed, rerun and committed by the
+main session (`a1c07ab`, `a7f1431`, `19d41ff`; task list in DOCUMENT.md
+section K).
+
+- The format: a `.axibridge` package (readable `document.json`, binary
+  geometry and assets as content-addressed pieces), written with an atomic
+  save. All 26 real projects round-trip with every coordinate identical on
+  scratch copies; 931 MB of old folders become 193 MB of packages (289 MB with
+  the old undo history imported). 600 kills mid-save left no damaged package.
+  Power loss itself is untested.
+- The file life: Open, Save, Save As, the unsaved mark by content, a lock
+  (a second window opens read-only), recovery points inside the file every
+  30 s and on signals, an untitled store in the config folder, old projects
+  opening as new documents with their stored undo history. The old folder is
+  never written.
+- The app: the File menu on documents, both recovery offers, the document type
+  in the bundle, save/open/new for agents on the control channel and the MCP's
+  `native` target. `check.py` document mode 19 of 19 (rerun by the main
+  session), engine mode 16 of 16, MCP tests 126 passed.
+- Not done or not verified: the bundle was built but never opened; opening
+  from Finder does not work (the framework delivers no open-file event); no
+  garbage collection yet, so packages only grow; `flat` and `sentinel` still
+  open in engine mode. The helper's full report, its choices and the hand
+  tests: `native/document/parity/RESULTS-stage2.md`.
+
+Not pushed (27 local commits).
 
 **20 November, native app basics, the Rust engine, the document design:** Ian
 said to keep building through helpers while he plans with the main session, to
