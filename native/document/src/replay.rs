@@ -11,10 +11,13 @@ use crate::model::id_of;
 use crate::ops::{Applied, Coalesce, Document};
 
 /// Every operation name `apply` accepts.
-pub const OPS: [&str; 20] = [
+pub const OPS: [&str; 27] = [
     "keep_gesture_study_group", "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets", "duplicate_layer",
     "duplicate_targets", "group_targets", "ungroup_targets", "transform_targets", "patch_group", "reorder_layers",
     "reparent_targets", "update_project", "append_shape_op", "assign_pen", "undo", "redo", "noop",
+    // the tray (ops::staging)
+    "capture_to_staging", "rename_capture_group", "delete_capture_group", "duplicate_capture_group", "reorder_capture_groups",
+    "rebake_capture_group", "insert_staged_sheet",
 ];
 
 /// `"@N"` / `"@gN"` references replaced by ids, everywhere in `v`.
@@ -89,6 +92,13 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
         "assign_pen" => doc.assign_pen(&strings(&op, "ids")?, op.get("pen_id").and_then(Value::as_str)),
         "undo" => doc.undo(),
         "redo" => doc.redo(),
+        "capture_to_staging" => doc.capture_to_staging(&op.get("params").and_then(Value::as_object).cloned().ok_or("`params`: an object")?),
+        "rename_capture_group" => doc.rename_capture_group(s(&op, "group_id")?, op.get("name").and_then(Value::as_str).unwrap_or("")),
+        "delete_capture_group" => doc.delete_capture_group(s(&op, "group_id")?),
+        "duplicate_capture_group" => doc.duplicate_capture_group(s(&op, "group_id")?),
+        "reorder_capture_groups" => doc.reorder_capture_groups(&strings(&op, "ids")?),
+        "rebake_capture_group" => doc.rebake_capture_group(s(&op, "group_id")?),
+        "insert_staged_sheet" => doc.insert_staged_sheet(s(&op, "group_id")?, op.get("sheet_id").and_then(Value::as_str)),
         "noop" => Ok(Applied { what: "noop", select: None, answer: Value::Null }),
         other => Err(format!("unknown op `{other}` (ops: {})", OPS.join(", "))),
     }

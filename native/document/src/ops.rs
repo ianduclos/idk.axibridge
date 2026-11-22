@@ -36,6 +36,10 @@ pub use door_layer::made_with_python;
 #[path = "pens.rs"]
 pub mod pens;
 
+// The tray: capture, rename, delete, duplicate, reorder, re-bake, insert as layers (staging.rs).
+#[path = "staging.rs"]
+pub mod staging;
+
 /// `BED_WIDTH`, `BED_HEIGHT`.
 pub const BED: (f64, f64) = (300.0, 218.0);
 /// `tween.MAX_CHAIN_KEYS`

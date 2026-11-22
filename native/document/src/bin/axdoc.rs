@@ -91,6 +91,8 @@ fn main() {
         Some("hash") if args.len() >= 3 => hash_speed(&args[2]),
         Some("gc") if args.len() >= 3 => collect(&args[2], flag("--dry-run")),
         Some("versions") if args.len() >= 3 => versions(&args[2]),
+        Some("sheet") if args.len() >= 4 => sheet(&args[2], &args[3], pens),
+        Some("export-web") if args.len() >= 4 => export_web(&args[2], &args[3], pens),
         Some("restore-check") if args.len() >= 4 => checks::restore(&args[2], &args[3], pens, flag("--with-history")),
         _ => Err("usage: axdoc replay SCRIPT FOLDER [--pens F] [--resolve] [--pin] [--budget-points N] | axdoc resolve FOLDER [--fast] \
                   | axdoc save SRC PACKAGE [--script S] [--no-resolve|--keep-resolved] [--fast] [--export-before F] [--announce] \
@@ -102,6 +104,38 @@ fn main() {
         eprintln!("axdoc: {e}");
         std::process::exit(2);
     }
+}
+
+/// `axdoc sheet FOLDER SPEC_JSON`: every page of the grid sheet `SPEC_JSON` (the `SheetSpec` fields)
+/// of the imported folder, each pass's pen and drawing hash (`replay::paths_sha`), for
+/// `parity/sheets.py`.
+fn sheet(folder: &str, spec: &str, pens: Vec<Value>) -> Result<(), String> {
+    use axibridge_document::sheets;
+    let doc = import_folder(Path::new(folder), pens)?;
+    let spec = sheets::Spec::from_json(&serde_json::from_str(spec).map_err(|e| e.to_string())?)?;
+    let frames = sheets::frames(doc.state(), &doc.pens, &doc.unreadable, &spec, &|| false, &|_, _| {})?;
+    let mut pages = Vec::new();
+    for page in 0..spec.pages() {
+        let pg = sheets::page_of(doc.state(), &frames, &spec, page)?;
+        pages.push(Value::Array(
+            pg.passes
+                .iter()
+                .map(|p| json!({"pen_id": p.pen_id, "sha": axibridge_document::replay::paths_sha(&p.paths), "paths": p.paths.len(), "points": p.paths.iter().map(|x| x.points.len()).sum::<usize>(),
+                    "coords": p.paths.iter().map(|x| x.points.iter().map(|&(a, b)| json!([a, b])).collect::<Vec<_>>()).collect::<Vec<_>>()}))
+                .collect(),
+        ));
+    }
+    println!("{}", json!({"pages": pages}));
+    Ok(())
+}
+
+/// `axdoc export-web FOLDER OUT`: the imported folder exported for the web app (DOCUMENT.md E3) at OUT.
+fn export_web(folder: &str, out: &str, pens: Vec<Value>) -> Result<(), String> {
+    let doc = import_folder(Path::new(folder), pens)?;
+    let assets: Vec<(String, std::sync::Arc<Vec<u8>>)> = doc.assets.iter().filter_map(|(n, a)| a.bytes().ok().map(|b| (n.clone(), b))).collect();
+    let w = axibridge_document::export::web_folder(doc.state(), &assets, Path::new(out))?;
+    println!("{}", json!({"files": w.files, "bytes": w.bytes}));
+    Ok(())
 }
 
 /// A pens file: `{"pens": [...]}` (the library's own file) or a plain list of pen dumps.
