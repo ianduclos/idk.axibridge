@@ -336,7 +336,7 @@ impl Worker {
                     let (pick, word) = self.picks.remove(&tag).map_or((None, None), |(p, w)| (Some(p), w));
                     let select = pick.and_then(|pick| pick.ids(&answer));
                     let (what, select) = if external { ("synced", None) } else { (word.unwrap_or(what), select) };
-                    let lists = matches!(what, "opened" | "reloaded");
+                    let lists = matches!(what, "opened" | "reloaded" | "pens");
                     let started = self.sent.take().unwrap_or_else(Instant::now);
                     // A newer change replaces one still waiting; what it selected stays.
                     let select = select.or_else(|| self.waiting.as_mut().and_then(|w| w.select.take()));
@@ -501,6 +501,7 @@ pub fn resolved_of(state: &State, drawing: &Drawing, library: &[Value]) -> Resol
         let pen = get_str(l, "pen_id").and_then(|p| pens.get(p));
         let color = Some(pen.and_then(|p| p.get("color")).and_then(Value::as_str).unwrap_or("#26241f").to_owned());
         let line_diameter_mm = Some(pen.and_then(|p| p.get("line_diameter_mm")).and_then(Value::as_f64).unwrap_or(0.2));
+        let opacity = Some(pen.and_then(|p| p.get("opacity")).and_then(Value::as_f64).unwrap_or(1.0));
         let to_points = |paths: &[axibridge_engine::Path]| -> Vec<ResolvedPath> {
             paths.iter().map(|p| ResolvedPath { points: p.points.iter().map(|&(x, y)| [x, y]).collect() }).collect()
         };
@@ -519,7 +520,7 @@ pub fn resolved_of(state: &State, drawing: &Drawing, library: &[Value]) -> Resol
         } else {
             by_id.get(id).map(|p| to_points(p)).unwrap_or_default()
         };
-        layers.push(ResolvedLayer { id: id.to_owned(), color, line_diameter_mm, paths });
+        layers.push(ResolvedLayer { id: id.to_owned(), color, line_diameter_mm, opacity, paths });
     }
     Resolved { layers, bed: Bed { width: axibridge_document::ops::BED.0, height: axibridge_document::ops::BED.1 } }
 }

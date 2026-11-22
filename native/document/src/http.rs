@@ -15,6 +15,8 @@ pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
         ("PATCH", ["layers", id]) => json!({ "op": "patch_layer", "id": id, "patch": body }),
         ("POST", ["layers", "generate"]) => json!({ "op": "add_generator_layer", "module": get("module"), "params": get("params") }),
         ("POST", ["layers", "delete"]) => json!({ "op": "delete_layers", "ids": get("ids"), "cascade": body.get("cascade").cloned().unwrap_or(json!(true)) }),
+        // Document mode only: the engine has no route that gives several layers one pen in one step.
+        ("POST", ["layers", "pen"]) => json!({ "op": "assign_pen", "ids": get("ids"), "pen_id": get("pen_id") }),
         ("POST", ["layers", "order"]) => json!({ "op": "reorder_layers", "ids": get("ids") }),
         ("POST", ["layers", id, "regenerate"]) => json!({ "op": "regenerate", "id": id, "params": get("params"), "coalesce": get("coalesce") }),
         ("POST", ["layers", id, "shape_op"]) => json!({ "op": "append_shape_op", "id": id, "shape": get("op") }),

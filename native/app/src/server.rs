@@ -30,6 +30,9 @@ pub struct ResolvedLayer {
     pub id: String,
     pub color: Option<String>,
     pub line_diameter_mm: Option<f64>,
+    /// The pen's opacity (`/api/compose/resolved` sends it); none: opaque.
+    #[serde(default)]
+    pub opacity: Option<f64>,
     pub paths: Vec<ResolvedPath>,
 }
 

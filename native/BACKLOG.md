@@ -119,6 +119,12 @@ pieces look exactly as they did, into the old undo history, or into `flat` and `
      path overlay, check step 14e green; shape, knife and fill not started. Report, choices and every
      difference from the web pen: `native/app/PEN-RESULTS.md`. Not yet tried by hand.
 
+7. **Pens** (2026-11-22, branch `native/pens`): the library editor (File > Pens…, a dialog as a first placement),
+   pens on layers (picker swatches, one undo step for several layers, colour, width and opacity on the canvas),
+   the shared `pens.json` written through the engine's routes or atomically, holder-calibration shifts in the Plot
+   dialog's passes. Report and what to try by hand: `native/app/PENS-RESULTS.md`. The calibration wizard itself is
+   not built (it plots); what it would need is in the report.
+
 ## Window shape: Ian's picks (2026-11-20, layout page)
 
 Not a final design; the direction his answers point in. **Ruling, 2026-11-20, later:** hold the
