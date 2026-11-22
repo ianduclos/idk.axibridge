@@ -1852,6 +1852,7 @@ def to_python_request(op):
     table = {
         "patch_layer": lambda: ("PATCH", f"/api/layers/{o['id']}", o["patch"]),
         "regenerate": lambda: ("POST", f"/api/layers/{o['id']}/regenerate", {"params": t("params"), "coalesce": t("coalesce") or False}),
+        "append_shape_op": lambda: ("POST", f"/api/layers/{o['id']}/shape_op", {"op": t("shape")}),
         "add_generator_layer": lambda: ("POST", "/api/layers/generate", {"module": o["module"], "params": t("params") or {}}),
         "delete_layers": lambda: ("POST", "/api/layers/delete", {"ids": o["ids"], "cascade": o.get("cascade", True)}),
         "delete_targets": lambda: ("POST", "/api/compose/selection/delete", {"targets": o["targets"]}),
@@ -2032,6 +2033,246 @@ def step_agent(run):
     return f"state, see ({out['see'][0]}), schema, rename, add, group, delete, undo x3 through the MCP; motion refused; window followed"
 
 
+def pen_of(state):
+    return state["canvas"]["tool"]
+
+
+def layers_of(run, module):
+    return [l for l in run.engine.project()["layers"] if l["source"].get("generator") == module]
+
+
+def screen_in_view(state, point):
+    """`point` (mm) on screen, checked to be inside the canvas's view (not under the tool rail or a ruler)."""
+    x, y = to_screen(state, *point)
+    x0, y0, x1, y1 = state["canvas"]["view"]["rect"]
+    check(x0 + 4 < x < x1 - 4 and y0 + 4 < y < y1 - 4, f"{point} mm is at {x:.0f}, {y:.0f}, outside the canvas {x0, y0, x1, y1}")
+    return x, y
+
+
+def pen_drag(run, start, by, steps=12, **mods):
+    """Press at the screen point `start`, move by `by` in steps, release, with `mods` held throughout."""
+    x0, y0 = start
+    run.call("ui.click", {"x": x0, "y": y0, "hold": True, **mods})
+    for i in range(1, steps + 1):
+        run.call("ui.move", {"x": x0 + by[0] * i / steps, "y": y0 + by[1] * i / steps, **mods})
+
+
+def pen_release(run, at, **_):
+    """Lets go of the button; the modifiers held with the press go with it (`ui.release` takes none)."""
+    run.call("ui.release", {"x": at[0], "y": at[1]})
+
+
+def cubic_mid(p0, p1, p2, p3):
+    return tuple((p0[i] + 3 * p1[i] + 3 * p2[i] + p3[i]) / 8 for i in range(2))
+
+
+def step_pen_tools(run):
+    """The pen tools (native/app/src/pen.rs): P takes the Pen; two clicks and a drag place three anchors, the drag
+    pulling out the last one's handles; Enter stores the path as a new pen layer (one undo step) and goes back to
+    Select. P again on the selected pen layer: a Cmd-drag on its curved segment bends it, live, one undo step. Undo
+    twice takes the bend and then the layer away (nothing left of the pen's work), redo twice brings both back. N
+    takes Draw: one drag is one stroke in a new drawing layer. Save, quit, start again: both layers come back equal,
+    with the same exact drawing."""
+    before_ids = {l["id"] for l in run.engine.project()["layers"]}
+    state = run.inspect()
+    # Three anchors on empty paper at the bed's lower right.
+    a, b, c = (200.0, 150.0), (250.0, 150.0), (250.0, 195.0)
+    sa, sb, sc = (screen_in_view(state, p) for p in (a, b, c))
+    run.key("P")
+    run.settled(lambda s: pen_of(s)["name"] == "pen", "P takes the Pen")
+    run.click(*sa)
+    run.click(*sb)
+    # The drag pulls the third anchor's handles across the second segment (15 mm along x), whatever the view's turn.
+    hx, hy = to_screen(state, c[0] + 15.0, c[1])
+    pull = (hx - sc[0], hy - sc[1])
+    pen_drag(run, sc, pull)
+    pen_release(run, (sc[0] + pull[0], sc[1] + pull[1]))
+    state = run.settled(lambda s: pen_of(s)["draft"] == 3, "three anchors in the draft")
+    check(not layers_of(run, "pen"), "the draft reached the document before Enter")
+    run.shot("pen-draft")
+    rev = run.engine.rev()
+    run.key("Enter")
+    state = run.settled(lambda s: pen_of(s)["draft"] == 0 and pen_of(s)["name"] == "select" and layers_of(run, "pen"), "Enter stores the path, back to Select")
+    one_step(run, rev, "the finished path")
+    pen_layer = layers_of(run, "pen")[0]
+    pid = pen_layer["id"]
+    check(state["selected"] == [pid], f"the new pen layer is not selected: {state['selected']}")
+    subs = pen_layer["source"]["params"]["subpaths"]
+    check(len(subs) == 1 and len(subs[0]["anchors"]) == 3 and not subs[0]["closed"], f"stored subpaths: {subs}")
+    got = [(an["x"], an["y"]) for an in subs[0]["anchors"]]
+    for want, have in zip((a, b, c), got):
+        check(abs(want[0] - have[0]) < 0.6 and abs(want[1] - have[1]) < 0.6, f"anchor at {have}, clicked at {want}")
+    last = subs[0]["anchors"][2]
+    check(last["out_handle"] and last["in_handle"] and abs(last["out_handle"][0] + last["in_handle"][0]) < 1e-6, f"the drag pulled no symmetric handles: {last}")
+    check(subs[0]["anchors"][0]["in_handle"] is None and subs[0]["anchors"][1]["out_handle"] is None, "the clicks made handles")
+    drawn = run.engine.paths_of(pid)
+    check(drawn and len(drawn[0]["points"]) > 3, "the curved last segment is not flattened into the drawing")
+    run.shot("pen-stored")
+    stored = subs
+    # The bend: Cmd-drag on the curve between the second and third anchors.
+    run.key("P")
+    state = run.settled(lambda s: pen_of(s)["name"] == "pen" and pen_of(s)["pen"]["target"] == pid, "the Pen on the selected pen layer")
+    an = subs[0]["anchors"]
+    p0 = (an[1]["x"], an[1]["y"])
+    p3 = (an[2]["x"], an[2]["y"])
+    p2 = (p3[0] + an[2]["in_handle"][0], p3[1] + an[2]["in_handle"][1])
+    mid = screen_in_view(state, cubic_mid(p0, p0, p2, p3))
+    rev = run.engine.rev()
+    pen_drag(run, mid, (-45, 10), command=True)
+    state = run.settled(lambda s: pen_of(s)["pen"]["live"], "the bend running")
+    wait("the bend live in the document while the pointer is held", lambda: run.engine.layer(pid)["source"]["params"]["subpaths"] != stored)
+    run.shot("pen-bend-live")
+    pen_release(run, (mid[0] - 45, mid[1] + 10), command=True)
+    run.settled(lambda s: not pen_of(s)["pen"]["live"], "the bend released")
+    wait("the bend stored", lambda: run.engine.rev() > rev)
+    run.settled(lambda s: True, "the app to settle")
+    bent = run.engine.layer(pid)["source"]["params"]["subpaths"]
+    bent_anchors = [(x["x"], x["y"]) for x in bent[0]["anchors"]]
+    check(bent_anchors == got, f"the bend moved anchors: {bent_anchors} vs {got}")
+    check(bent[0]["anchors"][1]["out_handle"] is not None, "the bend gave the second anchor no out handle")
+    revs = run.engine.rev() - rev
+    run.shot("pen-bent")
+    # Undo to nothing: the bend (one step for the whole gesture), then the layer.
+    run.key("Z", command=True)
+    wait("one undo takes the whole bend back", lambda: run.engine.layer(pid)["source"]["params"]["subpaths"] == stored)
+    run.key("Z", command=True)
+    wait("the second undo takes the pen layer away", lambda: not layers_of(run, "pen"))
+    run.settled(lambda s: True, "the app to settle")
+    check({l["id"] for l in run.engine.project()["layers"]} == before_ids, "undo did not come back to the layers before the pen")
+    run.shot("pen-undone")
+    run.call("app.command", {"id": "edit.redo"})
+    wait("redo: the path", lambda: layers_of(run, "pen"))
+    run.call("app.command", {"id": "edit.redo"})
+    wait("redo: the bend", lambda: layers_of(run, "pen") and layers_of(run, "pen")[0]["source"]["params"]["subpaths"] == bent)
+    run.settled(lambda s: True, "the app to settle")
+    run.shot("pen-redone")
+    # Draw: one drag is one stroke, in a new drawing layer.
+    run.key("N")
+    state = run.settled(lambda s: pen_of(s)["name"] == "draw", "N takes Draw")
+    s0 = screen_in_view(state, (40.0, 40.0))
+    screen_in_view(state, (110.0, 60.0))
+    x1, y1 = to_screen(state, 110.0, 60.0)
+    rev = run.engine.rev()
+    run.call("ui.click", {"x": s0[0], "y": s0[1], "hold": True})
+    for i in range(1, 25):
+        t = i / 24
+        run.call("ui.move", {"x": s0[0] + (x1 - s0[0]) * t, "y": s0[1] + (y1 - s0[1]) * t + 25 * math.sin(t * math.pi * 2)})
+    run.call("ui.release", {"x": x1, "y": y1})
+    wait("the stroke stored", lambda: layers_of(run, "drawing"))
+    one_step(run, rev, "the stroke")
+    drawing = layers_of(run, "drawing")[0]
+    strokes = drawing["source"]["params"]["strokes"]
+    check(len(strokes) == 1 and len(strokes[0]) >= 10, f"strokes stored: {[len(s) for s in strokes]}")
+    check(all(len(p) == 3 for p in strokes[0]) and strokes[0][-1][2] >= strokes[0][0][2], "the stroke's points are not [x, y, t] with t rising")
+    check(abs(strokes[0][0][0] - 40.0) < 0.6 and abs(strokes[0][0][1] - 40.0) < 0.6, f"the stroke starts at {strokes[0][0][:2]}, not 40, 40")
+    state = run.settled(lambda s: pen_of(s)["name"] == "draw", "Draw stays the tool after a stroke")
+    run.shot("draw-stroke")
+    run.key("Escape")
+    run.settled(lambda s: pen_of(s)["name"] == "select", "Escape goes back to Select")
+    # Escape cancels a path being drawn (nothing stored) and leaves the Pen; with Repeat the Pen stays after Enter.
+    layers_before = len(run.engine.project()["layers"])
+    rev = run.engine.rev()
+    run.key("P")
+    run.settled(lambda s: pen_of(s)["name"] == "pen", "P again")
+    state = run.inspect()
+    run.click(*screen_in_view(state, (20.0, 200.0)))
+    run.click(*screen_in_view(state, (60.0, 210.0)))
+    run.settled(lambda s: pen_of(s)["draft"] == 2, "two anchors drawn")
+    run.key("Escape")
+    run.settled(lambda s: pen_of(s)["draft"] == 0 and pen_of(s)["name"] == "select", "Escape: the draft dropped, back to Select")
+    check(run.engine.rev() == rev and len(run.engine.project()["layers"]) == layers_before, "Escape stored the draft")
+    run.call("app.command", {"id": "axibridge.tool_repeat"})
+    run.key("P")
+    run.settled(lambda s: pen_of(s)["name"] == "pen" and pen_of(s)["repeat"], "the Pen with Repeat on")
+    run.click(*screen_in_view(state, (20.0, 200.0)))
+    run.click(*screen_in_view(state, (60.0, 210.0)))
+    run.settled(lambda s: pen_of(s)["draft"] == 2, "two anchors drawn again")
+    run.key("Enter")
+    run.settled(lambda s: pen_of(s)["draft"] == 0 and len(run.engine.project()["layers"]) == layers_before + 1, "Enter stores the path")
+    state = run.settled(lambda s: True, "the app to settle")
+    check(pen_of(state)["name"] == "pen", "with Repeat on the Pen did not stay the tool")
+    run.call("app.command", {"id": "axibridge.tool_repeat"})
+    run.key("Escape")
+    run.settled(lambda s: pen_of(s)["name"] == "select" and not pen_of(s)["repeat"], "Repeat off, Select")
+    # Shape: with nothing selected, U and a drag make a rectangle, a new pen layer of four corners (one step), and the
+    # tool goes back to Select.
+    canvas_click(run, empty_point(run))
+    run.settled(lambda s: s["selected"] == [], "empty paper clears the selection")
+    run.key("U")
+    state = run.settled(lambda s: pen_of(s)["name"] == "shape" and pen_of(s)["shape"] == "rect", "U takes the rectangle")
+    r0, r1 = (150.0, 20.0), (190.0, 50.0)
+    s0, s1 = screen_in_view(state, r0), screen_in_view(state, r1)
+    before_pens = {l["id"] for l in layers_of(run, "pen")}
+    rev = run.engine.rev()
+    pen_drag(run, s0, (s1[0] - s0[0], s1[1] - s0[1]))
+    pen_release(run, s1)
+    wait("the rectangle stored", lambda: len(layers_of(run, "pen")) == len(before_pens) + 1)
+    state = run.settled(lambda s: pen_of(s)["name"] == "select", "back to Select after the shape")
+    one_step(run, rev, "the rectangle")
+    rect = next(l for l in layers_of(run, "pen") if l["id"] not in before_pens)
+    rsub = rect["source"]["params"]["subpaths"]
+    check(len(rsub) == 1 and rsub[0]["closed"] and len(rsub[0]["anchors"]) == 4, f"the rectangle's subpaths: {rsub}")
+    corners = sorted((a["x"], a["y"]) for a in rsub[0]["anchors"])
+    want = sorted([r0, (r1[0], r0[1]), r1, (r0[0], r1[1])])
+    check(all(abs(c[0] - w[0]) < 0.6 and abs(c[1] - w[1]) < 0.6 for c, w in zip(corners, want)), f"corners {corners}, dragged {want}")
+    check(state["selected"] == [rect["id"]], "the new rectangle layer is not selected")
+    run.shot("shape-rectangle")
+    # Knife: K and a Shift-drag across the rectangle, a little off level: the cut snaps level (15° steps) and opens
+    # the rectangle into two pieces where it crosses the sides, one step; the drawing keeps its extent.
+    run.key("K")
+    state = run.settled(lambda s: pen_of(s)["name"] == "knife" and pen_of(s)["pen"]["target"] == rect["id"], "K takes the knife on the rectangle")
+    k0 = screen_in_view(state, (140.0, 35.0))
+    k1 = screen_in_view(state, (200.0, 37.0))
+    box_before = bounds_of([seg for seg in segments_of(run)[rect["id"]]])
+    rev = run.engine.rev()
+    run.call("ui.click", {"x": k0[0], "y": k0[1], "hold": True, "shift": True})
+    for i in range(1, 13):
+        run.call("ui.move", {"x": k0[0] + (k1[0] - k0[0]) * i / 12, "y": k0[1] + (k1[1] - k0[1]) * i / 12, "shift": True})
+    run.shot("knife-drag")
+    run.call("ui.release", {"x": k1[0], "y": k1[1]})
+    wait("the cut stored", lambda: len(run.engine.layer(rect["id"])["source"]["params"]["subpaths"]) == 2)
+    state = run.settled(lambda s: pen_of(s)["cuts"] >= 1, "the cut shown")
+    one_step(run, rev, "the cut")
+    pieces = run.engine.layer(rect["id"])["source"]["params"]["subpaths"]
+    check(all(not p["closed"] for p in pieces), "a piece of the cut rectangle is still closed")
+    ends = [(p["anchors"][0], p["anchors"][-1]) for p in pieces]
+    cut_ys = [a["y"] for pair in ends for a in pair]
+    # Level: every cut end on one height (Shift snapped the 2 mm rise away), at the press's height (35 mm through the
+    # screen's points).
+    check(max(cut_ys) - min(cut_ys) < 1e-9 and abs(cut_ys[0] - 35.0) < 0.05, f"the cut is not level at y 35 (Shift did not snap it): {cut_ys}")
+    box_after = bounds_of([seg for seg in segments_of(run)[rect["id"]]])
+    check(all(abs(a - b) < 1e-6 for a, b in zip(box_before, box_after)), f"the cut changed the drawing's extent: {box_before} -> {box_after}")
+    check(pen_of(state)["name"] == "knife", "the knife did not stay the tool")
+    run.shot("knife-cut")
+    run.key("Escape")
+    run.settled(lambda s: pen_of(s)["name"] == "select", "Escape leaves the knife")
+    # Save, quit, start again on the document: the pen and drawing layers come back as they were.
+    run.call("app.command", {"id": "axibridge.save"})
+    run.settled(lambda s: s["status"].startswith("saved") and not s["dirty"], "saved")
+    saved_project, saved_drawing, _ = doc_view(run)
+    package = os.path.join(run.projects, "check-doc.axibridge")
+
+    def drawing_settled():
+        with open(os.path.join(package, "document.json"), encoding="utf-8") as handle:
+            resolved = json.load(handle).get("resolved") or {}
+        return resolved.get("exactness") == "exact" and not resolved.get("stale")
+    wait("the package's exact drawing", drawing_settled, timeout=30)
+    run.call("app.quit")
+    run.app.wait(20)
+    run.start(open_name="check-doc")
+    # The window's title is the package's; the project inside keeps the name 14d saved it with.
+    run.settled(lambda s: s["status"].startswith("opened") and find(s, "Layers", "Drawing (pointer)"), "the document reopened")
+    project, drawing_now, state = doc_view(run)
+    check(project == saved_project, f"the reopened project differs: {first_difference(saved_project, project)}")
+    check(drawing_now == saved_drawing, "the reopened exact drawing differs from the saved one")
+    check(layers_of(run, "pen")[0]["source"]["params"]["subpaths"] == bent, "the reopened pen layer lost the bend")
+    run.shot("pen-reopened")
+    return (f"P, 2 clicks + a drag, Enter: one step, a new pen layer of 3 anchors, back to Select; Cmd-drag bend live "
+            f"({revs} coalesced revisions), one undo; undo x2 to nothing, redo x2; N: a {len(strokes[0])}-point stroke, one step; "
+            "Escape to Select; Escape drops a draft; Repeat keeps the Pen; U: a rectangle, one step; K: a Shift-snapped cut "
+            "opens it into 2 pieces, one step, extent kept; saved, reopened equal")
+
+
 def step_document_open(run):
     """Document mode: another project opens as a document (the unkept changes asked about, Discard), and opening the
     first again re-imports its folder: nothing the walk did was written into it."""
@@ -2056,7 +2297,8 @@ DOCUMENT_STEPS = {
     "14 file basics and live sync": [("14 document: agent edit, unkept", step_document_file),
                                      ("14b agents through the MCP native target", step_agent),
                                      ("14c replay on the engine, compared", step_document_replay),
-                                     ("14d document: save, reopen, undo, recovery", step_document_save_reopen)],
+                                     ("14d document: save, reopen, undo, recovery", step_document_save_reopen),
+                                     ("14e pen tools: pen, bend, undo, draw, save and reopen", step_pen_tools)],
     "15 open another project": [("15 document: open another, re-import", step_document_open)],
     "g open project": [("g document: open another, re-import", step_document_open)],
 }

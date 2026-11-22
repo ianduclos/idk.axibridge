@@ -28,6 +28,7 @@ mod layers;
 mod lines;
 mod local;
 mod ops;
+mod pen;
 mod prompt;
 mod server;
 
@@ -111,6 +112,33 @@ pub enum AppCmd {
     /// Dissolves the selected groups (the web app's Cmd+Shift+G).
     #[command(label = "Ungroup", default = "Cmd+Shift+G")]
     Ungroup,
+    /// The canvas selects and places layers.
+    #[command(label = "Select", icon = "mouse_pointer_2", kind = "tool", default = "V")]
+    ToolSelect,
+    /// The Pen: Bézier anchors into a pen layer (`pen.rs`).
+    #[command(label = "Pen", icon = "pen_tool", kind = "tool", default = "P")]
+    ToolPen,
+    /// Draw: freehand strokes into a drawing layer.
+    #[command(label = "Draw", icon = "pencil", kind = "tool", default = "N")]
+    ToolDraw,
+    /// The Pen stays the tool after a path is finished (the web app's Repeat), instead of going back to Select.
+    #[command(label = "Keep the Pen After a Path", icon = "pin", kind = "toggle")]
+    ToolRepeat,
+    /// The Shape tool, dragging out rectangles.
+    #[command(label = "Rectangle", icon = "square", kind = "tool", default = "U")]
+    ToolRect,
+    /// The Shape tool, dragging out ellipses.
+    #[command(label = "Ellipse", icon = "circle", kind = "tool")]
+    ToolEllipse,
+    /// The Shape tool, dragging out straight lines (strokes in a drawing layer).
+    #[command(label = "Line", icon = "slash", kind = "tool")]
+    ToolLine,
+    /// The knife: a straight cut across the selected pen layer.
+    #[command(label = "Knife", icon = "scissors", kind = "tool", default = "K")]
+    ToolKnife,
+    /// Rectangles and ellipses bite out of the selected pen, brush or shape layer instead of adding (E in the tool).
+    #[command(label = "Shapes Subtract", icon = "minus", kind = "toggle")]
+    ToolSubtract,
 }
 
 /// Everything the window's panels and bars read and edit.
@@ -180,6 +208,17 @@ struct Scene {
     recent: Vec<std::path::PathBuf>,
     /// Document mode: the Open panel of "Other location…".
     open_dialogs: Dialogs<()>,
+    /// The canvas's tool, whether the Pen stays after a path (Repeat), and the pen tools' own state.
+    tool: pen::Tool,
+    repeat: bool,
+    pen: pen::PenState,
+    draw: pen::Freehand,
+    shape: pen::ShapeTool,
+    knife: pen::KnifeTool,
+    /// Rectangles and ellipses subtract (the Shape tool's E).
+    subtract: bool,
+    /// The tool rail's remembered tools (one per slot here, so nothing to remember yet).
+    rail_last: craft::ui::rails::LastUsed<pen::Tool>,
 }
 
 impl Scene {
@@ -331,7 +370,13 @@ impl Scene {
         let hover = edit.hovered().and_then(|at| self.layers.get(at)).map(|layer| layer.id.clone());
         let vertices: usize = self.plot.layer_vertices.iter().sum();
         let lines = json!({ "gpu": lines::available(), "vertices": vertices, "gpu_bytes": self.plot.geometry.bytes });
-        json!({ "view": view, "box": corners, "hover": hover, "moving": edit.moving(), "hit_us": edit.hit_micros, "lines": lines })
+        let shape = match self.tool {
+            pen::Tool::Shape(kind) => kind.word(),
+            _ => "",
+        };
+        let tool = json!({ "name": self.tool.word(), "shape": shape, "subtract": self.subtract, "repeat": self.repeat, "pen": self.pen.report(),
+                           "draft": self.pen.draft_len(), "strokes": self.draw.stored, "shapes": self.shape.stored, "cuts": self.knife.cuts });
+        json!({ "view": view, "box": corners, "hover": hover, "moving": edit.moving(), "hit_us": edit.hit_micros, "lines": lines, "tool": tool })
     }
 
     /// Live sync: reads the project again after another client changed it, once nothing here is mid-gesture: no
@@ -345,6 +390,7 @@ impl Scene {
         let busy = self.worker.pending() > 0
             || self.unsaved.is_some()
             || self.edit.busy()
+            || self.pen.busy()
             || ctx.input(|input| input.pointer.any_down())
             || WindowHost::of(ctx).typing();
         if busy {
@@ -527,6 +573,14 @@ impl ShellApp for App {
             commands = commands.state(command, on(any));
         }
         commands = commands.state(AppCmd::Ungroup, on(group)).state(AppCmd::NewLayer, on(matches!(self.phase, Phase::Ready(_))));
+        let (tool, repeat, subtract) = match &self.phase {
+            Phase::Ready(state) => (state.scene.tool, state.scene.repeat, state.scene.subtract),
+            _ => (pen::Tool::Select, false, false),
+        };
+        for (command, which) in TOOLS {
+            commands = commands.state(command, CommandState::new().checked(tool == which));
+        }
+        commands = commands.state(AppCmd::ToolRepeat, CommandState::new().checked(repeat)).state(AppCmd::ToolSubtract, CommandState::new().checked(subtract));
         FrameInput::new(self.env.clone()).commands(commands)
     }
 
@@ -559,12 +613,32 @@ impl ShellApp for App {
                 Some(AppCmd::Ungroup) => scene.ungroup_selection(),
                 Some(AppCmd::RefreshDrawing) => scene.refresh_drawing(),
                 Some(AppCmd::OpenOther) => scene.ask_open_other(),
+                Some(AppCmd::ToolSelect) => scene.set_tool(pen::Tool::Select),
+                Some(AppCmd::ToolPen) => scene.set_tool(pen::Tool::Pen),
+                Some(AppCmd::ToolDraw) => scene.set_tool(pen::Tool::Draw),
+                Some(AppCmd::ToolRect) => scene.set_tool(pen::Tool::Shape(pen::ShapeKind::Rect)),
+                Some(AppCmd::ToolEllipse) => scene.set_tool(pen::Tool::Shape(pen::ShapeKind::Ellipse)),
+                Some(AppCmd::ToolLine) => scene.set_tool(pen::Tool::Shape(pen::ShapeKind::Line)),
+                Some(AppCmd::ToolKnife) => scene.set_tool(pen::Tool::Knife),
+                Some(AppCmd::ToolSubtract) => {
+                    scene.subtract = !scene.subtract;
+                    scene.status = if scene.subtract { "shapes subtract".to_owned() } else { "shapes add".to_owned() };
+                }
+                Some(AppCmd::ToolRepeat) => {
+                    scene.repeat = !scene.repeat;
+                    scene.status = if scene.repeat { "the Pen stays after a path".to_owned() } else { "back to Select after a path".to_owned() };
+                }
                 _ => {}
             }
             match EditCommands::from_ref(&fired.command) {
+                // While the Pen draws a path, Undo takes back its last anchor and Redo waits.
+                Some(EditCommands::Undo) if scene.tool_undo() => {}
+                Some(EditCommands::Redo) if scene.tool_redo_blocked() => {}
                 Some(EditCommands::Undo) => scene.worker.change(Change::Undo),
                 Some(EditCommands::Redo) => scene.worker.change(Change::Redo),
-                // Delete and Backspace reach the app only when no text is being edited.
+                // Delete and Backspace reach the app only when no text is being edited; under the pen tools they
+                // are the anchors', never the layers'.
+                Some(EditCommands::Delete) if scene.tool_delete() => {}
                 Some(EditCommands::Delete) => scene.delete_ids(&selection),
                 _ => {}
             }
@@ -657,6 +731,7 @@ impl ShellApp for App {
                     ui.ctx().request_repaint();
                 }
                 state.scene.receive();
+                state.scene.pen_flush(ui.ctx());
                 if let Some(name) = self.open.take() {
                     state.scene.worker.change(Change::Open(name));
                 }
@@ -829,6 +904,8 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
     let edit = [EditCommands::Undo, EditCommands::Redo].map(|command| item(command.into()));
     let layer = [AppCmd::NewLayer, AppCmd::Duplicate, AppCmd::DeleteLayer, AppCmd::Rename].map(|command| item(command.into()));
     let group = [AppCmd::Group, AppCmd::Ungroup].map(|command| item(command.into()));
+    let tools = [AppCmd::ToolSelect, AppCmd::ToolPen, AppCmd::ToolDraw, AppCmd::ToolRect, AppCmd::ToolEllipse, AppCmd::ToolLine, AppCmd::ToolKnife]
+        .map(|command| item(command.into()));
     let clip = [EditCommands::Cut, EditCommands::Copy, EditCommands::Paste].map(|command| item(command.into()));
     let zoom = [ViewCommands::ZoomIn, ViewCommands::ZoomOut, ViewCommands::FitOnScreen, ViewCommands::PrintSize].map(|command| item(command.into()));
     let turn = [ViewCommands::RotateClockwise, ViewCommands::RotateCounterclockwise, ViewCommands::ResetRotation].map(|command| item(command.into()));
@@ -853,6 +930,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
         .role(MenuRole::File),
         Menu::new("Edit", edit.into_iter().chain([Node::Separator]).chain(clip).chain([item(EditCommands::Delete.into())]).collect()).role(MenuRole::Edit),
         Menu::new("Layer", layer.into_iter().chain([Node::Separator]).chain(group).collect()),
+        Menu::new("Tools", tools.into_iter().chain([Node::Separator, item(AppCmd::ToolRepeat.into()), item(AppCmd::ToolSubtract.into())]).collect()),
         Menu::new("View", zoom.into_iter().chain([Node::Separator]).chain(turn).chain([Node::Separator, item(AppCmd::RefreshDrawing.into())]).collect()).role(MenuRole::View),
         Menu::new("Window", Vec::new()).role(MenuRole::Window),
     ]);
@@ -893,8 +971,57 @@ impl DockPanels<Panel> for Scene {
         if !panels.contains(&Panel::Canvas) {
             return None;
         }
-        CanvasPanel::new().show(ui, |ui, _| canvas::show(ui, self));
+        // The tool rail at the canvas's start, the canvas beside it.
+        let width = craft::ui::rails::ToolRail::<pen::Tool>::dock_grid(ui.ctx(), 3).first;
+        let rail = egui::Rect::from_min_size(rect.min, egui::vec2(width, rect.height()));
+        let rest = egui::Rect::from_min_max(egui::pos2(rect.min.x + width, rect.min.y), rect.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| tool_rail(ui, self));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
+            CanvasPanel::new().show(ui, |ui, _| canvas::show(ui, self));
+        });
         Some(rect.height())
+    }
+}
+
+/// Each tool command and the tool it selects.
+const TOOLS: [(AppCmd, pen::Tool); 7] = [
+    (AppCmd::ToolSelect, pen::Tool::Select),
+    (AppCmd::ToolPen, pen::Tool::Pen),
+    (AppCmd::ToolDraw, pen::Tool::Draw),
+    (AppCmd::ToolRect, pen::Tool::Shape(pen::ShapeKind::Rect)),
+    (AppCmd::ToolEllipse, pen::Tool::Shape(pen::ShapeKind::Ellipse)),
+    (AppCmd::ToolLine, pen::Tool::Shape(pen::ShapeKind::Line)),
+    (AppCmd::ToolKnife, pen::Tool::Knife),
+];
+
+/// The canvas's tools: Select, Pen, Draw, the shapes and the knife, and under them the Pen's Repeat toggle. A click runs the tool's command,
+/// which `ShellApp::output` turns into `Scene::set_tool`, as the keys do.
+fn tool_rail(ui: &mut Ui, scene: &mut Scene) {
+    use craft::ui::contract::Props as _;
+    use craft::ui::rails::{RailTool, ToolRail, ToolSlot};
+    use pen::{ShapeKind, Tool};
+    let slots = [
+        ToolSlot::new(0, vec![RailTool::new(Tool::Select, AppCmd::ToolSelect)]),
+        ToolSlot::new(1, vec![RailTool::new(Tool::Pen, AppCmd::ToolPen)]),
+        ToolSlot::new(2, vec![RailTool::new(Tool::Draw, AppCmd::ToolDraw)]),
+        // One slot for the three shapes: its flyout lists them, the button shows the last one used.
+        ToolSlot::new(
+            3,
+            vec![
+                RailTool::new(Tool::Shape(ShapeKind::Rect), AppCmd::ToolRect),
+                RailTool::new(Tool::Shape(ShapeKind::Ellipse), AppCmd::ToolEllipse),
+                RailTool::new(Tool::Shape(ShapeKind::Line), AppCmd::ToolLine),
+            ],
+        ),
+        ToolSlot::ending_group(4, vec![RailTool::new(Tool::Knife, AppCmd::ToolKnife)]),
+    ];
+    let (repeat, subtract) = (scene.repeat, scene.subtract);
+    let out = ToolRail::new("Tools", &slots, &scene.tool, &scene.rail_last).show_column(ui, |ui, _| {
+        let _ = craft::ui::buttons::IconButton::command(craft_behavior::IconId::new("pin"), AppCmd::ToolRepeat).selected(repeat).show(ui);
+        let _ = craft::ui::buttons::IconButton::command(craft_behavior::IconId::new("minus"), AppCmd::ToolSubtract).selected(subtract).show(ui);
+    });
+    if let Some(last) = out.last_used {
+        scene.rail_last = last;
     }
 }
 
@@ -996,6 +1123,14 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             offered: None,
             recent: local::recent(),
             open_dialogs: file::open_dialogs(ctx),
+            tool: pen::Tool::Select,
+            repeat: false,
+            pen: pen::PenState::default(),
+            draw: pen::Freehand::default(),
+            shape: pen::ShapeTool::default(),
+            knife: pen::KnifeTool::default(),
+            subtract: false,
+            rail_last: craft::ui::rails::LastUsed::default(),
         },
     }
 }

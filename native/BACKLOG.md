@@ -115,6 +115,9 @@ pieces look exactly as they did, into the old undo history, or into `flat` and `
      something well its own way, keep the Craft way and list the difference for Ian.
    - Check: one broad path in `check.py` (draw a three-anchor path, bend one, undo to nothing,
      redo, freehand stroke, save and reopen), with pictures. The feel is Ian's to judge by hand.
+   - State (2026-11-22, branch `native/pen-tools`): Pen and freehand Draw built on the Craft pen and
+     path overlay, check step 14e green; shape, knife and fill not started. Report, choices and every
+     difference from the web pen: `native/app/PEN-RESULTS.md`. Not yet tried by hand.
 
 ## Window shape: Ian's picks (2026-11-20, layout page)
 

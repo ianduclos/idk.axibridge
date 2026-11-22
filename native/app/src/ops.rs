@@ -164,7 +164,7 @@ impl Scene {
             .collect()
     }
 
-    fn call(&mut self, method: &'static str, path: impl Into<String>, body: Value, what: &'static str, pick: Pick) {
+    pub(crate) fn call(&mut self, method: &'static str, path: impl Into<String>, body: Value, what: &'static str, pick: Pick) {
         // An inspector edit still waiting is stored first, so it lands on the layer it was made on.
         self.send_unsaved();
         self.worker.change(Change::Call { method, path: path.into(), body, what, pick });

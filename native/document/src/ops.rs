@@ -455,6 +455,75 @@ impl Document {
         Ok(Applied { what: "regenerated", select: None, answer })
     }
 
+    // -- shape ops (`append_shape_op`) ---------------------------------------------------
+
+    /// `append_shape_op(id, op)`: one add or subtract op appended to a shape layer, converting a plain pen or brush
+    /// layer into one first (its content becomes the leading ops). One undo step for the conversion and the op; the
+    /// new params are generated before anything changes, so a refused op changes nothing.
+    pub fn append_shape_op(&mut self, id: &str, op: &Value) -> Result<Applied, String> {
+        let idx = self.state.layer_index(id).ok_or_else(|| format!("unknown layer: '{id}'"))?;
+        let layer = self.state.layers[idx].clone();
+        let gen = if source_type(&layer) == "generator" { crate::model::generator(&layer).map(String::from) } else { None };
+        let params = source(&layer).get("params").and_then(Value::as_object).cloned().unwrap_or_default();
+        let list = |k: &str| params.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+        let get = |o: &Value, k: &str, d: Value| o.get(k).cloned().unwrap_or(d);
+        let new_params = match gen.as_deref() {
+            Some("shape") => {
+                let mut p = params.clone();
+                let mut ops = list("ops");
+                ops.push(op.clone());
+                p.insert("ops".into(), Value::Array(ops));
+                p
+            }
+            Some("pen") => {
+                let mut ops: Vec<Value> = list("subpaths")
+                    .iter()
+                    .map(|sp| json!({"kind": "pen", "mode": "add", "anchors": get(sp, "anchors", json!([])), "closed": get(sp, "closed", json!(false))}))
+                    .collect();
+                ops.push(op.clone());
+                let mut p = Obj::new();
+                p.insert("ops".into(), Value::Array(ops));
+                p
+            }
+            Some("brush") => {
+                let mut ops: Vec<Value> = list("strokes")
+                    .iter()
+                    .map(|s| {
+                        let mode = if s.get("mode").and_then(Value::as_str) == Some("erase") { "subtract" } else { "add" };
+                        json!({"kind": "brush", "mode": mode, "points": get(s, "points", json!([])), "radius": get(s, "radius", json!(5.0))})
+                    })
+                    .collect();
+                ops.push(op.clone());
+                let mut p = Obj::new();
+                p.insert("ops".into(), Value::Array(ops));
+                p
+            }
+            other => {
+                let what = other.map(String::from).unwrap_or_else(|| source_type(&layer).to_string());
+                return Err(format!("only pen, brush and shape layers take shape ops (this layer is {what})"));
+            }
+        };
+        let pv = Value::Object(new_params.clone());
+        let doc = Self::generate("shape", &pv)?;
+        let mut p = self.state.clone();
+        {
+            let l = p.layer_mut(idx);
+            let src = l.get_mut("source").and_then(Value::as_object_mut).ok_or("source")?;
+            src.insert("type".into(), json!("generator"));
+            src.insert("generator".into(), json!("shape"));
+            src.insert("file".into(), Value::Null);
+            src.insert("params".into(), pv);
+            if gen.as_deref() != Some("shape") {
+                let label = SourceInfo::get("shape").map(|i| i.label().to_string()).unwrap_or_else(|| "Shape (add/subtract)".into());
+                l.insert("name".into(), json!(label));
+            }
+        }
+        p.geometry.insert(id.to_string(), Block::generated(Self::flatten(doc), "shape"));
+        let answer = Value::Object((*p.layers[idx]).clone());
+        self.commit(p, None);
+        Ok(Applied { what: "shape op", select: None, answer })
+    }
+
     // -- row 4: add a generator layer -----------------------------------------------------
 
     /// `add_generated_layer(module, params)`.
@@ -1266,4 +1335,123 @@ fn delete_layers_in(p: &mut State, ids: &[String], cascade: bool) -> Result<Vec<
 /// Geometry handle for callers (the resolver, the app).
 pub fn geometry_of(p: &State, id: &str) -> Option<Geo> {
     p.geometry.get(id).cloned()
+}
+
+/// The native pen tools' gestures as the app sends them (native/app/src/pen.rs): each is one of the operations
+/// above, never one of its own, and each gesture is one undo step.
+#[cfg(test)]
+mod pen_tests {
+    use super::*;
+
+    fn obj(v: Value) -> Obj {
+        v.as_object().cloned().unwrap()
+    }
+
+    fn corner(x: f64, y: f64) -> Value {
+        json!({"x": x, "y": y, "in_handle": null, "out_handle": null, "join": "corner"})
+    }
+
+    fn sub(anchors: Vec<Value>, closed: bool) -> Value {
+        json!({"anchors": anchors, "closed": closed})
+    }
+
+    fn empty() -> Document {
+        Document::new(State::from_python_json(&json!({"name": "pen"})).unwrap())
+    }
+
+    fn points(d: &Document, id: &str) -> usize {
+        d.state().geometry[id].paths.iter().map(|p| p.points.len()).sum()
+    }
+
+    #[test]
+    fn a_path_a_bend_and_a_continued_line_are_one_undo_step_each() {
+        let mut d = empty();
+        let three = sub(vec![corner(20.0, 20.0), corner(80.0, 20.0), corner(80.0, 70.0)], false);
+        // A finished path with nothing selected: a new pen layer, placed as drawn.
+        let added = d.add_generator_layer("pen", &obj(json!({"subpaths": [three.clone()]}))).unwrap();
+        let id = added.select.unwrap()[0].clone();
+        assert_eq!(transform(&d.state().layers[0]), Affine::IDENTITY);
+        let straight = points(&d, &id);
+        assert_eq!(straight, 3, "three corners flatten to their three anchors");
+        let rev = d.rev();
+        // A bend: the coalesced run of one gesture, live on every move.
+        for k in 1..=5 {
+            let bent = json!({"x": 80.0, "y": 20.0, "in_handle": [-4.0 * k as f64, -6.0], "out_handle": [4.0 * k as f64, 6.0], "join": "symmetric"});
+            let params = obj(json!({"subpaths": [sub(vec![corner(20.0, 20.0), bent, corner(80.0, 70.0)], false)], "flatten_tol": 0.05}));
+            d.regenerate(&id, Some(params), Coalesce::Token("pen-1".into())).unwrap();
+        }
+        assert_eq!(d.rev(), rev + 5, "every move is a revision");
+        assert!(points(&d, &id) > straight, "the bend is a curve");
+        // A second gesture is a step of its own.
+        let moved = obj(json!({"subpaths": [sub(vec![corner(25.0, 20.0), corner(80.0, 20.0), corner(80.0, 70.0)], false)]}));
+        d.regenerate(&id, Some(moved), Coalesce::Token("pen-2".into())).unwrap();
+        d.undo().unwrap();
+        assert!(points(&d, &id) > straight, "undo takes back the move, not the bend");
+        d.undo().unwrap();
+        assert_eq!(points(&d, &id), straight, "one undo takes back the whole bend");
+        d.undo().unwrap();
+        assert!(d.state().layers.is_empty(), "undo to nothing");
+        assert!(!d.can_undo());
+        d.redo().unwrap();
+        d.redo().unwrap();
+        assert!(points(&d, &id) > straight, "redo brings the bend back whole");
+        // Continuing the line (its subpath replaced, closed) and a path appended: one step each, no coalesce.
+        let closed = sub(vec![corner(20.0, 20.0), corner(80.0, 20.0), corner(80.0, 70.0), corner(20.0, 70.0)], true);
+        d.regenerate(&id, Some(obj(json!({"subpaths": [closed.clone()]}))), Coalesce::No).unwrap();
+        assert!(d.state().geometry[&id].paths[0].filled, "a closed subpath is a filled path");
+        let two = obj(json!({"subpaths": [closed, sub(vec![corner(100.0, 100.0), corner(150.0, 120.0)], false)]}));
+        d.regenerate(&id, Some(two), Coalesce::No).unwrap();
+        assert_eq!(d.state().geometry[&id].paths.len(), 2);
+        d.undo().unwrap();
+        assert_eq!(d.state().geometry[&id].paths.len(), 1);
+    }
+
+    #[test]
+    fn a_stroke_appended_to_a_drawing_layer_is_one_undo_step() {
+        let mut d = empty();
+        let stroke = |y: f64| json!([[10.0, y, 0.0], [40.0, y + 5.0, 0.12], [70.0, y, 0.31]]);
+        let added = d.add_generator_layer("drawing", &obj(json!({"strokes": [stroke(30.0)]}))).unwrap();
+        let id = added.select.unwrap()[0].clone();
+        assert_eq!(d.state().geometry[&id].paths.len(), 1);
+        let mut params = obj(d.state().layers[0]["source"]["params"].clone());
+        params.insert("strokes".into(), json!([stroke(30.0), stroke(60.0)]));
+        d.regenerate(&id, Some(params), Coalesce::No).unwrap();
+        assert_eq!(d.state().geometry[&id].paths.len(), 2);
+        d.undo().unwrap();
+        assert_eq!(d.state().geometry[&id].paths.len(), 1, "undo takes back one stroke");
+    }
+
+    #[test]
+    fn a_refused_pen_edit_leaves_no_step() {
+        let mut d = empty();
+        let added = d.add_generator_layer("pen", &obj(json!({"subpaths": [sub(vec![corner(1.0, 1.0), corner(2.0, 2.0)], false)]}))).unwrap();
+        let id = added.select.unwrap()[0].clone();
+        let rev = d.rev();
+        let bad = obj(json!({"subpaths": [{"anchors": [{"x": 1.0}], "closed": false}]}));
+        assert!(d.regenerate(&id, Some(bad), Coalesce::Token("pen-9".into())).is_err());
+        assert_eq!(d.rev(), rev);
+        d.undo().unwrap();
+        assert!(d.state().layers.is_empty(), "the refused edit made no step");
+    }
+
+    #[test]
+    fn a_shape_op_converts_a_pen_layer_in_one_step_and_a_refused_one_changes_nothing() {
+        let mut d = empty();
+        let square = |x: f64, y: f64, w: f64| vec![corner(x, y), corner(x + w, y), corner(x + w, y + w), corner(x, y + w)];
+        let added = d.add_generator_layer("pen", &obj(json!({"subpaths": [sub(square(10.0, 10.0, 40.0), true)]}))).unwrap();
+        let id = added.select.unwrap()[0].clone();
+        let bite = json!({"kind": "pen", "mode": "subtract", "anchors": square(20.0, 20.0, 10.0), "closed": true});
+        d.append_shape_op(&id, &bite).unwrap();
+        let l = &d.state().layers[0];
+        assert_eq!(l["source"]["generator"], json!("shape"));
+        assert_eq!(l["source"]["params"]["ops"].as_array().unwrap().len(), 2);
+        assert_eq!(d.state().geometry[&id].paths.len(), 2, "the mass and its hole");
+        d.undo().unwrap();
+        assert_eq!(d.state().layers[0]["source"]["generator"], json!("pen"), "one undo takes back the conversion too");
+        let rect = d.add_generator_layer("rectangle", &obj(json!({"width": 20, "height": 10}))).unwrap().select.unwrap()[0].clone();
+        let rev = d.rev();
+        assert!(d.append_shape_op(&rect, &bite).unwrap_err().contains("only pen, brush and shape layers"));
+        assert!(d.append_shape_op(&id, &json!({"kind": "pen", "mode": "nibble", "anchors": []})).is_err());
+        assert_eq!(d.rev(), rev);
+    }
 }

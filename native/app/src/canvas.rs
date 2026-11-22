@@ -569,7 +569,7 @@ impl Scene {
     }
 
     /// The world transform of a group: its chain's placements, outermost first.
-    fn world_of(&self, group: Option<&str>) -> Affine {
+    pub(crate) fn world_of(&self, group: Option<&str>) -> Affine {
         crate::ops::chain(&self.groups, group).iter().filter_map(|id| self.group(id)).fold(Affine::IDENTITY, |world, g| world * of_placement(&g.transform))
     }
 }
@@ -765,6 +765,25 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         let Some(space) = canvas_space(&body.env) else { return };
         scene.edit.shown = Some(space.view);
         let pointer_down = ui.ctx().input(|input| input.pointer.any_down());
+        // The pen tools run their own controls and tool over the same picture (`pen.rs`).
+        match scene.tool {
+            crate::pen::Tool::Pen => {
+                crate::pen::pen_pass(ui, body.rect, scene, tool_pass(&body.env).as_ref());
+                paint(ui, scene, space);
+                return;
+            }
+            crate::pen::Tool::Draw => {
+                crate::pen::draw_pass(ui, scene, tool_pass(&body.env).as_ref());
+                paint(ui, scene, space);
+                return;
+            }
+            crate::pen::Tool::Shape(_) | crate::pen::Tool::Knife => {
+                crate::pen::other_pass(ui, scene, tool_pass(&body.env).as_ref());
+                paint(ui, scene, space);
+                return;
+            }
+            crate::pen::Tool::Select => {}
+        }
         // The canvas controls: the hover outline, the marquee and the selection box, then the tool, then the picture.
         let transforms = scene.shown_transforms();
         let hover = scene.edit.hover.filter(|_| !pointer_down && scene.edit.gesture.is_none() && scene.edit.frame_before.is_none());

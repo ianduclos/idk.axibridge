@@ -11,10 +11,10 @@ use crate::model::id_of;
 use crate::ops::{Applied, Coalesce, Document};
 
 /// Every operation name `apply` accepts.
-pub const OPS: [&str; 17] = [
+pub const OPS: [&str; 18] = [
     "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets", "duplicate_layer",
     "duplicate_targets", "group_targets", "ungroup_targets", "transform_targets", "patch_group", "reorder_layers",
-    "reparent_targets", "update_project", "undo", "redo", "noop",
+    "reparent_targets", "update_project", "append_shape_op", "undo", "redo", "noop",
 ];
 
 /// `"@N"` / `"@gN"` references replaced by ids, everywhere in `v`.
@@ -84,6 +84,7 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
         "reorder_layers" => doc.reorder_layers(&strings(&op, "ids")?),
         "reparent_targets" => doc.reparent_targets(&targets(&op)?, op.get("parent_id").and_then(Value::as_str), op.get("before_id").and_then(Value::as_str)),
         "update_project" => doc.update_project(&obj(&op, "patch")?),
+        "append_shape_op" => doc.append_shape_op(s(&op, "id")?, op.get("shape").ok_or("`shape`: a shape op object is required")?),
         "undo" => doc.undo(),
         "redo" => doc.redo(),
         "noop" => Ok(Applied { what: "noop", select: None, answer: Value::Null }),

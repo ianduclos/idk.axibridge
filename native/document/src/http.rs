@@ -17,6 +17,7 @@ pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
         ("POST", ["layers", "delete"]) => json!({ "op": "delete_layers", "ids": get("ids"), "cascade": body.get("cascade").cloned().unwrap_or(json!(true)) }),
         ("POST", ["layers", "order"]) => json!({ "op": "reorder_layers", "ids": get("ids") }),
         ("POST", ["layers", id, "regenerate"]) => json!({ "op": "regenerate", "id": id, "params": get("params"), "coalesce": get("coalesce") }),
+        ("POST", ["layers", id, "shape_op"]) => json!({ "op": "append_shape_op", "id": id, "shape": get("op") }),
         ("POST", ["layers", id, "duplicate"]) => json!({ "op": "duplicate_layer", "id": id }),
         ("POST", ["compose", "groups"]) => {
             json!({ "op": "group_targets", "targets": get("targets"), "name": body.get("name").cloned().unwrap_or(json!("Group")) })
