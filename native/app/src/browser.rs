@@ -68,6 +68,20 @@ impl DisplayOrder<String> for Rows {
 
 impl ItemSource<String> for Rows {}
 
+/// A generator's row: in document mode one the Rust engine lacks is made through the Python door, and says so
+/// while the door is not up (`python` is the door's state, `None` in engine mode).
+fn label_of(module: &Module, python: Option<&axibridge_document::door::Status>) -> String {
+    use axibridge_document::door::Status;
+    match python {
+        Some(status) if !axibridge_document::catalog::source_ported(&module.id) => match status {
+            Status::Up => format!("{} (Python)", module.label),
+            Status::Starting | Status::Off => format!("{} (Python, starting)", module.label),
+            Status::Down(_) => format!("{} (waits for Python)", module.label),
+        },
+        _ => module.label.clone(),
+    }
+}
+
 /// Whether a generator's params name an image asset: the web's "Image-driven" group.
 fn uses_image(module: &Module) -> bool {
     let Some(properties) = module.schema.get("properties").and_then(Value::as_object) else { return false };
@@ -80,7 +94,7 @@ fn uses_image(module: &Module) -> bool {
 
 /// The listed generators matching `query` (by label or id, else by description; case folded), under their group
 /// headings.
-fn rows(modules: &Modules, query: &str) -> Rows {
+fn rows(modules: &Modules, query: &str, python: Option<&axibridge_document::door::Status>) -> Rows {
     let query = query.trim().to_lowercase();
     let named = |module: &Module| [&module.label, &module.id].iter().any(|text| text.to_lowercase().contains(&query));
     let described = |module: &Module| module.description.to_lowercase().contains(&query);
@@ -101,13 +115,17 @@ fn rows(modules: &Modules, query: &str) -> Rows {
             continue;
         }
         out.push(Row::Heading(heading));
-        out.extend(members.into_iter().map(|module| Row::Module { id: module.id.clone(), label: module.label.clone() }));
+        out.extend(members.into_iter().map(|module| Row::Module { id: module.id.clone(), label: label_of(module, python) }));
     }
     Rows(out)
 }
 
 impl Scene {
     pub fn open_browser(&mut self) {
+        // Document mode: the generators only Python has need the door; it starts behind the dialog.
+        if matches!(self.worker, crate::backend::Backend::Document(_)) {
+            axibridge_document::door::start();
+        }
         self.browser = Some(Browser::new());
     }
 }
@@ -117,7 +135,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let Some(browser) = scene.browser.as_mut() else { return };
     // The dialog and the search field take Enter before the body could see it: it is read here, first.
     let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
-    let rows = rows(&scene.modules, &browser.query);
+    let python = matches!(scene.worker, crate::backend::Backend::Document(_)).then(axibridge_document::door::status);
+    if matches!(python, Some(axibridge_document::door::Status::Starting)) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+    }
+    let rows = rows(&scene.modules, &browser.query, python.as_ref());
     // The lead is always a generator that is shown: Enter adds the first match of what was typed.
     let keys: Vec<String> = (0..rows.len()).filter(|at| !rows.is_section(*at)).map(|at| rows.key(at)).collect();
     if browser.selection.lead.as_ref().is_none_or(|lead| !keys.contains(lead)) {
@@ -159,6 +181,10 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     }
     if let Some(module) = chosen {
         scene.browser = None;
+        if let Some(axibridge_document::door::Status::Down(why)) = python.filter(|_| !axibridge_document::catalog::source_ported(&module)) {
+            scene.status = format!("{module} waits for Python: {why}");
+            return;
+        }
         scene.add_generator(&module);
     } else if !scene.browser.as_ref().is_some_and(|browser| browser.open) {
         scene.browser = None;

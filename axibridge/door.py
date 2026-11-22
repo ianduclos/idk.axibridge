@@ -1,0 +1,380 @@
+"""The Python door: a stateless worker for the native app (native/DOCUMENT.md section F).
+
+    .venv/bin/python -m axibridge.door
+
+The native app starts this process from the repo's `.venv` when it needs a module the Rust
+engine lacks, and talks to it over stdin and stdout. Nothing here changes the web app: the
+worker has its own asset store and generate memo (they are process-wide singletons), needs
+no port, takes no lock and touches no project. It is stateless apart from those caches.
+
+Framing (little endian): every request and every reply is `u64 length` + that many bytes.
+
+    request: str command | str header JSON | payload
+    reply:   u8 status (0 ok, 1 error) | str header JSON | payload
+    str:     u32 byte length + UTF-8
+
+The payload of `generate` and `apply` is a request in the parity harness's binary format
+(`AXEN0001`, `native/engine/src/io.rs`, `native/engine/parity/common.py`): kind (0 source,
+1 effect), module id, params JSON, ctx JSON, doc. Their reply's payload is a doc in that same
+encoding, coordinates as raw f64 bits, never decimal text. Other commands have no payload.
+
+Commands:
+
+- `hello`: the Python build and each module's `output_rev` (1 until modules declare one).
+- `catalog`: `/api/state`'s `modules`, the fonts, and the Gesture Studies library and studies
+  for the pickers.
+- `generate`: header `{keep, roll, placement, view, frame_offset, assets}`. With `keep` the
+  params pass `complete_params` (and, unless `roll` is false, the seed roll) exactly as
+  `Session.add_generated_layer` / `regenerate_layer` pass them, and the reply's header carries
+  the completed params and, unless `placement` is false, the layer's opening `transform`
+  (`Session._placement_transform` for `view`) and `frame_follow`. `frame_offset` is folded into
+  the module's time axis as `Session._effective_gen_params` folds it. The reply's doc is the
+  full-precision document (every layer, names and colours).
+- `apply`: one effect step on the payload's paths with the payload's ctx (the full
+  `EffectContext`), as `compose` calls it.
+- `complete_effect`: header `{effect, params, previous}`: `complete_params` for a kept step.
+- `placement_frame`: header `{module, params}`: the source's declared frame (`set_view` turns a
+  layer placed by its frame through it).
+
+`assets` is `{name: path}`; changed files are loaded into this process's store, names no longer
+listed are dropped. The worker exits when stdin closes (its parent went away, however) and
+when its parent process changes (an orphan never outlives the app).
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import struct
+import sys
+import threading
+import time
+import traceback
+from typing import Any
+
+MAGIC = b"AXEN0001"
+
+
+# --- the binary format ---------------------------------------------------------------------
+
+class _Reader:
+    def __init__(self, buf: bytes, pos: int = 0):
+        self.buf, self.pos = buf, pos
+
+    def take(self, n: int) -> bytes:
+        if self.pos + n > len(self.buf):
+            raise ValueError("truncated input")
+        out = self.buf[self.pos:self.pos + n]
+        self.pos += n
+        return out
+
+    def u8(self) -> int:
+        return self.take(1)[0]
+
+    def u32(self) -> int:
+        return struct.unpack("<I", self.take(4))[0]
+
+    def u64(self) -> int:
+        return struct.unpack("<Q", self.take(8))[0]
+
+    def i64(self) -> int:
+        return struct.unpack("<q", self.take(8))[0]
+
+    def f64(self) -> float:
+        return struct.unpack("<d", self.take(8))[0]
+
+    def str(self) -> str:
+        return self.take(self.u32()).decode()
+
+    def paths(self):
+        import numpy as np
+        from .model import Path
+        out = []
+        for _ in range(self.u64()):
+            filled = self.u8() == 1
+            n = self.u64()
+            raw = self.take(16 * n)
+            pts = [tuple(p) for p in np.frombuffer(raw, dtype="<f8").reshape(n, 2).tolist()]
+            out.append(Path(points=pts, filled=filled))
+        return out
+
+    def doc(self):
+        layers = []
+        for _ in range(self.u32()):
+            lid = self.i64()
+            name = self.str()
+            color = self.str()
+            layers.append((lid, name, color, self.paths()))
+        w, h = self.f64(), self.f64()
+        source = self.str()
+        return layers, (None if w != w else w), (None if h != h else h), source
+
+
+def _str(s: str) -> bytes:
+    b = s.encode()
+    return struct.pack("<I", len(b)) + b
+
+
+def encode_paths(paths) -> bytes:
+    import numpy as np
+    parts = [struct.pack("<Q", len(paths))]
+    for p in paths:
+        parts.append(struct.pack("<BQ", 1 if p.filled else 0, len(p.points)))
+        if len(p.points):
+            parts.append(np.asarray(p.points, dtype="<f8").reshape(-1, 2).tobytes())
+    return b"".join(parts)
+
+
+def encode_doc(doc) -> bytes:
+    """A `PathDocument` in the harness's doc encoding."""
+    parts = [struct.pack("<I", len(doc.layers))]
+    for layer in doc.layers:
+        parts.append(struct.pack("<q", int(layer.id)) + _str(layer.name or "") + _str(layer.color or "")
+                     + encode_paths(layer.paths))
+    nan = float("nan")
+    parts.append(struct.pack("<dd", nan if doc.width is None else float(doc.width),
+                             nan if doc.height is None else float(doc.height)))
+    parts.append(_str(doc.source or ""))
+    return b"".join(parts)
+
+
+def decode_request(buf: bytes) -> dict[str, Any]:
+    """An `AXEN0001` request: {kind, module, params, ctx, layers, width, height, source, assets_dir}."""
+    if buf[:8] != MAGIC:
+        raise ValueError("not an AXEN0001 request")
+    r = _Reader(buf, 8)
+    kind = r.u8()
+    module = r.str()
+    params = json.loads(r.str() or "{}")
+    ctx_text = r.str()
+    layers, w, h, source = r.doc()
+    assets_dir = r.str() if r.pos < len(buf) else ""
+    return {"kind": kind, "module": module, "params": params, "ctx": json.loads(ctx_text) if ctx_text else None,
+            "layers": layers, "width": w, "height": h, "source": source, "assets_dir": assets_dir}
+
+
+# --- the worker ----------------------------------------------------------------------------
+
+class Door:
+    def __init__(self) -> None:
+        from .registry import load_builtin_modules
+        load_builtin_modules()
+        #: name -> (path, size, mtime_ns) of what is in this process's asset store
+        self.assets: dict[str, tuple[str, int, int]] = {}
+
+    # -- assets
+
+    def use_assets(self, table: dict[str, str] | None) -> None:
+        from .assets import asset_store
+        if table is None:
+            return
+        wanted = {}
+        for name, path in table.items():
+            st = os.stat(path)
+            wanted[name] = (path, st.st_size, st.st_mtime_ns)
+        if wanted == self.assets:
+            return
+        if set(self.assets) - set(wanted):
+            # A name dropped: rebuild the store (replace_all also clears the decode caches).
+            asset_store.replace_all({n: open(p, "rb").read() for n, (p, _, _) in wanted.items()})
+        else:
+            for name, facts in wanted.items():
+                if self.assets.get(name) != facts:
+                    asset_store.put(name, open(facts[0], "rb").read())
+        self.assets = wanted
+
+    # -- commands
+
+    def hello(self, _h: dict) -> dict:
+        from .registry import _EFFECTS, _SOURCES
+        revs = {mid: int(getattr(type(m), "output_rev", 1)) for mid, m in {**_SOURCES, **_EFFECTS}.items()}
+        return {"door": 1, "python": sys.version.split()[0], "pid": os.getpid(), "build": _build(),
+                "sources": sorted(_SOURCES), "effects": sorted(_EFFECTS), "output_rev": revs}
+
+    def catalog(self, _h: dict) -> dict:
+        from .registry import describe_modules
+        out: dict[str, Any] = {"modules": describe_modules(), "fonts": _fonts()}
+        try:
+            out["gesture_studies"] = _gesture_studies()
+        except Exception as e:  # the pickers fall back to text fields
+            out["gesture_studies"] = None
+            out["gesture_studies_error"] = str(e)
+        return out
+
+    def generate(self, h: dict, payload: bytes) -> tuple[dict, bytes]:
+        from . import gencache
+        from .registry import fold_time_axis, get_source
+        from .session import Session
+        req = decode_request(payload)
+        if req["kind"] != 0:
+            raise ValueError("generate takes a source request")
+        self.use_assets(h.get("assets"))
+        module = req["module"]
+        src = get_source(module)
+        params = dict(req["params"])
+        keep = bool(h.get("keep"))
+        if keep and h.get("roll", True):
+            params = Session._rolled_seed(src, params)
+        if keep:
+            params = Session._completed(src, params)
+        shift = float(h.get("frame_offset") or 0.0)
+        effective = fold_time_axis(src, params, shift) if shift else params
+        doc = gencache.generate_cached(src, effective)
+        header: dict[str, Any] = {"module": module, "params": params, "rev": int(getattr(type(src), "output_rev", 1)),
+                                  "label": src.label}
+        if keep and h.get("placement", True):
+            s = Session()
+            s.project.view = "portrait" if h.get("view") == "portrait" else "landscape"
+            paths = [p for layer in doc.layers for p in layer.paths]
+            header["transform"] = s._placement_transform(module, params, doc, paths).model_dump()
+            header["frame_follow"] = Session._sequence_driven(module, params)
+        return header, encode_doc(doc)
+
+    def apply(self, h: dict, payload: bytes) -> tuple[dict, bytes]:
+        from .model import PathDocument, Layer
+        from .registry import EffectContext, get_effect
+        req = decode_request(payload)
+        if req["kind"] != 1:
+            raise ValueError("apply takes an effect request")
+        self.use_assets(h.get("assets"))
+        eff = get_effect(req["module"])
+        params = eff.Params(**req["params"])
+        ctx = EffectContext(**(req["ctx"] or {}))
+        paths = req["layers"][0][3] if req["layers"] else []
+        out = eff.apply(paths, params, ctx)
+        doc = PathDocument(layers=[Layer(id=0, name="", paths=list(out))])
+        return {"effect": req["module"], "rev": int(getattr(type(eff), "output_rev", 1))}, encode_doc(doc)
+
+    def placement_frame(self, h: dict) -> dict:
+        from .registry import get_source
+        frame = get_source(h["module"]).placement_frame(h.get("params") or {})
+        return {"frame": None if frame is None else [float(frame[0]), float(frame[1])]}
+
+    def complete_effect(self, h: dict) -> dict:
+        from .registry import get_effect
+        eff = get_effect(h["effect"])
+        return {"params": eff.complete_params(h.get("params") or {}, h.get("previous"))}
+
+
+def _build() -> str:
+    """The checkout's commit, informational (REV decides)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        head = open(os.path.join(root, ".git", "HEAD")).read().strip()
+        if head.startswith("ref: "):
+            ref = os.path.join(root, ".git", head[5:])
+            if os.path.exists(ref):
+                return open(ref).read().strip()[:12]
+            packed = os.path.join(root, ".git", "packed-refs")
+            for line in open(packed):
+                if line.strip().endswith(head[5:]):
+                    return line.split()[0][:12]
+        return head[:12]
+    except OSError:
+        return ""
+
+
+def _fonts() -> list[dict[str, str]]:
+    """`api._fonts_payload` without importing the web app."""
+    from . import system_fonts
+    from .assets import asset_store
+    fonts = [{"id": f.id, "label": f.label, "source": f.source} for f in system_fonts.catalogue()]
+    fonts += [{"id": n, "label": label, "source": "uploaded"} for n, label in asset_store.font_names()]
+    return fonts
+
+
+def _gesture_studies() -> dict:
+    """`GET /api/gesture-studies` without the web app (no thumbnails)."""
+    from .gesture_studies_store import gesture_study_store
+    from .sources._gesture_studies import devices as DV
+    from .sources._gesture_studies import frozen_library as FL
+    from .sources._gesture_studies import studies as ST
+    from .sources.gesture_studies import frozen_from
+
+    def out(study, builtin):
+        return {**study.model_dump(mode="json"), "builtin": builtin, "defaults": ST.defaults(study)}
+    saved = gesture_study_store.list()
+    return {"studies": [out(ST.check_study(s), True) for s in ST.builtin_studies()]
+            + [out(s, False) for s in saved["items"]],
+            "warnings": saved["warnings"],
+            "library": {k: FL.options(k) for k in ("hand", "tempo", "dance_trail")},
+            "devices": DV.catalogue(), "snapshot": FL.current_snapshot(), "frozen_from": frozen_from()}
+
+
+# --- the loop ------------------------------------------------------------------------------
+
+def _read_exact(f, n: int) -> bytes | None:
+    chunks, left = [], n
+    while left:
+        b = f.read(left)
+        if not b:
+            return None
+        chunks.append(b)
+        left -= len(b)
+    return b"".join(chunks)
+
+
+def _watch_parent(parent: int) -> None:
+    """Exits when the parent process is gone, even mid-request (stdin EOF only shows between
+    requests)."""
+    while True:
+        time.sleep(1.0)
+        if os.getppid() != parent:
+            os._exit(0)
+
+
+def serve(inp, out) -> None:
+    door = None
+    while True:
+        command = "?"
+        head = _read_exact(inp, 8)
+        if head is None:
+            return
+        (n,) = struct.unpack("<Q", head)
+        body = _read_exact(inp, n)
+        if body is None:
+            return
+        try:
+            r = _Reader(body)
+            command = r.str()
+            header = json.loads(r.str() or "{}")
+            payload = body[r.pos:]
+            if door is None:
+                door = Door()
+            if command in ("generate", "apply"):
+                reply, data = getattr(door, command)(header, payload)
+            elif command in ("hello", "catalog", "complete_effect", "placement_frame"):
+                reply, data = getattr(door, command)(header), b""
+            elif command == "quit":
+                _send(out, 0, {"bye": True}, b"")
+                return
+            else:
+                raise ValueError(f"unknown door command: {command!r}")
+            _send(out, 0, reply, data)
+        except Exception as e:  # one request failed; the worker goes on
+            msg = (e.args[0] if isinstance(e, KeyError) and e.args else str(e)) or type(e).__name__
+            # A refused request (bad params, an unknown module) is one line; anything else the trace.
+            trace = "" if isinstance(e, (KeyError, ValueError)) else "\n" + traceback.format_exc()
+            print(f"axibridge.door: {command}: {msg}{trace}", file=sys.stderr, flush=True)
+            _send(out, 1, {"error": msg, "type": type(e).__name__}, b"")
+
+
+def _send(out, status: int, header: dict, payload: bytes) -> None:
+    body = bytes([status]) + _str(json.dumps(header)) + payload
+    out.write(struct.pack("<Q", len(body)) + body)
+    out.flush()
+
+
+def main() -> None:
+    os.environ.setdefault("AXIBRIDGE_NO_AUTOCONNECT", "1")
+    inp = sys.stdin.buffer
+    out = os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=0)
+    # Anything a module prints goes to stderr: stdout carries the protocol alone.
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    sys.stdout = io.TextIOWrapper(os.fdopen(sys.stdout.fileno(), "wb", buffering=0), write_through=True)
+    threading.Thread(target=_watch_parent, args=(os.getppid(),), daemon=True).start()
+    serve(inp, out)
+
+
+if __name__ == "__main__":
+    main()

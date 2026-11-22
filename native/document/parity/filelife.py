@@ -414,9 +414,16 @@ def held():
     ok("a stored drawing that today's exact resolve does not reproduce: shown, the layer held and marked")
     s.send(cmd="refresh")
     s.event("file", "held")
-    s.wait()
-    st2 = s.state()
-    assert st2["held"] == [] and dict(st2["drawing"]["layers"])[lid] != shown[lid]
+    # Refresh bumps no revision, so `wait` can return on the exact drawing published before it
+    # (RESULTS-stage3.md rows 8-9): poll until the drawing Refresh asked for has landed.
+    deadline = time.time() + 120
+    while True:
+        s.wait()
+        st2 = s.state()
+        if st2["held"] == [] and dict(st2["drawing"]["layers"])[lid] != shown[lid]:
+            break
+        assert time.time() < deadline, f"Refresh's drawing never landed: held {st2['held']}"
+        time.sleep(0.2)
     ok("Refresh shows today's drawing")
     s.quit()
     s = Session(cfg, "--open", str(pkg))

@@ -9,6 +9,7 @@
 //! * [`import`]: an old project folder through the engine's loader;
 //! * [`resolve`]: the state through the engine's caching resolver;
 //! * [`catalog`]: every module's form, generated from the Python registry;
+//! * [`door`]: the Python door, the worker that generates what the Rust engine lacks;
 //! * [`pieces`], [`package`]: the file (stage 2): the content-addressed store and the package
 //!   folder, written atomically;
 //! * [`file`]: the document's file life: open, save, dirty, the lock, recovery points, the
@@ -20,6 +21,7 @@
 
 pub mod affine;
 pub mod catalog;
+pub mod door;
 pub mod file;
 pub mod gc;
 pub mod groups;

@@ -159,6 +159,8 @@ pub struct Input<'a> {
     pub may_rebuild: bool,
     /// What the inspector says with no layer to show.
     pub empty: &'static str,
+    /// Document mode: a generator the Rust engine lacks is made through the Python door, and says so.
+    pub document: bool,
 }
 
 /// What kind of thing the layer's source is, for the header and the source row.
@@ -383,6 +385,9 @@ fn source_row(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inpu
         };
         if baked {
             Text::new("baked: regenerating discards the bake").shade(Shade::Faint).show(ui);
+        }
+        if source.generator.as_deref().is_some_and(|id| input.document && !axibridge_document::catalog::source_ported(id)) {
+            Text::new(axibridge_document::door::waiting_note()).shade(Shade::Faint).show(ui);
         }
         let shown = form.show(ui, groups, &format!("group:{layer_id}:src:"), seed);
         {

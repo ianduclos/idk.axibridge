@@ -27,6 +27,11 @@ use crate::model::{
     tween_refs, Block, Geo, Obj, State,
 };
 
+// Layers of generators only Python has, made through the door (DOCUMENT.md F3).
+#[path = "door_layer.rs"]
+mod door_layer;
+pub use door_layer::made_with_python;
+
 /// `BED_WIDTH`, `BED_HEIGHT`.
 pub const BED: (f64, f64) = (300.0, 218.0);
 /// `tween.MAX_CHAIN_KEYS`
@@ -421,6 +426,9 @@ impl Document {
         let Some(gen) = crate::model::generator(&layer).map(String::from).filter(|_| ty == "generator" || ty == "baked") else {
             return Err("layer was not generated; nothing to regenerate".into());
         };
+        if !source_ported(&gen) {
+            return self.regenerate_door(id, params, coalesce);
+        }
         let params = match params {
             Some(params) => Some(Self::completed_source(&gen, params)?),
             None => None,
@@ -451,6 +459,9 @@ impl Document {
 
     /// `add_generated_layer(module, params)`.
     pub fn add_generator_layer(&mut self, module: &str, params: &Obj) -> Result<Applied, String> {
+        if !source_ported(module) {
+            return self.add_door_layer(module, params);
+        }
         let info = SourceInfo::get(module).ok_or_else(|| format!("unknown source module: '{module}'"))?;
         if info.placement_frame() || module == "mosca" {
             return Err(format!("{module} is placed by Python; add it in engine mode"));
@@ -1026,10 +1037,8 @@ impl Document {
                 if info.orientation() != Some("geometry") {
                     continue;
                 }
-                if info.placement_frame() {
-                    return Err(format!("{} is placed by Python; change the view in engine mode", info.label()));
-                }
-                let t = mul(&step, &transform(&l));
+                let delta = if info.placement_frame() { self.frame_view_delta(&l, &old, &view)? } else { step };
+                let t = mul(&delta, &transform(&l));
                 p.layer_mut(i).insert("transform".into(), t.to_json());
             }
             Arc::make_mut(&mut p.meta).insert("view".into(), json!(view));

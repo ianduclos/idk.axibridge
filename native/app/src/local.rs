@@ -321,6 +321,10 @@ impl Worker {
                 Event::Changed { rev, state, what, answer, dirty, tag, external, file, .. } => {
                     out.push(Outcome::File(file));
                     if what == "opened" {
+                        // A document with a layer only Python makes: the door starts now, before it is needed.
+                        if needs_python(&state) {
+                            axibridge_document::door::start();
+                        }
                         // An old folder's import: its first resolve decides whether it stays a document.
                         match self.opening.as_mut() {
                             Some((_, at)) if at.is_none() => *at = Some(rev),
@@ -433,6 +437,11 @@ impl Worker {
             None => outcome,
         }
     }
+}
+
+/// Whether a layer of `state` was made by a generator the Rust engine lacks (the Python door makes it).
+pub fn needs_python(state: &State) -> bool {
+    state.layers.iter().any(|l| axibridge_document::model::generator(l).is_some_and(|g| !axibridge_document::catalog::source_ported(g)))
 }
 
 /// The pens the inspector offers: the machine library, with the project's own pens after it.

@@ -599,6 +599,7 @@ impl ShellApp for App {
         });
         let Some(reason) = refusal else {
             engine::stop();
+            axibridge_document::door::stop();
             return CloseDecision::Close;
         };
         match self.scene() {
@@ -907,6 +908,7 @@ fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
         generation: scene.generation,
         may_rebuild: scene.unsaved.is_none() && scene.worker.pending() == 0,
         empty: if scene.group_lead { "A group: select one of its layers to edit it" } else { "Select a layer" },
+        document: matches!(scene.worker, backend::Backend::Document(_)),
     };
     let layer = lead.map(|at| &mut scene.layers[at]);
     let edits = inspector::show(ui, &mut scene.inspector, layer, &input);

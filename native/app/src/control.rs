@@ -426,6 +426,20 @@ fn collect_texts(shape: &Shape, clip: Rect, to_screen: TSTransform, layer: &str,
     }
 }
 
+/// The Python door as `doc.state` reports it: its state, why it is down, its start time to `hello`, its pid.
+fn python_state() -> Value {
+    use axibridge_document::door::{self, Status};
+    let (status, why) = match door::status() {
+        Status::Off => ("off", None),
+        Status::Starting => ("starting", None),
+        Status::Up => ("up", None),
+        Status::Down(why) => ("down", Some(why)),
+    };
+    let hello = door::hello();
+    json!({ "status": status, "why": why, "start_seconds": hello.as_ref().and_then(|h| h.get("start_seconds")).cloned(),
+            "pid": hello.as_ref().and_then(|h| h.get("pid")).cloned() })
+}
+
 /// The `doc.*` methods.
 fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value) -> Result<Value, String> {
     match method {
@@ -442,7 +456,7 @@ fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value
                 .map(|a| json!({ "name": a.name, "width": a.width, "height": a.height, "frames": a.frames }))
                 .collect();
             Ok(json!({ "project": project, "rev": p.rev, "can_undo": p.can_undo, "can_redo": p.can_redo, "dirty": p.dirty,
-                       "backend": "document", "unsupported": unsupported, "assets": assets }))
+                       "backend": "document", "unsupported": unsupported, "assets": assets, "python": python_state() }))
         }
         "doc.resolved" => {
             let p = doc.published();
