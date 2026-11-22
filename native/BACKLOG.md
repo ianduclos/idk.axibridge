@@ -63,6 +63,59 @@ PhotoCraft implements it, this app does not yet).
    shift-click to add; click empty paper to clear. Then move and scale the selection on the
    canvas with the same preview-then-store contract.
 
+## Next builds: benches and pen tools (Ian, 2026-11-22)
+
+Ian: "tbh idc if old projects are picture perfect. today is a new day", then asked for the benches
+and the pen tools in Rust soon, drawing on the Craft libraries. Rulings the same day: stage three
+of the document stops after phase A (versions and cleanup in the library; no module revisions, no
+Versions menu yet); benches and pen tools are built at once by two helpers. Consequence for all
+work below: an old project must open and lose nothing, no more. No effort goes into making old
+pieces look exactly as they did, into the old undo history, or into `flat` and `sentinel`.
+
+5. **The Python door and the first bench.**
+   - *The door* (`DOCUMENT.md` section F, stage 4 reduced to what benches need): a stateless
+     worker `python -m axibridge.door` started by the app from the repo's `.venv`, speaking the
+     parity harness's binary format over stdin and stdout: `hello`, `catalog`, `generate`,
+     `apply`. A layer made through it is frozen into the document like any other, one undo step.
+     With no Python the document still opens and edits; such a layer keeps its geometry and says
+     it waits for Python. Engine mode is not retired yet.
+   - *A bench* in the native app is a workspace that takes over the window for one generator:
+     its drawing large, its few controls, dice and locks, a strip of recent tries, Keep as a
+     layer (one undo step), and reopening a kept layer in its bench. This is also the first
+     case of the layout rethink Ian asked for before more panels: build it for one real bench,
+     show him, and only then generalise. The web benches are the reference for behaviour, not
+     for layout (`docs/MODULES.md` "Client-engine benches", `static/js/territory_bench.js`).
+   - *First bench: Territory, ported to Rust.* Its engine is 3.2k lines of JavaScript
+     (`axibridge/static/js/territory/engine.js`, parity pinned today by
+     `tests/test_territory_engine_js.py`); port it into `native/engine` as a source module and
+     check it against the JS engine on fixed seeds, inside 0.05 mm (Ian's limit), not bit for
+     bit. Live dials should redraw as they move; that is the point of doing it in Rust.
+   - *Second bench: one research bench through the door* (Gesture Studies), to prove the bench
+     shell works when the engine is Python. Slower dials are accepted there.
+   - Check: one broad path added to `check.py` (open the bench, move a dial, shuffle, keep,
+     reopen the kept layer, undo), plus door parity (a layer made through the door equals the
+     same layer made by a Python `Session`).
+
+6. **Pen tools on the canvas.**
+   - Start from the Craft libraries, not from the web app's JavaScript: `crates/draw` (pen and
+     transform tools, `Knot` / `EditSubpath`; the `draw` feature is already on in
+     `app/Cargo.toml`) and the canvas's `CanvasTool` trait and `ToolHost`
+     (`crates/ui-canvas/src/canvas/tool.rs`). The tool reports edits (Begin / Update / Commit /
+     Cancel); the document owns the layer.
+   - The document side: the `pen` source keeps its anchors in params (`axibridge/sources/pen.py`,
+     already ported to the engine); add the operations a pen gesture needs (new pen layer, add
+     and move anchors and handles, close, delete an anchor, continue a path) with one undo step
+     per gesture through the existing coalesce keys. Same for `drawing` (freehand strokes,
+     `sources/drawing.py`).
+   - Order: pen (click and drag anchors, bend, close, Enter commits, Escape cancels, back to
+     Select unless Repeat), then freehand draw, then shape, then knife. Fill comes last and
+     needs face-finding in the engine (GEOS is there). Curve tolerance defaults to 0.05 mm.
+   - What the web pen does that Ian accepted is the behaviour reference
+     (`docs/superpowers/plans/2026-10-22-pen-v2-RESULTS.md`); where the Craft tool already does
+     something well its own way, keep the Craft way and list the difference for Ian.
+   - Check: one broad path in `check.py` (draw a three-anchor path, bend one, undo to nothing,
+     redo, freehand stroke, save and reopen), with pictures. The feel is Ian's to judge by hand.
+
 ## Window shape: Ian's picks (2026-11-20, layout page)
 
 Not a final design; the direction his answers point in. **Ruling, 2026-11-20, later:** hold the
