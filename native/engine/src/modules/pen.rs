@@ -28,6 +28,8 @@ pub struct PenAnchor {
 pub struct PenSubpath {
     pub anchors: Vec<PenAnchor>,
     pub closed: bool,
+    /// A closed subpath is filled unless this is `Some(false)`; an open one never is.
+    pub filled: Option<bool>,
 }
 
 pub struct PenParams {
@@ -68,12 +70,16 @@ fn read_subpath(v: &Value) -> Result<PenSubpath, String> {
         None => false,
         Some(c) => Params::coerce_bool("closed", c)?,
     };
+    let filled = match m.get("filled") {
+        None | Some(Value::Null) => None,
+        Some(f) => Some(Params::coerce_bool("filled", f)?),
+    };
     match m.get("kind") {
         None => {}
         Some(Value::String(s)) if s == "bezier" || s == "curvature" => {}
         Some(other) => return Err(format!("PenSubpath.kind: bad value {other}")),
     }
-    Ok(PenSubpath { anchors, closed })
+    Ok(PenSubpath { anchors, closed, filled })
 }
 
 impl FromParams for PenParams {
@@ -167,6 +173,7 @@ impl SourceModule for Pen {
                     PenAnchor { x, y, ..a.clone() }
                 }).collect(),
                 closed: sp.closed,
+                filled: sp.filled,
             })
             .collect();
         if subpaths.is_empty() {
@@ -179,7 +186,7 @@ impl SourceModule for Pen {
             if sp.closed && !pts.is_empty() {
                 let n = pts.len();
                 pts[n - 1] = pts[0]; // pts[:-1] + [pts[0]]
-                paths.push(Path::new(pts, true));
+                paths.push(Path::new(pts, sp.filled != Some(false)));
             } else {
                 paths.push(Path::new(pts, false));
             }
@@ -213,6 +220,12 @@ mod tests {
         let d = Pen::try_generate(&p).unwrap();
         let path = &d.layers[0].paths[0];
         assert!(path.filled && path.is_closed() && path.points.len() > 4);
+        // `filled: false` keeps a closed subpath an outline: closed, not filled.
+        let p = PenParams::from_json(&json!({"subpaths": [{"closed": true, "filled": false, "anchors": [
+            {"x": 0.0, "y": 0.0}, {"x": 10.0, "y": 0.0}, {"x": 10.0, "y": 10.0}]}]})).unwrap();
+        let doc = Pen::generate(&p);
+        let path = &doc.layers[0].paths[0];
+        assert!(!path.filled && path.is_closed());
         assert!(PenParams::from_json(&json!({"subpaths": [{"anchors": [{"x": 1}]}]})).is_err());
     }
 

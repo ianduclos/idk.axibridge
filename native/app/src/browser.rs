@@ -82,6 +82,10 @@ fn label_of(module: &Module, python: Option<&axibridge_document::door::Status>) 
     }
 }
 
+/// The browser's first entries: an empty layer of a drawn kind, selected, with its tool taken, so the next press on
+/// the paper draws into it. Key, label, and the module with its empty params.
+const DRAW_ENTRIES: [(&str, &str, &str); 3] = [("draw:pen", "Pen", "pen"), ("draw:freehand", "Freehand", "drawing"), ("draw:shape", "Shape", "shape")];
+
 /// Whether a generator's params name an image asset: the web's "Image-driven" group.
 fn uses_image(module: &Module) -> bool {
     let Some(properties) = module.schema.get("properties").and_then(Value::as_object) else { return false };
@@ -111,6 +115,12 @@ fn rows(modules: &Modules, query: &str, python: Option<&axibridge_document::door
         ("Image-driven", Box::new(move |module: &Module| !bench(module) && uses_image(module))),
     ];
     let mut out = Vec::new();
+    // First, above the generators: an empty layer to draw into, with the tool that draws it.
+    let drawn: Vec<(&str, &str)> = DRAW_ENTRIES.iter().map(|(key, label, _)| (*key, *label)).filter(|(_, label)| query.is_empty() || label.to_lowercase().contains(&query)).collect();
+    if !drawn.is_empty() {
+        out.push(Row::Heading("Draw"));
+        out.extend(drawn.into_iter().map(|(key, label)| Row::Module { id: key.to_owned(), label: label.to_owned() }));
+    }
     for (heading, belongs) in groups {
         let members: Vec<&&Module> = listed.iter().filter(|module| belongs(module)).collect();
         if members.is_empty() {
@@ -183,6 +193,10 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     }
     if let Some(module) = chosen {
         scene.browser = None;
+        if let Some((_, label, _)) = DRAW_ENTRIES.iter().find(|(key, _, _)| *key == module) {
+            scene.new_drawn_layer(label);
+            return;
+        }
         if let Some(axibridge_document::door::Status::Down(why)) = python.filter(|_| !axibridge_document::catalog::source_ported(&module)) {
             scene.status = format!("{module} waits for Python: {why}");
             return;
@@ -196,5 +210,21 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         scene.add_generator(&module);
     } else if !scene.browser.as_ref().is_some_and(|browser| browser.open) {
         scene.browser = None;
+    }
+}
+
+impl Scene {
+    /// New Layer > Pen, Freehand or Shape: an empty layer of that kind (one undo step), selected, and its tool taken
+    /// (Pen, Draw, Rectangle), so the next press on the paper draws into it. A layer never drawn into stays empty;
+    /// Delete removes it.
+    pub fn new_drawn_layer(&mut self, label: &str) {
+        let (module, params, tool) = match label {
+            "Pen" => ("pen", serde_json::json!({"subpaths": []}), crate::pen::Tool::Pen),
+            "Freehand" => ("drawing", serde_json::json!({"strokes": []}), crate::pen::Tool::Draw),
+            _ => ("shape", serde_json::json!({"ops": []}), crate::pen::Tool::Shape(crate::pen::ShapeKind::Rect)),
+        };
+        self.call("POST", "/api/layers/generate", serde_json::json!({"module": module, "params": params}), "empty layer", crate::server::Pick::Layer);
+        self.set_tool(tool);
+        self.status = format!("a new empty {label} layer: draw on the paper into it (Delete removes it)");
     }
 }

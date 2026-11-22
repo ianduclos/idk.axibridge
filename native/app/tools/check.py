@@ -2169,6 +2169,113 @@ def cubic_mid(p0, p1, p2, p3):
     return tuple((p0[i] + 3 * p1[i] + 3 * p2[i] + p3[i]) / 8 for i in range(2))
 
 
+def new_drawn_layer(run, label, tool):
+    """New Layer > `label` (Pen, Freehand, Shape): the browser's first entries. Returns the new empty layer."""
+    canvas_click(run, empty_point(run))
+    run.settled(lambda s: s["selected"] == [], "empty paper clears the selection")
+    before = {l["id"] for l in run.engine.project()["layers"]}
+    rev = run.engine.rev()
+    run.click(*footer_button(run.inspect(), "new layer"))
+    state = run.settled(lambda s: in_dialog(s, "Draw") and in_dialog(s, label) and in_dialog(s, "Benches"), "the browser's Draw entries")
+    draw, benches = in_dialog(state, "Draw")[0], in_dialog(state, "Benches")[0]
+    check(draw["y"] < benches["y"], "the Draw entries are not above the generators")
+    run.click(*centre([t for t in in_dialog(state, label) if t["y"] > draw["y"]][0]), count=2)
+    added = wait(f"the empty {label} layer", lambda: [l for l in run.engine.project()["layers"] if l["id"] not in before])
+    layer = added[0]
+    one_step(run, rev, f"New Layer > {label}")
+    run.settled(lambda s: s["selected"] == [layer["id"]] and pen_of(s)["name"] == tool, f"the new {label} layer selected, the {tool} tool taken")
+    return layer
+
+
+def pen_clicks(run, points):
+    state = run.inspect()
+    for p in points:
+        run.click(*screen_in_view(state, p))
+    run.settled(lambda s: pen_of(s)["draft"] == len(points), f"{len(points)} anchors drawn")
+
+
+def pen_subs(run, layer_id):
+    return run.engine.layer(layer_id)["source"]["params"]["subpaths"]
+
+
+def pen_closing(run):
+    """Closing pen paths (hand test 2026-11-22, B1 and B2): New Layer > Pen makes an empty pen layer with the Pen
+    taken, and the next path goes into it; C closes a draft from anywhere and stores it; a press inside the ring around
+    the first anchor closes it; Shift+Enter closes and stores; a path's Filled box makes it an outline and back, one
+    step each; Offset fill on a pen layer of open paths says nothing to fill, and Close paths closes them (one step)
+    and the fill shows."""
+    layer = new_drawn_layer(run, "Pen", "pen")
+    lid = layer["id"]
+    check(layer["source"]["generator"] == "pen" and not layer["source"]["params"].get("subpaths"), f"New Layer > Pen made {layer['source']}")
+    # C: the draft closes wherever the pointer is, and is stored in the new layer (one step), back to Select.
+    pen_clicks(run, [(30.0, 120.0), (70.0, 120.0), (70.0, 160.0)])
+    rev = run.engine.rev()
+    run.key("C")
+    wait("C stores a closed path in the new layer", lambda: len(pen_subs(run, lid)) == 1 and pen_subs(run, lid)[0]["closed"])
+    one_step(run, rev, "Close Path (C)")
+    run.settled(lambda s: pen_of(s)["name"] == "select" and s["selected"] == [lid], "back to Select, the layer kept")
+    # The ring: a press 8 points off the first anchor closes the path.
+    run.key("P")
+    run.settled(lambda s: pen_of(s)["name"] == "pen", "P on the layer")
+    first = (110.0, 120.0)
+    pen_clicks(run, [first, (150.0, 120.0), (150.0, 160.0)])
+    state = run.inspect()
+    fx, fy = screen_in_view(state, first)
+    run.call("ui.move", {"x": fx + 6, "y": fy + 5})
+    run.shot("pen-close-ring")
+    rev = run.engine.rev()
+    run.click(fx + 6, fy + 5)
+    wait("the ring closes the second path", lambda: len(pen_subs(run, lid)) == 2 and pen_subs(run, lid)[1]["closed"])
+    one_step(run, rev, "the ring's close")
+    closed = pen_subs(run, lid)[1]
+    check(len(closed["anchors"]) == 3, f"the ring's press added an anchor instead of closing: {len(closed['anchors'])} anchors")
+    # Shift+Enter closes and stores.
+    run.settled(lambda s: pen_of(s)["name"] == "select", "back to Select after the close")
+    run.key("P")
+    run.settled(lambda s: pen_of(s)["name"] == "pen", "P again")
+    pen_clicks(run, [(190.0, 120.0), (230.0, 120.0), (230.0, 160.0)])
+    rev = run.engine.rev()
+    run.key("Enter", shift=True)
+    wait("Shift+Enter stores a closed path", lambda: len(pen_subs(run, lid)) == 3 and pen_subs(run, lid)[2]["closed"])
+    one_step(run, rev, "Shift+Enter")
+    run.settled(lambda s: pen_of(s)["name"] == "select", "back to Select")
+    drawn = run.engine.paths_of(lid)
+    check(len(drawn) == 3 and all(p["filled"] for p in drawn), f"the closed paths are not filled: {[p['filled'] for p in drawn]}")
+    run.shot("pen-closed-paths")
+    # Filled off on the first path: an outline (closed, not filled), one step; on again.
+    set_row(run, "Generator", lid)
+    for want in (False, True):
+        state, box = reveal(run, "Filled")
+        rev = run.engine.rev()
+        run.click(*centre(box))
+        wait(f"path 1 filled={want}", lambda: (run.engine.paths_of(lid) or [{}])[0].get("filled") is want)
+        one_step(run, rev, f"Filled {'on' if want else 'off'}")
+    check(pen_subs(run, lid)[0].get("filled") is None, "Filled on again did not go back to the closed-is-filled rule")
+    # Close paths: a new pen layer of one open path; Offset fill says nothing to fill; Close paths closes and fills.
+    layer2 = new_drawn_layer(run, "Pen", "pen")
+    lid2 = layer2["id"]
+    pen_clicks(run, [(40.0, 185.0), (90.0, 180.0), (80.0, 210.0)])
+    run.key("Enter")
+    wait("an open path in the second layer", lambda: len(pen_subs(run, lid2)) == 1 and not pen_subs(run, lid2)[0]["closed"])
+    run.settled(lambda s: pen_of(s)["name"] == "select" and s["selected"] == [lid2], "Select on the second layer")
+    fill = effect_label(run, "offset_fill")
+    state, face = reveal(run, "Add effect")
+    pick_from_select(run, face, fill)
+    wait("the fill step", lambda: [e["effect"] for e in run.engine.layer(lid2)["effects"]] == ["offset_fill"])
+    points = lambda: sum(len(p["points"]) for p in run.engine.paths_of(lid2) or [])  # noqa: E731
+    before = points()
+    state, button = reveal(run, "Close paths")
+    rev = run.engine.rev()
+    run.click(*centre(button))
+    wait("Close paths closes and fills", lambda: pen_subs(run, lid2)[0]["closed"] and points() > 3 * before, timeout=20)
+    one_step(run, rev, "Close paths")
+    state = run.settled(lambda s: not [t for t in panel_texts(s, "Inspector") if t["text"] == "nothing to fill"], "the note gone")
+    run.shot("pen-close-paths-filled")
+    return (f"New Layer > Pen: an empty pen layer, the Pen taken; C closed and stored, the ring closed a press 8 pt off the first anchor, "
+            f"Shift+Enter closed and stored (3 filled paths, one step each); Filled off and on, one step each; Close paths under "
+            f"`{fill}`: {before} -> {points()} points, one step")
+
+
 def step_pen_tools(run):
     """The pen tools (native/app/src/pen.rs): P takes the Pen; two clicks and a drag place three anchors, the drag
     pulling out the last one's handles; Enter stores the path as a new pen layer (one undo step) and goes back to
@@ -2353,6 +2460,7 @@ def step_pen_tools(run):
     run.shot("knife-cut")
     run.key("Escape")
     run.settled(lambda s: pen_of(s)["name"] == "select", "Escape leaves the knife")
+    closing = pen_closing(run)
     # Save, quit, start again on the document: the pen and drawing layers come back as they were.
     run.call("app.command", {"id": "axibridge.save"})
     run.settled(lambda s: s["status"].startswith("saved") and not s["dirty"], "saved")
@@ -2377,7 +2485,7 @@ def step_pen_tools(run):
     return (f"P, 2 clicks + a drag, Enter: one step, a new pen layer of 3 anchors, back to Select; Cmd-drag bend live "
             f"({revs} coalesced revisions), one undo; undo x2 to nothing, redo x2; N: a {len(strokes[0])}-point stroke, one step; "
             "Escape to Select; Escape drops a draft; Repeat keeps the Pen; U: a rectangle, one step; K: a Shift-snapped cut "
-            "opens it into 2 pieces, one step, extent kept; saved, reopened equal")
+            f"opens it into 2 pieces, one step, extent kept; {closing}; saved, reopened equal")
 
 
 def step_document_open(run):

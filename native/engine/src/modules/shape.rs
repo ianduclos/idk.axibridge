@@ -92,6 +92,7 @@ fn op_geometry(op: &ShapeOp, p: &ShapeParams) -> Result<Option<Geom>, String> {
                     PenAnchor { x, y, ..a.clone() }
                 }).collect(),
                 closed: true,
+                filled: None,
             };
             let pts = flatten_subpath(&sp, p.flatten_tol);
             if pts.len() < 3 {

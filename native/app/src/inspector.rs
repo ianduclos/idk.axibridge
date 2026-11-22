@@ -211,6 +211,108 @@ struct Intents {
     source_changed: bool,
     upload: Option<UploadTarget>,
     regenerate: bool,
+    /// A pen layer's path box: (path, Closed or Filled, its new value).
+    pen_path: Option<(usize, PathFlag, bool)>,
+    /// The Close paths button beside a fill step's "nothing to fill".
+    close_paths: bool,
+}
+
+/// A pen path's two boxes in the Generator row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PathFlag {
+    Closed,
+    Filled,
+}
+
+/// A pen subpath's state: its anchors, whether it is closed, and whether it is filled (closed and not `filled: false`).
+fn path_state(sp: &Value) -> (usize, bool, bool) {
+    let n = sp.get("anchors").and_then(Value::as_array).map_or(0, Vec::len);
+    let closed = sp.get("closed").and_then(Value::as_bool).unwrap_or(false);
+    (n, closed, closed && sp.get("filled").and_then(Value::as_bool) != Some(false))
+}
+
+fn pen_subpaths(layer: &ProjectLayer) -> Vec<Value> {
+    if layer.source.generator.as_deref() != Some("pen") {
+        return Vec::new();
+    }
+    layer.source.params.as_ref().and_then(|p| p.get("subpaths")).and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+/// Whether Close paths has something to do on the layer: a pen path of three anchors or more that is open, or one
+/// closed but not filled.
+fn closable(layer: &ProjectLayer) -> bool {
+    pen_subpaths(layer).iter().map(path_state).any(|(n, closed, filled)| (n >= 3 && !closed) || (closed && !filled))
+}
+
+/// The pen layer's paths, one line each: its number and anchors, Closed and Filled (Filled only while closed). A box
+/// is one stored change.
+fn pen_path_rows(ui: &mut Ui, layer: &ProjectLayer, intents: &RefCell<Intents>) {
+    let subs = pen_subpaths(layer);
+    if subs.is_empty() {
+        Text::new("No paths yet: draw into this layer with the Pen (P).").shade(Shade::Faint).show(ui);
+        return;
+    }
+    for (at, sp) in subs.iter().enumerate() {
+        let (n, closed, filled) = path_state(sp);
+        ui.horizontal(|ui| {
+            Text::new(format!("Path {} · {n} points", at + 1)).show(ui);
+            let c = Checkbox::new(Bind::given(closed)).label("Closed").enabled(n >= 2).id_salt(format!("pen-closed-{at}")).show(ui);
+            if let Some(v) = c.value() {
+                intents.borrow_mut().pen_path = Some((at, PathFlag::Closed, *v));
+            }
+            let f = Checkbox::new(Bind::given(filled)).label("Filled").enabled(closed).id_salt(format!("pen-filled-{at}")).show(ui);
+            if let Some(v) = f.value() {
+                intents.borrow_mut().pen_path = Some((at, PathFlag::Filled, *v));
+            }
+        });
+    }
+}
+
+/// The pen paths' edits as the generator's new params (one regenerate, one undo step): a box, or Close paths (every
+/// open path of three anchors or more closed, every closed path filled).
+fn apply_pen_paths(layer: &mut ProjectLayer, input: &Input<'_>, pen_path: Option<(usize, PathFlag, bool)>, close_paths: bool, edits: &mut Vec<Edit>) {
+    if pen_path.is_none() && !close_paths {
+        return;
+    }
+    let Some(module) = layer.source.generator.as_ref().and_then(|id| input.modules.sources.get(id)) else { return };
+    let mut subs = pen_subpaths(layer);
+    if subs.is_empty() {
+        return;
+    }
+    if let Some((at, flag, on)) = pen_path
+        && let Some(sp) = subs.get_mut(at).and_then(Value::as_object_mut)
+    {
+        match flag {
+            PathFlag::Closed => {
+                sp.insert("closed".into(), json!(on));
+            }
+            // Filled is the rule for a closed path; only an outline says so.
+            PathFlag::Filled if on => {
+                sp.remove("filled");
+            }
+            PathFlag::Filled => {
+                sp.insert("filled".into(), json!(false));
+            }
+        }
+    }
+    if close_paths {
+        for sp in subs.iter_mut() {
+            let (n, closed, _) = path_state(sp);
+            let Some(o) = sp.as_object_mut() else { continue };
+            if !closed && n >= 3 {
+                o.insert("closed".into(), json!(true));
+            }
+            if closed || n >= 3 {
+                o.remove("filled");
+            }
+        }
+    }
+    let mut params = layer.source.params.clone().unwrap_or_default();
+    params.insert("subpaths".into(), Value::Array(subs));
+    if Some(&params) != layer.source.params.as_ref() {
+        layer.source.params = Some(params.clone());
+        edits.push(Edit::Source(merged(&module.defaults, &params)));
+    }
 }
 
 impl Intents {
@@ -274,8 +376,10 @@ pub fn show(ui: &mut Ui, state: &mut State, layer: Option<&mut ProjectLayer>, in
     let source_changed = intents.source_changed;
     let regenerate = intents.regenerate;
     let upload = intents.upload.clone();
+    let (pen_path, close_paths) = (intents.pen_path, intents.close_paths);
     apply_effects(state, layer, input, intents, &mut now, &mut edits);
     apply_source(state, layer, input, source_changed, regenerate, upload, &mut edits);
+    apply_pen_paths(layer, input, pen_path, close_paths, &mut edits);
     state.set_open(&layer.id, now);
     guard_focus(ui.ctx(), state, area, typing, entered);
     edits
@@ -422,6 +526,9 @@ fn source_row(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inpu
         if let Some(line) = form.not_shown() {
             Text::new(line).shade(Shade::Faint).show(ui);
         }
+        if source.generator.as_deref() == Some("pen") {
+            pen_path_rows(ui, layer, intents);
+        }
         if Button::new("Regenerate").id_salt("regenerate").show(ui).clicked() {
             intents.borrow_mut().regenerate = true;
         }
@@ -475,6 +582,12 @@ fn effect_rows(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inp
                 .show(ui, |ui, _| {
                     if empty {
                         Text::new(NOTHING_TO_FILL_WHY).shade(Shade::Muted).show(ui);
+                        // A pen layer's open paths close (and closed outlines fill) in one stored change.
+                        if closable(layer)
+                            && Button::new("Close paths").id_salt(format!("close-paths-{at}")).tooltip("Close every open path of this pen layer and fill it: one undo step").show(ui).clicked()
+                        {
+                            intents.borrow_mut().close_paths = true;
+                        }
                     }
                     let Some(Some(form)) = forms.get_mut(at) else {
                         let effect = &layer.effects[at].effect;

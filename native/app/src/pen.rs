@@ -96,6 +96,8 @@ pub struct PenState {
     landing: Option<EditSubpath>,
     /// Commits made by the draft that just finished, for going back to Select.
     committed: bool,
+    /// A press inside the close ring, moved onto the first anchor by this much (`PenHost`).
+    snap: Option<egui::Vec2>,
     /// The paths stored by the pen in this session, for `ui.inspect`.
     pub stored: u32,
 }
@@ -125,6 +127,7 @@ impl Default for PenState {
             outbox: None,
             landing: None,
             committed: false,
+            snap: None,
             stored: 0,
         }
     }
@@ -297,6 +300,28 @@ impl Scene {
         self.knife.start = None;
         self.tool = tool;
         self.status = format!("{} tool", tool.word());
+    }
+
+    /// Close Path (C, or Shift+Enter while drawing): the draft closes, whatever the pointer is over, and is stored as
+    /// Enter stores it (one undo step); then back to Select unless Repeat is on. False with no draft of two anchors.
+    pub fn close_draft(&mut self) -> bool {
+        if self.tool != Tool::Pen {
+            return false;
+        }
+        let Some(mut draft) = self.pen.draft.take().filter(|d| d.knots.len() >= 2) else {
+            self.status = "Close Path: place at least two points first".into();
+            return false;
+        };
+        draft.closed = true;
+        // The host ends the draft itself: the Craft pen drops its run with no event.
+        let _ = self.pen.tool.draft(None);
+        self.store_draft(draft);
+        self.pen.committed = false;
+        if !self.repeat {
+            self.set_tool(Tool::Select);
+        }
+        self.status = "path closed".into();
+        true
     }
 
     /// Edit › Undo while a tool holds work of its own: the Pen takes back the last anchor of its draft. Returns
@@ -629,13 +654,36 @@ fn is_module(layer: &ProjectLayer, module: &str) -> bool {
 struct PenHost<'a> {
     tool: &'a mut PenTool,
     escaped: &'a mut bool,
+    /// A press that landed inside the close ring: how far it was moved onto the first anchor, kept for its drag and
+    /// release (the press is the Craft pen's own close, so a small slip is no drag).
+    snap: &'a mut Option<egui::Vec2>,
+    /// Shift+Enter: close the draft and store it.
+    close_now: &'a mut bool,
     /// The draft as the tool shows it now.
     shown: Option<EditSubpath>,
     /// The tool's events, drained after each input.
     events: Vec<PenEvent>,
 }
 
+/// The close ring's radius around a draft's first anchor, in screen points: a press inside it closes the path. Craft's
+/// own reach is the click slop, a few points.
+pub const CLOSE_RING: f32 = 14.0;
+
 impl PenHost<'_> {
+    /// The draft's first anchor on screen while a press there would close it: three anchors or more, open.
+    fn close_target(&self, cx: &ToolContext<'_>) -> Option<Pos2> {
+        let draft = self.shown.as_ref().filter(|d| d.knots.len() >= 3 && !d.closed)?;
+        Some(cx.space()?.view.to_screen(draft.knots[0].anchor))
+    }
+
+    fn snapped(&self, pointer: &ToolPointer) -> ToolPointer {
+        let mut p = *pointer;
+        if let Some(by) = *self.snap {
+            p.pos += by;
+        }
+        p
+    }
+
     fn sync(&mut self) {
         for event in self.tool.take_events() {
             match &event {
@@ -656,18 +704,31 @@ impl CanvasTool for PenHost<'_> {
     }
 
     fn press(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) -> ToolAction {
-        let action = self.tool.press(pointer, cx);
+        // A press inside the close ring lands on the first anchor, where the Craft pen closes the path.
+        *self.snap = None;
+        if !pointer.mods.cmd
+            && !pointer.mods.alt
+            && let Some(first) = self.close_target(cx)
+            && pointer.pos.distance(first) <= CLOSE_RING
+        {
+            *self.snap = Some(first - pointer.pos);
+        }
+        let at = self.snapped(pointer);
+        let action = self.tool.press(&at, cx);
         self.sync();
         action
     }
 
     fn drag(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
-        self.tool.drag(pointer, cx);
+        let at = self.snapped(pointer);
+        self.tool.drag(&at, cx);
         self.sync();
     }
 
     fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
-        self.tool.release(pointer, cx);
+        let at = self.snapped(pointer);
+        self.tool.release(&at, cx);
+        *self.snap = None;
         self.sync();
     }
 
@@ -696,6 +757,11 @@ impl CanvasTool for PenHost<'_> {
             self.sync();
             return true;
         }
+        // Shift+Enter closes the draft and stores it (the pass does it, `Scene::close_draft`); plain Enter stores it open.
+        if matches!(key, craft::ui::canvas::ToolKey::Submit) && cx.mods.shift && self.shown.as_ref().is_some_and(|d| d.knots.len() >= 2) {
+            *self.close_now = true;
+            return true;
+        }
         let taken = self.tool.key(key, cx);
         self.sync();
         taken
@@ -705,6 +771,18 @@ impl CanvasTool for PenHost<'_> {
         self.tool.paint(draw, cx);
         let (Some(space), Some(style)) = (cx.space(), cx.style()) else { return };
         let look = line_look(style);
+        // The close ring: a thin ring around the first anchor while the path can be closed; under the pointer it
+        // lights up (filled, a heavier edge), and a press there closes the path.
+        if let Some(first) = self.close_target(cx) {
+            let near = cx.pointer.is_some_and(|p| p.pos.distance(first) <= CLOSE_RING);
+            let ring = PaintShape::Circle(first, CLOSE_RING);
+            if near {
+                draw.fill(&ring, style.color(style.tokens.color.overlay.trail));
+                draw.stroke(&ring, StrokeWidth::Medium, look.line);
+            } else {
+                draw.stroke(&ring, StrokeWidth::Thin, look.line);
+            }
+        }
         let Some(last) = self.shown.as_ref().and_then(|d| d.knots.last()) else { return };
         // Over the white arms, between the anchor's square and the handle's circle (which stay as Craft draws them).
         let at = space.view.to_screen(last.anchor);
@@ -783,7 +861,8 @@ pub fn pen_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Option<&
     let mut momentary = std::mem::replace(&mut scene.momentary, craft::ui::canvas::Momentary::new(craft::ui::canvas::NavigationOptions::default()));
     // Escape cancels the path being drawn and leaves the tool in one press, as the web pen.
     let mut escaped = false;
-    let mut host = PenHost { tool: &mut scene.pen.tool, escaped: &mut escaped, shown: draft, events: Vec::new() };
+    let mut close_now = false;
+    let mut host = PenHost { tool: &mut scene.pen.tool, escaped: &mut escaped, snap: &mut scene.pen.snap, close_now: &mut close_now, shown: draft, events: Vec::new() };
     let reported = ToolHost::new().momentary(&mut momentary).run(ui, pass, &mut host).view;
     let events = host.events;
     scene.momentary = momentary;
@@ -791,6 +870,9 @@ pub fn pen_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Option<&
         scene.view = view;
     }
     scene.take_pen_events(events, escaped);
+    if close_now {
+        scene.close_draft();
+    }
     if escaped && scene.pen.draft.is_none() {
         scene.set_tool(Tool::Select);
     }

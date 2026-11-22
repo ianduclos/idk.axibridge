@@ -568,6 +568,10 @@ SCRIPTS: dict[str, tuple[str, list]] = {
         {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
         {"op": "regenerate", "id": "@-1", "params": {"subpaths": [PEN4_CLOSED]}},
         {"op": "regenerate", "id": "@-1", "params": {"subpaths": [PEN4_CLOSED, PEN2]}},
+        # a path's Filled box off and on (hand fixes B1): `filled: false` keeps a closed path an outline
+        {"op": "regenerate", "id": "@-1", "params": {"subpaths": [{**PEN4_CLOSED, "filled": False}, PEN2]}},
+        {"op": "regenerate", "id": "@-1", "params": {"subpaths": [PEN4_CLOSED, PEN2]}},
+        {"op": "undo"},
         {"op": "add_generator_layer", "module": "drawing", "params": {"strokes": [STROKE(30.5)]}},
         {"op": "regenerate", "id": "@-1", "params": {"strokes": [STROKE(30.5), STROKE(60.25)], "resample_mm": 0.8, "smooth": 1, "render": "centerline"}},
         {"op": "undo"}, {"op": "undo"}, {"op": "undo"}, {"op": "redo"},

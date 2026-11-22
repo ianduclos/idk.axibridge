@@ -47,6 +47,9 @@ class PenAnchor(BaseModel):
 class PenSubpath(BaseModel):
     anchors: list[PenAnchor] = Field(default_factory=list)
     closed: bool = False
+    # A closed subpath is filled (it occludes, and the fill effects fill it) unless this is False: an outline. An
+    # open subpath is never filled. None (the default, and every layer made before the field) keeps that rule.
+    filled: bool | None = None
     kind: Literal["bezier", "curvature"] = "bezier"  # editing mode; geometry-neutral
 
 
@@ -85,7 +88,7 @@ def _prepare_subpaths(subpaths: list[PenSubpath]) -> list[PenSubpath]:
             x, y = _clamp_xy(a.x, a.y)
             anchors.append(PenAnchor(x=x, y=y, in_handle=a.in_handle, out_handle=a.out_handle,
                                      join=a.join))
-        out.append(PenSubpath(anchors=anchors, closed=sp.closed, kind=sp.kind))
+        out.append(PenSubpath(anchors=anchors, closed=sp.closed, filled=sp.filled, kind=sp.kind))
     return out
 
 
@@ -159,7 +162,7 @@ class PenSource(SourceModule):
             pts = _flatten_subpath(sp, params.flatten_tol)
             if sp.closed and pts:
                 pts = pts[:-1] + [pts[0]]  # snap don't rely on float equality
-                paths.append(Path(points=pts, filled=True))
+                paths.append(Path(points=pts, filled=sp.filled is not False))
             else:
                 paths.append(Path(points=pts, filled=False))
         return PathDocument(

@@ -328,3 +328,80 @@ Not run: engine mode (`--engine`) and `--deep`; `docops.py`'s scripts that copy 
 - **Results on the merged tree:** `check.py` 23 of 23, twice in a row (90 s each); `door.py` 11 of 11 (with
   `door-stateless`); `cargo test --release` in `native/document` 52 of 52 (twice) and in `native/app` 20 of 20. Not
   committed; the bundle is not rebuilt (that comes at the end of job B).
+
+## Job B: closing pen paths, and drawn layers from New Layer (2026-11-22)
+
+Ian: "make it easier to close pen paths". Built on the merged tree (after 55cef60), not committed.
+
+### B1. Closing pen paths
+
+1. **A snap ring around the first anchor.** While a draft of three anchors or more is open, a thin ring of
+   14 points' radius (`CLOSE_RING`) is drawn around its first anchor in the accent. Under the pointer it lights up
+   (filled with the accent at 43 %, a heavier edge), and a press anywhere inside it closes the path. Craft's own reach
+   is the click slop, a few points. How: `PenHost` moves a press that lands inside the ring onto the first anchor,
+   and keeps that offset for the press's drag and release, so the close is the Craft pen's own (a small slip is no
+   drag; a real drag still pulls the closing handles). ⌘ and ⌥ presses are left alone. Picture `29-pen-close-ring`.
+2. **Close from anywhere.** C (Tools › Close Path) and Shift+Enter while drawing close the draft whatever the pointer
+   is over and store it as Enter does: one undo step, then back to Select unless Repeat is on
+   (`Scene::close_draft`; the host ends the draft itself with `PenTool::draft(None)`, which drops Craft's run with no
+   event, so the path is stored once). Plain Enter still stores the path open.
+3. **Closed and Filled per path.** A pen layer's Generator row lists its paths, "Path 1 · 3 points", each with a
+   **Closed** box (from two anchors) and a **Filled** box (only while closed). Each box is one stored change
+   (`Edit::Source`, one regenerate, one undo step). With none: "No paths yet: draw into this layer with the Pen (P)."
+4. **Close paths.** Where a fill effect's row says "nothing to fill" on a pen layer that has an open path of three
+   anchors or more (or a closed one set unfilled), a **Close paths** button sits under the sentence: every such path
+   closes and fills, one undo step, and the fill shows. Picture `31-pen-close-paths-filled`: the triangle filled with
+   Offset fill's rings, its row reading its spacing again.
+
+**A model change, for the lead to know (a boundary).** The pen model had no "closed but not filled": a closed
+subpath was always filled. A subpath now takes an optional `filled` (`axibridge/sources/pen.py` `PenSubpath`, and
+its Rust port `native/engine/src/modules/pen.rs`): absent or `null` keeps the old rule (closed = filled), `false`
+makes a closed path an outline (it does not occlude, the fill effects pass it by), and an open path is never filled
+whatever it says. Stored params are kept as sent, so no existing layer changes; the Filled box writes `filled: false`
+and removes the key again when ticked. The web pen keeps the key when it edits a path (`pen_ops.js` copies the
+subpath). Tests: `tests/test_pen_source.py::test_closed_but_not_filled_is_an_outline`, the Rust pen test, and a
+`filled: false` step in `docops.py pen-gestures` (identical to Python). No other Python file changed in job B.
+
+### B2. New Layer › Pen, Freehand, Shape
+
+At the top of the New Layer browser, above Benches and the generators, a **Draw** heading with three entries: Pen,
+Freehand, Shape. Each makes an empty layer of that kind (`pen`, `drawing`, `shape`, with no paths), one undo step,
+selects it and takes its tool (Pen, Draw, Rectangle), so the next press on the paper draws into it: the Pen appends
+to the selected pen layer, Draw to the selected drawing layer, a shape becomes an add op of the selected shape layer.
+The status bar says "a new empty Pen layer: draw on the paper into it (Delete removes it)"; a layer never drawn into
+is an ordinary empty layer, and Delete removes it. Typing in the browser's search filters these entries too, so
+"linescan" or "territory" plus Enter still pick the generator.
+
+### Tests (check.py step 14e, `pen_closing`)
+
+New Layer › Pen (the Draw entries above Benches) makes an empty pen layer, selected, the Pen taken (one step); three
+clicks and C: a closed path stored in that layer (one step), back to Select; three clicks and a press 8 points off
+the first anchor: closed, three anchors (the press added none), one step; three clicks and Shift+Enter: closed and
+stored; the three paths are filled; Filled off on path 1: an outline in the drawing, one step; on again: the key gone,
+one step; a second New Layer › Pen with one open path, Offset fill added: Close paths closes and fills it (points more
+than triple), one step, the "nothing to fill" note gone. The save and reopen at the end of 14e now carries these
+layers.
+
+### Results
+
+`check.py` 23 of 23, twice (92 s); `door.py` 11 of 11; `docops.py pen-gestures shape-ops` identical; `pytest
+tests/test_pen_source.py tests/test_effect_pen_context.py` 22 passed; `cargo test --release` in `native/engine` 70,
+`native/document` 52, `native/app` 20, all passed. Bundle rebuilt once: `native/app/dist/AxiBridge Native.app`, the
+binary the checks ran (sha1 `f2e9898a`). Not opened.
+
+### Noticed, not changed
+
+- Close paths shows only on pen layers: a Lissajous, a freehand drawing or a generator with Filled off has no paths
+  the app can close; its note still says to turn on the generator's Filled.
+- The ring is drawn only while drawing a new path; closing a committed open path is still Closed in the inspector, or
+  the Pen continuing its end and pressing its first anchor.
+
+### What Ian should try by hand
+
+1. New Layer › Pen: draw straight into the new layer.
+2. Place a few points, move toward the first one: the ring lights up; click anywhere in it.
+3. Place a few points and press C (or Shift+Enter) with the pointer far away.
+4. In the Generator row of a pen layer, untick Filled on a closed path: it stays closed, stops occluding and the fill
+   effects leave it.
+5. Add Offset fill to an open pen path: "nothing to fill", then Close paths.
+6. New Layer › Freehand and › Shape: the next stroke or rectangle goes into the new layer.

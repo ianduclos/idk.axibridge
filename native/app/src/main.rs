@@ -153,6 +153,9 @@ pub enum AppCmd {
     /// Rectangles and ellipses bite out of the selected pen, brush or shape layer instead of adding (E in the tool).
     #[command(label = "Shapes Subtract", icon = "minus", kind = "toggle")]
     ToolSubtract,
+    /// The Pen's draft closes and is stored, wherever the pointer is (Shift+Enter does the same while drawing).
+    #[command(label = "Close Path", default = "C")]
+    ToolClosePath,
 }
 
 /// Everything the window's panels and bars read and edit.
@@ -652,6 +655,9 @@ impl ShellApp for App {
                 Some(AppCmd::ToolEllipse) => scene.set_tool(pen::Tool::Shape(pen::ShapeKind::Ellipse)),
                 Some(AppCmd::ToolLine) => scene.set_tool(pen::Tool::Shape(pen::ShapeKind::Line)),
                 Some(AppCmd::ToolKnife) => scene.set_tool(pen::Tool::Knife),
+                Some(AppCmd::ToolClosePath) => {
+                    let _ = scene.close_draft();
+                }
                 Some(AppCmd::ToolSubtract) => {
                     scene.subtract = !scene.subtract;
                     scene.status = if scene.subtract { "shapes subtract".to_owned() } else { "shapes add".to_owned() };
@@ -951,7 +957,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
     let edit = [EditCommands::Undo, EditCommands::Redo].map(|command| item(command.into()));
     let layer = [AppCmd::NewLayer, AppCmd::Duplicate, AppCmd::DeleteLayer, AppCmd::Rename, AppCmd::OpenBench].map(|command| item(command.into()));
     let group = [AppCmd::Group, AppCmd::Ungroup].map(|command| item(command.into()));
-    let tools = [AppCmd::ToolSelect, AppCmd::ToolPen, AppCmd::ToolDraw, AppCmd::ToolRect, AppCmd::ToolEllipse, AppCmd::ToolLine, AppCmd::ToolKnife]
+    let tools = [AppCmd::ToolSelect, AppCmd::ToolPen, AppCmd::ToolDraw, AppCmd::ToolRect, AppCmd::ToolEllipse, AppCmd::ToolLine, AppCmd::ToolKnife, AppCmd::ToolClosePath]
         .map(|command| item(command.into()));
     let clip = [EditCommands::Cut, EditCommands::Copy, EditCommands::Paste].map(|command| item(command.into()));
     let zoom = [ViewCommands::ZoomIn, ViewCommands::ZoomOut, ViewCommands::FitOnScreen, ViewCommands::PrintSize].map(|command| item(command.into()));

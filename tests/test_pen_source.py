@@ -188,3 +188,14 @@ def test_join_and_kind_round_trip_and_do_not_change_geometry():
 def test_bad_join_value_is_refused():
     with pytest.raises(ValidationError):
         get_source("pen").Params(subpaths=[{"anchors": [{"x": 1, "y": 1, "join": "wobbly"}]}])
+
+
+def test_closed_but_not_filled_is_an_outline():
+    """`filled: False` keeps a closed subpath closed (exactly) and unfilled; absent or None keeps the old rule."""
+    square = [_corner(0, 0), _corner(10, 0), _corner(10, 10), _corner(0, 10)]
+    outline = _gen(subpaths=[{"anchors": square, "closed": True, "filled": False}]).layers[0].paths[0]
+    assert outline.points[0] == outline.points[-1] and not outline.filled
+    solid = _gen(subpaths=[{"anchors": square, "closed": True, "filled": None}]).layers[0].paths[0]
+    assert solid.filled
+    still_open = _gen(subpaths=[{"anchors": square, "closed": False, "filled": True}]).layers[0].paths[0]
+    assert not still_open.filled
