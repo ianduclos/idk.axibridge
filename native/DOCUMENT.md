@@ -1058,3 +1058,78 @@ conditions are met except Ian's own save and reopen of a real project, which is 
 Stage 2 is done when the round trip and the kill loop are green, `check.py` passes in document
 mode with the new file scenario, `docops.py` and the MCP tests still pass, and Ian has saved and
 reopened a real project by hand.
+
+## L. Third-stage task list (versions)
+
+Written 2026-11-22 at the start of stage 3. Three phases; each ends green and is reported to the
+main session, which reviews and commits before the next starts. The design is "Stage 3" in
+section A, C2, D4 to D7 and the Rulings (D4: named snapshots plus a dated list that thins out;
+D5 (a); D6 (a), already built; D7 (a)). Stage 2's code is the base (`native/document/src/
+package.rs`, `pieces.rs`, `file.rs`, `host.rs`).
+
+Garbage collection is the first code in this project that deletes stored drawing data. Its rule:
+a sweep runs only after a commit, only on the host thread, only when the package's lock is held,
+and only after the mark phase read every root and every manifest without an error; any doubt
+(an unreadable manifest, a root that does not parse, a reference to a missing piece) cancels the
+sweep and leaves every piece in place.
+
+### Phase A: versions and garbage collection, as a library
+
+1. Versions index: `saves` becomes the dated list (Save and recovery points that were restored
+   or saved over), `snapshots` the named ones. `Document::keep_version(name)` (never trimmed),
+   `versions()` (both lists, newest first, with date, name, layer count and whether its drawing
+   pieces are present), `restore_version(id)` as one ordinary undoable edit (the current state
+   goes on the undo stack; assets follow the version's table, D6 "Assets").
+2. Thinning of the dated list (D4): everything for a day, then one per hour for a day... as D4
+   says: hourly for a day, daily for a month, then gone. Applied at Save. The newest entry and
+   every named snapshot always stay. A pure function of (entries, now), unit tested with fixed
+   clocks.
+3. The size cap (D5 (a)): the persisted undo stack is the session's (up to 50), trimmed oldest
+   first until history adds no more than the drawing alone weighs (pieces reachable only from
+   undo, redo and the dated list, against pieces reachable from the current state and its
+   resolved drawing). Named snapshots are outside the cap. In-memory undo is not trimmed by
+   this; only what is written.
+4. `gc(package)`: mark from `document.json`, `recovery.json`, the versions index and every
+   manifest it names; sweep unreached pieces and stray `tmp-*` files older than the current
+   save. `axdoc gc PACKAGE [--dry-run]`, `axdoc versions PACKAGE`. Save runs it as D5 step 5.
+5. Tests. Property test (seeded, a few thousand rounds): random sequences of edit, undo, redo,
+   save, keep version, restore version, recovery point, restore, discard, reopen; after every
+   save, `verify` passes, every state still in the index reads back equal to what was recorded
+   in memory, and no unreferenced piece remains. Kill loop with GC on: killed anywhere, the
+   package reads as A or B and `verify` passes (extra pieces allowed, missing ones never).
+   Restore parity: restoring a version gives exactly that version's state and drawing. Sizes:
+   the 26 projects with old history imported, before and after the cap, in
+   `native/document/parity/RESULTS-stage3.md`.
+
+### Phase B: module revisions
+
+6. `REV` (C2): a trait constant on the engine's source and effect modules (default 1) and on the
+   compositor; `output_rev: ClassVar[int] = 1` on Python's module base classes (additive; the
+   web app's format does not change). `parity/golden.json`: per ported module its REV and the
+   SHA-256 of its output on three fixed cases; the parity harness fails when output changes
+   under an unchanged REV, and when the Rust and Python REVs of a ported module differ.
+7. The document records them: `made_with.rev` from the module, `resolved.modules` and
+   `compositor` from the engine, the catalog (`data/modules.json`) carries each module's REV.
+8. Acting on them. D6 (a) is built on drawing comparison; add the cheap path: when every REV in
+   `resolved` equals today's and the inputs fingerprint matches, the stored drawing is trusted
+   and the check resolve is skipped. D7 (a): a layer whose `made_with.rev` is older than its
+   module's REV (or 0, imported) is marked in what the host publishes ("made with an older
+   version of X"); the edit goes ahead; undo returns to the old drawing. Tested by bumping a
+   module's REV in a test build.
+
+### Phase C: the app, agents, the check
+
+9. File > Versions…: one list, named snapshots first, then the dated list; "Keep This
+   Version…" (asks for a name), Restore (undoable), Delete for a named snapshot (asks first).
+   A first form for Ian to judge, not a designed browser. The D7 marker as a quiet line in the
+   layer's inspector.
+10. Agents: `doc.versions`, `doc.keep_version`, `doc.restore_version` on the control channel;
+    the MCP's `native` target and `docs/MCP.md` follow, with tests.
+11. `check.py`, added to the one broad file path: keep a version, edit, save, reopen, restore
+    the version, undo the restore; the package verifies and holds no unreferenced piece.
+12. Docs: `native/README.md`, `native/BACKLOG.md` ("stage three: state after the build"), this
+    note's stage list.
+
+Stage 3 is done when the property test, the kill loop and restore parity are green, the engine's
+parity suite passes with the golden file, `check.py` passes in document mode, and Ian has kept
+and restored a version by hand.
