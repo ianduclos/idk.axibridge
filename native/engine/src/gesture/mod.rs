@@ -2,7 +2,9 @@
 //!
 //! Slices 1 and 2: the Hand Drift study (engine `hand_drift`), every control included (Regimes
 //! off, timing and field, the five ink styles) (the four hands from the engine's own set or the frozen library, plateau, blend,
-//! joins, length, 1-8 lines, route per line, pen, frame, seed). [`generate`] takes the
+//! joins, length, 1-8 lines, route per line, pen, frame, seed). Slice 3: kit studies whose
+//! modules are all ported (`kit::PORTED`: morphing_belt, leaf_miner, brood_gallery and recipes on
+//! the same modules). [`generate`] takes the
 //! `gesture_studies` source's params exactly as the bench sends them (`{study, values, library?,
 //! pins?, ...}`) and returns what `GestureStudiesSource().generate(GestureStudiesParams(**params))`
 //! returns, bit for bit (`parity/gesture.py`), or [`Outcome::NotPorted`] for anything a later
@@ -12,6 +14,8 @@
 //! `parity.py` checks every registered module on its whole schema grid (GESTURE-PORT.md (f)).
 
 pub mod handdrift;
+pub mod kit;
+pub mod kitmods;
 pub mod library;
 pub mod npmath;
 pub mod nprandom;
@@ -83,7 +87,39 @@ fn default_study(data: &Data) -> Result<Value, String> {
     Ok((*npz::read_json_cached(&dir.join(first).join("study.json"))?).clone())
 }
 
-/// `GestureStudiesSource().generate(GestureStudiesParams(**params))`, for what slice 1 ports.
+/// `engine._simplify` + `engine._tagged`: kit inks as app paths, simplified at 0.01 mm (a result
+/// under 2 points keeps the original), closed rings closed exactly, `filled` only on a closed ring
+/// of at least 4 points; inks under 2 points dropped.
+fn tagged(inks: &[kit::Ink]) -> Result<Vec<crate::geom::Path>, String> {
+    use crate::geom::poly::{Geom, GeomLike, GeomOps};
+    let mut out = Vec::new();
+    for ink in inks {
+        let a = if ink.points.len() >= 2 {
+            let c = Geom::line_string(&ink.points)?.simplify_dp(handdrift::SIMPLIFY_MM)?.coords();
+            if c.len() >= 2 { c } else { ink.points.clone() }
+        } else {
+            ink.points.clone()
+        };
+        if a.len() < 2 {
+            continue;
+        }
+        if ink.closed {
+            let mut pts = if a.len() >= 4 { a } else { ink.points.clone() };
+            if pts[0] != pts[pts.len() - 1] {
+                pts.push(pts[0]);
+            }
+            let n = pts.len();
+            pts[n - 1] = pts[0];
+            let filled = ink.filled && n >= 4;
+            out.push(crate::geom::Path::new(pts, filled));
+        } else {
+            out.push(crate::geom::Path::open(a));
+        }
+    }
+    Ok(out)
+}
+
+/// `GestureStudiesSource().generate(GestureStudiesParams(**params))`, for what slices 1 to 3 port.
 pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     let p = match params {
         Value::Object(m) => m.clone(),
@@ -98,8 +134,16 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
         None => default_study(data)?,
     };
     let st = study::parse_study(&study_v)?;
-    if st.engine != "hand_drift" {
+    if st.engine == "sampler" {
         return Ok(Outcome::NotPorted(format!("study engine {:?}", st.engine)));
+    }
+    if st.engine == "kit" {
+        if st.keep == "voices" {
+            return Ok(Outcome::NotPorted("a voices study (keep: voices)".into()));
+        }
+        if let Some(why) = kit::unported(&st.recipe) {
+            return Ok(Outcome::NotPorted(why));
+        }
     }
     if st.has_modes {
         return Ok(Outcome::NotPorted("a study with modes".into()));
@@ -168,8 +212,13 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
         return Err("only a voices study (the chorus) draws one voice per layer".into());
     }
 
-    // GestureStudiesSource._generate, engine hand_drift
-    let (w, h) = (recipe["width"].as_f64().unwrap(), recipe["height"].as_f64().unwrap());
+    // GestureStudiesSource._generate (a study without voices or devices)
+    let (w, h) = if st.engine == "kit" {
+        let fr = recipe["frame"].as_array().unwrap();
+        (fr[0].as_f64().unwrap(), fr[1].as_f64().unwrap())
+    } else {
+        (recipe["width"].as_f64().unwrap(), recipe["height"].as_f64().unwrap())
+    };
     let mut tag = format!("gesture_studies {} v{} (kit {}, library {})", st.id, st.version, data.kit_frozen_from()?,
                           lib.snapshot_id);
     if let Some(r) = &role {
@@ -177,7 +226,14 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
         tag.push_str(r);
     }
     let measurement = role.as_deref().is_some_and(|r| r != "drawing");
-    let paths = if measurement {
+    let paths = if st.engine == "kit" {
+        // engine.render_styled: the whole sheet is run and fitted, then one kind of ink kept. No
+        // ported kit module draws a measurement (`role_of` is None for every ink), so a
+        // measurement role keeps nothing and `drawing` keeps everything.
+        let inks = kit::run(&recipe, &lib)?;
+        let fitted = handdrift::fit_inside(tagged(&inks)?, w, h);
+        if measurement { Vec::new() } else { fitted }
+    } else if measurement {
         Vec::new()
     } else {
         let ep = study::engine_params(&recipe);

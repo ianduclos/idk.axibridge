@@ -620,7 +620,7 @@ impl NearGrid {
 }
 
 /// `drift_line(hands, rng, total=, mode=, size=, plateau=, context=)` -> the line's points.
-fn drift_line(hands: &[Arc<Grammar>], rng: &mut Rng, total: f64, interp: bool, size: (f64, f64), plateau: f64,
+pub fn drift_line(hands: &[Arc<Grammar>], rng: &mut Rng, total: f64, interp: bool, size: (f64, f64), plateau: f64,
               chain: bool) -> Vec<Pt> {
     let k = hands.len();
     let margin = 40.0;

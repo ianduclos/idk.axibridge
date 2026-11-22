@@ -4,6 +4,8 @@
     .venv/bin/python native/engine/parity/gesture.py --quick    # a few cases
     .venv/bin/python native/engine/parity/gesture.py --rng      # numpy's random streams only
     .venv/bin/python native/engine/parity/gesture.py -v         # one line per case
+    .venv/bin/python native/engine/parity/gesture.py --only TEXT # the cases whose label contains TEXT
+    .venv/bin/python native/engine/parity/gesture.py --kit       # the kit studies only (slice 3 on)
 
 The Python side is exactly what the bench and a kept layer run:
 `GestureStudiesSource().generate(GestureStudiesParams(**params))`. The Rust side is
@@ -182,6 +184,174 @@ def library_hands() -> list[str]:
 ENGINE_HANDS = ["matisse", "hokusai", "ingres", "shikasta", "nastaliq", "marden", "lichtenberg", "bubble"]
 
 
+def builtin_study(sid: str) -> dict:
+    from axibridge.sources._gesture_studies import studies as ST
+    return ST.builtin(sid).model_dump()
+
+
+def kit_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice 3: the kit core and its simple studies (morphing_belt, leaf_miner, brood_gallery), each
+    with a grid over its controls, forks that reach every branch of the ported modules, raising
+    cases, and kit studies a later slice ports (Rust must answer not ported)."""
+    lib = library_hands()
+    out: list[tuple[str, dict]] = []
+    studies = {sid: builtin_study(sid) for sid in ("morphing_belt", "leaf_miner", "brood_gallery")}
+
+    def add(label, sid_or_study, values=None, **extra):
+        st = studies[sid_or_study] if isinstance(sid_or_study, str) else sid_or_study
+        p = {"study": st, "values": values or {}}
+        p.update(extra)
+        out.append((label, p))
+
+    def fork(sid, edit, controls=None):
+        st = json.loads(json.dumps(studies[sid]))
+        st.update({"id": f"my_{sid}", "label": f"My {sid}", "version": 2, "parent": {"id": sid, "version": 1}})
+        edit(st["recipe"])
+        if controls is not None:
+            st["controls"] = controls(st["controls"])
+        return st
+
+    for sid in studies:
+        add(f"{sid} defaults", sid)
+    if quick:
+        add("leaf_miner frass wander", "leaf_miner", {"renderer.frass": "wander"})
+        add("brood_gallery count 5", "brood_gallery", {"parts.0.voice.count": 5, "seed": 3})
+        add("morphing_belt morph", "morphing_belt", {"parts.0.voice.gain_end": 2.6})
+        add("not ported: danced_chain (nib renderer)", builtin_study("danced_chain"))
+        return out
+    for sid in studies:
+        for seed in (0, 1, 7, 12345, 2_147_483_647):
+            add(f"{sid} seed {seed}", sid, {"seed": seed})
+        for c in studies[sid]["controls"]:
+            k = c.get("key") or c["path"]
+            if c["type"] in ("int", "float") and k != "seed":
+                lo, hi = c["min"], c["max"]
+                mid = (lo + hi) / 2 if c["type"] == "float" else int((lo + hi) // 2)
+                for v in (lo, hi, mid):
+                    add(f"{sid} {k} {v}", sid, {k: v, "seed": 41})
+            elif c["type"] == "choice":
+                from axibridge.sources._gesture_studies import studies as ST, frozen_library as FL
+                ch = ST.check_study(ST.Study(**studies[sid]), FL.FrozenLibrary()).controls
+                for v in next(x for x in ch if x.key == k).choices:
+                    add(f"{sid} {k} {v}", sid, {k: v, "seed": 42})
+    for h in lib:
+        add(f"leaf_miner hand {h}", "leaf_miner", {"parts.0.voice.hand": h, "seed": 43})
+    rnd = random.Random(3)
+    for h in rnd.sample(lib, 12):
+        add(f"morphing_belt hand {h}", "morphing_belt", {"parts.0.voice.hand": h, "seed": 44})
+    for i in range(10):
+        add(f"brood_gallery hands {i}", "brood_gallery",
+            {"parts.0.voice.mother": rnd.choice(lib), "parts.0.voice.larvae": rnd.choice(lib), "seed": rnd.randrange(2**31)})
+    for sid, st in studies.items():
+        for i in range(10):
+            v = {}
+            for c in st["controls"]:
+                k = c.get("key") or c["path"]
+                if c["type"] == "float":
+                    v[k] = rnd.uniform(c["min"], c["max"])
+                elif c["type"] == "int":
+                    v[k] = rnd.randint(int(c["min"]), int(min(c["max"], 2**31 - 1)))
+                elif c["type"] == "hand":
+                    v[k] = rnd.choice(lib)
+                elif c["type"] == "choice":
+                    v[k] = rnd.choice(["line", "wander", "none"])
+            add(f"{sid} random {i}", sid, v)
+    # ints for floats, a float for an int
+    add("leaf_miner ints for floats", "leaf_miner", {"renderer.w1": 3, "renderer.chamber": 2, "parts.0.voice.length": 2})
+    add("brood_gallery float for an int", "brood_gallery", {"parts.0.voice.count": 9.0})
+    # forks reaching every branch of the ported modules
+    add("fork: trail_gallery fill late", fork("leaf_miner", lambda r: r["renderer"].update(fill="late", solid_from=0.6)))
+    add("fork: trail_gallery fill late, solid_from 1", fork("leaf_miner", lambda r: r["renderer"].update(fill="late", solid_from=1.0)))
+    add("fork: trail_gallery fill none, chamber 0", fork("leaf_miner", lambda r: r["renderer"].update(fill="none", chamber=0.0)),
+        {"renderer.chamber": 0.0})
+    for g in (2.0, 0.5, 1.0, 3.3):
+        add(f"fork: trail_gallery grow {g}", fork("leaf_miner", lambda r, g=g: r["renderer"].update(grow=g)), {"seed": 45})
+    add("fork: trail_gallery w0 0, wide pen", fork("leaf_miner", lambda r: r["renderer"].update(w0=0.0, pen=2.5)))
+    add("fork: trail_gallery fine pitch", fork("brood_gallery", lambda r: r["renderer"].update(pitch=0.4, pen=0.1)))
+    add("fork: brood frass wander", fork("brood_gallery", lambda r: r["renderer"].update(frass="wander")))
+    add("fork: brood straighten 0, fan 85", fork("brood_gallery", lambda r: r["parts"][0]["voice"].update(straighten=0.0, fan=85.0)))
+    add("fork: brood 60 larvae, long", fork("brood_gallery", lambda r: r["parts"][0]["voice"].update(count=60, larva_length=2.5)))
+    add("fork: brood count 1", fork("brood_gallery", lambda r: r["parts"][0]["voice"].update(count=1)),
+        {"parts.0.voice.count": 4})
+    add("fork: brood long mother", fork("brood_gallery", lambda r: r["parts"][0]["voice"].update(mother_length=6.0)))
+    add("fork: belt gain_end null", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(gain_end=None),
+                                        lambda cs: [c for c in cs if c["path"] != "parts.0.voice.gain_end"]))
+    add("fork: belt step, drift, read_box", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(
+        step=0.1, drift_mm=5.0, read_box=[0.0, 0.0, 60.0, 200.0], joins="chain")))
+    add("fork: belt pull 0 gain 0", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(pull=0.0, gain=0.0)),
+        {"parts.0.voice.gain": 0.5})
+    add("fork: hand joins chain", fork("leaf_miner", lambda r: r["parts"][0]["voice"].update(joins="chain")))
+    add("fork: hand voice with wire", fork("leaf_miner", lambda r: r.update(renderer={"id": "wire", "pen": 0.5}),
+                                          lambda cs: [c for c in cs if not c["path"].startswith("renderer.")]))
+
+    def drift_voice(r, blend="mixture"):
+        r["parts"][0]["voice"] = {"id": "drift", "hands": [lib[0], lib[5], lib[9]], "blend": blend, "plateau": 0.2,
+                                  "length": 5.0, "joins": "smooth"}
+    drift_controls = lambda cs: [c for c in cs if c["path"] == "seed"] + [  # noqa: E731
+        {"path": "parts.0.voice.hands", "label": "Route", "type": "hands", "min_len": 1, "max_len": 6},
+        {"path": "parts.0.voice.blend", "label": "Blend", "type": "choice"},
+        {"path": "parts.0.voice.plateau", "label": "Plateau", "type": "float", "min": 0.0, "max": 0.6}]
+    dst = fork("morphing_belt", drift_voice, drift_controls)
+    add("fork: drift voice mixture", dst)
+    add("fork: drift voice interp", dst, {"parts.0.voice.blend": "interp", "seed": 46})
+    add("fork: drift voice one hand", dst, {"parts.0.voice.hands": [lib[2]], "parts.0.voice.plateau": 0.0})
+    dj = json.loads(json.dumps(dst))
+    dj["controls"][1]["join"] = " "
+    dj["recipe"]["parts"][0]["voice"]["hands"] = [lib[0], lib[1]]
+    add("raises: joined hands control on a list param", dj)
+
+    def two_parts(r):
+        r["parts"].append({"voice": {"id": "hand", "hand": lib[7], "length": 2.0}, "renderer": {"id": "wire", "pen": 1.0},
+                           "label": "second"})
+    add("fork: two parts, own renderer", fork("leaf_miner", two_parts))
+    add("fork: margin 12", fork("morphing_belt", lambda r: r.update(margin=12)))
+    add("fork: margin 0", fork("leaf_miner", lambda r: r.update(margin=0.0)))
+    add("fork: frame 20 x 400", fork("morphing_belt", lambda r: r.update(frame=[20, 400])))
+
+    def shorthand(r):
+        v = r.pop("parts")[0]["voice"]
+        r.pop("arranger")
+        r["voice"] = v
+    add("fork: top-level voice shorthand", fork("morphing_belt", shorthand,
+                                               lambda cs: [c for c in cs if c["path"] == "seed"]))
+    add("fork: module given as a bare id", fork("leaf_miner", lambda r: r.update(arranger="single")))
+    # library state, roles, ignored fields
+    from axibridge.sources._gesture_studies import frozen_library as FL
+    flib = FL.FrozenLibrary()
+    add("leaf_miner pinned hand", "leaf_miner", {"parts.0.voice.hand": lib[4]}, pins=[flib.pin("hand", lib[4])])
+    add("leaf_miner snapshot given", "leaf_miner", {}, library=FL.current_snapshot())
+    add("brood measure_role drawing", "brood_gallery", {}, measure_role="drawing")
+    add("brood measure_role chart (empty)", "brood_gallery", {}, measure_role="chart")
+    # raising
+    for label, sid, v in [("count 31", "brood_gallery", {"parts.0.voice.count": 31}),
+                          ("count 4.5", "brood_gallery", {"parts.0.voice.count": 4.5}),
+                          ("w1 9", "leaf_miner", {"renderer.w1": 9.0}), ("frass bad", "leaf_miner", {"renderer.frass": "x"}),
+                          ("hand unknown", "leaf_miner", {"parts.0.voice.hand": "nope"}),
+                          ("engine hand not in the library", "leaf_miner", {"parts.0.voice.hand": "staccato"}),
+                          ("gain text", "morphing_belt", {"parts.0.voice.gain": "2"}),
+                          ("unknown key", "morphing_belt", {"nope": 1})]:
+        add(f"raises: {label}", sid, v)
+    add("raises: voice on a kit layer study", "leaf_miner", {}, voice=0)
+    add("raises: recipe param out of range", fork("leaf_miner", lambda r: r["renderer"].update(pitch=9.0)))
+    add("raises: unknown recipe param", fork("leaf_miner", lambda r: r["renderer"].update(nope=1)))
+    add("raises: frame too small for the app", fork("leaf_miner", lambda r: r.update(frame=[15.0, 100.0])))
+    add("raises: margin too big", fork("leaf_miner", lambda r: r.update(margin=40.0)))
+    add("raises: seed a float", fork("leaf_miner", lambda r: r.update(seed=5.0)))
+    add("raises: unknown recipe key", fork("leaf_miner", lambda r: r.update(colour=1)))
+    add("raises: control wider than the param", fork("leaf_miner", lambda r: None,
+                                                     lambda cs: [dict(c, max=40.0) if c["path"] == "renderer.w1" else c for c in cs]))
+    add("raises: control on no param", fork("leaf_miner", lambda r: None,
+                                            lambda cs: cs + [{"path": "renderer.nope", "label": "x", "type": "float", "min": 0, "max": 1}]))
+    add("raises: control on a voice id", fork("leaf_miner", lambda r: None,
+                                              lambda cs: cs + [{"path": "parts.0.voice.id", "label": "x", "type": "choice", "choices": ["hand"]}]))
+    add("raises: belt read_box degenerate", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(read_box=[0, 0, 0, 10])))
+    # not ported here: later slices; Rust must say so and never draw
+    for sid in ("danced_chain", "two_voices", "chorus", "sampler", "river_zoom", "shape_atlas", "numbered_atlas"):
+        add(f"not ported: {sid}", builtin_study(sid))
+    add("not ported: leaf_miner with a device", "leaf_miner", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
+    return out
+
+
 def cases(quick: bool) -> list[tuple[str, dict]]:
     st = hand_drift_study()
     lib = library_hands()
@@ -202,7 +372,7 @@ def cases(quick: bool) -> list[tuple[str, dict]]:
         add("regimes timing ink e", {"regimes": "timing"})
         add("regimes field ink c+e", {"regimes": "field", "ink": "c+e"})
         add("not ported: devices", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
-        return out
+        return out + kit_cases(quick)
     for seed in (0, 1, 2, 3, 41, 7001, 99999, 2_147_483_647):
         add(f"seed {seed}", {"seed": seed})
     for k, vs in {"plateau": (0.0, 0.6, 0.3), "length": (1.0, 12.0, 2.5), "pen": (0.1, 2.0), "width": (40.0, 300.0),
@@ -320,7 +490,7 @@ def cases(quick: bool) -> list[tuple[str, dict]]:
         add(f"random regimes {i}", v)
     # not ported here (devices): Rust must say so, never draw
     add("not ported: devices", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
-    return out
+    return out + kit_cases(quick)
 
 
 def python_run(params: dict):
@@ -356,8 +526,10 @@ def compare(doc, rust) -> str | None:
     return None
 
 
-def run_cases(quick: bool, verbose: bool) -> bool:
-    cs = cases(quick)
+def run_cases(quick: bool, verbose: bool, only: str | None = None, kit_only: bool = False) -> bool:
+    cs = kit_cases(quick) if kit_only else cases(quick)
+    if only:
+        cs = [c for c in cs if only in c[0]]
     path_in = common.SCRATCH / "gesture-cases.json"
     path_out = common.SCRATCH / "gesture-out.bin"
     path_in.write_text(json.dumps([p for _, p in cs]))
@@ -436,12 +608,16 @@ def run_cases(quick: bool, verbose: bool) -> bool:
 
 
 def main(argv) -> int:
+    import export_kit_specs
+    if export_kit_specs.main(["--check"]):
+        return 1
     build()
     verbose = "-v" in argv
     ok = check_rng(verbose)
     n_known = 0
     if "--rng" not in argv:
-        ok_cases, n_known = run_cases("--quick" in argv, verbose)
+        only = argv[argv.index("--only") + 1] if "--only" in argv else None
+        ok_cases, n_known = run_cases("--quick" in argv, verbose, only, "--kit" in argv)
         ok = ok_cases and ok
     if not ok:
         print("FAILURES")

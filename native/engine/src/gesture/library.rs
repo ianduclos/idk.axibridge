@@ -122,7 +122,7 @@ impl FrozenLibrary {
         }
     }
 
-    fn has(&self, kind: &str, id: &str) -> bool {
+    pub fn has(&self, kind: &str, id: &str) -> bool {
         self.folder(kind, id).join("entry.json").exists()
     }
 
@@ -363,6 +363,19 @@ pub fn load_hand(data: &Data, lib: &FrozenLibrary, name: &str) -> Result<Arc<Gra
         return Ok(g.clone());
     }
     let g = Arc::new(if HAND_IDS.contains(&name) { engine_hand(&data.hands_dir(), name)? } else { library_hand(lib, name)? });
+    Ok(memo().lock().unwrap().entry(key).or_insert(g).clone())
+}
+
+/// The kit's `ctx.use("hand", id)` (`FrozenLibrary.load`): always the library's entry, through the
+/// policy gate, even for an id the Hand Drift engine also has; cached as [`load_hand`] caches it.
+pub fn load_library_hand(lib: &FrozenLibrary, name: &str) -> Result<Arc<Grammar>, String> {
+    let e = lib.entry("hand", name)?;
+    lib.check_generate(&e)?;
+    let key = format!("{}|lib|{name}|{}", lib.root.display(), lib.hash_of("hand", name).unwrap_or_default());
+    if let Some(g) = memo().lock().unwrap().get(&key) {
+        return Ok(g.clone());
+    }
+    let g = Arc::new(library_hand(lib, name)?);
     Ok(memo().lock().unwrap().entry(key).or_insert(g).clone())
 }
 
