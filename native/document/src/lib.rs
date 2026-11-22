@@ -16,6 +16,8 @@
 //!   untitled store;
 //! * [`versions`], [`gc`]: versions (stage 3): named snapshots, the dated list and its
 //!   thinning, restore as an undoable edit; garbage collection of unreached pieces;
+//! * [`plot`]: the plotting handoff (stage 5): a layer's geometry in the handover's bytes, and
+//!   the request for the open document;
 //! * [`host`]: the document host and resolver threads the app talks to;
 //! * [`replay`]: the edit-script runner the parity harness drives (`axdoc replay`).
 
@@ -33,6 +35,7 @@ pub mod model;
 pub mod ops;
 pub mod package;
 pub mod pieces;
+pub mod plot;
 pub mod replay;
 pub mod resolve;
 pub mod versions;
