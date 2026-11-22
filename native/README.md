@@ -120,6 +120,10 @@ ctl quit                              # the window's own close path
   pass before the request, so poll it until what you wait for shows and `pending` is 0. A row is
   found by its name; a control by its label (a slider sits on the line under its label, a number
   field on the label's own line).
+- **Pen tools** (`app/src/pen.rs`, `app/PEN-RESULTS.md`): the rail at the canvas's start and the Tools menu;
+  V Select, P Pen, N Draw; Repeat keeps the Pen after a path. `ui.inspect`'s `canvas.tool` reports the tool, Repeat,
+  the draft's anchors, the selected pen layer's subpaths on the bed and whether an anchor edit is live. Edits of a pen
+  layer's anchors take ⌘ (Direct Selection) or ⌥ (Convert Point), Craft's and Photoshop's table.
 - **Menu commands.** The File and Edit menus live in the macOS menu bar, which synthetic input
   cannot click. `app.command {"id", "params"?}` fires a command exactly as a menu row does:
   `edit.undo`, `edit.redo`, `edit.delete`, `axibridge.reload`, `axibridge.open` with `{"name": …}`,
