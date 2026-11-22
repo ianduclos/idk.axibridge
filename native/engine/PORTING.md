@@ -48,6 +48,8 @@ native/engine/target/release/axengine resolve DIR [--t T] --out FILE [--fast] [-
 native/engine/target/release/axengine resolve DIR --out FILE --edit LAYER:STEP:PARAM:V1,V2,...  # cached re-resolve timing
 native/engine/target/release/axengine stress DIR N [--fast]   # N uncached resolves: distinct outputs must be 1
 native/engine/geos/fetch.sh                                   # once per machine: the GEOS 3.13.1 source (build.rs compiles it)
+.venv/bin/python native/engine/parity/gesture.py            # Gesture Studies (slice 1: Hand Drift) + numpy RNG streams (~70 s)
+.venv/bin/python native/engine/parity/export_ziggurat.py --check  # data/ziggurat.bin still numpy's tables
 .venv/bin/python native/engine/parity/bench.py          # Python vs Rust, min of 5, single thread (~70 s)
 .venv/bin/python native/engine/parity/survey.py --md    # regenerate the table below
 .venv/bin/python native/engine/parity/capture.py ID...  # (re)capture real effect inputs
@@ -86,15 +88,17 @@ the copy is incomplete or the original changed; files are copied with fresh time
 | `src/svg.rs` | the project folder's SVG reader (`svg_io.doc_from_svg` on what the engine writes: snapshot SVGs, line-only uploads) |
 | `src/project.rs` | a project folder: `project_io.load_project` (normalised `project.json`, snapshot geometry, pens, assets) and `Session.resolved()` |
 | `src/tween.rs` | tween layers (`tween.materialize`, `Session._materialize_tweens`) |
+| `src/gesture/` | Gesture Studies, slice by slice (`GESTURE-PORT.md`): `nprandom` (numpy's `default_rng`: SeedSequence, PCG64, `random`/`uniform`/`integers`/`choice`/`normal`/`permutation`), `npmath` (numpy's pairwise sum, `interp`, introselect `argpartition`, `linspace`), `npz` (`.npz` / `.json.gz` read in place), `library` (the frozen library and hands), `study` (a study's controls resolved), `handdrift` (the Hand Drift engine, Regimes off). Not in the registry yet (GESTURE-PORT.md (f)) |
 | `src/sha256.rs` | SHA-256 for `compose._layer_seed` |
 | `build.rs`, `geos/fetch.sh` | fetch (checksum-verified) and build GEOS 3.13.1 statically, cached in `target/geos/` |
 | `src/io.rs`, `src/bin/axengine.rs` | binary request format and the CLI the harness drives |
 | `src/modules/` | one file per ported module (or small family) |
 | `parity/` | `survey.py`, `capture.py`, `cases.py`, `parity.py`, `bench.py`, `common.py`, `image.py`, `poly.py` (GEOS ops), `compose.py` (whole resolves), `fast.py` (Fast within tolerance), `bench_resolve.py` (whole-project timing) |
 
-Four crate dependencies plus GEOS (C++, static, see "GEOS"): `serde_json` with `float_roundtrip` (see Cargo.toml for why that feature is
+Five crate dependencies plus GEOS (C++, static, see "GEOS"): `serde_json` with `float_roundtrip` (see Cargo.toml for why that feature is
 load-bearing), `rayon` 1.12.0 (data parallelism; never reaches the output), `i_overlay` 9.2.0
-(Fast mode only), and `png` for PNG decoding (lossless, so any correct decoder gives Pillow's
+(Fast mode only), `miniz_oxide` (inflate for the frozen gesture data; already in the lock through
+`png`), and `png` for PNG decoding (lossless, so any correct decoder gives Pillow's
 samples; raw samples are unpacked the way Pillow's `PngImagePlugin` does). JPEG is decoded
 in-crate: no Rust JPEG decoder reproduces libjpeg-turbo's pixels (`zune-jpeg` 0.5 measured up
 to 4 levels off per channel on the owner's photos).
@@ -749,6 +753,19 @@ Rules that keep it identical (new exactness rules):
     prepared mask, as Python's vectorised `clip_paths` does; a shared (cached) mask gets a
     prepared engine made for the call (`Geom::prepared_ref`), never marked on the geometry.
 
+numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in GESTURE-PORT.md (c)):
+
+35. **The numpy and scipy wheels are FMA-contracted where their C writes `a * b + c`.**
+    `np.interp` is `fma(slope, x - xp[j], fp[j])`, `Generator.uniform` is `fma(high - low, u, low)`,
+    `Generator.normal` is `fma(scale, z, loc)` (and the ziggurat's wedge test), cKDTree's squared
+    distance is `fma(dy, dy, dx * dx)`. Each was found as a last-bit mismatch against the plain
+    form and matches with `f64::mul_add`. A new numpy or scipy C routine is measured both ways
+    before a port uses it. numpy's element-wise `sin cos exp log log2 sqrt arctan arctan2 arcsinh
+    hypot` are libm (0 of 300,000 differ); `np.tanh` is numpy's own (51,116 of 300,000 differ).
+36. **`np.sum` is pairwise in 8,192-element chunks; `np.argpartition` is introselect.** See
+    `gesture::npmath`; the ORDER of argpartition's first k matters wherever a random index picks
+    among them.
+
 **Fast mode only** (`Exactness::Fast`):
 
 | route | spike | where |
@@ -870,7 +887,7 @@ sheets and staging, clip-follow generators under a master t, and more than one p
 | Integer lattice hashes masked to 32 bits | freehand, coherent_jitter, flowfield, eyelets, parasite_line | yes (`noise`, per module) |
 | CPython `random.Random(int)`: `random`, `randrange`, `randint`, `choice`, `uniform`, `gauss`, `shuffle`, `getrandbits` | continue_strokes, grammar, two_hands, dots, linedraw, misremembered (ported); glyphgram, second_reading family | yes (`pyrandom`), tested against CPython 3.13 |
 | CPython `random.Random(int.from_bytes(sha256(...)))` | second_reading family | yes (`PyRandom::from_be_bytes`), tested |
-| numpy `default_rng` (SeedSequence + PCG64), `normal` (ziggurat), `uniform`, `integers` | magnetic_field, homeostat, venation, hand_drift, `_lineart`, `_eigenmode`, hand, gesture_studies and synthesis kits | no: no ported module needs it (see B) |
+| numpy `default_rng` (SeedSequence + PCG64), `normal` (ziggurat), `uniform`, `integers`, `choice(p=)`, `permutation` | magnetic_field, homeostat, venation, hand_drift, `_lineart`, `_eigenmode`, hand, gesture_studies and synthesis kits | yes (`gesture::nprandom`, 2026-11-22): 51 streams, 341,600 values identical to numpy 2.2.6 (`parity/gesture.py --rng`); `gamma`, `lognormal`, `multivariate_normal` not yet |
 | numpy's legacy GLOBAL `np.random` (unseeded) | vpype's `reloop` (the `reloop` plot-pass transform) | no: nondeterministic, see D |
 
 ## Next steps, in order of value

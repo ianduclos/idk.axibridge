@@ -36,6 +36,10 @@ png = "0.18"
 # MIT/Apache-2.0. Pinned: the scheduler is not part of the output, but a
 # reviewed version is.
 rayon = "=1.12.0"
+# Inflate for the frozen gesture data read in place (`.npz` members, `.json.gz` sheets;
+# src/gesture/npz.rs). Already in the lock file through png's flate2, so no new download.
+# MIT/Zlib/Apache-2.0.
+miniz_oxide = "0.9"
 # Polygon boolean operations for Exactness::Fast only (channel-mask merges,
 # invert's stroke-band union): measured 25x faster than GEOS's unary_union on
 # the owner's masks, within 3e-7 mm (native/spikes/poly-speed). Never used in

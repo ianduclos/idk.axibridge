@@ -4,7 +4,7 @@ Written 2026-11-22 on branch `native/gesture-port`. Part 1 of the brief: what th
 really are, what a port would take, and in what order. Every number here comes from the code
 or from a run on this Mac (app venv: numpy 2.2.6 with Accelerate as BLAS/LAPACK, scipy 1.18.1,
 shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In table (c),
-"slice 1" means the facility is planned for slice 1.
+"ported" means the facility is in the crate since slice 1 (see "Slice 1" at the end).
 
 ## Summary
 
@@ -26,11 +26,12 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
    Two voices (2 to 9 s), Annotated page (2.6 to 3.7 s), Conversation, Chorus, Three voices
    and the swell studies. The long tail is 7,100 lines that only one study reaches; each of
    those studies can keep drawing through the door until its slice lands.
-3. **Slice 1 is well defined.** It is the default study, Hand Drift, with Regimes off. Every
-   control that is live in that setting is covered: the four hands from the engine's set or
-   the library, plateau, blend, joins, length, 1 to 8 lines, route per line, pen, frame and
-   seed. No BLAS, LAPACK, Pillow or unmeasured scipy routine is on its path, so the target is
-   bit-identity.
+3. **Slice 1 is done and bit-identical.** It is the default study, Hand Drift, with Regimes off,
+   and covers every control that is live in that setting: the four hands from the engine's set
+   or the library, plateau, blend, joins, length, 1 to 8 lines, route per line, pen, frame and
+   seed. All 143 drawing cases are identical to Python bit for bit, the 28 raising cases raise in
+   both, and numpy's random streams match draw for draw. It is 21× faster at the median: about
+   20 ms for one line, against 0.24 s. See "Slice 1" at the end.
 4. **Biggest risk.** These are seeded stochastic drawings. If one value that feeds a decision
    differs in its last bit, a branch can flip, the random stream shifts, and the result is a
    different drawing, not a nearby one. Three things make that a real risk: numpy and scipy
@@ -216,12 +217,12 @@ against the installed wheels on 50,000 to 300,000 inputs.
 
 | facility | status | notes |
 |---|---|---|
-| `np.random.default_rng(int or [ints])`: SeedSequence (entropy as uint32 words, the hash-mix pool of 4) → PCG64 (`generate_state(4, uint64)`, 128-bit LCG, XSL-RR) | slice 1 (`src/gesture/nprandom.rs`) | integer-exact |
-| `Generator.random` (`(next64 >> 11) * 2^-53`), `uniform(lo, hi[, n])` (`lo + (hi - lo) * u`) | slice 1 | |
-| `Generator.integers(n)` | slice 1 | Lemire's bounded method on **32-bit** draws when the range < 2^32: PCG64's `next_uint32` keeps the high half of a 64-bit draw for the next call, so `integers` and `random` interleave through that buffer |
-| `Generator.choice(k, p=w)` | slice 1 | one `random()` then `cdf.searchsorted(u, 'right')` on `cumsum(p) / cdf[-1]`; without `p`, `integers` |
-| `Generator.normal(loc, scale)` | slice 1 | the 256-region ziggurat. Its `ki/wi/fi` tables are **read out of the installed `_generator` binary** (`parity/export_ziggurat.py` → `data/ziggurat.bin`) and checked against draws. The tails use libm `log1p`/`exp`. One draw is consumed even when `scale == 0` |
-| `permutation`, `shuffle` | slice 1 (`permutation`) | Fisher–Yates on bounded 64-bit draws, from the end |
+| `np.random.default_rng(int or [ints])`: SeedSequence (entropy as uint32 words, the hash-mix pool of 4) → PCG64 (`generate_state(4, uint64)`, 128-bit LCG, XSL-RR) | ported (`src/gesture/nprandom.rs`) | integer-exact |
+| `Generator.random` (`(next64 >> 11) * 2^-53`), `uniform(lo, hi[, n])` | ported | **(measured)** `uniform` is `fma(hi - lo, u, lo)`: the plain form differed in the last bit on most streams |
+| `Generator.integers(n)` | ported | Lemire's bounded method on **32-bit** draws when the range < 2^32: PCG64's `next_uint32` keeps the high half of a 64-bit draw for the next call, so `integers` and `random` interleave through that buffer |
+| `Generator.choice(k, p=w)` | ported | one `random()` then `cdf.searchsorted(u, 'right')` on `cumsum(p) / cdf[-1]`; without `p`, `integers` |
+| `Generator.normal(loc, scale)` | ported | `fma(scale, z, loc)` **(measured)**; z is the 256-region ziggurat. Its `ki/wi/fi` tables are **read out of the installed `_generator` binary** (`parity/export_ziggurat.py` → `data/ziggurat.bin`) and checked against draws. The tails use libm `log1p`/`exp`. One draw is consumed even when `scale == 0` |
+| `permutation`, `shuffle` | ported (`permutation`) | Fisher–Yates from the end, each index by `random_interval` (masked rejection on 32-bit draws) |
 | `standard_normal`, `lognormal` (exp of normal), `gamma` (Marsaglia–Tsang) | easy | one call site each |
 | `multivariate_normal` | **hard** | default method `svd` goes through LAPACK; a single call site (arrangers_contagion) |
 | CRC-32 string tags (`zlib.crc32`) | easy | 20 lines |
@@ -230,16 +231,16 @@ against the installed wheels on 50,000 to 300,000 inputs.
 
 | facility | status | notes |
 |---|---|---|
-| `np.sum`, `.sum()`, `np.mean` on float64 | slice 1 | **(measured)** pairwise: n < 8 is a left fold from -0.0; up to 128 uses 8 accumulators combined ((r0+r1)+(r2+r3))+((r4+r5)+(r6+r7)) plus the tail; above that, split at n/2 rounded to 8; chunks of 8,192 added left to right. `sum(axis=1)` of an (N, 3) or (N, 8) array is the same per row (0 mismatches of 100,000 rows). A left fold or `a0 + pairwise(rest)` disagrees on 30–60 % of rows |
-| `np.cumsum`, `np.diff`, `np.linspace` | slice 1 | `linspace` is `i * step + start` with the last value set to `stop` (measured on 400 sizes) |
-| `np.interp` | slice 1 | **(measured)** `fma(slope, x - xp[j], fp[j])`: the wheel's C is FMA-contracted (0 mismatches as fma, 63,131 of 200,000 as plain `a*b+c`). Rust uses `mul_add` |
-| `np.argpartition` | slice 1 | **(measured)** numpy's generic introselect (median of 3, median of medians of 5, unguarded partition, `dumb_select` for small kth). Not SIMD on arm64: the Python transcription reproduced the full index order on 1,230 arrays with ties. The ORDER of the first k matters (`near[rng.integers(k)]`) |
+| `np.sum`, `.sum()`, `np.mean` on float64 | ported | **(measured)** pairwise: n < 8 is a left fold from -0.0; up to 128 uses 8 accumulators combined ((r0+r1)+(r2+r3))+((r4+r5)+(r6+r7)) plus the tail; above that, split at n/2 rounded to 8; chunks of 8,192 added left to right. `sum(axis=1)` of an (N, 3) or (N, 8) array is the same per row (0 mismatches of 100,000 rows). A left fold or `a0 + pairwise(rest)` disagrees on 30–60 % of rows |
+| `np.cumsum`, `np.diff`, `np.linspace` | ported | `linspace` is `i * step + start` with the last value set to `stop` (measured on 400 sizes) |
+| `np.interp` | ported | **(measured)** `fma(slope, x - xp[j], fp[j])`: the wheel's C is FMA-contracted (0 mismatches as fma, 63,131 of 200,000 as plain `a*b+c`). Rust uses `mul_add` |
+| `np.argpartition` | ported | **(measured)** numpy's generic introselect (median of 3, median of medians of 5, unguarded partition, `dumb_select` for small kth). Not SIMD on arm64: the Python transcription reproduced the full index order on 1,230 arrays with ties. The ORDER of the first k matters (`near[rng.integers(k)]`) |
 | `np.argsort(kind="stable")`, `np.lexsort`, `np.unique`, `np.sort` (values only) | easy | stable everywhere except one call: `arrangers_listen.py:409`, a default (quicksort) `argsort` whose tie order would need measuring |
 | `np.percentile`, `median`, `quantile` (linear) | easy | sort, then `lerp` with numpy's formula (to be measured for fma) |
 | `np.gradient`, `np.unwrap`, `np.convolve` (short kernels), `np.round` (ties to even, then `* 10^d` scaling) | easy to medium | convolve's order of accumulation to be measured |
 | element-wise `sin cos exp log log2 sqrt arctan arctan2 arcsinh hypot` | in crate (libm) | **(measured)** numpy forwards to libm on this Mac: 0 mismatches of 300,000 each. Rust's own `asinh` is NOT libm's: call libm |
 | `np.tanh` | **medium** | **(measured)** numpy's own SIMD tanh differs from libm on 51,116 of 300,000; one call site (measure_pairs) |
-| `np.linalg.norm(v)` of a 2-vector, `x.dot(x)` | slice 1 | **(measured)** `sqrt(a*a + b*b)` (no FMA, 0 of 50,000); with `axis=1` the same |
+| `np.linalg.norm(v)` of a 2-vector, `x.dot(x)` | ported | **(measured)** `sqrt(a*a + b*b)` (no FMA, 0 of 50,000); with `axis=1` the same |
 | `np.dot`, `np.cov`, `np.outer`, `np.einsum` | medium | `cov` goes through BLAS (Accelerate) dgemm, whose summation order needs measuring |
 | `np.linalg.eigh` / `eigvalsh` (2×2 covariance), `svd` (N×2), `solve`, `det` (small) | **hard** | Accelerate's LAPACK is closed. 2×2 cases can use closed forms only if LAPACK's **eigenvector sign** and bits can be matched; otherwise these stay within tolerance and risk branch flips. 9 call sites in 8 files |
 
@@ -247,7 +248,7 @@ against the installed wheels on 50,000 to 300,000 inputs.
 
 | facility | status | notes |
 |---|---|---|
-| `cKDTree.query(k=1)` distances | slice 1 (exact nearest, grid-accelerated) | **(measured)** the wheel computes `sqrt(fma(dy, dy, dx*dx))`: 0 mismatches as fma, 1,610 of 20,000 as plain. Any exact nearest search gives the same minimum |
+| `cKDTree.query(k=1)` distances | ported for the crowding test (exact, on a grid) | **(measured)** the wheel computes `sqrt(fma(dy, dy, dx*dx))`: 0 mismatches as fma, 1,610 of 20,000 as plain. Any exact nearest search gives the same minimum |
 | `cKDTree.query(k=64)` order, `query_ball_point` (result order) | medium | ties and order follow the tree's traversal; the kit sorts some results, not all |
 | `ndimage.gaussian_filter1d` (41 runs), `gaussian_filter` | medium | the `correlate1d` loop, reflect mode, truncate 4.0; FMA contraction to be measured |
 | `ndimage.map_coordinates` | medium–hard | the default `order=3` needs the spline prefilter, then the cubic interpolation |
@@ -290,6 +291,31 @@ measured error cannot reach a decision.**
 | nib / regime renderers (slices 2 and 4) | bit-identical is realistic, provided Pillow's rasterizer, `gaussian_filter1d` and the KD attribution query are ported operation by operation |
 | anything through `eigh`, `svd`, `solve`, `det`, `cov` or `multivariate_normal` (arch, listen, measure_next, oehlen_found, voices_machine, clothoid fitting, devices_measg2) | **within 0.05 mm at best**. Accelerate's LAPACK and BLAS bits are not reproducible from source. Where they feed a decision (an eigenvector's sign, a `det < 1e-6` test, a fitted break), a flip is possible; the parity runs would show it as different stroke counts |
 | `np.tanh` (one site), the default `argsort` (one site) | measure first; reproducible if numpy's algorithm is reproduced |
+
+### Ian's ruling on divergences (2026-11-22)
+
+Ian: "in the end if they are different drawings but following the same principles and
+aesthetics i could be able to compromise, lets see."
+
+So every slice still aims at bit-identity, or the same strokes within 0.05 mm, wherever that
+comes cheaply, because parity is the only automatic proof that a port is right. But no session
+goes into a last-bit hunt (FMA contraction, Accelerate's LAPACK in a decision loop). When a
+divergence turns out to be a last-bit branch flip, and tracing it would take more than about an
+hour, do this:
+
+1. Stop tracing.
+2. Record exactly where and why the streams part.
+3. Verify the port up to that point: identical until the flip, with every intermediate quantity
+   equal before it.
+4. Produce evidence Ian can judge by eye, for that study:
+   - a contact sheet of the same 8 seeds drawn by Python and by Rust side by side (PNG, thin
+     black lines on the paper colour, same framing);
+   - over 50 seeds, statistics that should agree in distribution: stroke count, total ink
+     length, bounding box, a curvature histogram.
+
+The sheets go under `parity/gesture-sheets/`, which is git-ignored if they are large.
+
+Slice 1 needed none of this, because it is bit-identical.
 
 ## (e) Port order: slices that each end usable and checked
 
@@ -392,6 +418,117 @@ reproduced.
   functions with at least one executed body line.
 - **Times.** One process, studies run in sequence, caches cleared before each run.
 
-## Slice 1
+## Slice 1: the Hand Drift study, Regimes off (done 2026-11-22)
 
-Not started when this plan was committed; its results are appended here when it is done.
+### What was built
+
+All new files under `native/engine/` except two lines in `src/lib.rs` and one dependency.
+Nothing in `axibridge/`, `native/app` or `native/document` changed.
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/nprandom.rs` | numpy's `default_rng`: `SeedSequence` (`hashmix`, `mix`, `generate_state`), PCG64 with its 32-bit buffer, `random`, `uniform`, `integers` (Lemire, 32- and 64-bit), `choice(p=)`, `normal` (ziggurat, numpy's tables), `permutation` | 360 |
+| `src/gesture/npmath.rs` | `np.sum` / `mean` (pairwise, 8,192-element chunks), `cumsum`, `linspace`, `interp` (fma), `argpartition` (numpy's introselect, value and index moved together), libm `asinh` and `hypot` | 360 |
+| `src/gesture/npz.rs` | `.npz` (zip and zip64, stored or deflated; `.npy` v1–3, little-endian ints, floats and bools) and `.json.gz`, read in place; a per-process memo for files that never change under the app | 245 |
+| `src/gesture/library.rs` | `FrozenLibrary` (snapshot, pins, `hash_of`, `entry`, the policy gate with the corpus rule, `library_ids`); the engine's own hands (`hands._grammar_from_arrays`); library hands (`engine._hd_grammar`: `decode_hand_json`, `_derive_trans`, the training strokes' token pools) | 330 |
+| `src/gesture/study.rs` | `studies.py` for the `hand_drift` engine: the Study and Control shapes, `hand_drift_spec`, `_check_control`, `coerce`, `when` conditions, `check_study`, `resolve`, `validate_recipe` (`HandDriftParams` through `params.rs`'s Pydantic rules) | 640 |
+| `src/gesture/handdrift.rs` | `_hand_drift/grammar.py` (`_feat`, `_ctx`, the pools, `draw`, `_jitter`, `_continuity`, `generate_tokens`, `integrate_kappa`, `tokens_to_points`, `_nearest`), `hybrid.py` (`HybridGrammar`, `interp_params`, `route_weights`, `drift_line`), `hand_drift.py` (`line_routes`, `_grid`, `drift_centrelines`, `_simplified`, `_fit_inside`) | 830 |
+| `src/gesture/mod.rs` | `gesture::generate(params, data) -> Outcome::{Drawn, NotPorted}`: `GestureStudiesParams` validated in Python's order, `GestureStudiesSource._generate` for engine `hand_drift` (layer, frame, source tag, measure roles) | 230 |
+| `src/bin/gesture-run.rs` | the cases runner for the parity script, plus `--rng` streams | 100 |
+| `parity/gesture.py` | the check (below) | 400 |
+| `parity/export_ziggurat.py`, `data/ziggurat.bin` | numpy's ziggurat tables read out of the installed `_generator` binary (6,144 bytes) | 70 |
+
+The new dependency is `miniz_oxide` 0.9, for inflate. It was already in the lock file through
+`png`'s `flate2`, so nothing was downloaded. PORTING.md gained the layout row, the commands,
+exactness rules 35 and 36, and the RNG inventory row.
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `.venv/bin/python native/engine/parity/gesture.py --rng` | 51 of 51 numpy streams identical: 341,600 values, including a 300,000-draw normal stream and `normal` with `loc != 0` |
+| 2 | `.venv/bin/python native/engine/parity/gesture.py` | **143 drawings identical bit for bit, 28 raise in both, 3 not ported as expected, 0 FAIL, of 174 cases**. Python 60.9 s, Rust 2.56 s |
+| 3 | `cargo test --release` (native/engine) | 75 passed, 1 ignored (the V8 comparison, as before) |
+| 4 | `.venv/bin/python native/engine/parity/parity.py` | `ALL BIT-IDENTICAL`, exit 0 (every ported module as before; `gesture` is not registered, so it adds nothing there) |
+
+The 174 cases:
+
+- The defaults, and no study given (the default study).
+- 8 seeds, including 0 and 2^31 − 1.
+- plateau, length, pen, width and height at their bounds and in between.
+- Both blends × both joins.
+- 1 to 8 lines.
+- Every route per line × 1, 3 and 5 lines.
+- Each engine hand as hand 1.
+- **Each of the 44 library hands** (decoded from the frozen library).
+- Four hands.
+- Ints given for floats, and floats for ints.
+- 30 random settings over every control.
+- Library state:
+  - the current snapshot given by id;
+  - the three older snapshots, each with a hand only it holds;
+  - a pinned hand;
+  - `measure_role` drawing, and chart (empty);
+  - `sampled` ignored.
+- A fork with another recipe and fewer controls, and a fork with a two-path control.
+- 28 raising cases:
+  - out-of-range, mistyped and unknown values;
+  - unknown hands, `hand_1 = none`;
+  - voice, show and measure_device on a non-voices, non-device study;
+  - bad and missing snapshots, a pin to a missing hash, a bad measure role, too many values,
+    an extra param;
+  - a control wider than its param, duplicate control keys, a recipe out of range, a control
+    on no param.
+- 3 not-ported cases: Regimes timing, Regimes field, and devices. Rust must answer
+  `NotPorted` for these and never draw.
+
+### Speed
+
+All times are on this Mac, which another build was sharing. Python times are
+`GestureStudiesSource().generate` in one process, so its library and hand caches are warm, as
+in the app. Rust times are `gesture::generate` in one process, also warm. Lines are grown in
+parallel, one per thread, and each line's own random stream keeps the output identical.
+
+| setting | Python | Rust | speedup |
+|---|---|---|---|
+| defaults (1 line, length 6) | 0.24–0.39 s | 18–27 ms | 13–15× |
+| 3 lines, rotate | 0.66–0.76 s | 33 ms | 23× |
+| 8 lines | 1.95 s | 32 ms | 61× |
+| the slowest random setting (9,992 points) | 2.47 s | 47 ms | 52× |
+| all 143 drawings | 60.9 s | 2.56 s | median 21×, max 82× |
+
+The floor for one line is numpy's own `argpartition`, which runs once per token over thousands
+of training records. It is half of Rust's time, and it cannot be skipped: its exact index
+order picks the next token. Rust runs it at about numpy's speed. The rest is integration and
+the crowding test.
+
+### Choices made
+
+1. **Not in the module registry**, for the reasons in (f). A partly ported `gesture_studies` in
+   `modules::sources()` would raise where Python draws, and `parity.py` would fail on the stored
+   layers of other studies. `gesture::generate` is the entry point, with `NotPorted` as the
+   fall-back signal, the way Territory has `territory::run`.
+2. **The Hand Drift engine's own copy was ported first, not the kit's.** The built-in study
+   runs it, and the standalone `hand_drift` generator is the same code. The kit's copy (slice 3)
+   differs where it matters (merged data, more `draw` branches), so it will be ported as well,
+   not shared.
+3. **Data is read at run time from the axibridge checkout** (`AXENGINE_GESTURE_ROOT`, default
+   `../../axibridge/sources` from the crate). Content-addressed entries, snapshots and the files
+   Python caches for the process are read once per process.
+4. **Study validation covers what can change a drawing or make Python raise for a hand_drift
+   study.** The recipe's 64 kB limit and the text patterns of labels and help are not checked.
+
+### What the bench gains, and what it does not yet
+
+Once native/app calls `gesture::generate` before the door, the default study redraws in about
+20 ms instead of 0.24 to 2.5 s, and it no longer needs Python. That wiring is a native/app
+change, outside this branch. Any other study, Regimes on, or devices answer `NotPorted`, so the
+app keeps the door for those.
+
+### Unverified
+
+- Other machines: libm and the wheels' FMA choices are this Mac's (PORTING.md rules 13 and 35).
+- Settings outside the 174 cases. Every value that decides a branch is computed with Python's
+  exact operations, so a flip would need a mismatch these cases did not hit. A failure would
+  show as a structure difference in `gesture.py`, not as a small distance.
+- Malformed study snapshots that break only the unchecked shape rules in choice 4.
