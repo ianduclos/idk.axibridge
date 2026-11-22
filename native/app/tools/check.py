@@ -1852,6 +1852,7 @@ def to_python_request(op):
     table = {
         "patch_layer": lambda: ("PATCH", f"/api/layers/{o['id']}", o["patch"]),
         "regenerate": lambda: ("POST", f"/api/layers/{o['id']}/regenerate", {"params": t("params"), "coalesce": t("coalesce") or False}),
+        "append_shape_op": lambda: ("POST", f"/api/layers/{o['id']}/shape_op", {"op": t("shape")}),
         "add_generator_layer": lambda: ("POST", "/api/layers/generate", {"module": o["module"], "params": t("params") or {}}),
         "delete_layers": lambda: ("POST", "/api/layers/delete", {"ids": o["ids"], "cascade": o.get("cascade", True)}),
         "delete_targets": lambda: ("POST", "/api/compose/selection/delete", {"targets": o["targets"]}),

@@ -233,6 +233,8 @@ def py_apply(s, op):
         return s.reorder_layers(op["ids"])
     if name == "reparent_targets":
         return s.reparent_selection(op["targets"], op.get("parent_id"), op.get("before_id"))
+    if name == "append_shape_op":
+        return s.append_shape_op(op["id"], op["shape"])
     if name == "update_project":
         from axibridge.api import ProjectPatch
         return s.update_project(ProjectPatch.model_validate(op["patch"]).model_dump(exclude_none=True))
@@ -419,6 +421,10 @@ PEN4_CLOSED = {"anchors": [_corner(20.5, 20.25), _corner(80.5, 20.25), _corner(8
 PEN2 = {"anchors": [_corner(100.5, 100.25), _corner(150.5, 120.75)], "closed": False}
 
 
+def SQUARE(x, y, w):  # noqa: N802
+    return {"anchors": [_corner(x, y), _corner(x + w, y), _corner(x + w, y + w), _corner(x, y + w)], "closed": True}
+
+
 def STROKE(y):  # noqa: N802
     return [[10.5, y, 0.0], [40.5, y + 5.5, 0.125], [70.5, y, 0.3125]]
 
@@ -563,6 +569,18 @@ SCRIPTS: dict[str, tuple[str, list]] = {
         {"op": "add_generator_layer", "module": "drawing", "params": {"strokes": [STROKE(30.5)]}},
         {"op": "regenerate", "id": "@-1", "params": {"strokes": [STROKE(30.5), STROKE(60.25)], "resample_mm": 0.8, "smooth": 1, "render": "centerline"}},
         {"op": "undo"}, {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
+    ]),
+    # the native Shape tool's subtract (and the pen's, later): append_shape_op converts a pen or brush layer
+    "shape-ops": ("family", [
+        {"op": "add_generator_layer", "module": "pen", "params": {"subpaths": [SQUARE(10.5, 10.25, 40.5)]}},
+        {"op": "append_shape_op", "id": "@-1", "shape": {"kind": "pen", "mode": "subtract", "anchors": SQUARE(20.5, 20.25, 10.5)["anchors"], "closed": True}},
+        {"op": "append_shape_op", "id": "@-1", "shape": {"kind": "pen", "mode": "add", "anchors": SQUARE(45.5, 45.25, 20.5)["anchors"], "closed": True}},
+        {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
+        {"op": "add_generator_layer", "module": "brush", "params": {"strokes": [{"points": [[60.5, 60.25, 0.0], [90.5, 70.75, 0.25]], "radius": 6.5}]}},
+        {"op": "append_shape_op", "id": "@-1", "shape": {"kind": "pen", "mode": "subtract", "anchors": SQUARE(70.5, 55.25, 10.5)["anchors"], "closed": True}},
+        {"op": "append_shape_op", "id": "@0", "shape": {"kind": "pen", "mode": "add", "anchors": [], "closed": True}},   # not a pen/brush/shape layer: refused
+        {"op": "append_shape_op", "id": "@-1", "shape": {"kind": "pen", "mode": "nibble", "anchors": []}},             # refused before anything
+        {"op": "undo"}, {"op": "redo"},
     ]),
     # the synthetic family: animation keys, nested groups, an occluder, a region
     "family-patch": ("family", [
