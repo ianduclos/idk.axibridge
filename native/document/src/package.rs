@@ -65,9 +65,9 @@ pub(crate) const VERSIONS_FORMAT: &str = "axibridge-versions";
 pub const COMPOSITOR_REV: u64 = 1;
 
 /// `document.json` keys this build writes; any other key is carried in [`FileMeta::extra`].
-const DOCUMENT_KEYS: [&str; 13] = [
+const DOCUMENT_KEYS: [&str; 14] = [
     "format", "format_version", "written_by", "saved_at", "note", "project", "geometry", "svg_files", "assets", "staging",
-    "unreadable", "resolved", "versions",
+    "unreadable", "resolved", "versions", "door_memo",
 ];
 const VERSIONS_KEYS: [&str; 6] = ["format", "format_version", "undo", "redo", "saves", "snapshots"];
 
@@ -709,6 +709,13 @@ pub fn write_with(dir: &FsPath, doc: &Document, resolved: Option<Resolved>, opts
     let versions = w.put_json(&Value::Object(versions))?;
     let pieces_s = t0.elapsed().as_secs_f64();
 
+    // 4b. The door memo (DOCUMENT.md F3): the Python effect results the last exact resolve
+    // used, as geometry pieces, so the document resolves them again without Python.
+    let mut door_memo = Map::new();
+    for (key, paths) in crate::door_memo::to_save() {
+        door_memo.insert(key, json!(hex(&w.put_paths(&paths)?)));
+    }
+
     // 5. One full flush: the commit must not reach the disk before the pieces it names.
     let t1 = Instant::now();
     w.store().flush()?;
@@ -726,6 +733,9 @@ pub fn write_with(dir: &FsPath, doc: &Document, resolved: Option<Resolved>, opts
     d.extend(fields);
     d.insert("resolved".into(), resolved_json);
     d.insert("versions".into(), json!(hex(&versions)));
+    if !door_memo.is_empty() {
+        d.insert("door_memo".into(), Value::Object(door_memo));
+    }
     for (k, v) in &doc.file.extra {
         if !DOCUMENT_KEYS.contains(&k.as_str()) {
             d.insert(k.clone(), v.clone());
@@ -1316,6 +1326,7 @@ pub fn read_timed(dir: &FsPath) -> Result<(Document, ReadTimes), String> {
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     check_format(&v, FORMAT, &format!("{}", dir.display()))?;
+    crate::door_memo::register(dir, v.get("door_memo"));
     let mut r = Reader::new(dir);
     let mut times = ReadTimes::default();
 

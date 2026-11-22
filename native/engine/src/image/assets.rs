@@ -158,7 +158,8 @@ impl AssetStore {
         Ok(())
     }
 
-    fn bytes(&self, name: &str) -> Result<Option<Arc<Vec<u8>>>, String> {
+    /// An asset's bytes (`None`: no such name).
+    pub fn bytes(&self, name: &str) -> Result<Option<Arc<Vec<u8>>>, String> {
         let src = self.lock().data.get(name).cloned();
         match src {
             None => Ok(None),

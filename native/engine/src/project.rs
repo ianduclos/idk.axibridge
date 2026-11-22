@@ -236,7 +236,8 @@ impl LoadedProject {
         let needed = self.needed()?;
         let mut missing: Vec<String> = self.unreadable.iter().filter(|(id, _)| needed.contains(id))
             .map(|(id, _)| format!("svg:{id}")).collect();
-        missing.extend(compose::unsupported(&self.project, true)?);
+        let foreign = r.as_ref().is_some_and(|r| r.opts.foreign.is_some());
+        missing.extend(compose::unsupported_with(&self.project, true, foreign)?);
         let mut geo = self.geometry.clone();
         if let Some(mt) = master_t {
             for (id, what) in self.clip_overrides(mt, &mut geo) {

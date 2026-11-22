@@ -10,6 +10,8 @@
 //! * [`resolve`]: the state through the engine's caching resolver;
 //! * [`catalog`]: every module's form, generated from the Python registry;
 //! * [`door`]: the Python door, the worker that generates what the Rust engine lacks;
+//! * [`door_memo`]: effects the Rust engine lacks, run through the door during a resolve, and
+//!   the memo that lets a saved document resolve them again without Python;
 //! * [`pieces`], [`package`]: the file (stage 2): the content-addressed store and the package
 //!   folder, written atomically;
 //! * [`file`]: the document's file life: open, save, dirty, the lock, recovery points, the
@@ -22,6 +24,7 @@
 pub mod affine;
 pub mod catalog;
 pub mod door;
+pub mod door_memo;
 pub mod file;
 pub mod gc;
 pub mod groups;

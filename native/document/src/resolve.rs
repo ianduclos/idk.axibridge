@@ -19,6 +19,12 @@ pub struct Drawing {
     pub layers: Vec<(String, Arc<Vec<Path>>)>,
 }
 
+/// The layers the last resolve left out because a step of theirs waits for Python (no worker,
+/// no memo hit): the caller keeps their last drawing.
+pub fn waiting() -> Vec<String> {
+    crate::door_memo::waiting()
+}
+
 /// `Session.resolved(master_t)` on `state`. `unreadable` names layers whose imported geometry
 /// could not be read (they block the resolve when needed, as in the engine's loader).
 pub fn resolve(
@@ -39,7 +45,14 @@ pub fn resolve(
         diameters: state.diameters(pens),
         assets_dir: None,
     };
-    match loaded.resolve_with(resolver, master_t)? {
+    // Effects the Rust engine lacks run through the Python door and its memo (DOCUMENT.md F3).
+    if resolver.opts.foreign.is_none() {
+        resolver.opts.foreign = Some(crate::door_memo::foreign());
+    }
+    crate::door_memo::begin();
+    let result = loaded.resolve_with(resolver, master_t);
+    crate::door_memo::end(resolver.opts.exactness == axibridge_engine::context::Exactness::Exact && matches!(result, Ok(Resolve::Done(_))));
+    match result? {
         Resolve::Done(layers) => Ok(Ok(Drawing { layers: layers.into_iter().map(|(id, p)| (id, Arc::new(p))).collect() })),
         Resolve::Unsupported(what) => Ok(Err(what)),
     }

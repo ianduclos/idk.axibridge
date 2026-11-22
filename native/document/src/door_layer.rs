@@ -147,3 +147,35 @@ impl Document {
         Ok(Applied { what: "regenerated", select: None, answer })
     }
 }
+
+/// `_completed_effects(steps, before)`: a step whose module completes its params
+/// (`complete_params`: the Hand effect pins its hand) is completed by Python through the door,
+/// with the params of every step of that effect the layer kept before; every other step is kept
+/// as it is (the default `complete_params` is the identity). Without Python such a step is
+/// refused, saying it waits for Python.
+pub(super) fn completed_effects(steps: &Value, before: &Value) -> Result<Value, String> {
+    let Some(list) = steps.as_array() else { return Ok(steps.clone()) };
+    let mut out = Vec::with_capacity(list.len());
+    for s in list {
+        let effect = s.get("effect").and_then(Value::as_str);
+        let params = s.get("params").cloned().unwrap_or_else(|| json!({}));
+        match effect {
+            Some(e) if effect_completes(e) && params.is_object() => {
+                let previous: Vec<Value> = before
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|b| b.get("effect").and_then(Value::as_str) == Some(e))
+                    .map(|b| b.get("params").cloned().unwrap_or_else(|| json!({})))
+                    .collect();
+                let done = door::complete_effect(e, &params, &Value::Array(previous)).map_err(|err| refused(e, err))?;
+                let mut step = s.clone();
+                step["params"] = done;
+                out.push(step);
+            }
+            _ => out.push(s.clone()),
+        }
+    }
+    Ok(Value::Array(out))
+}
+

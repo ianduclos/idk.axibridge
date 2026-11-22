@@ -307,6 +307,11 @@ impl Scene {
                     format!("{n} layer(s) keep their saved drawing: a module draws them differently now (View > Update Drawing)")
                 };
             }
+            // Layers with an effect only Python runs, with no worker and no saved result: their last drawing stays.
+            "waits" => {
+                let n = info.get("layers").and_then(Value::as_array).map_or(0, Vec::len);
+                self.status = format!("{n} layer(s) wait for Python: an effect only Python runs; their last drawing stays");
+            }
             "recovery point" => {}
             "recovery discarded" => self.status = "recovery discarded".to_owned(),
             "drawing" => {}

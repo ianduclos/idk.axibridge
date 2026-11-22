@@ -336,3 +336,127 @@ Nothing yet. The Rust engine has no window until part 3's bench. The quickest lo
 - Other machines' node: V8's `sin` and `cos` on x86 or other V8 versions may not match this
   arm64 build. The kept strokes are the contract, so a layer never depends on this.
 - `pow` stays unexplained (see above).
+
+## Part 2b: effects Rust lacks, resolved through the door (2026-11-22)
+
+Ian's added job: effects the Rust engine lacks resolve in a document through the door
+(DOCUMENT.md F3, "Effects"), with a memo saved in the package so a reopened document resolves
+without Python.
+
+### What was built, file by file
+
+- `native/engine/src/compose.rs` (+110/−10), the compositor:
+  - `ResolveOptions::foreign: Option<ForeignEffects>`: a hook that runs a step whose effect
+    the Rust engine lacks, with the step's full `EffectContext`, plus a `waiting` set.
+    `apply_effect_stack_with` and `region_stitch_paths_with` take it; the old functions keep
+    their signatures and pass `None`, so nothing else changes.
+  - Every place the compositor runs a stack goes through it: each layer's own stack, a
+    region's stack on the pieces inside it, and the continuous region boundary.
+  - `unsupported_with`: with a hook, every effect counts as available.
+  - A step that answers `WAITS` (no Python, no memo hit) leaves that layer out of this resolve
+    and is never cached. A region whose stack waits leaves the layers below it unclipped. The
+    ids land in `waiting`.
+- `native/engine/src/project.rs` (+2/−1): the folder-resolve path asks `unsupported_with` too.
+  The first parity run failed on exactly this: the project path refused the effects before
+  the compositor's own check ran.
+- `native/engine/src/image/assets.rs`: `AssetStore::bytes` is public, so the memo can hash
+  the assets a step names.
+- `native/document/src/door_memo.rs` (new, 212 lines): the hook and the memo.
+  - **Key:** SHA-256 of (the input paths' 128-bit content key, the effect id, the canonical
+    params, the context as JSON, the hashes of the assets the params name, the REV).
+  - **Lookup order:** memory first, then a package's saved entry (read on first use), else
+    `door::apply`. A failure while the worker is up is Python's own error; otherwise the
+    answer is `WAITS`.
+  - `begin()`/`end(exact)` collect the keys each resolve uses; those of the last exact
+    resolve are what a save writes (`to_save`). `register(dir, door_memo)` runs when a
+    package is opened.
+- `native/document/src/resolve.rs` (+13): every document resolve installs the hook (the app's
+  resolver, `axdoc replay`, `axdoc save`, the session) and brackets the resolve for the memo;
+  `waiting()`.
+- `native/document/src/package.rs` (+14): a save writes the memo entries as `geom` pieces and
+  names them in `document.json`'s new `door_memo` key (`{key: piece}`). The key is additive:
+  older builds carry it as an unknown key. The cleanup keeps those pieces because it keeps
+  every piece `document.json` names. Opening a package registers the entries.
+- `native/document/src/host.rs` (+23): after a resolve, layers in `waiting` keep their last
+  published drawing (`keep_last`), and the host sends `Event::File { what: "waits", layers }`.
+- `native/document/src/door_layer.rs` (+32) and `ops.rs` (+1/−16): `completed_effects` now
+  completes a step whose module completes its params in Python (Hand pins its hand) through
+  `door::complete_effect`, with the layer's previous steps of that effect, as
+  `Session._completed_effects` does. Before, it refused such a step.
+- `native/app/src/file.rs` (+5): the status bar says "N layer(s) wait for Python … their last
+  drawing stays". `native/app/src/local.rs` (+9): a document that opens holding a Python
+  effect starts the door at once.
+- `native/document/parity/door.py` (+124): the `effects` scenarios below, also run with
+  `--effects` alone.
+
+### Commands run, with results
+
+| # | Command | Result |
+|---|---|---|
+| 1 | `door.py --effects`, first run | FAIL: "rust cannot resolve: bitmap, eigen_fill, hand" (`project.rs`'s own check). Fixed |
+| 2 | `door.py --effects` | **4/4 PASS** (table below) |
+| 3 | `door.py` (all) | 9/9 PASS: Part 1's six and the three memo scenarios; start to hello 0.82 s median |
+| 4 | `docops.py` | all scripts identical |
+| 5 | `roundtrip.py` / `versions.py` / `filelife.py` / `killloop.py` | 26/26 round trips equal / 26/26 restore parity / 26 checks passed / 300 kills, `failures: []` |
+| 6 | `cargo test --release` in document / engine | 39 + 1 passed / 70 passed (1 ignored) |
+| 7 | `parity.py --compose` (engine) | synthetic 40 identical; real projects 14 fully in Rust and 12 more given Python's sources, 0 differ (as before) |
+| 8 | `check.py` (document path) | 20 passed, 0 failed (including the merged pen-tools step 14e) |
+| 9 | app run (scratch driver, isolated) | 5/5, below; pictures looked at |
+| 10 | `parity.py` (engine, all modules) | `ALL BIT-IDENTICAL`, exit 0 |
+
+The memo scenarios (row 2). The fixture is made and saved by a Python `Session`:
+- hand, then freehand (a Rust effect after a Python one, so the stack runs step by step);
+- bitmap;
+- eigen_fill on a moved layer;
+- a region (a moved rectangle) whose stack is bitmap at scale 1.5, over the layers below it.
+
+| scenario | what it shows |
+|---|---|
+| door-effects | the project resolves, step by step through a script, exactly as Python's `Session.resolved()`: the import, adding Hand to another layer (completed by Python: its hand pinned), changing bitmap's scale, two undos. Docops' comparison: project JSON, source geometry and the exact resolved drawing as raw bits |
+| memo-reopen | `axdoc save` writes 5 door results into the package. The package reopened with `AXIBRIDGE_NO_DOOR=1`: no layer waits, and the exact drawing equals Python's resolve, sha for sha |
+| memo-after-cleanup | `axdoc gc` then `axdoc verify` pass, and the reopen without Python is still equal |
+| no-memo-no-python | the same package with `door_memo` removed, reopened without Python: the 4 layers with Python effects (the region included) wait, say so, and keep the saved drawing |
+
+The app (row 9): a folder holding a bitmap layer opens, and the door starts on its own (0.93 s
+to hello). The bitmap layer draws through the door. In the inspector, Add effect > Hand on
+another layer is one stored change, completed by Python (`"pin": "matisse@3b4643415073"`).
+The layer redraws through Hand, and the Hand row shows its form (Hand, Stray, Bend size, Let
+it wander, Fine tuning). I looked at the picture: the polygon reads hand-drawn.
+
+### Choices made
+
+1. **The memo is process-wide and content-keyed.** A save writes the entries the last exact
+   resolve used. Simpler than a per-document memo, and correct because the keys are content.
+   The trade-off: a save made before the exact resolve of the saved state lands writes the
+   entries of the previous exact resolve. When the stale drawing is rewritten later (H6), the
+   memo is not.
+2. **The REV in the key is 1, not the worker's `output_rev`.** A key must not depend on
+   whether Python is up, and every module reports 1 today. When modules declare REVs (C2),
+   the catalog should carry them.
+3. **A waiting layer drops out of that resolve's occlusion**: it neither occludes nor is
+   occluded. Its own drawing is its last one. The alternative, running the rest of its stack
+   without the waiting step, would show a drawing Python never made. A region that waits
+   leaves the layers below it unclipped.
+4. **The effect forms come from the compiled catalog** (`data/modules.json`). It is generated
+   from the same Python registry and holds every Python effect's schema, so the form shows
+   with or without Python. The door's live `catalog` is not used for forms.
+5. Tweens whose keys carry a Python effect stay unsupported (`tween.rs` asks the registry
+   directly). Not needed by the scenarios; listed as a gap.
+
+### What Ian should try by hand
+
+- Open a project that uses Hand, Bitmap or the eigen fill in the native app. It should draw as
+  in the web app, after about a second the first time.
+- Add Hand from Add effect, change Stray, Cmd+Z. Each should be one step.
+- Save, quit, then start the app with `AXIBRIDGE_NO_DOOR=1`. The project should still draw
+  the same. That is the memo.
+
+### Unverified and gaps
+
+- The Hand picker is a text field in document mode: the app has no hand list without the
+  engine (the door's catalog has one, `gesture_studies.library.hand`; not wired yet).
+- Effects with image assets through the door (eigen_fill with an image): the asset files are
+  handed over, but no scenario used one.
+- Speed: a dense drawing through Hand is as slow as Python's effect. Drags with such a step
+  call Python each frame, and nothing thins them.
+- Tween keys with Python effects (above).

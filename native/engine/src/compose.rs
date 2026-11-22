@@ -35,7 +35,7 @@
 //! return [`Resolve::Unsupported`] with the blocking module ids.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rayon::prelude::*;
 use serde_json::Value;
@@ -272,13 +272,53 @@ pub fn transform_paths(paths: &[Path], t: &Affine) -> Vec<Path> {
 
 /// `compose._apply_effect_stack`
 pub fn apply_effect_stack(paths: Vec<Path>, steps: &[EffectStep], ctx: &EffectContext) -> Result<Vec<Path>, String> {
+    apply_effect_stack_with(paths, steps, ctx, None)
+}
+
+/// The start of the error a [`ForeignEffects`] hook returns when a step cannot run now (no
+/// Python, no memo): the resolve leaves that layer out and lists it in `waiting`.
+pub const WAITS: &str = "\u{1}waits for Python";
+
+/// Effects the Rust engine lacks, run by the caller (the document's Python door,
+/// native/DOCUMENT.md F3) with the step's full context. A resolve that has one treats such
+/// effects as available; a step whose hook answers [`WAITS`] leaves its layer (or a region's
+/// effect on the layers below it) out of that resolve, and the layer's id lands in `waiting`.
+#[derive(Clone)]
+pub struct ForeignEffects {
+    #[allow(clippy::type_complexity)]
+    pub apply: Arc<dyn Fn(&str, &Value, &[Path], &EffectContext) -> Result<Vec<Path>, String> + Send + Sync>,
+    pub waiting: Arc<Mutex<BTreeSet<String>>>,
+}
+
+impl std::fmt::Debug for ForeignEffects {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ForeignEffects")
+    }
+}
+
+impl PartialEq for ForeignEffects {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.apply, &other.apply)
+    }
+}
+
+fn waits(e: &str) -> bool {
+    e.starts_with(WAITS) || e.contains(WAITS)
+}
+
+/// [`apply_effect_stack`], with the effects Rust lacks run by `foreign`.
+pub fn apply_effect_stack_with(paths: Vec<Path>, steps: &[EffectStep], ctx: &EffectContext, foreign: Option<&ForeignEffects>)
+                               -> Result<Vec<Path>, String> {
     let mut paths = paths;
     for st in steps {
         if !st.enabled {
             continue;
         }
-        paths = crate::registry::run_effect(&st.effect, &st.params, &paths, ctx)
-            .map_err(|e| format!("effect {}: {e}", st.effect))?;
+        paths = match foreign {
+            Some(f) if crate::registry::get_effect(&st.effect).is_none() => (f.apply)(&st.effect, &st.params, &paths, ctx),
+            _ => crate::registry::run_effect(&st.effect, &st.params, &paths, ctx),
+        }
+        .map_err(|e| format!("effect {}: {e}", st.effect))?;
     }
     Ok(paths)
 }
@@ -723,9 +763,15 @@ pub fn clip_fast(shaped: &[Path], mask: &FastMask, keep_retraces: bool, want_ins
 /// `compose.region_stitch_paths` (the 'continuous' region boundary).
 pub fn region_stitch_paths(shaped: &[Path], mask: &Geom, steps: &[EffectStep], ctx: &EffectContext)
                            -> Result<Vec<Path>, String> {
+    region_stitch_paths_with(shaped, mask, steps, ctx, None)
+}
+
+/// [`region_stitch_paths`] with the effects Rust lacks run by `foreign`.
+pub fn region_stitch_paths_with(shaped: &[Path], mask: &Geom, steps: &[EffectStep], ctx: &EffectContext,
+                                foreign: Option<&ForeignEffects>) -> Result<Vec<Path>, String> {
     let effected = |pts: &[Pt], filled: bool| -> Result<Vec<Pt>, String> {
         let piece = Path::new(pts.to_vec(), filled && is_closed(pts));
-        Ok(apply_effect_stack(vec![piece], steps, ctx)?.into_iter().flat_map(|f| f.points).collect())
+        Ok(apply_effect_stack_with(vec![piece], steps, ctx, foreign)?.into_iter().flat_map(|f| f.points).collect())
     };
     let mut out = Vec::new();
     for p in shaped {
@@ -798,6 +844,12 @@ pub enum Resolve {
 /// enabled effect of a visible layer, and visible tween layers (also skipped
 /// when `sources_given`: their geometry is then the caller's, materialised).
 pub fn unsupported(project: &Project, sources_given: bool) -> Result<Vec<String>, String> {
+    unsupported_with(project, sources_given, false)
+}
+
+/// [`unsupported`]; with `foreign_effects` every effect counts as available (a
+/// [`ForeignEffects`] hook runs the ones Rust lacks).
+pub fn unsupported_with(project: &Project, sources_given: bool, foreign_effects: bool) -> Result<Vec<String>, String> {
     let placed = project.placed()?;
     let effects: BTreeSet<&str> = crate::registry::effects().iter().map(|m| m.id).collect();
     let sources: BTreeSet<&str> = crate::registry::sources().iter().map(|m| m.id).collect();
@@ -820,7 +872,7 @@ pub fn unsupported(project: &Project, sources_given: bool) -> Result<Vec<String>
             _ => {}
         }
         for s in &l.effects {
-            if s.enabled && !effects.contains(s.effect.as_str()) {
+            if s.enabled && !foreign_effects && !effects.contains(s.effect.as_str()) {
                 missing.insert(s.effect.clone());
             }
         }
@@ -831,6 +883,9 @@ pub fn unsupported(project: &Project, sources_given: bool) -> Result<Vec<String>
 /// How a resolve runs (PORTING.md "Two modes").
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolveOptions {
+    /// Effects the Rust engine lacks, run by the caller (`None`: they make the resolve
+    /// [`Resolve::Unsupported`]).
+    pub foreign: Option<ForeignEffects>,
     /// Exact (default): bit-identical to Python. Fast: the polygon routes
     /// within 0.05 mm.
     pub exactness: Exactness,
@@ -845,7 +900,7 @@ pub struct ResolveOptions {
 
 impl Default for ResolveOptions {
     fn default() -> Self {
-        ResolveOptions { exactness: Exactness::Exact, threads: 0, keep_retraces: false }
+        ResolveOptions { foreign: None, exactness: Exactness::Exact, threads: 0, keep_retraces: false }
     }
 }
 
@@ -995,10 +1050,19 @@ fn effects_key(h: &mut Hasher128, steps: &[EffectStep]) {
 fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diameters: &HashMap<String, f64>,
                  sources_given: bool, opts: &ResolveOptions, mut cache: Option<&mut Store<CacheVal>>)
                  -> Result<Resolve, String> {
-    let missing = unsupported(project, sources_given)?;
+    let foreign = opts.foreign.as_ref();
+    let missing = unsupported_with(project, sources_given, foreign.is_some())?;
     if !missing.is_empty() {
         return Ok(Resolve::Unsupported(missing));
     }
+    if let Some(f) = foreign {
+        f.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+    }
+    let wait_on = |id: &str| {
+        if let Some(f) = foreign {
+            f.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id.to_string());
+        }
+    };
     let ex = opts.exactness;
     let placed = project.placed()?;
     let page = project.page;
@@ -1052,13 +1116,18 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
         }
         let (l, (tf, _)) = (&project.layers[i], &placed[i]);
         let src = source.get(&l.id).unwrap_or(&no_source);
-        Some(apply_effect_stack(transform_paths(src, tf), &l.effects, &ctx_for(l, tf)))
+        Some(apply_effect_stack_with(transform_paths(src, tf), &l.effects, &ctx_for(l, tf), foreign))
     }).collect();
     let mut shaped: HashMap<&str, Hashed> = HashMap::new();
     for ((&i, hit), (got, key)) in todo.iter().zip(hits).zip(computed.into_iter().zip(&keys)) {
         let l = &project.layers[i];
         let h = match (hit, got) {
             (Some(h), _) => h,
+            (None, Some(Err(e))) if waits(&e) => {
+                // A step waits for Python: the layer is left out of this resolve (and never cached).
+                wait_on(&l.id);
+                Hashed { paths: Arc::new(Vec::new()), key: Key(0) }
+            }
             (None, Some(r)) => {
                 let paths = r?;
                 let h = if cache.is_some() { Hashed::new(paths) } else { Hashed { paths: Arc::new(paths), key: Key(0) } };
@@ -1091,7 +1160,13 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
         for below in &project.layers[..r_idx] {
             let Some(cur) = shaped.get(below.id.as_str()) else { continue };
             if region.region_continuous {
-                let next = region_stitch_paths(&cur.paths, &mask, &region.effects, &ctx)?;
+                let next = match region_stitch_paths_with(&cur.paths, &mask, &region.effects, &ctx, foreign) {
+                    Err(e) if waits(&e) => {
+                        wait_on(&region.id);
+                        continue;
+                    }
+                    r => r?,
+                };
                 shaped.insert(&below.id, rehash(next, cached));
                 continue;
             }
@@ -1118,15 +1193,28 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
                     continue;
                 }
                 let mut next = outside;
-                next.extend(apply_effect_stack(inside, &region.effects, &ctx)?);
+                match apply_effect_stack_with(inside, &region.effects, &ctx, foreign) {
+                    Err(e) if waits(&e) => {
+                        wait_on(&region.id);
+                        continue;
+                    }
+                    r => next.extend(r?),
+                }
                 next
             } else {
                 let inside = clip_paths_inside(&cur.paths, &mask)?;
                 if inside.is_empty() {
                     continue;
                 }
+                let effected = match apply_effect_stack_with(inside, &region.effects, &ctx, foreign) {
+                    Err(e) if waits(&e) => {
+                        wait_on(&region.id);
+                        continue;
+                    }
+                    r => r?,
+                };
                 let mut next = clip_paths(&cur.paths, &mut mask)?;
-                next.extend(apply_effect_stack(inside, &region.effects, &ctx)?);
+                next.extend(effected);
                 next
             };
             next.shrink_to_fit();

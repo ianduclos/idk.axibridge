@@ -887,6 +887,23 @@ fn apply_hold(hold: &Hold, drawing: Drawing, unheld: Option<&str>) -> Drawing {
     }
 }
 
+/// The drawing with the `waits` layers' geometry taken from the last published drawing (a
+/// layer with a Python effect that cannot run now: DOCUMENT.md F4).
+fn keep_last(shared: &Shared, drawing: Drawing, waits: &[String]) -> Drawing {
+    let p = shared.published.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some((_, _, last)) = p.drawing.as_ref() else { return drawing };
+    Drawing {
+        layers: drawing
+            .layers
+            .into_iter()
+            .map(|(id, paths)| match last.layers.iter().find(|(l, _)| *l == id) {
+                Some((_, kept)) if waits.contains(&id) => (id, kept.clone()),
+                _ => (id, paths),
+            })
+            .collect(),
+    }
+}
+
 fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() + Send + Sync>) {
     let mut resolver = match Resolver::new(ResolveOptions::fast()) {
         Ok(r) => r,
@@ -936,6 +953,12 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
         let mut events = Vec::new();
         match result {
             Ok(Ok(drawing)) => {
+                // Layers whose Python effect waits (no worker, no memo hit) keep their last drawing.
+                let waits = crate::resolve::waiting();
+                let drawing = if waits.is_empty() { drawing } else { keep_last(&shared, drawing, &waits) };
+                if !waits.is_empty() && !preview {
+                    events.push(Event::File { what: "waits", info: json!({"rev": rev, "layers": waits}), tag: 0 });
+                }
                 let mut hold = shared.hold.lock().unwrap_or_else(PoisonError::into_inner);
                 let mut silent = false;
                 if !preview && exact && hold.checking == Some(rev) {

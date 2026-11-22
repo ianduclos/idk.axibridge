@@ -439,9 +439,16 @@ impl Worker {
     }
 }
 
-/// Whether a layer of `state` was made by a generator the Rust engine lacks (the Python door makes it).
+/// Whether a layer of `state` was made by a generator the Rust engine lacks, or carries an effect it lacks (the
+/// Python door runs those).
 pub fn needs_python(state: &State) -> bool {
-    state.layers.iter().any(|l| axibridge_document::model::generator(l).is_some_and(|g| !axibridge_document::catalog::source_ported(g)))
+    state.layers.iter().any(|l| {
+        let generator = axibridge_document::model::generator(l).is_some_and(|g| !axibridge_document::catalog::source_ported(g));
+        let effect = l.get("effects").and_then(Value::as_array).is_some_and(|steps| {
+            steps.iter().any(|s| s.get("effect").and_then(Value::as_str).is_some_and(|e| !axibridge_document::catalog::effect_ported(e)))
+        });
+        generator || effect
+    })
 }
 
 /// The pens the inspector offers: the machine library, with the project's own pens after it.

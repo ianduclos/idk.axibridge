@@ -127,7 +127,7 @@ pub struct Meander {
     pub pen: Pen,
 }
 
-#[allow(clippy::cognitive_complexity)]
+#[allow(clippy::cognitive_complexity, unused_assignments)]
 pub fn meander(t: &Territory, prm: &Prm) -> Meander {
     let seed = t.seed;
     let a0 = activity_field(seed, prm.activity);

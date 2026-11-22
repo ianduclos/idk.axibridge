@@ -381,7 +381,7 @@ impl Document {
             }
         }
         if let Some(steps) = effective.get("effects").cloned() {
-            effective.insert("effects".into(), completed_effects(&steps)?);
+            effective.insert("effects".into(), door_layer::completed_effects(&steps, layer.get("effects").unwrap_or(&Value::Null))?);
         }
         let mut data = (*layer).clone();
         for (k, v) in effective {
@@ -1125,21 +1125,6 @@ impl Document {
         self.assets.insert(name.to_string(), Asset::held(bytes.clone()));
         axibridge_engine::image::assets::store().put(name, (*bytes).clone());
     }
-}
-
-/// `_completed_effects(steps, before)`: identity for every effect the Rust engine runs; a step
-/// whose module completes its params in Python is refused.
-fn completed_effects(steps: &Value) -> Result<Value, String> {
-    if let Some(list) = steps.as_array() {
-        for s in list {
-            if let Some(e) = s.get("effect").and_then(Value::as_str) {
-                if effect_completes(e) {
-                    return Err(format!("effect {e} completes its params in Python; edit it in engine mode"));
-                }
-            }
-        }
-    }
-    Ok(steps.clone())
 }
 
 /// `_sequence_driven(generator, params)`.
