@@ -35,6 +35,15 @@ import numpy as np
 
 BIN = common.ENGINE / "target" / "release" / "gesture-run"
 
+#: Cases whose drawing parts from Python's for a recorded reason (Ian's rule, GESTURE-PORT.md):
+#: reported as KNOWN, not as FAIL; their evidence is in parity/gesture-sheets/. A case not listed
+#: here that differs is a FAIL, and a listed case that becomes identical is reported as such.
+KNOWN_DIVERGENT = {
+    "timing mass_width 30.0": "cKDTree tie in penrender.chain: the pen end is exactly equidistant from two "
+                              "vertices of a ring; scipy's tree order picks one, the port the lower index "
+                              "(GESTURE-PORT.md, slice 2; sheet timing-mass30)",
+}
+
 
 def build() -> None:
     subprocess.run(["cargo", "build", "--release", "--bin", "gesture-run"], cwd=common.ENGINE, check=True,
@@ -190,7 +199,9 @@ def cases(quick: bool) -> list[tuple[str, dict]]:
         add("library hand", {"hand_1": lib[0], "seed": 11})
         add("interp chain", {"blend": "interp", "joins": "chain", "seed": 5})
         add("raises: length out of range", {"length": 0.5})
-        add("not ported: regimes timing", {"regimes": "timing"})
+        add("regimes timing ink e", {"regimes": "timing"})
+        add("regimes field ink c+e", {"regimes": "field", "ink": "c+e"})
+        add("not ported: devices", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
         return out
     for seed in (0, 1, 2, 3, 41, 7001, 99999, 2_147_483_647):
         add(f"seed {seed}", {"seed": seed})
@@ -280,9 +291,34 @@ def cases(quick: bool) -> list[tuple[str, dict]]:
     bad4 = json.loads(json.dumps(st))
     bad4["controls"].append({"path": "nowhere", "label": "x", "type": "float", "min": 0, "max": 1})
     out.append(("raises: a control on no param", {"study": bad4, "values": {}}))
-    # not ported here (regimes, devices): Rust must say so, never draw
-    add("not ported: regimes timing", {"regimes": "timing"})
-    add("not ported: regimes field", {"regimes": "field", "ink": "c+e"})
+    # slice 2: the regimes (timing, field) in every ink style
+    for kind in ("timing", "field"):
+        for ink in ("a", "b+", "c", "e", "c+e"):
+            add(f"regimes {kind} ink {ink}", {"regimes": kind, "ink": ink, "seed": 7100})
+    add("timing, wrist nib off", {"regimes": "timing", "wrist_nib": False, "nib_angle": -40.0})
+    for t in ("levitation", "fluidity", "particles", "cmu_49_10", "cmu_55_mantis"):
+        add(f"timing tempo {t}", {"regimes": "timing", "timing": t, "seed": 31})
+    for k, vs in {"amount": (0.0, 2.0, 0.4), "nib_width": (0.5, 12.0), "mass_width": (1.0, 30.0),
+                  "nib_angle": (-90.0, 90.0)}.items():
+        for v in vs:
+            add(f"timing {k} {v}", {"regimes": "timing", k: v, "seed": 5})
+            if k != "mass_width":
+                add(f"field {k} {v}", {"regimes": "field", k: v, "seed": 6})
+    add("timing pen 1.6", {"regimes": "timing", "pen": 1.6})
+    add("field pen 0.1 tall frame", {"regimes": "field", "pen": 0.1, "width": 60.0, "height": 200.0})
+    add("timing 3 lines rotate", {"regimes": "timing", "lines": 3, "route_per_line": "rotate"})
+    add("field 4 lines each", {"regimes": "field", "lines": 4, "route_per_line": "each", "ink": "b+"})
+    add("timing library hand", {"regimes": "timing", "hand_1": lib[3], "ink": "c"})
+    rnd2 = random.Random(11)
+    for i in range(12):
+        v = {"regimes": rnd2.choice(["timing", "field"]), "ink": rnd2.choice(["a", "b+", "c", "e", "c+e"]),
+             "timing": rnd2.choice(["staccato", "levitation", "fluidity", "particles", "cmu_49_10", "cmu_55_mantis"]),
+             "wrist_nib": rnd2.random() < 0.5, "amount": rnd2.uniform(0, 2), "nib_width": rnd2.uniform(0.5, 12),
+             "mass_width": rnd2.uniform(1, 30), "nib_angle": rnd2.uniform(-90, 90), "pen": rnd2.uniform(0.1, 2.0),
+             "length": rnd2.uniform(1, 8), "lines": rnd2.randint(1, 3), "seed": rnd2.randrange(2**31),
+             "hand_1": rnd2.choice(pool), "blend": rnd2.choice(["mixture", "interp"])}
+        add(f"random regimes {i}", v)
+    # not ported here (devices): Rust must say so, never draw
     add("not ported: devices", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
     return out
 
@@ -331,6 +367,7 @@ def run_cases(quick: bool, verbose: bool) -> bool:
     pos = 0
     n_ok = n_raise = n_np = 0
     fails = []
+    known = []
     py_total = rs_total = 0.0
     timing = []
     for (label, params), info in zip(cs, lines):
@@ -367,9 +404,14 @@ def run_cases(quick: bool, verbose: bool) -> bool:
             fails.append((label, f"Rust raises ({info.get('error')}), Python draws"))
             continue
         why = compare(doc, rust)
+        if why and label in KNOWN_DIVERGENT:
+            known.append((label, why))
+            continue
         if why:
             fails.append((label, why))
             continue
+        if label in KNOWN_DIVERGENT:
+            print(f"  note: {label} is listed as divergent but is now identical")
         n_ok += 1
         pts = sum(len(p.points) for L in doc.layers for p in L.paths)
         py_total += py_s
@@ -379,7 +421,9 @@ def run_cases(quick: bool, verbose: bool) -> bool:
             print(f"  identical  {label:44s} {pts:6d} pts  python {py_s * 1000:8.1f} ms  rust {info['ms']:7.2f} ms")
     total = len(cs)
     print(f"studies: {n_ok} identical, {n_raise} raise in both, {n_np} not ported (expected), "
-          f"{len(fails)} FAIL, of {total} cases")
+          f"{len(known)} known divergent, {len(fails)} FAIL, of {total} cases")
+    for label, why in known:
+        print(f"  KNOWN {label}: {why} -- {KNOWN_DIVERGENT[label]}")
     for label, why in fails:
         print(f"  FAIL {label}: {why}")
     if timing:
@@ -388,16 +432,23 @@ def run_cases(quick: bool, verbose: bool) -> bool:
               f"(per case speedup median {sp[len(sp) // 2]:.0f}x, min {sp[0]:.0f}x, max {sp[-1]:.0f}x)")
         for label, p, r, pts in sorted(timing, key=lambda t: -t[1])[:3]:
             print(f"  slowest in Python: {label}: {p:.0f} ms vs {r:.2f} ms ({pts} points)")
-    return not fails
+    return not fails, len(known)
 
 
 def main(argv) -> int:
     build()
     verbose = "-v" in argv
     ok = check_rng(verbose)
+    n_known = 0
     if "--rng" not in argv:
-        ok = run_cases("--quick" in argv, verbose) and ok
-    print("ALL IDENTICAL" if ok else "FAILURES")
+        ok_cases, n_known = run_cases("--quick" in argv, verbose)
+        ok = ok_cases and ok
+    if not ok:
+        print("FAILURES")
+    elif n_known:
+        print(f"NO FAILURES ({n_known} known divergent, listed above)")
+    else:
+        print("ALL IDENTICAL")
     return 0 if ok else 1
 
 

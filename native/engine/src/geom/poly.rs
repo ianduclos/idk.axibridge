@@ -18,6 +18,7 @@
 //! | `unary_union(gs)` / `union_all` | clone into a GEOMETRYCOLLECTION, `GEOSUnaryUnion` |
 //! | `is_valid`, `is_empty`, `area`, `length` | `GEOSisValid`, `GEOSisEmpty`, `GEOSArea`, `GEOSLength` |
 //! | `representative_point()` | `GEOSPointOnSurface` |
+//! | `shapely.convex_hull(g)` | `GEOSConvexHull` |
 //! | `a.covers/contains/intersects(b)` | prepared variant iff `a` was `shapely.prepare`d |
 //! | `line.project(p)` / `interpolate(t, normalized=True)` | `GEOSProject` / `GEOSInterpolateNormalized` |
 //!
@@ -129,6 +130,7 @@ extern "C" {
     fn GEOSGetCentroid_r(h: H, g: CG) -> G;
     fn GEOSMakeValid_r(h: H, g: CG) -> G;
     fn GEOSBoundary_r(h: H, g: CG) -> G;
+    fn GEOSConvexHull_r(h: H, g: CG) -> G;
     fn GEOSProjectNormalized_r(h: H, line: CG, p: CG) -> c_double;
     fn GEOSDistance_r(h: H, a: CG, b: CG, d: *mut c_double) -> c_int;
     fn GEOSWKBWriter_create_r(h: H) -> *mut GEOSWKBWriter;
@@ -680,6 +682,10 @@ pub trait GeomOps: GeomLike {
     /// `g.boundary` (`GEOSBoundary`; a GeometryCollection raises)
     fn boundary(&self) -> Result<Geom, String> {
         Geom::own(unsafe { GEOSBoundary_r(h(), self.raw()) }, "boundary")
+    }
+    /// `shapely.convex_hull(g)` (`GEOSConvexHull`)
+    fn convex_hull(&self) -> Result<Geom, String> {
+        Geom::own(unsafe { GEOSConvexHull_r(h(), self.raw()) }, "convex_hull")
     }
     /// `line.project(point, normalized=True)` (`GEOSProjectNormalized`, with
     /// shapely's guard: an empty point gives NaN)

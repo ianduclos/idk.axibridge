@@ -40,6 +40,25 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
    `eigh` decides whether a part is turned 180°. The first measurement for each new facility
    is its bits against numpy's, before any module uses it.
 
+## Where things stand (read this first; updated 2026-11-22 after slice 2)
+
+| slice | state | check |
+|---|---|---|
+| 1. Hand Drift, Regimes off | **done**, bit-identical | `parity/gesture.py` |
+| 2. Hand Drift regimes (timing, field, inks a / b+ / c / e / c+e) | **done**; bit-identical except a rare `cKDTree` tie (one known case, with a contact sheet) | `parity/gesture.py`, `parity/gesture_sheets.py` |
+| 3. kit core + hand / drift / belt voices + wire / trail renderers | **next**, not started | |
+| 4 to 10 | not started | see (e) |
+
+**How a fresh agent picks this up:**
+
+1. Read this file, then PORTING.md rules 1 to 36.
+2. Run `.venv/bin/python native/engine/parity/gesture.py`, about 4 minutes. It should end
+   `NO FAILURES (1 known divergent, listed above)`.
+3. Start slice 3 from the "Slice 3: what to do" notes at the end.
+
+The code is in `native/engine/src/gesture/`, one file per Python file or facility. The
+headers name the Python each file ports.
+
 ## (a) The kit's real shape
 
 ### Where the code is reached from
@@ -236,8 +255,8 @@ against the installed wheels on 50,000 to 300,000 inputs.
 | `np.interp` | ported | **(measured)** `fma(slope, x - xp[j], fp[j])`: the wheel's C is FMA-contracted (0 mismatches as fma, 63,131 of 200,000 as plain `a*b+c`). Rust uses `mul_add` |
 | `np.argpartition` | ported | **(measured)** numpy's generic introselect (median of 3, median of medians of 5, unguarded partition, `dumb_select` for small kth). Not SIMD on arm64: the Python transcription reproduced the full index order on 1,230 arrays with ties. The ORDER of the first k matters (`near[rng.integers(k)]`) |
 | `np.argsort(kind="stable")`, `np.lexsort`, `np.unique`, `np.sort` (values only) | easy | stable everywhere except one call: `arrangers_listen.py:409`, a default (quicksort) `argsort` whose tie order would need measuring |
-| `np.percentile`, `median`, `quantile` (linear) | easy | sort, then `lerp` with numpy's formula (to be measured for fma) |
-| `np.gradient`, `np.unwrap`, `np.convolve` (short kernels), `np.round` (ties to even, then `* 10^d` scaling) | easy to medium | convolve's order of accumulation to be measured |
+| `np.percentile`, `median`, `quantile` (linear) | percentile, median ported | **(measured)** linear: virtual index `(n - 1) * q`, `_lerp` (`a + d * g`, or `b - d * (1 - g)` when g >= 0.5), no fma; median of an even count = pairwise sum of the middle two / 2 |
+| `np.gradient`, `np.unwrap`, `np.convolve` (short kernels), `np.round` (ties to even, then `* 10^d` scaling) | gradient, unwrap, round ported | `np.mod` is Python's `%`; mean / std of a strided view = a contiguous copy, pairwise (**measured**); convolve not yet |
 | element-wise `sin cos exp log log2 sqrt arctan arctan2 arcsinh hypot` | in crate (libm) | **(measured)** numpy forwards to libm on this Mac: 0 mismatches of 300,000 each. Rust's own `asinh` is NOT libm's: call libm |
 | `np.tanh` | **medium** | **(measured)** numpy's own SIMD tanh differs from libm on 51,116 of 300,000; one call site (measure_pairs) |
 | `np.linalg.norm(v)` of a 2-vector, `x.dot(x)` | ported | **(measured)** `sqrt(a*a + b*b)` (no FMA, 0 of 50,000); with `axis=1` the same |
@@ -249,10 +268,10 @@ against the installed wheels on 50,000 to 300,000 inputs.
 | facility | status | notes |
 |---|---|---|
 | `cKDTree.query(k=1)` distances | ported for the crowding test (exact, on a grid) | **(measured)** the wheel computes `sqrt(fma(dy, dy, dx*dx))`: 0 mismatches as fma, 1,610 of 20,000 as plain. Any exact nearest search gives the same minimum |
-| `cKDTree.query(k=64)` order, `query_ball_point` (result order) | medium | ties and order follow the tree's traversal; the kit sorts some results, not all |
-| `ndimage.gaussian_filter1d` (41 runs), `gaussian_filter` | medium | the `correlate1d` loop, reflect mode, truncate 4.0; FMA contraction to be measured |
-| `ndimage.map_coordinates` | medium–hard | the default `order=3` needs the spline prefilter, then the cubic interpolation |
-| `binary_erosion`, `binary_dilation`, `distance_transform_edt`, `maximum_filter1d` | medium | integer and exact; EDT is exact up to its final sqrt |
+| `cKDTree.query(k=64)` order, `query_ball_point` (result order) | k-NN ported (exact k-d tree, `regime::Knn`); **tie order not** | **(measured, slice 2)** on an exact distance tie cKDTree returns the point its tree reaches first (seen: the higher of two indices), the port the lower index; reproducing it needs cKDTree's sliding-midpoint build and traversal (scipy's C++). Found once in 70 regime cases: `penrender.chain` |
+| `ndimage.gaussian_filter1d` (41 runs), `gaussian_filter` | ported (`gesture::scipy`) | **(measured, disassembled)** `NI_Correlate1D`'s symmetric loop: `centre * w0`, then taps outside-in, FMA-fused; from half-width 10 on the loop is vectorised: blocks of 8 taps multiplied unfused and added in order, the remainder fused (0 mismatches in nearest / wrap / reflect, σ 0.7 to 20). 2-D = axis 0 then axis 1 |
+| `ndimage.map_coordinates` | `order=1, mode=nearest` ported | **(measured)** floor/fraction of the unclamped coordinate, indices clamped, `(v * wy) * wx` summed in C order, unfused. `order=3` (prefilter + cubic) not yet |
+| `binary_erosion`, `binary_dilation`, `distance_transform_edt`, `maximum_filter1d` | erosion / dilation ported (disc structures, border 0) | exact boolean maths; EDT and `maximum_filter1d` not yet |
 | `signal.find_peaks` | medium | plateaus and prominence rules |
 | `cluster.hierarchy.linkage` / `fcluster` | medium | measure_next; exact given the distances |
 
@@ -260,7 +279,7 @@ against the installed wheels on 50,000 to 300,000 inputs.
 
 | facility | status | notes |
 |---|---|---|
-| shapely `simplify` (DP), `buffer`, `union_all`, `difference`, `intersection`, `intersects`, `contains` (prepared), `project`, `distance`, `convex_hull`, points, lines, polygons | in crate (`geom::poly`, GEOS 3.13.1 = the wheel's) | `convex_hull` / `contains_xy` need a few `poly` wrappers each |
+| shapely `simplify` (DP), `buffer`, `union_all`, `difference`, `intersection`, `intersects`, `contains` (prepared), `project`, `distance`, `convex_hull`, points, lines, polygons | in crate (`geom::poly`, GEOS 3.13.1 = the wheel's) | `convex_hull` added in slice 2; `contains_xy` not yet |
 | Pillow `ImageDraw.line(width)` / `ellipse` (penrender's pen-lift coverage mask), `Image.resize` | **medium** | integer rasterizer: exact if ported from Pillow's C (`draw.c`), as the image foundation did for resampling |
 
 ## (d) Where bit-identity is realistic
@@ -532,3 +551,102 @@ app keeps the door for those.
   exact operations, so a flip would need a mismatch these cases did not hit. A failure would
   show as a structure difference in `gesture.py`, not as a small distance.
 - Malformed study snapshots that break only the unchecked shape rules in choice 4.
+
+## Slice 2: the Hand Drift regimes (done 2026-11-22)
+
+The whole Hand Drift study is now in Rust, with every control. Regimes timing and field, the five
+ink styles, the wrist nib, amount, nib and mass widths, nib angle, every tempo, and library hands
+and tempos are all covered. Only measuring devices still answer `NotPorted`.
+
+### What was built
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/scipy.rs` | `gaussian_filter1d` (nearest / wrap / reflect), 2-D `gaussian_filter`, `map_coordinates(order=1, nearest)`, `binary_dilation` / `binary_erosion` with discs | 190 |
+| `src/gesture/regime.rs` | `_hand_drift/regime.py`: `RegimeStroke`, `make`, `resample`, `footprint`, `_prep`, `_hulls` (multipoint convex hulls), `_geom_parts`, `_polygonal` / `_polys` / `_lines`, `_outline_rings`, `_densify`, `_fill_paths`, `_attribute`, `render_parts`, `from_field`; `Knn`, an exact k-d tree with cKDTree's FMA distance | 680 |
+| `src/gesture/penrender.rs` | `_hand_drift/penrender.py`: the five styles, `_mass_fill`, `ideal_ink`, `_centre_frame`, `_runs`, `_clip`, `_coverage_mask`, `chain`, `_lanes_c`, `_lanes_e`, `touch_up` | 420 |
+| `src/gesture/prosody.rs` | `_hand_drift/prosody.py` (`ink_profile`, `line_profiles`, `danced`, `_noise_grid`, `noise_fronts`, `field_sampler`) and `hand_drift._strokes` | 245 |
+| `npmath.rs` (+) | `percentile` (linear), `median`, `unwrap`, `gradient`, `linspace_open`, Python's `%` | +80 |
+| `library.rs` (+) | `load_timing`: the engine's `timing.npz`, or a library tempo (`fps = 1 / (t[1] - t[0])`) | +45 |
+| `handdrift.rs` (+) | `_ink_reach` (the frame inset with regimes on), `render` (each line inked in parallel, results in line order), `_closed` | +60 |
+| `geom/poly.rs` (+) | `convex_hull` (`GEOSConvexHull`) | +5 |
+| `parity/gesture.py` (+) | 47 regime cases; `KNOWN_DIVERGENT` (a recorded divergence is listed, not failed) | |
+| `parity/gesture_sheets.py` | Ian's evidence: Python and Rust side by side for 8 seeds (PNG) and statistics over 50 seeds | 150 |
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py` | rng 51 of 51 streams identical. Studies: **191 identical bit for bit, 28 raise in both, 1 not ported (devices), 1 known divergent, 0 FAIL, of 221 cases** |
+| 2 | `parity/gesture_sheets.py timing-mass30 '{"regimes": "timing", "mass_width": 30.0}'` | 44 of 50 seeds bit-identical. Over 50 seeds: strokes 65.86 ± 13.27 (Python) and 65.92 ± 13.25 (Rust); ink 13,372.6 and 13,372.4 mm; bounding box and curvature histogram equal to the shown digits. Sheet: `parity/gesture-sheets/timing-mass30.png`, git-ignored; regenerate with the command |
+| 3 | `cargo test --release` | 75 passed, 1 ignored |
+| 4 | `parity.py` | `ALL BIT-IDENTICAL`, exit 0 (`poly.rs` gained `convex_hull`; every ported module unchanged) |
+
+### Traps found (each measured against the installed wheels)
+
+1. **scipy's `correlate1d` is vectorised from half-width 10 on.** I found this by disassembly:
+   `cmp x26, #0xa` in `NI_Correlate1D`. Blocks of 8 taps are multiplied unfused and added in
+   order; the remaining taps go through the fused scalar loop. Below 10 taps, every tap is fused.
+   With the plain or the all-fused model, 15 to 50 % of outputs miss in the last bit.
+2. **`map_coordinates(order=1, mode="nearest")` clamps the indices, not the coordinate.** A
+   coordinate-clamp model misses 111 of 5,100 values, all of them outside the grid.
+3. **numpy's linear percentile uses `(n - 1) * q`, not Hyndman–Fan's `_compute_virtual_index`.**
+4. **The mean of a strided 2-D view is a contiguous copy, pairwise in chunks.** Summing row by
+   row misses.
+5. **cKDTree's answer on an exact distance tie follows its tree.** On a tie it returns the
+   point its traversal reaches first; the port takes the lower index. It is the one divergence
+   in this slice:
+   - **Where:** in `penrender.chain`, the pen end is exactly equidistant from two vertices of a
+     closed ring (vertices 2738 and 2739 of one ring, 148 and 172 of another). Python starts
+     the ring at the higher index, Rust at the lower. The pen-up test `ok()` then differs, so
+     one more or one fewer join happens.
+   - **Verified up to there:** the 21 outline rings and the first 8 chains are identical bit
+     for bit; path 29 is the first that differs.
+   - **Effect:** the same ink is drawn; only how the pen strings it together differs. Bounding
+     boxes are equal, and the ink length differs by 0.2 mm in 13,372 mm.
+   - **Fix:** port cKDTree's sliding-midpoint build and its query order (scipy C++). That is
+     more than Ian's hour, so per his rule it is recorded here instead.
+6. **Performance, k-NN:** the first grid k-NN was 4× slower than Python, because rings of empty
+   cells were scanned for far queries. An exact k-d tree with a pruning margin fixed it.
+
+### Speed
+
+| setting | Python | Rust |
+|---|---|---|
+| timing, ink e, 1 line (defaults) | 1.83–2.0 s | 0.66 s |
+| field, ink c+e, 1 line | 1.4–1.6 s | 0.68–0.81 s |
+| field, pen 0.1, tall frame (42,019 points) | 25.1 s | 14.8 s |
+| every regime case together | 176.9 s for all 191 identical cases | 57.4 s |
+
+**The honest ceiling here is GEOS.** What is left in Rust's time is the same GEOS C++ that
+Python calls: the union of thousands of stadium hulls, `touch_up`'s union of buffered passes, and
+the inward buffers of the fill rings. As with the polygon modules in PORTING.md, a regime line
+is about 2–3× faster, not 20×. Wire drawings are still about 20 ms. Going faster means less
+GEOS work (Fast-mode style routes within 0.05 mm), which is a choice for Ian.
+
+### Slice 3: what to do
+
+The kit core and the simple studies (morphing_belt, leaf_miner, brood_gallery):
+
+1. **`kit/core.py`.** Mark, Ink and Sheet with their channels and the `interp_channel` kinds
+   (linear, axial, nearest); `validate` (module param specs and defaults); `run` (arranger, then
+   voices, then modulators, then renderer); `fit` / `fitted` / `refit`. Part seeds are `recipe
+   seed + i`. `Ctx.rng(*tags)` is `default_rng([crc32(seed), crc32(stage), crc32(module),
+   *crc32(tags)])`, and `tag()` covers ints and strings.
+2. **The kit's own `_research/grammar.py` and `hybrid.py`.** Do not reuse `handdrift.rs` as
+   is: the kit's `HybridGrammar` mixes its parents' data with a generator seeded
+   `rng.integers(1 << 30)` (`merge_data`, `_mix_dict`, `_resample_list` all draw), and its
+   `Grammar.draw` has kmatch / weights / dscale branches. Check which ones the `hand` and
+   `drift` voices actually take: they pass the research defaults. Measure before porting.
+3. **Library decoders for tempos and dance trails** (`kit/library.py`; trails in
+   `voices_trails.py`).
+4. **Voices** `hand`, `drift` (`voices_base.py`), `belt` (`voices_belt.py`), `trail_brood`;
+   **renderers** `wire` and `trail_gallery`; **arranger** `single`; `dev_beads` (used by the
+   trail gallery).
+5. **App glue** for engine `kit` (`engine.py`): `_tagged`, `_simplify` (shapely vectorised
+   simplify), `ink_style`, `render_styled`, the `_fit_inside` shared with Hand Drift, the study
+   `check_study` / `resolve` / `kit_spec` for kit recipes (dotted paths into `parts`, `renderer`,
+   `arranger`), and the source tag.
+
+The kit's parameter specs are Python code (`P(...)`). Export them once with a parity script,
+as planned in (f), rather than re-declaring them by hand.

@@ -657,7 +657,7 @@ pub fn resolve(st: &Study, values: &Map<String, Value>, lib: &FrozenLibrary) -> 
     validate_recipe(&Value::Object(recipe), lib)
 }
 
-/// The validated recipe as the engine's params (regimes off: the caller checks).
+/// The validated recipe as the engine's params.
 pub fn engine_params(r: &Map<String, Value>) -> handdrift::Params {
     let s = |k: &str| r[k].as_str().unwrap().to_string();
     let f = |k: &str| r[k].as_f64().unwrap();
@@ -674,6 +674,15 @@ pub fn engine_params(r: &Map<String, Value>) -> handdrift::Params {
         width: f("width"),
         height: f("height"),
         seed: r["seed"].as_i64().unwrap(),
+        regimes: (s("regimes") != "off").then(|| super::prosody::Regimes {
+            kind: s("regimes"),
+            wrist_nib: r["wrist_nib"].as_bool().unwrap(),
+            amount: f("amount"),
+            nib_width: f("nib_width"),
+            mass_width: f("mass_width"),
+            nib_angle: f("nib_angle"),
+            ink: s("ink"),
+        }),
     }
 }
 

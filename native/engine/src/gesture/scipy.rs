@@ -1,0 +1,190 @@
+//! scipy.ndimage as the installed wheel (scipy 1.18.1, arm64) computes it, for the pieces the
+//! Hand Drift regimes use. Each model was measured bit for bit against the wheel first
+//! (GESTURE-PORT.md "Slice 2"):
+//!
+//! * `gaussian_filter1d`: the kernel is numpy's (`exp(-0.5 / sigma^2 * x^2)`, divided by its
+//!   pairwise sum, radius `int(truncate * sigma + 0.5)`), reversed for `correlate1d`. The
+//!   symmetric branch of `NI_Correlate1D` starts from `centre * w0` and adds
+//!   `(left + right) * w` for taps from the outside in. The compiled loop is VECTORISED when the
+//!   half-width is 10 or more (disassembly: `cmp x26, #0xa`): blocks of 8 taps are multiplied
+//!   unfused and added in order, and the remaining taps go through the scalar loop, which is
+//!   FMA-contracted. Below 10 taps, every tap is fused.
+//! * `gaussian_filter` (2-D): axis 0, then axis 1, each a `gaussian_filter1d`.
+//! * `map_coordinates(order=1, mode="nearest")`: floor and fraction of the unclamped coordinate,
+//!   indices clamped to the edge, `(v * wy) * wx` summed in C order (row, then column), unfused.
+//! * `binary_dilation` / `binary_erosion` with a disc: exact boolean maths, outside = 0.
+
+use super::npmath;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Nearest,
+    Wrap,
+    Reflect,
+}
+
+/// `_gaussian_kernel1d(sigma, 0, radius)` reversed (what `correlate1d` receives) and the radius.
+fn kernel(sigma: f64, truncate: f64) -> (Vec<f64>, usize) {
+    let lw = (truncate * sigma + 0.5) as i64;
+    let lw = lw.max(0) as usize;
+    let s2 = sigma * sigma;
+    let c = -0.5 / s2;
+    let phi: Vec<f64> = (-(lw as i64)..=lw as i64).map(|x| libm_exp(c * ((x * x) as f64))).collect();
+    let s = npmath::sum(&phi);
+    let mut w: Vec<f64> = phi.iter().map(|v| v / s).collect();
+    w.reverse();
+    (w, lw)
+}
+
+fn extend(line: &[f64], lw: usize, mode: Mode) -> Vec<f64> {
+    let n = line.len() as i64;
+    (-(lw as i64)..n + lw as i64).map(|i| {
+        if (0..n).contains(&i) {
+            return line[i as usize];
+        }
+        match mode {
+            Mode::Nearest => if i < 0 { line[0] } else { line[n as usize - 1] },
+            Mode::Wrap => line[i.rem_euclid(n) as usize],
+            Mode::Reflect => {
+                let mut j = i;
+                while j < 0 || j >= n {
+                    j = if j < 0 { -j - 1 } else { 2 * n - j - 1 };
+                }
+                line[j as usize]
+            }
+        }
+    }).collect()
+}
+
+/// `gaussian_filter1d(line, sigma, mode=mode)` (truncate 4.0) of one 1-D line.
+pub fn gaussian_filter1d(line: &[f64], sigma: f64, mode: Mode) -> Vec<f64> {
+    let (w, lw) = kernel(sigma, 4.0);
+    if line.is_empty() {
+        return Vec::new();
+    }
+    let e = extend(line, lw, mode);
+    let eps = f64::EPSILON;
+    let symmetric = (1..=lw).all(|i| (w[lw + i] - w[lw - i]).abs() <= eps);
+    let nv = if lw >= 10 { lw - lw % 8 } else { 0 };
+    (0..line.len()).map(|ll| {
+        let c = ll + lw;
+        if symmetric {
+            let mut acc = e[c] * w[lw];
+            for (i, jj) in (1..=lw).rev().enumerate() {
+                // jj counts down from lw: the tap pair (c - jj, c + jj) with weight w[lw - jj]
+                let t = e[c - jj] + e[c + jj];
+                if i < nv {
+                    acc += t * w[lw - jj];
+                } else {
+                    acc = t.mul_add(w[lw - jj], acc);
+                }
+            }
+            acc
+        } else {
+            // the general branch (never taken by a Gaussian kernel; kept for completeness)
+            let mut acc = e[c + lw] * w[2 * lw];
+            for k in 0..2 * lw {
+                acc = e[c + k - lw].mul_add(w[k], acc);
+            }
+            acc
+        }
+    }).collect()
+}
+
+/// `gaussian_filter(a, sigma, mode=mode)` of a C-order (rows, cols) array.
+pub fn gaussian_filter2d(a: &[f64], rows: usize, cols: usize, sigma: f64, mode: Mode) -> Vec<f64> {
+    let mut t = vec![0.0; rows * cols];
+    for j in 0..cols {
+        let col: Vec<f64> = (0..rows).map(|i| a[i * cols + j]).collect();
+        for (i, v) in gaussian_filter1d(&col, sigma, mode).into_iter().enumerate() {
+            t[i * cols + j] = v;
+        }
+    }
+    let mut out = vec![0.0; rows * cols];
+    for i in 0..rows {
+        let row = &t[i * cols..(i + 1) * cols];
+        out[i * cols..(i + 1) * cols].copy_from_slice(&gaussian_filter1d(row, sigma, mode));
+    }
+    out
+}
+
+/// `map_coordinates(grid, [ys, xs], order=1, mode="nearest")` of a C-order (rows, cols) grid.
+pub fn map_coordinates_linear_nearest(g: &[f64], rows: usize, cols: usize, ys: &[f64], xs: &[f64]) -> Vec<f64> {
+    let clamp = |i: i64, n: usize| i.clamp(0, n as i64 - 1) as usize;
+    ys.iter().zip(xs).map(|(&y, &x)| {
+        let y0 = y.floor();
+        let x0 = x.floor();
+        let (fy, fx) = (y - y0, x - x0);
+        let wy = [1.0 - fy, fy];
+        let wx = [1.0 - fx, fx];
+        let (iy, ix) = (y0 as i64, x0 as i64);
+        let mut acc = 0.0;
+        for (a, wa) in wy.iter().enumerate() {
+            for (b, wb) in wx.iter().enumerate() {
+                let v = g[clamp(iy + a as i64, rows) * cols + clamp(ix + b as i64, cols)];
+                acc += (v * wa) * wb;
+            }
+        }
+        acc
+    }).collect()
+}
+
+/// The offsets of `(xx * xx + yy * yy) <= r * r` on `mgrid[-k:k+1, -k:k+1]`, k = ceil(r).
+pub fn disc(r: f64) -> Vec<(i64, i64)> {
+    let k = r.ceil() as i64;
+    let mut out = Vec::new();
+    for yy in -k..=k {
+        for xx in -k..=k {
+            if ((xx * xx + yy * yy) as f64) <= r * r {
+                out.push((yy, xx));
+            }
+        }
+    }
+    out
+}
+
+/// `binary_dilation(m, structure=disc)` (border 0) of a C-order (h, w) mask.
+pub fn binary_dilation(m: &[bool], h: usize, w: usize, s: &[(i64, i64)]) -> Vec<bool> {
+    let mut out = vec![false; h * w];
+    for y in 0..h {
+        for x in 0..w {
+            if !m[y * w + x] {
+                continue;
+            }
+            for &(dy, dx) in s {
+                let (yy, xx) = (y as i64 + dy, x as i64 + dx);
+                if yy >= 0 && xx >= 0 && (yy as usize) < h && (xx as usize) < w {
+                    out[yy as usize * w + xx as usize] = true;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `binary_erosion(m, structure=disc)` (border 0) of a C-order (h, w) mask.
+pub fn binary_erosion(m: &[bool], h: usize, w: usize, s: &[(i64, i64)]) -> Vec<bool> {
+    let mut out = vec![false; h * w];
+    for y in 0..h {
+        for x in 0..w {
+            if !m[y * w + x] {
+                continue;
+            }
+            out[y * w + x] = s.iter().all(|&(dy, dx)| {
+                let (yy, xx) = (y as i64 + dy, x as i64 + dx);
+                yy >= 0 && xx >= 0 && (yy as usize) < h && (xx as usize) < w && m[yy as usize * w + xx as usize]
+            });
+        }
+    }
+    out
+}
+
+extern "C" {
+    #[link_name = "exp"]
+    fn c_exp(x: f64) -> f64;
+}
+
+#[inline(never)]
+fn libm_exp(x: f64) -> f64 {
+    unsafe { c_exp(x) }
+}

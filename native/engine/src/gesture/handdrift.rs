@@ -728,6 +728,21 @@ pub struct Params {
     pub width: f64,
     pub height: f64,
     pub seed: i64,
+    /// Regimes timing / field (None = off: wire)
+    pub regimes: Option<super::prosody::Regimes>,
+}
+
+/// `_ink_reach(params)`: how far ink can spread from a centreline (the frame inset).
+fn ink_reach(p: &Params) -> f64 {
+    match &p.regimes {
+        Some(r) if r.amount > 0.0 => {
+            let timing = r.kind == "timing";
+            let mass = r.mass_width * if timing { 1.6 } else { 1.0 };
+            let jitter = if timing { 3.0 * p.pen } else { 0.0 };
+            0.5 * pyfloat::max(mass, r.nib_width) + 0.5 * p.pen + jitter
+        }
+        _ => 0.5 * p.pen,
+    }
 }
 
 /// `line_routes(params)`.
@@ -780,7 +795,7 @@ pub fn drift_centrelines(p: &Params, load: &dyn Fn(&str) -> Result<Arc<Grammar>,
         let mut rng = Rng::from_int((p.seed + i as i64) as u128);
         drift_line(g, &mut rng, p.length, p.interp, RESEARCH_SIZE, p.plateau, p.chain)
     }).collect();
-    let inset = 0.5 * p.pen;
+    let inset = ink_reach(p);
     let w = pyfloat::max(p.width - 2.0 * inset, 1.0);
     let hh = pyfloat::max(p.height - 2.0 * inset, 1.0);
     let bounds: Vec<((f64, f64), (f64, f64))> = raw.iter().map(|q| {
@@ -863,10 +878,49 @@ pub fn fit_inside(paths: Vec<Path>, width: f64, height: f64) -> Vec<Path> {
     }).collect()
 }
 
-/// `render_paths(params)` with Regimes off: the wire lines, simplified and fitted.
-pub fn render_wire(p: &Params, load: &dyn Fn(&str) -> Result<Arc<Grammar>, String>) -> Result<Vec<Path>, String> {
+/// `hand_drift._closed(ring)`: closed exactly.
+fn closed(ring: &[Pt]) -> Vec<Pt> {
+    let mut pts = ring.to_vec();
+    if pts[0] != pts[pts.len() - 1] {
+        pts.push(pts[0]);
+    }
+    let n = pts.len();
+    pts[n - 1] = pts[0];
+    pts
+}
+
+/// `render_paths(params)`: the wire lines (Regimes off), or each line's regime stroke inked in
+/// its nib style (outline rings filled, every other pass open), simplified and fitted.
+pub fn render(p: &Params, load: &dyn Fn(&str) -> Result<Arc<Grammar>, String>,
+              timing: &dyn Fn() -> Result<Arc<super::prosody::Timing>, String>) -> Result<Vec<Path>, String> {
     let lines = drift_centrelines(p, load)?;
-    let paths = simplified(&lines)?.into_iter().map(Path::open).collect();
+    let Some(rg) = &p.regimes else {
+        let paths = simplified(&lines)?.into_iter().map(Path::open).collect();
+        return Ok(fit_inside(paths, p.width, p.height));
+    };
+    let strokes = super::prosody::strokes(rg, p.pen, p.width, p.height, p.seed, &lines, timing)?;
+    // each line is one mark, inked independently (Python: a thread per line, kept in order)
+    let per: Vec<Result<Vec<Path>, String>> = strokes.par_iter().map(|st| {
+        let (rings, rest) = super::penrender::ink(std::slice::from_ref(st), &rg.ink, p.pen)?;
+        let rings: Vec<Vec<Pt>> = rings.into_iter().filter(|r| r.len() >= 4).collect();
+        let mut out = Vec::new();
+        for (full, r) in rings.iter().zip(simplified(&rings)?) {
+            let ring = if r.len() >= 4 { r } else { full.clone() };
+            if ring.len() >= 4 {
+                out.push(Path::new(closed(&ring), true));
+            }
+        }
+        for q in simplified(&rest)? {
+            if q.len() >= 2 {
+                out.push(Path::open(q));
+            }
+        }
+        Ok(out)
+    }).collect();
+    let mut paths = Vec::new();
+    for r in per {
+        paths.extend(r?);
+    }
     Ok(fit_inside(paths, p.width, p.height))
 }
 

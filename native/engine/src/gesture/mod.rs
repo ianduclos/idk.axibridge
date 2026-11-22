@@ -1,7 +1,7 @@
 //! Gesture Studies in Rust, slice by slice (plan and state: `native/engine/GESTURE-PORT.md`).
 //!
-//! Slice 1: the Hand Drift study (engine `hand_drift`) with Regimes off, every live control
-//! included (the four hands from the engine's own set or the frozen library, plateau, blend,
+//! Slices 1 and 2: the Hand Drift study (engine `hand_drift`), every control included (Regimes
+//! off, timing and field, the five ink styles) (the four hands from the engine's own set or the frozen library, plateau, blend,
 //! joins, length, 1-8 lines, route per line, pen, frame, seed). [`generate`] takes the
 //! `gesture_studies` source's params exactly as the bench sends them (`{study, values, library?,
 //! pins?, ...}`) and returns what `GestureStudiesSource().generate(GestureStudiesParams(**params))`
@@ -16,6 +16,10 @@ pub mod library;
 pub mod npmath;
 pub mod nprandom;
 pub mod npz;
+pub mod penrender;
+pub mod prosody;
+pub mod regime;
+pub mod scipy;
 pub mod study;
 
 use serde_json::{Map, Value};
@@ -163,9 +167,6 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     if voice.is_some() {
         return Err("only a voices study (the chorus) draws one voice per layer".into());
     }
-    if recipe["regimes"].as_str() != Some("off") {
-        return Ok(Outcome::NotPorted(format!("Hand Drift regimes {}", recipe["regimes"])));
-    }
 
     // GestureStudiesSource._generate, engine hand_drift
     let (w, h) = (recipe["width"].as_f64().unwrap(), recipe["height"].as_f64().unwrap());
@@ -180,7 +181,9 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
         Vec::new()
     } else {
         let ep = study::engine_params(&recipe);
-        handdrift::render_wire(&ep, &|name| library::load_hand(data, &lib, name))?
+        let tempo = recipe["timing"].as_str().unwrap().to_string();
+        handdrift::render(&ep, &|name| library::load_hand(data, &lib, name),
+                          &|| library::load_timing(data, &lib, &tempo))?
     };
     let name = if measurement {
         let r = role.as_deref().unwrap();

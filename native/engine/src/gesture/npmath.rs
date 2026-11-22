@@ -369,3 +369,74 @@ mod tests {
         assert_eq!(first, (0..12).map(|i| i as f64).collect::<Vec<_>>());
     }
 }
+
+/// `np.percentile(a, q)` (method linear: virtual index `(n - 1) * (q / 100)`, numpy's `_lerp`).
+pub fn percentile(a: &[f64], q: f64) -> f64 {
+    let mut s = a.to_vec();
+    s.sort_by(f64::total_cmp);
+    let n = s.len();
+    let qq = q / 100.0;
+    let vi = (n - 1) as f64 * qq;
+    let lo = vi.floor();
+    let g = vi - lo;
+    let lo = (lo as usize).min(n - 1);
+    let hi = (lo + 1).min(n - 1);
+    let d = s[hi] - s[lo];
+    if g >= 0.5 { s[hi] - d * (1.0 - g) } else { s[lo] + d * g }
+}
+
+/// `np.median(a)`.
+pub fn median(a: &[f64]) -> f64 {
+    let mut s = a.to_vec();
+    s.sort_by(f64::total_cmp);
+    let n = s.len();
+    if n % 2 == 1 {
+        s[n / 2]
+    } else {
+        sum(&[s[n / 2 - 1], s[n / 2]]) / 2.0
+    }
+}
+
+/// Python's / numpy's float `%` (`npy_divmod`): the result has the divisor's sign.
+pub fn pymod(a: f64, b: f64) -> f64 {
+    crate::pyfloat::fmod(a, b)
+}
+
+/// `np.unwrap(p)` (period 2*pi, discont pi).
+pub fn unwrap(p: &[f64]) -> Vec<f64> {
+    let pi = std::f64::consts::PI;
+    let mut out = p.to_vec();
+    let mut acc = 0.0;
+    for i in 1..p.len() {
+        let dd = p[i] - p[i - 1];
+        let mut ddmod = pymod(dd - (-pi), 2.0 * pi) + (-pi);
+        if ddmod == -pi && dd > 0.0 {
+            ddmod = pi;
+        }
+        let mut corr = ddmod - dd;
+        if dd.abs() < pi {
+            corr = 0.0;
+        }
+        acc = if i == 1 { corr } else { acc + corr };
+        out[i] = p[i] + acc;
+    }
+    out
+}
+
+/// `np.gradient(f)` of a 1-D array (edge order 1), as numpy computes it.
+pub fn gradient(f: &[f64]) -> Vec<f64> {
+    let n = f.len();
+    let mut g = vec![0.0; n];
+    for i in 1..n - 1 {
+        g[i] = (f[i + 1] - f[i - 1]) / 2.0;
+    }
+    g[0] = f[1] - f[0];
+    g[n - 1] = f[n - 1] - f[n - 2];
+    g
+}
+
+/// `np.linspace(start, stop, num, endpoint=False)`.
+pub fn linspace_open(start: f64, stop: f64, num: usize) -> Vec<f64> {
+    let step = (stop - start) / num as f64;
+    (0..num).map(|i| i as f64 * step + start).collect()
+}

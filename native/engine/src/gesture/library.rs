@@ -365,3 +365,47 @@ pub fn load_hand(data: &Data, lib: &FrozenLibrary, name: &str) -> Result<Arc<Gra
     let g = Arc::new(if HAND_IDS.contains(&name) { engine_hand(&data.hands_dir(), name)? } else { library_hand(lib, name)? });
     Ok(memo().lock().unwrap().entry(key).or_insert(g).clone())
 }
+
+type TimingMemo = Mutex<HashMap<String, Arc<super::prosody::Timing>>>;
+
+fn timing_memo() -> &'static TimingMemo {
+    static M: OnceLock<TimingMemo> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// `run_hand_drift`'s `load_timing`: the engine's own tempo (`hands.load_timing`: `timing.npz`,
+/// `t = arange(n) / fps`) when it has one, else the library's (`engine._hd_timing`).
+pub fn load_timing(data: &Data, lib: &FrozenLibrary, name: &str) -> Result<Arc<super::prosody::Timing>, String> {
+    let own = TIMING_IDS.contains(&name);
+    let key = if own {
+        format!("{}|engine|{name}", data.hands_dir().display())
+    } else {
+        let e = lib.entry("tempo", name)?;
+        lib.check_generate(&e)?;
+        format!("{}|lib|{name}|{}", lib.root.display(), lib.hash_of("tempo", name).unwrap_or_default())
+    };
+    if let Some(t) = timing_memo().lock().unwrap().get(&key) {
+        return Ok(t.clone());
+    }
+    let t = if own {
+        let dir = data.hands_dir();
+        let cat = read_json_cached(&dir.join("hands.json"))?;
+        let fps = cat["timing"][name]["fps"].as_f64().ok_or("hands.json: timing fps")?;
+        let a = read_npz(&dir.join("timing.npz"))?;
+        let get = |k: String| a.get(&k).map(|x| x.data.clone()).ok_or_else(|| format!("timing.npz lacks {k}"));
+        let speed = get(format!("{name}_speed"))?;
+        let t: Vec<f64> = (0..speed.len()).map(|i| i as f64 / fps).collect();
+        super::prosody::Timing { t, speed, phi: get(format!("{name}_phi"))?, jitter: get(format!("{name}_jitter"))?, fps }
+    } else {
+        let e = lib.entry("tempo", name)?;
+        let folder = lib.folder("tempo", name);
+        let a = read_npz(&folder.join(e["files"]["profile"].as_str().ok_or("entry: files.profile")?))?;
+        let get = |k: &str| a.get(k).map(|x| x.data.clone()).ok_or_else(|| format!("tempo lacks {k}"));
+        let t = get("t")?;
+        // engine._hd_timing: `getattr(tm, "fps")` is Timing.fps = 1 / (t[1] - t[0])
+        let fps = 1.0 / (t[1] - t[0]);
+        super::prosody::Timing { speed: get("speed")?, phi: get("phi")?, jitter: get("jitter")?, t, fps }
+    };
+    let t = Arc::new(t);
+    Ok(timing_memo().lock().unwrap().entry(key).or_insert(t).clone())
+}

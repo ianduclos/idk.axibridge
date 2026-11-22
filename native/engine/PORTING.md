@@ -48,7 +48,8 @@ native/engine/target/release/axengine resolve DIR [--t T] --out FILE [--fast] [-
 native/engine/target/release/axengine resolve DIR --out FILE --edit LAYER:STEP:PARAM:V1,V2,...  # cached re-resolve timing
 native/engine/target/release/axengine stress DIR N [--fast]   # N uncached resolves: distinct outputs must be 1
 native/engine/geos/fetch.sh                                   # once per machine: the GEOS 3.13.1 source (build.rs compiles it)
-.venv/bin/python native/engine/parity/gesture.py            # Gesture Studies (slice 1: Hand Drift) + numpy RNG streams (~70 s)
+.venv/bin/python native/engine/parity/gesture.py            # Gesture Studies (Hand Drift, all controls) + numpy RNG streams (~4 min)
+.venv/bin/python native/engine/parity/gesture_sheets.py NAME VALUES_JSON  # Python vs Rust contact sheet + 50-seed statistics
 .venv/bin/python native/engine/parity/export_ziggurat.py --check  # data/ziggurat.bin still numpy's tables
 .venv/bin/python native/engine/parity/bench.py          # Python vs Rust, min of 5, single thread (~70 s)
 .venv/bin/python native/engine/parity/survey.py --md    # regenerate the table below
@@ -88,7 +89,7 @@ the copy is incomplete or the original changed; files are copied with fresh time
 | `src/svg.rs` | the project folder's SVG reader (`svg_io.doc_from_svg` on what the engine writes: snapshot SVGs, line-only uploads) |
 | `src/project.rs` | a project folder: `project_io.load_project` (normalised `project.json`, snapshot geometry, pens, assets) and `Session.resolved()` |
 | `src/tween.rs` | tween layers (`tween.materialize`, `Session._materialize_tweens`) |
-| `src/gesture/` | Gesture Studies, slice by slice (`GESTURE-PORT.md`): `nprandom` (numpy's `default_rng`: SeedSequence, PCG64, `random`/`uniform`/`integers`/`choice`/`normal`/`permutation`), `npmath` (numpy's pairwise sum, `interp`, introselect `argpartition`, `linspace`), `npz` (`.npz` / `.json.gz` read in place), `library` (the frozen library and hands), `study` (a study's controls resolved), `handdrift` (the Hand Drift engine, Regimes off). Not in the registry yet (GESTURE-PORT.md (f)) |
+| `src/gesture/` | Gesture Studies, slice by slice (`GESTURE-PORT.md`): `nprandom` (numpy's `default_rng`: SeedSequence, PCG64, `random`/`uniform`/`integers`/`choice`/`normal`/`permutation`), `npmath` (numpy's pairwise sum, `interp`, introselect `argpartition`, `linspace`), `npz` (`.npz` / `.json.gz` read in place), `library` (the frozen library and hands), `study` (a study's controls resolved), `handdrift` (the Hand Drift engine), `regime` / `penrender` / `prosody` (its regimes and nib styles), `scipy` (`gaussian_filter1d` / `gaussian_filter`, `map_coordinates` order 1, binary morphology). Not in the registry yet (GESTURE-PORT.md (f)) |
 | `src/sha256.rs` | SHA-256 for `compose._layer_seed` |
 | `build.rs`, `geos/fetch.sh` | fetch (checksum-verified) and build GEOS 3.13.1 statically, cached in `target/geos/` |
 | `src/io.rs`, `src/bin/axengine.rs` | binary request format and the CLI the harness drives |
