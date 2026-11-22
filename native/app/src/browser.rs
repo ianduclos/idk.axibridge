@@ -185,6 +185,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             scene.status = format!("{module} waits for Python: {why}");
             return;
         }
+        // A generator with a native bench opens it: the bench keeps a layer when asked.
+        if let Some(kind) = crate::bench::Kind::of(&module) {
+            scene.open_bench(Some(kind));
+            return;
+        }
         scene.add_generator(&module);
     } else if !scene.browser.as_ref().is_some_and(|browser| browser.open) {
         scene.browser = None;

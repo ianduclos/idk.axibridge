@@ -15,6 +15,7 @@
 //! scripted check can drive it without taking the screen.
 
 mod backend;
+mod bench;
 mod browser;
 mod canvas;
 mod control;
@@ -114,6 +115,10 @@ pub enum AppCmd {
     /// starts nothing on the machine.
     #[command(label = "Plot…")]
     Plot,
+    /// Opens a bench: the selected layer's when it was kept from one, else the one named by the `bench`
+    /// parameter (`territory`, `gesture_studies`), else Territory.
+    #[command(label = "Open in Bench", default = "Cmd+B")]
+    OpenBench,
     /// Dissolves the selected groups (the web app's Cmd+Shift+G).
     #[command(label = "Ungroup", default = "Cmd+Shift+G")]
     Ungroup,
@@ -226,6 +231,8 @@ struct Scene {
     rail_last: craft::ui::rails::LastUsed<pen::Tool>,
     /// Document mode: the Plot dialog while it is open, and Plot… asked for (opened on the next pass).
     plot_dialog: Option<plotting::PlotDialog>,
+    /// The bench while one is open (it takes over the body).
+    bench_ws: Option<Box<bench::Bench>>,
     plot_wanted: bool,
 }
 
@@ -624,6 +631,10 @@ impl ShellApp for App {
                 Some(AppCmd::RefreshDrawing) => scene.refresh_drawing(),
                 Some(AppCmd::OpenOther) => scene.ask_open_other(),
                 Some(AppCmd::Plot) => scene.plot_wanted = true,
+                Some(AppCmd::OpenBench) => {
+                    let kind = fired.command.params.get("bench").and_then(Value::as_str).and_then(bench::Kind::of);
+                    scene.open_bench(kind);
+                }
                 Some(AppCmd::ToolSelect) => scene.set_tool(pen::Tool::Select),
                 Some(AppCmd::ToolPen) => scene.set_tool(pen::Tool::Pen),
                 Some(AppCmd::ToolDraw) => scene.set_tool(pen::Tool::Draw),
@@ -918,7 +929,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
         Node::from(item)
     };
     let edit = [EditCommands::Undo, EditCommands::Redo].map(|command| item(command.into()));
-    let layer = [AppCmd::NewLayer, AppCmd::Duplicate, AppCmd::DeleteLayer, AppCmd::Rename].map(|command| item(command.into()));
+    let layer = [AppCmd::NewLayer, AppCmd::Duplicate, AppCmd::DeleteLayer, AppCmd::Rename, AppCmd::OpenBench].map(|command| item(command.into()));
     let group = [AppCmd::Group, AppCmd::Ungroup].map(|command| item(command.into()));
     let tools = [AppCmd::ToolSelect, AppCmd::ToolPen, AppCmd::ToolDraw, AppCmd::ToolRect, AppCmd::ToolEllipse, AppCmd::ToolLine, AppCmd::ToolKnife]
         .map(|command| item(command.into()));
@@ -957,6 +968,11 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
 }
 
 fn body(ui: &mut Ui, _: &mut BodyCx<'_>, state: &mut State) {
+    // A bench takes over the body: the canvas, its tool rail and the side panels.
+    if state.scene.bench_ws.is_some() {
+        bench::show(ui, &mut state.scene);
+        return;
+    }
     let State { workspace, scene } = state;
     let _ = DockArea::new("Dock", Bind::bound(workspace), scene, DockConfig::default().native_windows(false)).show(ui);
 }
@@ -1150,6 +1166,7 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             subtract: false,
             rail_last: craft::ui::rails::LastUsed::default(),
             plot_dialog: None,
+            bench_ws: None,
             plot_wanted: false,
         },
     }

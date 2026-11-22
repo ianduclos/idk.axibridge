@@ -41,6 +41,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import socket
@@ -2486,12 +2487,142 @@ def step_plot(run):
             f"changed drawing re-estimated, not sent; off the bed refused: `{refusal[:90]}`")
 
 
+# -- the bench (document mode) ----------------------------------------------------------------
+
+BENCH_READY = re.compile(r"^seed \d+ · [\d.]+ m ink · \d+ strokes · \d+ ms$")
+
+
+def bench_texts(state, words):
+    """Texts of the bench's column (the right 330 points) that read `words`, in the window's own layer."""
+    w = state["window"]["w"]
+    return [t for t in state["texts"] if t["text"] == words and t["x"] > w - 330 and t["layer"] == "Background"]
+
+
+def bench_click(run, words):
+    state = run.settled(lambda s: bench_texts(s, words), f"`{words}` in the bench")
+    run.click(*centre(bench_texts(state, words)[0]))
+
+
+def bench_ready(run, what, timeout=60.0):
+    """Waits for the bench's status line to show a finished drawing; returns it."""
+    return run.settled(lambda s: BENCH_READY.match(s["status"]), f"the bench to draw ({what})", timeout)["status"]
+
+
+def bench_layers(run, module):
+    return [l for l in run.engine.project()["layers"] if l["source"].get("generator") == module]
+
+
+def bench_value(state, lab):
+    """The value field of a bench dial: the right-most text on the label's own line, else (a long label puts its
+    slider on the next line) the one on the line under it."""
+    w = state["window"]["w"]
+    same = [t for t in state["texts"] if abs(centre(t)[1] - centre(lab)[1]) < 6 and t["x"] > lab["x"] + lab["w"] and t["x"] > w - 330]
+    if same:
+        return max(same, key=lambda t: t["x"])
+    below = [t for t in state["texts"] if 0 < t["y"] - lab["y"] < 2.5 * lab["h"] and t["x"] > w - 330 and t is not lab]
+    check(below, f"no value by `{lab['text']}`")
+    return max(below, key=lambda t: t["x"])
+
+
+def bench_dial(run, label, by):
+    """Drags the slider on `label`'s line by `by` points, as a person would: pressed, moved in steps (the status read
+    between them), released. Returns the statuses seen and the dial's value before and after."""
+    state = run.settled(lambda s: bench_texts(s, label), f"the `{label}` dial")
+    lab = bench_texts(state, label)[0]
+    field = bench_value(state, lab)
+    before = field["text"]
+    on_line = abs(centre(field)[1] - centre(lab)[1]) < 6
+    y = centre(field)[1]
+    x0 = lab["x"] + lab["w"] + 24 if on_line else lab["x"] + 14
+    run.call("ui.click", {"x": x0, "y": y, "hold": True})
+    seen = []
+    for i in range(1, 11):
+        run.call("ui.move", {"x": x0 + by * i / 10, "y": y})
+        time.sleep(0.12)
+        seen.append(run.inspect()["status"])
+    run.call("ui.release", {"x": x0 + by, "y": y})
+    state = run.settled(lambda s: bench_texts(s, label) and bench_value(s, bench_texts(s, label)[0])["text"] != before, f"the `{label}` value to move")
+    after = bench_value(state, bench_texts(state, label)[0])["text"]
+    return seen, before, after
+
+
+def step_bench(run):
+    """Territory: open the bench, a dial redraws while it moves, Surprise, Keep (one step), close, reopen the kept
+    layer in its bench, close, undo the keep. Gesture Studies through the door: another study, a control, Keep."""
+    before = len(run.engine.project()["layers"])
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "territory"}})
+    first = bench_ready(run, "the default recipe")
+    check(first.startswith("seed 22 "), f"the Territory bench opened on {first!r}, not the default seed 22")
+    run.shot("bench-territory-open")
+    # A dial redraws while it moves: the status changes between the steps of one drag.
+    seen, d0, d1 = bench_dial(run, "Drift", 120)
+    drawn = [t for t in seen if BENCH_READY.match(t)]
+    after_drag = bench_ready(run, "after the drift drag")
+    check(len(set(drawn)) >= 2, f"the drawing did not change while the dial moved: {seen}")
+    check(after_drag != first, "the drift drag drew the same sheet")
+    run.shot("bench-territory-drift")
+    bench_click(run, "Surprise")
+    surprised = run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"] != after_drag, "a surprise drawing")["status"]
+    run.shot("bench-territory-surprise")
+    rev = run.engine.rev()
+    bench_click(run, "Keep as layer")
+    wait("the kept territory layer", lambda: len(bench_layers(run, "territory")) == 1)
+    one_step(run, rev, "the keep")
+    kept = bench_layers(run, "territory")[0]
+    seed = kept["source"]["params"]["recipe"]["seed"]
+    check(surprised.startswith(f"seed {seed} "), f"kept seed {seed}, the bench showed {surprised!r}")
+    check(kept["source"]["params"]["engine"] == "meander-v10-rust" and len(kept["source"]["params"]["strokes"]) > 0, "the kept layer carries no strokes")
+    bench_click(run, "Close")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    # Reopen the kept layer in its bench (Layer > Open in Bench on the selected layer).
+    run.ids["Territory"] = kept["id"]
+    wait("the kept layer selected", lambda: run.inspect()["selected"] == [kept["id"]], timeout=10)
+    run.call("app.command", {"id": "axibridge.open_bench"})
+    reopened = bench_ready(run, "the kept layer's recipe")
+    check(reopened.startswith(f"seed {seed} "), f"the reopened bench shows {reopened!r}, not the kept seed {seed}")
+    check(bench_texts(run.inspect(), "Reopened from a kept layer · Keep makes a new layer"), "the bench does not say it was reopened")
+    run.shot("bench-territory-reopened")
+    bench_click(run, "Close")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    rev = run.engine.rev()
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the keep undone", lambda: len(run.engine.project()["layers"]) == before)
+    one_step(run, rev, "the undo")
+    # Gesture Studies through the door.
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "gesture_studies"}})
+    g0 = bench_ready(run, "the first study through Python", timeout=90)
+    run.shot("bench-gesture-open")
+    state = run.settled(lambda s: bench_texts(s, "Study"), "the study select")
+    lab = bench_texts(state, "Study")[0]
+    face = min([t for t in state["texts"] if abs(centre(t)[1] - centre(lab)[1]) < 6 and t["x"] > lab["x"] + lab["w"]], key=lambda t: t["x"])
+    pick_from_select(run, face, "Drawing and its measure")
+    run.settled(lambda s: bench_texts(s, "Machine share"), "the study's own controls")
+    g1 = bench_ready(run, "Drawing and its measure", timeout=90)
+    _, s0, s1 = bench_dial(run, "Machine share", 80)
+    g2 = run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"] != g1, "the share's drawing", 90)["status"]
+    run.shot("bench-gesture-share")
+    rev = run.engine.rev()
+    bench_click(run, "Keep as layer")
+    wait("the kept study layer", lambda: len(bench_layers(run, "gesture_studies")) == 1, timeout=90)
+    one_step(run, rev, "the study's keep")
+    g = bench_layers(run, "gesture_studies")[0]["source"]["params"]
+    check(g["study"]["id"] == "drawing_and_measure" and g.get("pins") is not None and g.get("library"), "the kept study is not pinned to the library")
+    share = g["values"].get("parts.0.modulators.0.share")
+    bench_click(run, "Close")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    run.shot("bench-gesture-kept")
+    return (f"Territory: opened on seed 22, drift {d0} -> {d1} redrew {len(set(drawn))} times mid-drag, Surprise -> {surprised}, kept (one step, seed "
+            f"{seed}), reopened on it, closed, undone; Gesture Studies: {g0} -> study 'Drawing and its measure' -> share {s0} -> {s1} (kept {share}) -> {g2}, "
+            f"kept (one step, pinned)")
+
+
 DOCUMENT_STEPS = {
     "14 file basics and live sync": [("14 document: agent edit, unkept", step_document_file),
                                      ("14b agents through the MCP native target", step_agent),
                                      ("14c replay on the engine, compared", step_document_replay),
                                      ("14d document: save, reopen, undo, recovery", step_document_save_reopen),
-                                     ("14e pen tools: pen, bend, undo, draw, save and reopen", step_pen_tools)],
+                                     ("14e pen tools: pen, bend, undo, draw, save and reopen", step_pen_tools),
+                                     ("14f bench: Territory live, Gesture Studies through the door", step_bench)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot)],
     "g open project": [("g document: open another, re-import", step_document_open)],

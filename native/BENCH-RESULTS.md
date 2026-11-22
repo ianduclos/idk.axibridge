@@ -460,3 +460,153 @@ it wander, Fine tuning). I looked at the picture: the polygon reads hand-drawn.
 - Speed: a dense drawing through Hand is as slow as Python's effect. Drags with such a step
   call Python each frame, and nothing thins them.
 - Tween keys with Python effects (above).
+
+## Part 3: the bench workspace (2026-11-22)
+
+### What was built, file by file
+
+- `native/app/src/bench.rs` (new, 812 lines): the bench, a workspace that takes over the
+  window's body for one generator.
+  - **The drawing:** large, on the bed's paper (Flexoki paper, the ink at the 0.3 mm pen's
+    width, at least a hairline).
+  - **The controls:** the framework's own parameter rows, the inspector's sliders, fields and
+    selects, so the bench looks like the rest of the app and the check's helpers work on it.
+  - **Seed and dice:** Seed − / Seed +, Surprise (new seed and dials within the web bench's
+    ranges, locked ones left alone), Back.
+  - **Locks:** a collapsed "Locks (n)" section.
+  - **Recent tries:** a strip of the last 8 under the drawing. A click restores a try at
+    once (its strokes are kept). A whole drag is one try: drawings that land while a dial is
+    held are shown but not added.
+  - **Keep as layer:** one stored change through the same request as New Layer, so one undo
+    step, in document and engine mode.
+  - **Close and Escape** go back to the document.
+  - **Drawing thread:** the bench's own, never the UI thread. The newest request wins (a
+    stale one is skipped); a recipe already tried shows at once.
+  - **Territory** draws with the Rust engine (Part 2). Keep stores what the web bench stores:
+    the recipe, and the strokes packed as Float32, simplified at 0.05 mm, rounded to 0.01 mm,
+    in the `territory` source, with `engine: "meander-v10-rust"`. The web app, the
+    document and the Pi all replay such a layer.
+  - **Gesture Studies** draws through the door: the studies and the library's hands, tempos
+    and trails come from the door's catalog. The bench shows a study select and that study's
+    controls (numbers as sliders, a seed as a number field, choices and library entries as
+    selects, booleans as checkboxes). A study is fitted onto the bed as a kept layer is. Keep
+    goes through the door's `complete_params`, which pins today's library.
+  - **Reopening:** a kept layer of either generator opens in its bench with its recipe or its
+    study and values ("Reopened from a kept layer · Keep makes a new layer").
+- `native/app/src/main.rs` (+17/−2): `mod bench`; a `bench_ws` field on the scene; the
+  command `OpenBench` ("Open in Bench", Cmd+B, in the Layer menu; params `{"bench":
+  "territory" | "gesture_studies"}`); and three lines in `body()` that hand the body to the
+  bench while one is open.
+- `native/app/src/browser.rs` (+5): New Layer > Territory or Gesture Studies opens its bench
+  instead of adding a layer with defaults.
+- `native/app/tools/check.py` (+133): step **14f** of the document path, with helpers
+  (`bench_texts`, `bench_click`, `bench_ready`, `bench_value`, `bench_dial`). See below.
+
+### The layout I chose, and the alternatives
+
+**Chosen:**
+- The drawing fills the window left of a 320-point column, with the recent tries in a strip
+  under it.
+- The column holds, from the top: the bench's name and where it came from, Keep as layer and
+  Close, Seed − / Seed + / Surprise / Back, the controls, and the locks (collapsed).
+- The title and status bars stay. The status bar reads the drawing, e.g. "seed 22 · 1.5 m
+  ink · 38 strokes · 54 ms".
+
+The column sits on the right where the inspector sits, so the window keeps one habit.
+
+**Alternatives for Ian to judge:**
+1. Controls as a palette floating over the drawing, near the paper's edge: his "parameters on
+   the canvas" pick, with more room for the drawing.
+2. Controls on the left and the strip as a vertical column on the right: the drawing taller,
+   the tries closer to the controls.
+3. A web-like popup over the document instead of taking over the window.
+4. A lock icon on each dial's row, as the web bench has. A row of the framework's parameter
+   rows holds no extra button; that needs a framework change or a custom row.
+
+The first cut put Keep at the bottom, under 15 lock checkboxes, scrolled out of sight. The
+check could not find it either; that is why Keep and Close now sit at the top and the locks
+fold away.
+
+**The tool rail:**
+- A bench replaces the canvas, and the rail goes with it: the rail's tools (pen, draw, shape,
+  knife) edit the document's layers, and a bench is a separate place for trying one
+  generator.
+- The document's tool and selection are as they were when the bench closes.
+- Bench drawings are not editable with the pen tools until kept; once kept they are layers
+  like any other.
+- The alternative, the rail staying beside the bench, would offer tools that have nothing to
+  act on.
+
+### Commands run, with results
+
+| # | Command | Result |
+|---|---|---|
+| 1 | `cargo build --release` (native/app) | clean (one deprecation warning, fixed) |
+| 2 | `check.py` (document path), first run | **FAIL 14f**: "timed out waiting for `Keep as layer`". The button was below the locks, scrolled out of sight. Layout fixed (above) |
+| 3 | `check.py`, second run | 22/22 PASS. **But the pictures showed the "drift" drag had moved Band**: a bench slider sits on its label's line, not under it as the check assumed. Not caught by the assertions, which only checked that the drawing changed. Helper fixed, and the check now asserts the named dial's value moved |
+| 4 | `check.py`, third run | 14f FAIL: "no value on the line of `Machine share`": a long label puts its slider on the next line. Helper takes both |
+| 5 | `check.py`, fourth run | **22 passed, 0 failed** in 72 s |
+| 6 | `native/app/bundle.sh` | built `native/app/dist/AxiBridge Native.app` (not opened) |
+
+Step 14f in the last run:
+- **Territory:** the bench opens on seed 22. Drift dragged 0.6 → 1 redrew the sheet 10 times
+  during the one drag. Surprise drew seed 2696 (877 strokes, 95 ms). Keep was one step, a
+  `territory` layer with seed 2696, its strokes and `meander-v10-rust`. Close, then Layer >
+  Open in Bench on the kept layer reopened it on seed 2696 with the reopened note. Close,
+  then undo: the layer was gone in one step.
+- **Gesture Studies:** the bench opened on the first study through Python (Hand Drift,
+  361 ms). The study select switched to "Drawing and its measure", whose own controls showed.
+  Machine share was dragged 0.3 → 0.31 (that drag moved the slider very little; the kept
+  layer has 0.31). Keep was one step: a `gesture_studies` layer pinned to the library
+  (`library` and `pins` filled by Python).
+
+The pictures, in `/private/tmp/claude-501/-Users-ianduclos--SecondBrain-02-Areas--Coding-idk-axibridge/911d7ad3-5b37-4e4c-9fc1-177bb789962d/scratchpad/check-3/` (30 to 36), which I looked at:
+- 30: the Territory bench open;
+- 31: after the drift drag (Drift at 1, the bends moved further, two tries in the strip);
+- 32: after Surprise;
+- 33: reopened from the kept layer;
+- 34: the Gesture Studies bench on Hand Drift;
+- 35: on Drawing and its measure, the drawing and its chart side by side, the three selects
+  and the sliders as the inspector draws them;
+- 36: the document after Keep, the study layer placed on the paper with "made in Python" in
+  its inspector.
+
+The drawings look as the web bench draws them.
+
+### Choices made
+
+1. **A bench takes over the body**, not the whole window: the title bar (with the unsaved
+   mark) and the status bar stay. Ian's ruling asked for one real bench before generalising;
+   both benches share one shell, and only the controls and the drawing call differ.
+2. **Keep always makes a new layer**, as on the web, even when reopened from a kept layer.
+   Updating the kept layer in place would be one more button; Ian decides.
+3. **A Gesture Studies study's list controls** (several hands, toggles) are not shown; the
+   study's own value stays. The same holds for modes, "when" dimming, measuring devices and
+   the chorus: a voices study keeps as one layer drawing every voice. The web bench is the
+   full one.
+4. **The strip holds the last 8 distinct drawings.** Back steps through it, so Back and the
+   strip are one history, not two.
+5. **Gesture Studies draws whenever a control changes**, the newest request winning. A study
+   that takes seconds per drawing (Shape atlas, about 43 s with a hand) keeps the bench busy:
+   "drawing…" shows over the last drawing, which stays.
+
+### What Ian should try by hand
+
+- Layer > Open in Bench (Cmd+B) with nothing selected, or New Layer > Territory.
+- Drag Drift, Band or Chaos slowly. The drawing should follow the dial; a sheet takes 34 to
+  110 ms here.
+- Surprise a few times. Click a thumbnail in the strip; Back.
+- Keep as layer, Close. The layer is in the document. Then Cmd+B on it: it reopens on its
+  recipe.
+- New Layer > Gesture Studies. Pick "Drawing and its measure", move Machine share or Chart
+  rows, Keep. Expect about 0.3 s a drawing for that study; some studies take seconds.
+- Judge the layout against the alternatives above.
+
+### Unverified
+
+- The bench with no Python: Territory needs none, and Gesture Studies should say it waits for
+  Python. The second is reasoned from the code; no run checked it.
+- Typing a value into a bench field, and Escape out of a field being typed (Escape closes the
+  bench only when no text is being edited).
+- The bundle was built, not opened.
+- Engine mode: Keep goes through the same request, but only document mode was run.
