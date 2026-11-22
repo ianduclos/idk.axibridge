@@ -17,7 +17,9 @@
 //! is unkept work, in the document's package or, never saved, in `CONFIG_DIR/untitled`. The
 //! window offers those points back (`file.rs`): the timer and the offers come together.
 //!
-//! Not in this build: plotting, and editing a layer whose generator or effects the Rust engine
+//! Plotting is the Plot dialog's (`plotting.rs`): the exact drawing handed to the Python engine.
+//!
+//! Not in this build: editing a layer whose generator or effects the Rust engine
 //! lacks (the operation is refused with the reason). An old folder the Rust engine cannot
 //! resolve is opened in engine mode instead, as in stage 1.
 

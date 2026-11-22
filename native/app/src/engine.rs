@@ -115,6 +115,31 @@ pub fn start(port: u16) -> Result<String, String> {
     Err(format!("the engine did not come up on {base} within 60 s"))
 }
 
+/// The port the engine is found or started on (`--port`, else the user port), for the Plot dialog.
+static APP_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(PORT);
+
+pub fn set_port(port: u16) {
+    APP_PORT.store(port, Ordering::SeqCst);
+}
+
+pub fn port() -> u16 {
+    APP_PORT.load(Ordering::SeqCst)
+}
+
+/// The URL of the engine on `port` if one answers now; never starts one.
+pub fn attached(port: u16) -> Option<String> {
+    let base = format!("http://127.0.0.1:{port}");
+    probe(&base, Duration::from_secs(2)).map(|_| base)
+}
+
+/// The URL of the server this process started, while it runs.
+pub fn owned_base() -> Option<String> {
+    if !owns() {
+        return None;
+    }
+    OWNED_BASE.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
 /// Whether this process started the server it talks to.
 pub fn owns() -> bool {
     owned().is_some()

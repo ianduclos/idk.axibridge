@@ -20,6 +20,12 @@
 //!   doc.save_as {name | path, replace?}                         saves as <projects folder>/<name>.axibridge (or path)
 //!   doc.open {name | path, recovery_action?}                    a document, an old project folder, an untitled package
 //!   doc.new {recovery_action?}                                  a new empty document
+//!   doc.plot_request {target?, wait?}                           the plot request the document would send for its
+//!                                                               exact drawing (`target` "all" by default), unsent
+//!   doc.plan {target?, wait?}                                   that request's estimate from the engine already
+//!                                                               on the app's port (`/api/plan/document`, read-only)
+//!
+//! No method here starts motion: a plot starts only from a click on Start in the Plot dialog.
 //!
 //! `doc.open` and `doc.new` refuse to replace unkept work unless `recovery_action` says what happens to it, as the
 //! engine's `_guard_replacement` does: `save` (saved first; refused for a document with no file yet), `recover` (a
@@ -66,7 +72,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Every method the channel answers; anything else is an error reply that names these.
-const METHODS: [&str; 24] = [
+const METHODS: [&str; 26] = [
     "app.bench",
     "app.command",
     "app.quit",
@@ -77,6 +83,8 @@ const METHODS: [&str; 24] = [
     "doc.log",
     "doc.new",
     "doc.open",
+    "doc.plan",
+    "doc.plot_request",
     "doc.request",
     "doc.resolved",
     "doc.save",
@@ -115,6 +123,8 @@ pub struct AppState {
     /// The benchmark `app.bench` started, while there is one: its motion, frames asked for, whether it is done and
     /// its frames as in `frames`.
     pub bench: Option<Value>,
+    /// The Plot dialog while it is open (`PlotDialog::report`): engine, machine, queue, estimate, passes, progress.
+    pub plot: Option<Value>,
 }
 
 /// The flags as this app spells them, for usage errors.
@@ -275,6 +285,7 @@ impl Control {
                     "frame_ms": state.frame_ms,
                     "frames": state.frames,
                     "bench": state.bench,
+                    "plot": state.plot,
                     "window": window,
                 })))
             }
@@ -510,6 +521,23 @@ fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value
                 .map(|(name, path, is_doc)| json!({ "name": name, "path": path, "document": is_doc }))
                 .collect();
             Ok(json!({ "file": p.file, "rev": p.rev, "projects_root": root, "documents": documents }))
+        }
+        "doc.plot_request" => {
+            let target = params.get("target").and_then(Value::as_str).unwrap_or("all");
+            let wait = std::time::Duration::from_secs_f64(params.get("wait").and_then(Value::as_f64).unwrap_or(30.0).clamp(0.0, 300.0));
+            let (rev, body) = crate::plotting::exact_request(doc, target, wait, None)?;
+            Ok(json!({ "rev": rev, "body": body }))
+        }
+        "doc.plan" => {
+            // Attaches only: an engine is never started from here.
+            let port = crate::engine::port();
+            let base = crate::engine::attached(port).ok_or_else(|| format!("no engine answers on port {port}"))?;
+            let target = params.get("target").and_then(Value::as_str).unwrap_or("all");
+            let wait = std::time::Duration::from_secs_f64(params.get("wait").and_then(Value::as_f64).unwrap_or(30.0).clamp(0.0, 300.0));
+            let (rev, mut body) = crate::plotting::exact_request(doc, target, wait, None)?;
+            body["target"] = json!(target);
+            let answer = crate::plotting::plan_request(&base, &body)?;
+            Ok(json!({ "rev": rev, "engine": base, "plan": answer }))
         }
         "doc.save" => file(doc, Command::Save { tag: 0 }),
         "doc.save_as" => {
