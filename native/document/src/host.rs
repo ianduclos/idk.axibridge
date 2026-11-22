@@ -174,6 +174,16 @@ pub struct Published {
     pub exact: Option<(u64, Drawing, State)>,
 }
 
+impl Published {
+    /// The exact drawing of the newest revision (or of an earlier state that draws the same, such
+    /// as the one before a Save As renamed the project), once the resolver has published it: the
+    /// drawing a plot hands over (stage 5). `None` while only a fast drawing is there.
+    pub fn exact_current(&self) -> Option<&Drawing> {
+        let (rev, drawing, drawn) = self.exact.as_ref()?;
+        (*rev == self.rev || same_drawing(drawn, &self.state)).then_some(drawing)
+    }
+}
+
 /// How the host runs.
 #[derive(Clone, Debug)]
 pub struct HostOptions {

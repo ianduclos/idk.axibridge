@@ -2293,13 +2293,207 @@ def step_document_open(run):
     return f"check-second opened as a document, then {FIXTURE} re-imported with its saved seed (7): the folder was never written"
 
 
+# -- plotting (native/DOCUMENT.md stage 5): the Plot dialog against the check's own engine, simulator only ------------
+
+PLOT_PROJECT = "check-plot"
+PEN_A = "Check pen A"
+PEN_B = "Check pen B"
+
+#: Python's plot document from a handed-over drawing, against `Session.plot_document()` on the same project loaded
+#: from its old folder, run in its own process on the check's isolated config.
+PARITY_SCRIPT = r"""
+import json, sys
+from fastapi.testclient import TestClient
+from axibridge.app import create_app
+from axibridge.session import session
+from axibridge.plot_handover import Handover, PlotHandover
+name, bodies = json.load(sys.stdin)
+dump = lambda d: [[l.id, l.name, l.color, [[p.filled, [list(q) for q in p.points]] for p in l.paths]] for l in d.layers]
+out = []
+with TestClient(create_app()) as client:
+    loaded = client.post('/api/project/load', json={'name': name, 'recovery_action': 'discard'})
+    assert loaded.status_code == 200, loaded.text
+    for body in bodies:
+        assert session.project.plot_options.reloop is False
+        mine = dump(Handover(PlotHandover.model_validate(body)).document())
+        theirs = dump(session.plot_document(body['target']))
+        first = next((i for i, (a, b) in enumerate(zip(mine, theirs)) if a != b), None)
+        out.append({'target': body['target'], 'equal': mine == theirs, 'layers': len(theirs), 'mine_layers': len(mine),
+                    'points': sum(len(p[1]) for l in theirs for p in l[3]), 'first_layer_differing': first})
+print(json.dumps(out))
+"""
+
+
+def stage5_parity(run, name):
+    """Every target of the open document (all, each layer, each pen pass): the plot document Python builds from the
+    request the app would send (`doc.plot_request`, unsent) equals `Session.plot_document()` on the folder `name`."""
+    project = run.engine.project()
+    targets = ["all"] + [l["id"] for l in project["layers"]] + sorted({f"pen:{l.get('pen_id') or ''}" for l in project["layers"]})
+    bodies = [run.call("doc.plot_request", {"target": t, "wait": 60})["body"] for t in targets]
+    repo = os.path.abspath(os.path.join(os.path.dirname(APP), "..", "..", "..", ".."))
+    env = dict(os.environ, AXIBRIDGE_CONFIG_DIR=run.config, AXIBRIDGE_NO_AUTOCONNECT="1")
+    done = subprocess.run([os.path.join(repo, ".venv", "bin", "python"), "-c", PARITY_SCRIPT], cwd=repo, env=env, input=json.dumps([name, bodies]),
+                          capture_output=True, text=True, timeout=300)
+    check(done.returncode == 0, f"the parity script failed: {done.stderr[-800:]}")
+    results = json.loads(done.stdout.strip().splitlines()[-1])
+    differ = [r for r in results if not r["equal"]]
+    check(not differ, f"handed-over plot document differs from Session.plot_document() for {differ}")
+    return len(results), sum(r["points"] for r in results if r["target"] == "all")
+
+
+def plot_state(run):
+    return run.inspect().get("plot")
+
+
+def dialog_button(state, label):
+    found = in_dialog(state, label)
+    check(found, f"no `{label}` button in the Plot dialog")
+    return found[0]
+
+
+def wait_plot(run, what, probe, timeout=30.0):
+    def ready():
+        p = plot_state(run)
+        return p if p and probe(p) else None
+    return wait(what, ready, timeout, every=0.1)
+
+
+def job_idle(run):
+    return run.python.get("/api/state")["machine"]["job_state"] == "idle"
+
+
+def step_plot(run):
+    """The Plot dialog on the check's own engine, simulator only: the estimate, a two-pen drawing through the guided
+    queue (progress, Pause and Resume, the dialog that will not close mid-job, the pen swap, the end), the drawing
+    changed after its estimate (estimated again, nothing sent), and a drawing with points outside the bed refused.
+    Then stage 5's check: the handed-over plot document equals `Session.plot_document()` on the same folder."""
+    python = run.python
+    # Safety first: only the check's own engine, on its temporary port, with the simulator.
+    check(run.engine_port != USER_PORT and run.python_proc is not None and run.python_proc.poll() is None, "not the check's own engine")
+    check(any(f"--port {run.engine_port}" in command_line(pid) for pid in listeners(run.engine_port)), "the engine on the port is not the check's")
+    python.request("POST", "/api/backend/select", {"backend": "simulator"})
+    python.request("POST", "/api/connect", {})
+    status = python.get("/api/state")["machine"]
+    check(status["backend"] == "simulator" and status["connected"] and (status.get("connect_info") or {}).get("port") == "virtual",
+          f"not the simulator: {status}")
+    # Stage 5 on the walk's fixture (open now, clean): every target, no motion.
+    run.call("app.command", {"id": "axibridge.open", "params": {"name": FIXTURE}})
+    run.settled(lambda s: s["project"] == FIXTURE, "the fixture open")
+    fixture_targets, fixture_points = stage5_parity(run, FIXTURE)
+    # A two-pen drawing, built on the engine and saved as an old folder, opened as a document.
+    python.request("POST", "/api/project/new", {"recovery_action": "discard"})
+    pens = [python.request("POST", "/api/pens", {"name": name, "color": color, "barrel_diameter_mm": 10.0}) for name, color in ((PEN_A, "#2050c0"), (PEN_B, "#c02050"))]
+    ids = []
+    for (w, h, x, y), pen in zip(((40, 30, 40, 40), (30, 20, 120, 60)), pens):
+        layer = python.request("POST", "/api/layers/generate", {"module": "rectangle", "params": {"width": w, "height": h, "filled": False}})
+        python.request("PATCH", f"/api/layers/{layer['id']}", {"pen_id": pen["id"], "transform": {"a": 1, "b": 0, "c": 0, "d": 1, "e": x, "f": y}})
+        ids.append(layer["id"])
+    python.request("PUT", "/api/params/simulator", {"time_scale": 1.0})
+    python.request("POST", "/api/project/save", {"name": PLOT_PROJECT})
+    run.call("app.command", {"id": "axibridge.open", "params": {"name": PLOT_PROJECT}})
+    run.settled(lambda s: s["project"] == PLOT_PROJECT, "the plot project open")
+    plot_targets, _ = stage5_parity(run, PLOT_PROJECT)
+    # doc.plan: the estimate through the control channel, read-only.
+    planned = run.call("doc.plan", {"wait": 60})
+    check(planned["engine"] == python.base and len(planned["plan"]["passes"]) == 2, f"doc.plan: {str(planned)[:300]}")
+    check(job_idle(run), "doc.plan moved the machine")
+    check(not any(m in run.call("methods") for m in ("doc.plot", "doc.start", "plot.start")), "a control method that starts motion")
+    # The dialog: opening it estimates and starts nothing.
+    run.call("app.command", {"id": "axibridge.plot"})
+    p = wait_plot(run, "the estimate in the dialog", lambda p: p["queue"] == "Ready(0)" and p["plan"] and p["machine"], timeout=60)
+    check(p["engine"] == python.base and not p["started_engine"], f"the dialog is not on the check's engine: {p['engine']} started={p['started_engine']}")
+    check(p["machine"]["backend"] == "simulator" and p["machine"]["connected"], f"machine: {p['machine']}")
+    passes = p["plan"]["passes"]
+    check([x["name"] for x in passes] == [PEN_A, PEN_B] and [x["target"] for x in passes] == [f"pen:{pen['id']}" for pen in pens], f"passes: {passes}")
+    check(p["plan"]["total"] > 0 and not p["plan"]["warnings"], f"estimate: {p['plan']['total']} s, warnings {p['plan']['warnings']}")
+    check(job_idle(run), "opening the dialog moved the machine")
+    state = run.settled(lambda s: in_dialog(s, "Start pass 1"), "Start pass 1 on screen")
+    run.shot("plot-estimate")
+    # Pass 1: Start, progress, Pause, Resume, a close refused, the end.
+    run.click(*centre(dialog_button(state, "Start pass 1")))
+    p = wait_plot(run, "pass 1 progress", lambda p: p["queue"] == "Running(0)" and p["progress"] and (p["progress"].get("progress") or 0) > 0.05, timeout=30)
+    run.shot("plot-pass-1")
+    state = run.inspect()
+    run.click(*centre(dialog_button(state, "Pause")))
+    wait_plot(run, "paused", lambda p: (p["machine"] or {}).get("job_state") == "paused", timeout=10)
+    held = python.get("/api/state")["machine"]["position"]
+    time.sleep(0.6)
+    check(python.get("/api/state")["machine"]["position"] == held, "the pen moved while paused")
+    state = run.inspect()
+    run.click(*centre(dialog_button(state, "Close")))
+    time.sleep(0.3)
+    check(plot_state(run) is not None, "the dialog closed while a job ran")
+    run.key("Escape")
+    time.sleep(0.3)
+    check(plot_state(run) is not None, "Escape closed the dialog while a job ran")
+    run.click(*centre(dialog_button(run.inspect(), "Resume")))
+    # A short pass may finish before the dialog is read again: plotting, or already done.
+    wait_plot(run, "plotting again", lambda p: (p["machine"] or {}).get("job_state") == "plotting" or p["queue"] == "Ready(1)", timeout=10)
+    p = wait_plot(run, "pass 1 finished and the pen swap asked", lambda p: p["queue"] == "Ready(1)" and (p["machine"] or {}).get("job_state") == "idle", timeout=120)
+    check(job_idle(run), "the machine is not idle after pass 1")
+    state = run.settled(lambda s: any(PEN_B in t["text"] and "Swap the pen" in t["text"] for t in s["texts"]), "the pen swap asked for")
+    run.shot("plot-swap-pen")
+    time.sleep(1.0)
+    check(job_idle(run), "pass 2 started without a click")
+    # Pass 2, after the swap: its own click.
+    run.click(*centre(dialog_button(state, "Start pass 2")))
+    wait_plot(run, "pass 2 running", lambda p: p["queue"] == "Running(1)", timeout=15)
+    p = wait_plot(run, "all passes done", lambda p: p["queue"] == "Done" and (p["machine"] or {}).get("job_state") == "idle", timeout=120)
+    sent = [line for line in p["log"] if line.startswith("Pass ") and "sent" in line]
+    check(len(sent) == 2, f"passes sent: {sent}")
+    run.shot("plot-done")
+    # Stop: the queue starts over from pass 1 by Estimate again, and a stopped pass ends it.
+    run.click(*centre(dialog_button(run.inspect(), "Estimate again")))
+    wait_plot(run, "estimated again", lambda p: p["queue"] == "Ready(0)" and p["plan"], timeout=60)
+    state = run.settled(lambda s: in_dialog(s, "Start pass 1"), "Start pass 1 on screen")
+    run.click(*centre(dialog_button(state, "Start pass 1")))
+    wait_plot(run, "pass 1 running again", lambda p: p["queue"] == "Running(0)" and p["progress"] and (p["progress"].get("progress") or 0) > 0.02, timeout=30)
+    run.click(*centre(dialog_button(run.inspect(), "Stop")))
+    p = wait_plot(run, "the stopped pass ending the queue", lambda p: p["queue"].startswith("Halted") and (p["machine"] or {}).get("job_state") == "idle", timeout=30)
+    check("stopped" in p["queue"] and job_idle(run), f"after Stop: {p['queue']}")
+    time.sleep(1.0)
+    check(job_idle(run), "a pass started after Stop")
+    run.shot("plot-stopped")
+    run.click(*centre(dialog_button(run.inspect(), "Close")))
+    wait("the dialog closed", lambda: plot_state(run) is None, timeout=5)
+    # Points outside the bed: an agent moves the first pen's layer past x = 300; the estimate warns, then the change
+    # after the estimate is caught (estimated again, nothing sent), then Start is refused by the engine.
+    run.engine.request("PATCH", f"/api/layers/{ids[0]}", {"transform": {"a": 1, "b": 0, "c": 0, "d": 1, "e": 280, "f": 40}})
+    run.call("app.command", {"id": "axibridge.plot"})
+    p = wait_plot(run, "the estimate of the drawing off the bed", lambda p: p["queue"] == "Ready(0)" and p["plan"], timeout=60)
+    check(any("outside the bed" in w for w in p["plan"]["warnings"]), f"no bed warning: {p['plan']['warnings']}")
+    rev = p["plan"]["rev"]
+    run.engine.request("PATCH", f"/api/layers/{ids[1]}", {"name": "renamed after the estimate"})
+    wait("the agent's edit in the document", lambda: run.engine.rev() != rev, timeout=10)
+    state = run.settled(lambda s: in_dialog(s, "Start pass 1"), "Start pass 1 on screen")
+    run.click(*centre(dialog_button(state, "Start pass 1")))
+    p = wait_plot(run, "estimated again after the change", lambda p: p["queue"] == "Ready(0)" and p["plan"] and p["plan"]["rev"] != rev, timeout=60)
+    check(any("changed since the estimate" in line for line in p["log"]), f"log: {p['log']}")
+    check(job_idle(run), "a changed drawing was sent")
+    state = run.settled(lambda s: in_dialog(s, "Start pass 1"), "Start pass 1 on screen again")
+    run.click(*centre(dialog_button(state, "Start pass 1")))
+    p = wait_plot(run, "the engine's refusal", lambda p: any(line.startswith("Refused:") for line in p["log"]), timeout=30)
+    refusal = next(line for line in p["log"] if line.startswith("Refused:"))
+    check("outside the bed" in refusal and "nothing was sent" in refusal, f"refusal: {refusal}")
+    check(p["queue"] == "Ready(0)" and job_idle(run), f"after the refusal: {p['queue']}, machine {python.get('/api/state')['machine']['job_state']}")
+    state = run.settled(lambda s: any(t["text"].startswith("Refused:") for t in s["texts"]), "the refusal on screen")
+    run.shot("plot-refused")
+    run.click(*centre(dialog_button(state, "Close")))
+    wait("the dialog closed", lambda: plot_state(run) is None, timeout=5)
+    return (f"stage 5: handed-over plot document = Session.plot_document() on {fixture_targets} fixture targets ({fixture_points} points) "
+            f"and {plot_targets} plot-project targets; simulator: 2 passes queued with a pen swap, paused and resumed, close refused mid-job, "
+            f"a third pass stopped (queue ended); "
+            f"changed drawing re-estimated, not sent; off the bed refused: `{refusal[:90]}`")
+
+
 DOCUMENT_STEPS = {
     "14 file basics and live sync": [("14 document: agent edit, unkept", step_document_file),
                                      ("14b agents through the MCP native target", step_agent),
                                      ("14c replay on the engine, compared", step_document_replay),
                                      ("14d document: save, reopen, undo, recovery", step_document_save_reopen),
                                      ("14e pen tools: pen, bend, undo, draw, save and reopen", step_pen_tools)],
-    "15 open another project": [("15 document: open another, re-import", step_document_open)],
+    "15 open another project": [("15 document: open another, re-import", step_document_open),
+                                ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot)],
     "g open project": [("g document: open another, re-import", step_document_open)],
 }
 

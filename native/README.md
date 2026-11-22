@@ -49,6 +49,15 @@ package (`DOCUMENT.md` section D). The window starts on a new document and `--op
   draws some layers differently (a module changed since), those layers keep their saved drawing
   and the status bar says so until they are edited or View > Update Drawing is chosen.
 
+- **Plot (File > Plot…, document mode; stage 5 of `DOCUMENT.md`):** a plain dialog over the Python engine the window
+  attaches to on its port (2942 unless `--port`), or starts as engine mode would. It shows the machine (backend,
+  connected, job), the estimate of the document's exact drawing from `/api/plan/document` with its warnings, and the
+  pass list, one per pen in pass order. Nothing moves until Start is clicked in the dialog; a drawing with several
+  pens runs as a guided queue (each pass, then the pen swap, then another click). Pause, Resume and Stop follow the
+  engine's event stream; refusals show as the engine words them. The dialog does not connect the machine (the web
+  app's Machine panel does) and does not close while a job runs. `doc.plot_request` and `doc.plan` show the request
+  and its estimate to a script; no control method starts motion. Report: `app/PLOT-RESULTS.md`.
+
 `--engine` (or `--url`) is the old way: the window edits the Python engine's project over
 HTTP, as described below. Agents reach a document-mode window through the control channel's
 `doc.*` methods (`src/control.rs`, including `doc.save`, `doc.save_as`, `doc.open`, `doc.new`

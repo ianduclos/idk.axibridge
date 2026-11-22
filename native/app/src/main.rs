@@ -29,6 +29,7 @@ mod lines;
 mod local;
 mod ops;
 mod pen;
+mod plotting;
 mod prompt;
 mod server;
 
@@ -109,6 +110,10 @@ pub enum AppCmd {
     /// Document mode: opens a document or an old project folder anywhere, through the macOS panel.
     #[command(label = "Open Other Location…")]
     OpenOther,
+    /// Document mode: the Plot dialog (`plotting.rs`): the machine, the estimate, the passes and Start. Opening it
+    /// starts nothing on the machine.
+    #[command(label = "Plot…")]
+    Plot,
     /// Dissolves the selected groups (the web app's Cmd+Shift+G).
     #[command(label = "Ungroup", default = "Cmd+Shift+G")]
     Ungroup,
@@ -219,6 +224,9 @@ struct Scene {
     subtract: bool,
     /// The tool rail's remembered tools (one per slot here, so nothing to remember yet).
     rail_last: craft::ui::rails::LastUsed<pen::Tool>,
+    /// Document mode: the Plot dialog while it is open, and Plot… asked for (opened on the next pass).
+    plot_dialog: Option<plotting::PlotDialog>,
+    plot_wanted: bool,
 }
 
 impl Scene {
@@ -573,6 +581,8 @@ impl ShellApp for App {
             commands = commands.state(command, on(any));
         }
         commands = commands.state(AppCmd::Ungroup, on(group)).state(AppCmd::NewLayer, on(matches!(self.phase, Phase::Ready(_))));
+        let document = matches!(&self.phase, Phase::Ready(state) if state.scene.is_document());
+        commands = commands.state(AppCmd::Plot, on(document));
         let (tool, repeat, subtract) = match &self.phase {
             Phase::Ready(state) => (state.scene.tool, state.scene.repeat, state.scene.subtract),
             _ => (pen::Tool::Select, false, false),
@@ -613,6 +623,7 @@ impl ShellApp for App {
                 Some(AppCmd::Ungroup) => scene.ungroup_selection(),
                 Some(AppCmd::RefreshDrawing) => scene.refresh_drawing(),
                 Some(AppCmd::OpenOther) => scene.ask_open_other(),
+                Some(AppCmd::Plot) => scene.plot_wanted = true,
                 Some(AppCmd::ToolSelect) => scene.set_tool(pen::Tool::Select),
                 Some(AppCmd::ToolPen) => scene.set_tool(pen::Tool::Pen),
                 Some(AppCmd::ToolDraw) => scene.set_tool(pen::Tool::Draw),
@@ -649,7 +660,10 @@ impl ShellApp for App {
     /// engine checkpoints the project for recovery, and an owned engine is then stopped. The
     /// framework quits the app after a `Close`, without returning from `run`.
     fn close_requested(&mut self) -> CloseDecision {
+        // Document mode: an engine this window started for a plot is not stopped mid-job.
+        let plotting = self.base.is_none() && engine::owned_base().is_some_and(|base| engine::plot_running(&base));
         let refusal = match self.base.as_deref() {
+            _ if plotting => Some("A plot is running. Stop it before closing.".to_owned()),
             Some(base) if engine::owns() && engine::plot_running(base) => Some("A plot is running. Stop it before closing.".to_owned()),
             Some(base) if !self.close_warned => {
                 let failed = engine::checkpoint(base).err();
@@ -766,6 +780,7 @@ impl ShellApp for App {
                 browser::show(ui, &mut state.scene);
                 prompt::show(ui, &mut state.scene);
                 file::show(ui, &mut state.scene);
+                plotting::show(ui, &mut state.scene);
                 state.scene.sync_when_idle(ui.ctx());
                 state.scene.store_when_released(ui.ctx());
                 // An Open panel needs no parent window; it shows free-standing on macOS.
@@ -834,6 +849,7 @@ impl ShellApp for App {
                     frame_ms: frame[0],
                     frames: self.frames.iter().copied().collect(),
                     bench: self.bench.as_ref().map(Bench::report),
+                    plot: scene.plot_dialog.as_ref().map(plotting::PlotDialog::report),
                 });
             }
             control.pass_ended(ui.ctx());
@@ -923,6 +939,8 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
                 Node::Separator,
                 item(AppCmd::Save.into()),
                 item(AppCmd::SaveAs.into()),
+                Node::Separator,
+                item(AppCmd::Plot.into()),
                 Node::Separator,
                 item(AppCmd::Reload.into()),
             ],
@@ -1131,6 +1149,8 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             knife: pen::KnifeTool::default(),
             subtract: false,
             rail_last: craft::ui::rails::LastUsed::default(),
+            plot_dialog: None,
+            plot_wanted: false,
         },
     }
 }
@@ -1244,6 +1264,7 @@ fn main() -> eframe::Result {
     let value = |flag: &str| args.iter().position(|arg| arg == flag).and_then(|at| args.get(at + 1)).cloned();
     let url = value("--url");
     let port = value("--port").and_then(|port| port.parse().ok()).unwrap_or(engine::PORT);
+    engine::set_port(port);
     let screenshot = value("--screenshot").map(|path| (path, 0));
     let close_after = value("--close-after").and_then(|frames| frames.parse().ok());
     let select = value("--select");
