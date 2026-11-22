@@ -204,3 +204,135 @@ Python with a Gesture Studies, a magnetic field and a rectangle layer:
 - The bundle (`bundle.sh`) was not rebuilt. The door finds `.venv` through the checkout the
   binary was built in, as the engine does.
 - `check.py` has no door step yet (it passes unchanged, row 8b); its door path comes with part 3.
+
+## Part 2: Territory in Rust (2026-11-22)
+
+### What was built, file by file
+
+All new files apart from two `mod` lines in `native/engine/src/lib.rs` (+5). No existing engine
+module, no registry entry and no Python file changed. The engine registers no new module id: a
+Territory layer stays the `territory` source, which replays kept strokes (choices made, 1).
+
+- `native/engine/src/jsmath.rs`: JavaScript's `Math` as V8 (node 23.11, arm64) computes it.
+  - Why it exists: Rust's `sin`, `exp`, `atan2` and the rest (the macOS libm) differ from V8
+    in the last bit on 3 to 18 % of inputs. JS itself, with sin, cos, exp, log, atan2, pow and
+    tanh nudged by one ulp on 5 % of calls, changed a dense sheet's stroke count from 803 to
+    768, so those last bits matter.
+  - What it is: V8 runs fdlibm compiled by clang, which fuses `a*b + c` within an expression
+    into one FMA on arm64. Found by testing: plain fdlibm misses V8's `exp` on 77 of 400,000
+    inputs, the fused version on none. The functions are fdlibm 5.3 transcribed from OpenJDK
+    21's `FdLibm.java` (in the local JDK's `src.zip`) with those contractions: `sin`, `cos`
+    (medium-range reduction), `exp`, `expm1`, `log`, `atan`, `atan2`, `tanh`, `pow`.
+  - Also: V8's `Math.hypot` (scaled, Kahan-summed: it is not `sqrt(a*a + b*b)`), `Math.round`,
+    `Math.min`/`max` with JS's NaN and -0 rules, `Math.sign`, `ToInt32`/`ToUint32`.
+- `native/engine/src/territory/` (about 6,300 lines), the meander engine:
+  - `mod.rs`: `Recipe` and its JSON (the `TerritoryRecipe` shape), `DIALS` (the bench's table),
+    `run(recipe)`, which returns the strokes the worker returns, `kept_strokes` (Keep's
+    Float32 pack, RDP at 0.05 mm, rounding to 0.01 mm) and `ink_mm`;
+  - `base.rs`: mulberry32 and `rngFor`, `noise1`, polyline helpers, the ink `Sheet`, `chamfer`,
+    `isolines`, cores (`randomSheet`, `makeCore`, `resolveCores`), the v2 camp fields (`add`,
+    `sub`, `labels`, `contours`, the arrival loop), the hand (`catmullRom`, `makeHands`,
+    `handLine`), the contour graph, and `v8_sort` (V8's sort call for call: the first run,
+    then binary insertion);
+  - `channels.rs`: meander M1 (`activityField`, `workMap`, `chainGraph`, `seedChannels` with
+    the second river and its sprouts, `noiseWalk`, `wiggle`, `uncoil`, `curvatureOf`,
+    `migrate` with necks, cutoffs, captures and the reversal);
+  - `bundle.rs`: M2 (`bundleGeom` with the tangle zones, `hookFrom`, χ and `junc`);
+  - `draw.rs`: the meander body (present bundles, the two passes of χ, strands and their
+    hooks, accents, the search register, the M3 history with the tree-ring guard, oxbows and
+    abandoned reaches) and the `put` pen;
+  - `bridges.rs`: round 3's fillet and continuation bridges with their echoes;
+  - `density.rs`: meander 4 and 5 (`noise2`, `chamferLab`, `densityPass` with its continue,
+    ribbons, slash, wedges, fans, surprise, the z-mask, tone, facets, voids and the ground's
+    scrubs; and `growField`'s echo trains).
+- `native/engine/src/bin/territory-run.rs`: the engine on a list of recipes, writing binary
+  strokes (for the parity check and timing).
+- `native/engine/parity/territory.py`: the check.
+  - The JS side is node running the bench worker's own call (`randomSheet`, then
+    `runTerritory` with the worker's `BASE`; the Version 8 fill drops `planes` and `mutate`).
+  - A case passes when the stroke count and every stroke's point count are equal and every
+    point is within 0.05 mm of its twin.
+  - `--math` checks `jsmath` against V8 on 400,000 inputs per function, through an ignored
+    cargo test (`jsmath::tests::v8_compare`).
+
+What is not ported, because the bench never reaches it: the v2 arrival's own pursuit lines and
+the occupancy and distance fields they use (they never feed the meander drawing, which reads
+only the camp fields), the organic, volume and v5 renders, the found window (`window` is 0), the
+white channel (`white` is 0), and the metrics the JS gathers alongside (`meanderRecipe`, the
+tangle metric, the accent spreads, the density `info`). None of those draws random numbers or
+feeds back into the strokes.
+
+### Commands run, with results
+
+| # | Command | Result |
+|---|---|---|
+| 1 | `.venv/bin/python native/engine/parity/territory.py --quick` (the first run of the port) | 8/8 within 0.05 mm, same strokes, 1 bit-identical, largest deviation 5.86e-14 mm |
+| 2 | `.venv/bin/python native/engine/parity/territory.py` | **88/88 within 0.05 mm with the same strokes, 10 bit-identical; largest deviation 4.45e-13 mm**. JS 23.8 s, Rust 6.0 s in all |
+| 3 | `.venv/bin/python native/engine/parity/territory.py --math` | sin, cos: 38 mismatches of 400,000, none below \|x\| = 136. exp, log, tanh, atan2, hypot: 0. pow: 18,815 (4.7 %) |
+| 4 | `cargo test --release` (native/engine) | 70 passed, 1 ignored (the V8 comparison, which needs node's file) |
+| 5 | `.venv/bin/python native/engine/parity/parity.py` | `ALL BIT-IDENTICAL`, exit 0 (every ported module as before) |
+| 6 | `cargo check --release` (native/document) | clean |
+
+The 88 cases:
+- 12 seeds on the default dials;
+- 4 seeds dense (density 1, continue 1, slash 1, surprise 1, ink 60) in both fills;
+- every one of the 15 dials alone at its low and its high bound, on a calm sheet (seed 13) and
+  a dense one (seed 31);
+- 8 recipes drawn from the bench's Surprise ranges with a fixed seed, 30 % in the Version 8
+  fill.
+
+They run from 20 to 1,116 strokes per sheet.
+
+Speed, one sheet, single thread, the machine shared with another build:
+- Rust: 34 to 109 ms (calm sheets 34 to 70, dense 54 to 109).
+- JS: 137 to 379 ms.
+- Rust is about 4× faster. On these runs, a dial redraw in the bench is one sheet.
+
+### Where it is not bit-identical, and why
+
+78 of the 88 cases differ from the JS in the last bits of some coordinates. Every difference is
+below 4.5e-13 mm, and the strokes are always the same.
+- **The cause is `Math.pow`.** V8's pow is neither fdlibm's (with or without FMA), nor the
+  platform's, nor `exp(y log x)`. It differs from fdlibm by one ulp on 4.7 % of inputs,
+  uniformly across ranges, and I could not find V8's algorithm offline. The engine calls `pow`
+  about 20,000 times on a dense sheet:
+  - strand profiles (`pow(·, 1.5)`, `pow(·, 0.8)`);
+  - the tone stretch's search (`pow(p, gm)`);
+  - `pow(eps, 8)`;
+  - wedge spacing.
+  A one-ulp change there moves coordinates by about 1e-13 mm. It could flip a branch only if
+  a random draw fell within one ulp of a threshold, which did not happen in 88 cases.
+- `sin` and `cos` differ from V8 only beyond |x| = 136 (38 of 400,000 inputs, cause
+  unknown). The engine never passes more than 14, so this is not a source.
+- Everything else runs the same operation in the same order: the V8 math functions above,
+  values rounded to f32 wherever the JS stores them in a Float32Array, V8's sort (its call
+  order matters for the accents' random comparator and for the history's tie rule), and
+  evaluation order wherever several random draws sit in one expression.
+
+### Choices made
+
+1. **The kept layer stays the `territory` source with frozen strokes and the recipe**, as the
+   web bench keeps it. There is no new module id in the registry: the Python registry has no
+   generating `territory` module, so a Rust-only generator would have no Python twin for
+   `parity.py` to check, and the web app could not regenerate such a layer. `kept_strokes`
+   reproduces the bench's Keep (Float32, RDP at 0.05 mm, rounding to 0.01 mm), so a layer
+   kept in the native bench replays in the web app and on the Pi.
+2. **Exactness by the same operations, not by tolerance alone.** The brief allows 0.05 mm,
+   but the ulp experiment showed the dense sheets are chaotic. Matching V8's math made the
+   strokes equal everywhere, which is what "the same paths present" needs.
+3. The metrics and the paths the bench cannot reach are left out (listed above).
+4. `jsmath` is a general engine module (`src/jsmath.rs`), not part of the territory
+   directory: the other client-engine benches, when they come to Rust, will need it too.
+
+### What Ian should try by hand
+
+Nothing yet. The Rust engine has no window until part 3's bench. The quickest look is
+`parity/territory.py --quick`, which prints both engines' stroke counts and times per sheet.
+
+### Unverified
+
+- Seeds and recipes outside the 88 cases. A pow-driven branch flip remains possible in
+  principle; the check would show it as a FAIL with "strokes N JS vs M Rust".
+- Other machines' node: V8's `sin` and `cos` on x86 or other V8 versions may not match this
+  arm64 build. The kept strokes are the contract, so a layer never depends on this.
+- `pow` stays unexplained (see above).

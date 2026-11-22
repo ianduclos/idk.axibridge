@@ -20,6 +20,9 @@
 //! * [`svg`]       the project folder's SVG reader (`svg_io.doc_from_svg` on snapshot SVGs)
 //! * [`tween`]     tween layers (`tween.materialize`, `Session._materialize_tweens`)
 //! * [`project`]   a project folder: load (`project_io.load_project`) and resolve (`Session.resolved`)
+//! * [`jsmath`]    JavaScript's `Math` as V8 computes it (for ports of the bench engines)
+//! * [`territory`] the Territory bench's meander engine, ported from its JavaScript (checked
+//!                 against node within 0.05 mm, not bit for bit: `parity/territory.py`)
 
 pub mod cache;
 pub mod compose;
@@ -28,6 +31,7 @@ pub mod fasthash;
 pub mod geom;
 pub mod image;
 pub mod io;
+pub mod jsmath;
 pub mod marching;
 pub mod modules;
 pub mod noise;
@@ -38,6 +42,7 @@ pub mod pyrandom;
 pub mod registry;
 pub mod sha256;
 pub mod svg;
+pub mod territory;
 pub mod tolerance;
 pub mod tween;
 
