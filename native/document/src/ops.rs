@@ -1250,3 +1250,101 @@ fn delete_layers_in(p: &mut State, ids: &[String], cascade: bool) -> Result<Vec<
 pub fn geometry_of(p: &State, id: &str) -> Option<Geo> {
     p.geometry.get(id).cloned()
 }
+
+/// The native pen tools' gestures as the app sends them (native/app/src/pen.rs): each is one of the operations
+/// above, never one of its own, and each gesture is one undo step.
+#[cfg(test)]
+mod pen_tests {
+    use super::*;
+
+    fn obj(v: Value) -> Obj {
+        v.as_object().cloned().unwrap()
+    }
+
+    fn corner(x: f64, y: f64) -> Value {
+        json!({"x": x, "y": y, "in_handle": null, "out_handle": null, "join": "corner"})
+    }
+
+    fn sub(anchors: Vec<Value>, closed: bool) -> Value {
+        json!({"anchors": anchors, "closed": closed})
+    }
+
+    fn empty() -> Document {
+        Document::new(State::from_python_json(&json!({"name": "pen"})).unwrap())
+    }
+
+    fn points(d: &Document, id: &str) -> usize {
+        d.state().geometry[id].paths.iter().map(|p| p.points.len()).sum()
+    }
+
+    #[test]
+    fn a_path_a_bend_and_a_continued_line_are_one_undo_step_each() {
+        let mut d = empty();
+        let three = sub(vec![corner(20.0, 20.0), corner(80.0, 20.0), corner(80.0, 70.0)], false);
+        // A finished path with nothing selected: a new pen layer, placed as drawn.
+        let added = d.add_generator_layer("pen", &obj(json!({"subpaths": [three.clone()]}))).unwrap();
+        let id = added.select.unwrap()[0].clone();
+        assert_eq!(transform(&d.state().layers[0]), Affine::IDENTITY);
+        let straight = points(&d, &id);
+        assert_eq!(straight, 3, "three corners flatten to their three anchors");
+        let rev = d.rev();
+        // A bend: the coalesced run of one gesture, live on every move.
+        for k in 1..=5 {
+            let bent = json!({"x": 80.0, "y": 20.0, "in_handle": [-4.0 * k as f64, -6.0], "out_handle": [4.0 * k as f64, 6.0], "join": "symmetric"});
+            let params = obj(json!({"subpaths": [sub(vec![corner(20.0, 20.0), bent, corner(80.0, 70.0)], false)], "flatten_tol": 0.05}));
+            d.regenerate(&id, Some(params), Coalesce::Token("pen-1".into())).unwrap();
+        }
+        assert_eq!(d.rev(), rev + 5, "every move is a revision");
+        assert!(points(&d, &id) > straight, "the bend is a curve");
+        // A second gesture is a step of its own.
+        let moved = obj(json!({"subpaths": [sub(vec![corner(25.0, 20.0), corner(80.0, 20.0), corner(80.0, 70.0)], false)]}));
+        d.regenerate(&id, Some(moved), Coalesce::Token("pen-2".into())).unwrap();
+        d.undo().unwrap();
+        assert!(points(&d, &id) > straight, "undo takes back the move, not the bend");
+        d.undo().unwrap();
+        assert_eq!(points(&d, &id), straight, "one undo takes back the whole bend");
+        d.undo().unwrap();
+        assert!(d.state().layers.is_empty(), "undo to nothing");
+        assert!(!d.can_undo());
+        d.redo().unwrap();
+        d.redo().unwrap();
+        assert!(points(&d, &id) > straight, "redo brings the bend back whole");
+        // Continuing the line (its subpath replaced, closed) and a path appended: one step each, no coalesce.
+        let closed = sub(vec![corner(20.0, 20.0), corner(80.0, 20.0), corner(80.0, 70.0), corner(20.0, 70.0)], true);
+        d.regenerate(&id, Some(obj(json!({"subpaths": [closed.clone()]}))), Coalesce::No).unwrap();
+        assert!(d.state().geometry[&id].paths[0].filled, "a closed subpath is a filled path");
+        let two = obj(json!({"subpaths": [closed, sub(vec![corner(100.0, 100.0), corner(150.0, 120.0)], false)]}));
+        d.regenerate(&id, Some(two), Coalesce::No).unwrap();
+        assert_eq!(d.state().geometry[&id].paths.len(), 2);
+        d.undo().unwrap();
+        assert_eq!(d.state().geometry[&id].paths.len(), 1);
+    }
+
+    #[test]
+    fn a_stroke_appended_to_a_drawing_layer_is_one_undo_step() {
+        let mut d = empty();
+        let stroke = |y: f64| json!([[10.0, y, 0.0], [40.0, y + 5.0, 0.12], [70.0, y, 0.31]]);
+        let added = d.add_generator_layer("drawing", &obj(json!({"strokes": [stroke(30.0)]}))).unwrap();
+        let id = added.select.unwrap()[0].clone();
+        assert_eq!(d.state().geometry[&id].paths.len(), 1);
+        let mut params = obj(d.state().layers[0]["source"]["params"].clone());
+        params.insert("strokes".into(), json!([stroke(30.0), stroke(60.0)]));
+        d.regenerate(&id, Some(params), Coalesce::No).unwrap();
+        assert_eq!(d.state().geometry[&id].paths.len(), 2);
+        d.undo().unwrap();
+        assert_eq!(d.state().geometry[&id].paths.len(), 1, "undo takes back one stroke");
+    }
+
+    #[test]
+    fn a_refused_pen_edit_leaves_no_step() {
+        let mut d = empty();
+        let added = d.add_generator_layer("pen", &obj(json!({"subpaths": [sub(vec![corner(1.0, 1.0), corner(2.0, 2.0)], false)]}))).unwrap();
+        let id = added.select.unwrap()[0].clone();
+        let rev = d.rev();
+        let bad = obj(json!({"subpaths": [{"anchors": [{"x": 1.0}], "closed": false}]}));
+        assert!(d.regenerate(&id, Some(bad), Coalesce::Token("pen-9".into())).is_err());
+        assert_eq!(d.rev(), rev);
+        d.undo().unwrap();
+        assert!(d.state().layers.is_empty(), "the refused edit made no step");
+    }
+}

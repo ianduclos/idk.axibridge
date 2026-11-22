@@ -403,6 +403,26 @@ G = lambda i: T("group", i)  # noqa: E731
 MOVE = {"a": 1, "b": 0, "c": 0, "d": 1, "e": 7.5, "f": -2.25}
 TURN = {"a": 0.0, "b": 1.0, "c": -1.0, "d": 0.0, "e": 150, "f": 20}
 
+def _corner(x, y):
+    return {"x": x, "y": y, "in_handle": None, "out_handle": None, "join": "corner"}
+
+
+def bent(k):
+    """The middle anchor of PEN3 with symmetric arms `k` steps long: one frame of a bend drag."""
+    middle = {"x": 80.5, "y": 20.25, "in_handle": [-4.0 * k, -6.5], "out_handle": [4.0 * k, 6.5], "join": "symmetric"}
+    return {"anchors": [_corner(20.5, 20.25), middle, _corner(80.5, 70.75)], "closed": False}
+
+
+PEN3 = {"anchors": [_corner(20.5, 20.25), _corner(80.5, 20.25), _corner(80.5, 70.75)], "closed": False}
+PEN3_MOVED = {"anchors": [_corner(25.5, 20.25), _corner(80.5, 20.25), _corner(80.5, 70.75)], "closed": False}
+PEN4_CLOSED = {"anchors": [_corner(20.5, 20.25), _corner(80.5, 20.25), _corner(80.5, 70.75), _corner(20.5, 70.75)], "closed": True}
+PEN2 = {"anchors": [_corner(100.5, 100.25), _corner(150.5, 120.75)], "closed": False}
+
+
+def STROKE(y):  # noqa: N802
+    return [[10.5, y, 0.0], [40.5, y + 5.5, 0.125], [70.5, y, 0.3125]]
+
+
 SCRIPTS: dict[str, tuple[str, list]] = {
     # row 1, 11: patch_layer
     "patch-basic": ("earlobe", [
@@ -530,6 +550,19 @@ SCRIPTS: dict[str, tuple[str, list]] = {
         {"op": "reorder_layers", "ids": ["@1", "@0"]},                          # refused: not every id
         {"op": "undo"}, {"op": "redo"}, {"op": "undo"},
         {"op": "reorder_layers", "ids": ["@0", "@2", "@1", "@3", "@5", "@4"]},
+    ]),
+    # the native pen tools' gestures (native/app/src/pen.rs): a new pen layer, a bend as one coalesced run, a move
+    # as another, a continued line closed, a path appended; a drawing layer and a stroke appended
+    "pen-gestures": ("family", [
+        {"op": "add_generator_layer", "module": "pen", "params": {"subpaths": [PEN3]}},
+        *[{"op": "regenerate", "id": "@-1", "params": {"subpaths": [bent(k)], "flatten_tol": 0.05}, "coalesce": "pen-1"} for k in range(1, 5)],
+        {"op": "regenerate", "id": "@-1", "params": {"subpaths": [PEN3_MOVED]}, "coalesce": "pen-2"},
+        {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
+        {"op": "regenerate", "id": "@-1", "params": {"subpaths": [PEN4_CLOSED]}},
+        {"op": "regenerate", "id": "@-1", "params": {"subpaths": [PEN4_CLOSED, PEN2]}},
+        {"op": "add_generator_layer", "module": "drawing", "params": {"strokes": [STROKE(30.5)]}},
+        {"op": "regenerate", "id": "@-1", "params": {"strokes": [STROKE(30.5), STROKE(60.25)], "resample_mm": 0.8, "smooth": 1, "render": "centerline"}},
+        {"op": "undo"}, {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
     ]),
     # the synthetic family: animation keys, nested groups, an occluder, a region
     "family-patch": ("family", [
