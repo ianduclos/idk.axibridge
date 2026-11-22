@@ -2427,7 +2427,8 @@ def step_plot(run):
     time.sleep(0.3)
     check(plot_state(run) is not None, "Escape closed the dialog while a job ran")
     run.click(*centre(dialog_button(run.inspect(), "Resume")))
-    wait_plot(run, "plotting again", lambda p: (p["machine"] or {}).get("job_state") == "plotting", timeout=10)
+    # A short pass may finish before the dialog is read again: plotting, or already done.
+    wait_plot(run, "plotting again", lambda p: (p["machine"] or {}).get("job_state") == "plotting" or p["queue"] == "Ready(1)", timeout=10)
     p = wait_plot(run, "pass 1 finished and the pen swap asked", lambda p: p["queue"] == "Ready(1)" and (p["machine"] or {}).get("job_state") == "idle", timeout=120)
     check(job_idle(run), "the machine is not idle after pass 1")
     state = run.settled(lambda s: any(PEN_B in t["text"] and "Swap the pen" in t["text"] for t in s["texts"]), "the pen swap asked for")

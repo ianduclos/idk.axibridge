@@ -197,11 +197,36 @@ listener's command line carries that port, selects `simulator`, connects, and as
   starts its engine first. Refusing to close while that owned engine plots is code-read only.
 - **Large drawings**: the request carries base64 geometry for the whole drawing and once more per pass, all
   in memory. Nothing was timed above the check's few hundred points.
-- **Event stream drop mid-pass**: the dialog reconnects after 20 s of silence (the heartbeat is every 15 s).
-  A terminal job event lost in that gap would leave the dialog at "plotting" until it is closed. The queue
-  relies on seeing `finished`, `stopped` or `error`.
+- **Event stream drop mid-pass**: fixed by the follow-up below; it was tested against a fake engine, not a
+  real network drop.
 - **The canvas does not show the pen position**, and editing controls stay visible behind the modal. Ian's
   "while plotting, always visible" list belongs to the plot-workspace build.
 - **The wire format lacks nothing I needed.** One gap: a `pens_used` entry whose key differs from its pen's
   `id` (an old project, if any exist) is refused with a 400, as the handover specifies; the app does not
   rewrite it.
+
+## Follow-up: the queue no longer depends on seeing a pass's end event (lead's fix, same day)
+
+- **What changed.** While a pass this dialog sent is plotting, a thread reads `GET /api/state` (read-only)
+  every 3 s. The event stream also reads it on every (re)connect.
+  - When the end event (`finished`, `stopped`, `error`) never arrived, two idle reads in a row settle the
+    pass. Requiring two lets an end event still on its way over the stream win.
+  - A pass settled this way goes to "pass done, swap the pen" (or Done on the last pass). The log says "The
+    end of pass N was not seen on the event stream; the engine reports the machine idle. Check the paper."
+  - If Stop was clicked in this dialog during the pass, the queue ends as stopped instead.
+  - The poll never starts a pass: the next one still needs a click on Start.
+  - **Limitation:** an idle status cannot tell a pass that finished from one that failed. A missed `error`
+    event is therefore taken as done, with that log line.
+- **Tests** (`cargo test --release` in `native/app`: **15 passed**, 3 of them new):
+  - `a_missed_end_is_settled_from_two_idle_reads_and_still_waits_for_a_click`;
+  - `a_missed_end_after_stop_ends_the_queue_and_a_late_event_still_wins`;
+  - `a_dropped_stream_mid_pass_is_settled_by_the_status_poll`. This one runs the real stream and poll threads
+    against a fake engine on a loopback port. Its first event stream sends `started` and a progress event,
+    then drops; every later stream stays silent; `/api/state` says plotting, then idle. The pass stays
+    running while the reads say plotting, then settles at `Ready(1)`, with pass 2 not sent.
+- **`check.py`.**
+  - Run 1 after the fix: 21 passed.
+  - Run 2: 20 passed, 1 failed. The check waited for "plotting" after Resume, but the 3 s pass had already
+    finished through its normal end event. The dialog was right and the check raced it.
+  - The check now accepts plotting or "pass 1 done". Three runs after that: **21 passed, 0 failed** each.
+- `cargo test --lib plot::` in `native/document`: 5 passed. Nothing changed there.

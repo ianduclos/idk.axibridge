@@ -36,6 +36,14 @@ use std::time::{Duration, Instant};
 /// How long the estimate waits for the exact drawing of the open document.
 const EXACT_WAIT: Duration = Duration::from_secs(120);
 
+/// How often the machine's status is read while a pass this dialog sent is plotting: the queue does not depend on
+/// seeing the pass's end on the event stream.
+const POLL_EVERY: Duration = Duration::from_secs(3);
+
+/// Idle reports in a row (a status read after a reconnect, or the timer's) that settle a pass whose end event was
+/// never seen. Two, so an end event still on its way over the stream wins over the poll.
+const IDLE_READS: u32 = 2;
+
 /// One pass of the guided queue: the pen it draws with and the request that plots it.
 #[derive(Clone)]
 pub struct Pass {
@@ -81,8 +89,11 @@ pub struct Plan {
 enum Msg {
     /// The engine's URL, and whether this window started it.
     Engine(Result<(String, bool), String>),
-    /// The machine's state (`manager.status()`), from `/api/state`, an SSE `status` event or a reply.
+    /// The machine's state (`manager.status()`), from an SSE `status` event.
     Machine(Value),
+    /// The machine's state read from `/api/state`: after each (re)connect of the event stream, and on the slow
+    /// timer while a pass runs. Fresher than anything before it.
+    Polled(Value),
     /// What the estimate is doing now.
     Note(String),
     Planned(Result<Plan, String>),
@@ -135,6 +146,13 @@ pub struct PlotDialog {
     accepted: bool,
     /// An idle machine was reported after the pass's end.
     idle_after_end: bool,
+    /// Idle status reads in a row while the pass's end was not seen (`IDLE_READS` settle it).
+    idle_reads: u32,
+    /// Stop was clicked in this dialog during the pass running.
+    stop_sent: bool,
+    /// Whether the slow status poll runs: a pass this dialog sent is plotting.
+    polling: Arc<AtomicBool>,
+    poll_every: Duration,
 }
 
 fn http_error(url: &str, error: ureq::Error) -> String {
@@ -248,7 +266,7 @@ fn follow(base: String, send: Sender<Msg>, gone: Arc<AtomicBool>, wake: Arc<dyn 
         while !gone.load(Ordering::SeqCst) {
             if let Ok(response) = stream.get(&format!("{base}/api/events")).call() {
                 if let Ok(state) = get(&format!("{base}/api/state")) {
-                    let _ = send.send(Msg::Machine(state["machine"].clone()));
+                    let _ = send.send(Msg::Polled(state["machine"].clone()));
                     wake();
                 }
                 for line in std::io::BufReader::new(response.into_reader()).lines() {
@@ -272,6 +290,28 @@ fn follow(base: String, send: Sender<Msg>, gone: Arc<AtomicBool>, wake: Arc<dyn 
                 return;
             }
             std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+/// Reads the machine's status every `every` while `polling` holds, until `gone`: the queue settles a pass from it
+/// when the pass's end never came over the event stream. Read-only (`GET /api/state`).
+fn poll(base: String, send: Sender<Msg>, gone: Arc<AtomicBool>, polling: Arc<AtomicBool>, every: Duration, wake: Arc<dyn Fn() + Send + Sync>) {
+    let _ = std::thread::Builder::new().name("plot-poll".into()).spawn(move || {
+        while !gone.load(Ordering::SeqCst) {
+            std::thread::sleep(every);
+            if gone.load(Ordering::SeqCst) {
+                return;
+            }
+            if !polling.load(Ordering::SeqCst) {
+                continue;
+            }
+            if let Ok(state) = get(&format!("{base}/api/state")) {
+                if send.send(Msg::Polled(state["machine"].clone())).is_err() {
+                    return;
+                }
+                wake();
+            }
         }
     });
 }
@@ -313,7 +353,17 @@ impl PlotDialog {
             ended: None,
             accepted: false,
             idle_after_end: false,
+            idle_reads: 0,
+            stop_sent: false,
+            polling: Arc::new(AtomicBool::new(false)),
+            poll_every: POLL_EVERY,
         }
+    }
+
+    /// Follows the engine at `base`: its event stream and the slow status poll.
+    fn watch(&self, base: String) {
+        follow(base.clone(), self.send.clone(), self.gone.clone(), self.wake.clone());
+        poll(base, self.send.clone(), self.gone.clone(), self.polling.clone(), self.poll_every, self.wake.clone());
     }
 
     fn estimate_again(&mut self) {
@@ -356,7 +406,7 @@ impl PlotDialog {
                 Msg::Engine(Ok((base, started))) => {
                     self.started_engine = started;
                     self.base = Some(base.clone());
-                    follow(base, self.send.clone(), self.gone.clone(), self.wake.clone());
+                    self.watch(base);
                     self.estimate_again();
                 }
                 Msg::Engine(Err(error)) => {
@@ -373,6 +423,24 @@ impl PlotDialog {
                         self.idle_after_end = true;
                     }
                     self.machine = Some(status);
+                }
+                Msg::Polled(status) => {
+                    let idle = status.get("job_state").and_then(Value::as_str) == Some("idle");
+                    self.machine = Some(status);
+                    if matches!(self.queue, Queue::Running(_)) && self.accepted {
+                        if self.ended.is_some() {
+                            self.idle_after_end |= idle;
+                        } else if idle {
+                            self.idle_reads += 1;
+                            if self.idle_reads >= IDLE_READS {
+                                // The pass's end never came over the stream: the engine says the machine is idle.
+                                self.ended = Some("missed".into());
+                                self.idle_after_end = true;
+                            }
+                        } else {
+                            self.idle_reads = 0;
+                        }
+                    }
                 }
                 Msg::Note(text) => self.note = text,
                 Msg::Planned(Ok(plan)) => {
@@ -423,6 +491,7 @@ impl PlotDialog {
             }
         }
         self.settle_pass();
+        self.polling.store(matches!(self.queue, Queue::Running(_)) && self.accepted, Ordering::SeqCst);
     }
 
     fn job(&mut self, event: Value) {
@@ -457,9 +526,16 @@ impl PlotDialog {
         if !(self.accepted && self.idle_after_end) {
             return;
         }
-        let ended = self.ended.take().unwrap_or_default();
+        let mut ended = self.ended.take().unwrap_or_default();
         self.accepted = false;
         self.idle_after_end = false;
+        self.idle_reads = 0;
+        if ended == "missed" {
+            // How the pass ended is not known; the engine only says idle. Taken as done unless Stop was clicked
+            // here, and in either case the next pass still waits for a click.
+            self.say(format!("The end of pass {} was not seen on the event stream; the engine reports the machine idle. Check the paper.", at + 1));
+            ended = if self.stop_sent { "stopped".into() } else { "finished".into() };
+        }
         let count = self.plan.as_ref().map_or(0, |p| p.passes.len());
         self.queue = match ended.as_str() {
             "finished" if at + 1 < count => {
@@ -493,6 +569,8 @@ impl PlotDialog {
         self.ended = None;
         self.accepted = false;
         self.idle_after_end = false;
+        self.idle_reads = 0;
+        self.stop_sent = false;
         let (send, wake, body) = (self.send.clone(), self.wake.clone(), pass.body.clone());
         let _ = std::thread::Builder::new().name("plot-start".into()).spawn(move || {
             let result = post(&format!("{base}/api/plot/document"), &body, Duration::from_secs(120));
@@ -696,7 +774,10 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         }
         Some("pause") => dialog.control("Pause", "/api/plot/pause"),
         Some("resume") => dialog.control("Resume", "/api/plot/resume"),
-        Some("stop") => dialog.control("Stop", "/api/plot/stop"),
+        Some("stop") => {
+            dialog.stop_sent = matches!(dialog.queue, Queue::Running(_));
+            dialog.control("Stop", "/api/plot/stop");
+        }
         Some("estimate") => {
             dialog.log.clear();
             dialog.estimate_again();
@@ -735,6 +816,8 @@ mod queue_tests {
         d.ended = None;
         d.accepted = false;
         d.idle_after_end = false;
+        d.idle_reads = 0;
+        d.stop_sent = false;
     }
 
     fn feed(d: &mut PlotDialog, msgs: Vec<Msg>) {
@@ -802,6 +885,120 @@ mod queue_tests {
         feed(&mut d, vec![Msg::Posted { pass: 0, result: Err("3 point(s) outside the bed".into()) }]);
         assert_eq!(d.queue, Queue::Ready(0));
         assert!(d.log.last().unwrap().starts_with("Refused: 3 point(s) outside the bed"));
+    }
+
+    fn polled(state: &str) -> Msg {
+        Msg::Polled(json!({"job_state": state}))
+    }
+
+    #[test]
+    fn a_missed_end_is_settled_from_two_idle_reads_and_still_waits_for_a_click() {
+        let mut d = dialog(2);
+        sent(&mut d, 0);
+        feed(&mut d, vec![posted(0), job("started"), job("progress")]);
+        assert!(d.polling.load(Ordering::SeqCst), "the poll runs while the pass plots");
+        feed(&mut d, vec![polled("plotting"), polled("idle")]);
+        assert_eq!(d.queue, Queue::Running(0), "one idle read is not enough");
+        feed(&mut d, vec![polled("plotting"), polled("idle")]);
+        assert_eq!(d.queue, Queue::Running(0), "a non-idle read starts the count again");
+        feed(&mut d, vec![polled("idle")]);
+        assert_eq!(d.queue, Queue::Ready(1), "pass done, swap the pen: the next pass is not started");
+        assert!(!d.polling.load(Ordering::SeqCst));
+        assert!(d.log.iter().any(|l| l.contains("was not seen on the event stream")));
+    }
+
+    #[test]
+    fn a_missed_end_after_stop_ends_the_queue_and_a_late_event_still_wins() {
+        let mut d = dialog(2);
+        sent(&mut d, 0);
+        feed(&mut d, vec![posted(0), job("started")]);
+        d.stop_sent = true;
+        feed(&mut d, vec![polled("idle"), polled("idle")]);
+        assert!(matches!(&d.queue, Queue::Halted(why) if why.contains("stopped")));
+        // An end event that arrives between two idle reads is the one that counts.
+        let mut d = dialog(2);
+        sent(&mut d, 0);
+        feed(&mut d, vec![posted(0), job("started"), polled("idle"), job("error"), status("idle")]);
+        assert!(matches!(&d.queue, Queue::Halted(why) if why.contains("error")), "{:?}", d.queue);
+        // A read on the last pass ends the queue as done.
+        let mut d = dialog(1);
+        sent(&mut d, 0);
+        feed(&mut d, vec![posted(0), polled("idle"), polled("idle")]);
+        assert_eq!(d.queue, Queue::Done);
+    }
+
+    /// A fake engine whose event stream sends a pass's start and progress, then drops; every later stream stays
+    /// silent; `/api/state` says plotting until `idle` is set.
+    fn fake_engine(idle: Arc<AtomicBool>) -> String {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let streams = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let (idle, streams) = (idle.clone(), streams.clone());
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(conn.try_clone().unwrap());
+                    let mut first = String::new();
+                    reader.read_line(&mut first).unwrap();
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                            break;
+                        }
+                    }
+                    if first.contains("/api/events") {
+                        let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+                        if streams.fetch_add(1, Ordering::SeqCst) == 0 {
+                            let _ = conn.write_all(b"data: {\"type\": \"job\", \"kind\": \"started\", \"paths_total\": 1}\n\n");
+                            let _ = conn.write_all(b"data: {\"type\": \"job\", \"kind\": \"position\", \"progress\": 0.4}\n\n");
+                            let _ = conn.flush();
+                            // dropped mid-pass
+                        } else {
+                            std::thread::sleep(Duration::from_secs(60));
+                        }
+                    } else {
+                        let job = if idle.load(Ordering::SeqCst) { "idle" } else { "plotting" };
+                        let body = format!("{{\"machine\": {{\"backend\": \"simulator\", \"connected\": true, \"job_state\": \"{job}\"}}}}");
+                        let _ = write!(conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                    }
+                });
+            }
+        });
+        base
+    }
+
+    /// The event stream drops mid-pass and the end event never comes: the reconnect's status read and the slow
+    /// poll settle the pass once the engine says idle, at "swap the pen", and nothing is sent.
+    #[test]
+    fn a_dropped_stream_mid_pass_is_settled_by_the_status_poll() {
+        let idle = Arc::new(AtomicBool::new(false));
+        let base = fake_engine(idle.clone());
+        let mut d = dialog(2);
+        d.poll_every = Duration::from_millis(150);
+        d.base = Some(base.clone());
+        sent(&mut d, 0);
+        feed(&mut d, vec![posted(0)]);
+        d.watch(base);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while d.progress.as_ref().and_then(|p| p["progress"].as_f64()).is_none() {
+            assert!(Instant::now() < deadline, "no progress from the stream");
+            std::thread::sleep(Duration::from_millis(20));
+            d.receive();
+        }
+        // Still plotting: the reads keep the pass running.
+        std::thread::sleep(Duration::from_millis(800));
+        d.receive();
+        assert_eq!(d.queue, Queue::Running(0));
+        idle.store(true, Ordering::SeqCst);
+        while d.queue == Queue::Running(0) {
+            assert!(Instant::now() < deadline, "the pass was not settled from the status");
+            std::thread::sleep(Duration::from_millis(20));
+            d.receive();
+        }
+        assert_eq!(d.queue, Queue::Ready(1), "pass done, swap the pen; pass 2 waits for a click");
+        assert!(d.log.iter().any(|l| l.contains("was not seen on the event stream")));
     }
 
     #[test]
