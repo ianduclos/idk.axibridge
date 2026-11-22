@@ -125,6 +125,8 @@ pub struct AppState {
     pub bench: Option<Value>,
     /// The Plot dialog while it is open (`PlotDialog::report`): engine, machine, queue, estimate, passes, progress.
     pub plot: Option<Value>,
+    /// The bench workspace while one is open (`bench::Bench::report`): what it is drawing, for how long, its tries.
+    pub workbench: Option<Value>,
 }
 
 /// The flags as this app spells them, for usage errors.
@@ -286,6 +288,7 @@ impl Control {
                     "frames": state.frames,
                     "bench": state.bench,
                     "plot": state.plot,
+                    "workbench": state.workbench,
                     "window": window,
                 })))
             }

@@ -861,6 +861,7 @@ impl ShellApp for App {
                     frames: self.frames.iter().copied().collect(),
                     bench: self.bench.as_ref().map(Bench::report),
                     plot: scene.plot_dialog.as_ref().map(plotting::PlotDialog::report),
+                    workbench: scene.bench_ws.as_ref().map(|b| b.report()),
                 });
             }
             control.pass_ended(ui.ctx());
@@ -904,7 +905,13 @@ fn status_bar(ui: &mut Ui, state: &mut State) {
     let bed = scene.plot.bed;
     let mut picked = None;
     let _ = Bar::new("Status", BarKind::Status).show(ui, |ui, _| {
-        picked = StatusReadout::new(Bind::bound(&mut scene.view), bed, scene.status_item, &values).show(ui).item;
+        if scene.bench_ws.is_some() {
+            // A bench always fits its paper to its stage: there is no zoom to read or set (the canvas's field would show
+            // the hidden canvas's zoom, in device pixels per millimetre).
+            Text::new("Fit").show(ui);
+        } else {
+            picked = StatusReadout::new(Bind::bound(&mut scene.view), bed, scene.status_item, &values).show(ui).item;
+        }
         Divider::vertical().show(ui);
         Text::new(format!("{:.0} × {:.0} mm", bed.width, bed.height)).show(ui);
         Divider::vertical().show(ui);
@@ -1070,6 +1077,11 @@ fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
         may_rebuild: scene.unsaved.is_none() && scene.worker.pending() == 0,
         empty: if scene.group_lead { "A group: select one of its layers to edit it" } else { "Select a layer" },
         document: matches!(scene.worker, backend::Backend::Document(_)),
+        drawn_filled: lead.filter(|&at| {
+            let layer = &scene.layers[at];
+            layer.visible && !layer.region && scene.plot.layer_vertices.get(at).copied().unwrap_or(0) > 0
+        })
+        .and_then(|at| scene.plot.layer_filled.get(at).copied()),
     };
     let layer = lead.map(|at| &mut scene.layers[at]);
     let edits = inspector::show(ui, &mut scene.inspector, layer, &input);

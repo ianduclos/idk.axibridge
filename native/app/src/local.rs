@@ -502,7 +502,7 @@ pub fn resolved_of(state: &State, drawing: &Drawing, library: &[Value]) -> Resol
         let color = Some(pen.and_then(|p| p.get("color")).and_then(Value::as_str).unwrap_or("#26241f").to_owned());
         let line_diameter_mm = Some(pen.and_then(|p| p.get("line_diameter_mm")).and_then(Value::as_f64).unwrap_or(0.2));
         let to_points = |paths: &[axibridge_engine::Path]| -> Vec<ResolvedPath> {
-            paths.iter().map(|p| ResolvedPath { points: p.points.iter().map(|&(x, y)| [x, y]).collect() }).collect()
+            paths.iter().map(|p| ResolvedPath { points: p.points.iter().map(|&(x, y)| [x, y]).collect(), filled: p.filled }).collect()
         };
         let paths = if !shown {
             Vec::new()

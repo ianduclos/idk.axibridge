@@ -102,7 +102,9 @@ fn rows(modules: &Modules, query: &str, python: Option<&axibridge_document::door
     // A match by name hides the matches found only in a description.
     let by_name = all.iter().any(|module| named(module));
     let listed: Vec<&Module> = all.into_iter().filter(|module| query.is_empty() || named(module) || (!by_name && described(module))).collect();
-    let bench = |module: &Module| module.library_categories.iter().any(|category| category == "bench");
+    // Benches: the generators with a bench in this app, and only those (a choice there always opens its bench). The
+    // web app's other benches have none here yet; they sit with the other generators and add a layer.
+    let bench = |module: &Module| crate::bench::Kind::of(&module.id).is_some();
     let groups: [(&'static str, Box<dyn Fn(&Module) -> bool>); 3] = [
         ("Benches", Box::new(bench)),
         ("Procedural", Box::new(move |module: &Module| !bench(module) && !uses_image(module))),
@@ -185,9 +187,10 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             scene.status = format!("{module} waits for Python: {why}");
             return;
         }
-        // A generator with a native bench opens it: the bench keeps a layer when asked.
+        // A generator with a native bench always opens a new one (whatever is selected): the bench keeps a layer
+        // when asked.
         if let Some(kind) = crate::bench::Kind::of(&module) {
-            scene.open_bench(Some(kind));
+            scene.open_new_bench(kind);
             return;
         }
         scene.add_generator(&module);

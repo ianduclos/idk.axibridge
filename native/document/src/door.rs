@@ -18,7 +18,9 @@
 use std::io::{BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock, PoisonError};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use axibridge_engine::io::{write_doc, Reader, MAGIC};
@@ -50,11 +52,39 @@ struct Door {
     status: Mutex<(Status, Option<Value>, Option<Value>)>,
     changed: Condvar,
     io: Mutex<Option<Io>>,
+    /// The request on the wire: the thread that sent it and the worker's pid ([`interrupt`]).
+    running: Mutex<Option<(ThreadId, u32)>>,
+    /// The running request was interrupted on purpose: its broken pipe is no failure.
+    interrupted: AtomicBool,
 }
 
 fn door() -> &'static Door {
     static DOOR: OnceLock<Door> = OnceLock::new();
-    DOOR.get_or_init(|| Door { status: Mutex::new((Status::Off, None, None)), changed: Condvar::new(), io: Mutex::new(None) })
+    DOOR.get_or_init(|| Door {
+        status: Mutex::new((Status::Off, None, None)),
+        changed: Condvar::new(),
+        io: Mutex::new(None),
+        running: Mutex::new(None),
+        interrupted: AtomicBool::new(false),
+    })
+}
+
+/// What a request that [`interrupt`] stopped answers.
+pub const INTERRUPTED: &str = "interrupted";
+
+/// Stops the request `thread` has on the wire now, if any, by ending the worker: a request runs to its end inside
+/// Python, so there is no gentler way. Only that thread's request is stopped (the worker is shared, and a document
+/// resolve's request is never cut short); that request answers [`INTERRUPTED`], the door goes back to `Off`, and the
+/// next request starts the worker again (about a second). Returns whether a request was stopped.
+pub fn interrupt(thread: ThreadId) -> bool {
+    let d = door();
+    let running = d.running.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some((owner, pid)) = *running else { return false };
+    if owner != thread {
+        return false;
+    }
+    d.interrupted.store(true, Ordering::SeqCst);
+    Command::new("/bin/kill").args(["-KILL", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
 fn set_status(status: Status, hello: Option<Value>, catalog: Option<Value>) {
@@ -191,6 +221,9 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
 /// One request and its reply over `io`; a broken pipe drops the worker.
 fn exchange(io: &mut Option<Io>, command: &str, header: &Value, payload: &[u8]) -> Result<(Value, Vec<u8>), String> {
     let Some(pipe) = io.as_mut() else { return Err("the Python door is not running".into()) };
+    let d = door();
+    d.interrupted.store(false, Ordering::SeqCst);
+    *d.running.lock().unwrap_or_else(PoisonError::into_inner) = Some((std::thread::current().id(), pipe.child.id()));
     let mut body = Vec::with_capacity(payload.len() + 64);
     put_str(&mut body, command);
     put_str(&mut body, &header.to_string());
@@ -203,12 +236,17 @@ fn exchange(io: &mut Option<Io>, command: &str, header: &Value, payload: &[u8]) 
         pipe.stdout.read_exact(&mut buf)?;
         Ok(buf)
     });
+    *d.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
     let buf = match reply {
         Ok(buf) => buf,
         Err(e) => {
             if let Some(mut gone) = io.take() {
                 let _ = gone.child.kill();
                 let _ = gone.child.wait();
+            }
+            if d.interrupted.swap(false, Ordering::SeqCst) {
+                set_status(Status::Off, None, None);
+                return Err(INTERRUPTED.into());
             }
             let why = format!("the Python door stopped ({e})");
             set_status(Status::Down(why.clone()), None, None);
@@ -275,6 +313,10 @@ pub struct Generated {
     /// `frame_follow`.
     pub transform: Option<Value>,
     pub frame_follow: Option<bool>,
+    /// Without `keep`, the source's preview report, where it has one: `styles` (runs of paths and their ink) and
+    /// `extra` (Gesture Studies: each measuring device's run, the measurement roles).
+    pub styles: Option<Value>,
+    pub extra: Option<Value>,
 }
 
 /// What a generation asks besides module and params.
@@ -319,6 +361,43 @@ pub fn generate(module: &str, params: &Value, options: &GenOptions) -> Result<Ge
         rev: head.get("rev").and_then(Value::as_i64).unwrap_or(1),
         transform: head.get("transform").cloned(),
         frame_follow: head.get("frame_follow").and_then(Value::as_bool),
+        styles: head.get("styles").cloned(),
+        extra: head.get("extra").cloned(),
+    })
+}
+
+/// What `keep_group` returns: Python's group, its layers in drawing order with their source geometry, the layers' ids
+/// in the order Python made them, and the pens they use.
+#[derive(Clone, Debug, Default)]
+pub struct KeptGroup {
+    pub group: Value,
+    pub layers: Vec<(Value, Vec<Path>)>,
+    pub minted: Vec<String>,
+    /// Pens the keep added to the machine's library: their ids were minted before the group's.
+    pub pens_minted: usize,
+    pub pens_used: serde_json::Map<String, Value>,
+    pub rev: i64,
+}
+
+/// `keep_group {params, view, assets}`: `Session.keep_gesture_study_group` through the worker.
+pub fn keep_group(params: &Value, view: &str, assets: Option<&serde_json::Map<String, Value>>) -> Result<KeptGroup, String> {
+    let mut header = json!({"params": params, "view": view});
+    if let Some(a) = assets {
+        header["assets"] = Value::Object(a.clone());
+    }
+    let (head, rest) = call("keep_group", &header, &[], START_WAIT)?;
+    let doc = axibridge_engine::io::read_doc(&mut Reader::new(&rest))?;
+    let layers: Vec<Value> = head.get("layers").and_then(Value::as_array).cloned().unwrap_or_default();
+    if layers.len() != doc.layers.len() {
+        return Err("door reply: the group's layers and geometry differ in number".into());
+    }
+    Ok(KeptGroup {
+        group: head.get("group").cloned().unwrap_or(Value::Null),
+        layers: layers.into_iter().zip(doc.layers.into_iter().map(|l| l.paths)).collect(),
+        minted: head.get("minted").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
+        pens_minted: head.get("pens_minted").and_then(Value::as_u64).unwrap_or(0) as usize,
+        pens_used: head.get("pens_used").and_then(Value::as_object).cloned().unwrap_or_default(),
+        rev: head.get("rev").and_then(Value::as_i64).unwrap_or(1),
     })
 }
 
@@ -382,10 +461,14 @@ pub fn stop() {
 mod tests {
     use super::*;
 
+    /// The worker is one per process: its tests take turns.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
     /// The worker answers, generates a module the Rust engine lacks and refuses a bad one.
     /// Skipped when the checkout has no `.venv`.
     #[test]
     fn door_round_trip() {
+        let _turn = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
         if !repo().join(".venv/bin/python").is_file() || disabled() {
             eprintln!("no .venv: skipped");
             return;
@@ -403,5 +486,41 @@ mod tests {
         assert!(!out.is_empty());
         stop();
         assert_eq!(status(), Status::Off);
+    }
+
+    /// `interrupt` stops a long request of the thread named, at once, and only that thread's: the request answers
+    /// `INTERRUPTED`, the door goes back to `Off`, and the next request starts Python again. Skipped without `.venv`.
+    #[test]
+    fn interrupt_stops_a_long_request() {
+        let _turn = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        if !repo().join(".venv/bin/python").is_file() || disabled() {
+            eprintln!("no .venv: skipped");
+            return;
+        }
+        std::env::set_var("AXIBRIDGE_CONFIG_DIR", std::env::temp_dir().join(format!("axdoc-door-interrupt-{}", std::process::id())));
+        let studies = crate::door::catalog().or_else(|| {
+            let _ = generate("magnetic_field", &json!({"seed": 1}), &GenOptions::default());
+            crate::door::catalog()
+        });
+        let shape = studies.unwrap()["gesture_studies"]["studies"].as_array().unwrap().iter().find(|s| s["id"] == "shape_atlas").cloned().unwrap();
+        let mut shape = shape;
+        for extra in ["builtin", "defaults"] {
+            shape.as_object_mut().unwrap().remove(extra);
+        }
+        let worker = std::thread::spawn(move || {
+            let t = Instant::now();
+            let got = generate("gesture_studies", &json!({"study": shape, "values": {}}), &GenOptions::default());
+            (got.map(|_| ()), t.elapsed())
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!interrupt(std::thread::current().id()), "another thread's request was stopped");
+        assert!(interrupt(worker.thread().id()), "the running request was not stopped");
+        let (got, took) = worker.join().unwrap();
+        assert_eq!(got.unwrap_err(), INTERRUPTED);
+        assert!(took < Duration::from_secs(10), "the stopped request took {took:?}");
+        assert_eq!(status(), Status::Off);
+        let again = generate("magnetic_field", &json!({"seed": 7}), &GenOptions::default()).expect("the door starts again");
+        assert!(again.doc.layers.iter().map(|l| l.paths.len()).sum::<usize>() > 0);
+        stop();
     }
 }

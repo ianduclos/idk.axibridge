@@ -500,9 +500,12 @@ impl Scene {
     }
 
     /// The pen's events of a pass: the draft the window holds, a continued line, a finished path stored.
-    fn take_pen_events(&mut self, escaped: bool) {
+    /// `events` are those the pass's [`PenHost`] already drained from the tool (to paint the draft as it is); any the
+    /// tool raised since follow them.
+    fn take_pen_events(&mut self, mut events: Vec<PenEvent>, escaped: bool) {
         let mut back_to_select = false;
-        for event in self.pen.tool.take_events() {
+        events.extend(self.pen.tool.take_events());
+        for event in events {
             match event {
                 PenEvent::Edit(EditEvent::Update { value, .. }) => self.pen.draft = Some(value),
                 PenEvent::Edit(EditEvent::Commit { after, .. }) => {
@@ -617,30 +620,60 @@ fn is_module(layer: &ProjectLayer, module: &str) -> bool {
 
 /// The Craft pen as the canvas runs it, with one change: Escape cancels the draft (the Craft pen ends it and keeps it,
 /// as Enter does). Escape with no draft, or during a press, is noted for the pass, which then leaves the tool.
+///
+/// It also repaints the draft's direction handles: the Craft pen draws those arms in the theme's handle fill, which is
+/// white (`overlay.handle_fill`), and white vanishes on the paper. Here they take the pen's line colour, the theme's
+/// accent, as the path and the anchor overlay's arms do. To paint the draft as it is this pass (not as the last pass
+/// left it), the host drains the tool's events after each input and keeps the newest draft; the pass hands those
+/// events on to [`Scene::take_pen_events`].
 struct PenHost<'a> {
     tool: &'a mut PenTool,
     escaped: &'a mut bool,
+    /// The draft as the tool shows it now.
+    shown: Option<EditSubpath>,
+    /// The tool's events, drained after each input.
+    events: Vec<PenEvent>,
+}
+
+impl PenHost<'_> {
+    fn sync(&mut self) {
+        for event in self.tool.take_events() {
+            match &event {
+                PenEvent::Edit(EditEvent::Update { value, .. }) => self.shown = Some(value.clone()),
+                PenEvent::Edit(EditEvent::Commit { after, .. }) => self.shown = Some(after.clone()),
+                PenEvent::Finished(_) => self.shown = None,
+                _ => {}
+            }
+            self.events.push(event);
+        }
+    }
 }
 
 impl CanvasTool for PenHost<'_> {
     fn each_pass(&mut self, cx: &mut ToolContext<'_>) {
         self.tool.each_pass(cx);
+        self.sync();
     }
 
     fn press(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) -> ToolAction {
-        self.tool.press(pointer, cx)
+        let action = self.tool.press(pointer, cx);
+        self.sync();
+        action
     }
 
     fn drag(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
         self.tool.drag(pointer, cx);
+        self.sync();
     }
 
     fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
         self.tool.release(pointer, cx);
+        self.sync();
     }
 
     fn hover(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
         self.tool.hover(pointer, cx);
+        self.sync();
     }
 
     /// Escape during a press: the Craft pen keeps the draft (its commit follows); the pass drops that commit.
@@ -649,6 +682,7 @@ impl CanvasTool for PenHost<'_> {
             *self.escaped = true;
         }
         self.tool.cancel(reason, cx);
+        self.sync();
     }
 
     fn claims(&self) -> craft::ui::canvas::ToolClaims {
@@ -659,13 +693,32 @@ impl CanvasTool for PenHost<'_> {
         if matches!(key, craft::ui::canvas::ToolKey::Cancel) {
             *self.escaped = true;
             let _ = self.tool.discard();
+            self.sync();
             return true;
         }
-        self.tool.key(key, cx)
+        let taken = self.tool.key(key, cx);
+        self.sync();
+        taken
     }
 
     fn paint(&self, draw: &Draw<'_>, cx: &ToolContext<'_>) {
         self.tool.paint(draw, cx);
+        let (Some(space), Some(style)) = (cx.space(), cx.style()) else { return };
+        let look = line_look(style);
+        let Some(last) = self.shown.as_ref().and_then(|d| d.knots.last()) else { return };
+        // Over the white arms, between the anchor's square and the handle's circle (which stay as Craft draws them).
+        let at = space.view.to_screen(last.anchor);
+        for side in [HandleSide::In, HandleSide::Out] {
+            if last.retracted(side) {
+                continue;
+            }
+            let end = space.view.to_screen(last.handle(side));
+            let (along, length) = ((end - at).normalized(), (end - at).length());
+            let (from, to) = (look.handle.side * 0.75, length - look.handle.side * 0.5);
+            if to > from {
+                draw.stroke(&PaintShape::Path(vec![at + along * from, at + along * to]), StrokeWidth::Thin, look.line);
+            }
+        }
     }
 
     fn cursor(&self, cx: &ToolContext<'_>) -> Cursor {
@@ -730,13 +783,14 @@ pub fn pen_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Option<&
     let mut momentary = std::mem::replace(&mut scene.momentary, craft::ui::canvas::Momentary::new(craft::ui::canvas::NavigationOptions::default()));
     // Escape cancels the path being drawn and leaves the tool in one press, as the web pen.
     let mut escaped = false;
-    let mut host = PenHost { tool: &mut scene.pen.tool, escaped: &mut escaped };
+    let mut host = PenHost { tool: &mut scene.pen.tool, escaped: &mut escaped, shown: draft, events: Vec::new() };
     let reported = ToolHost::new().momentary(&mut momentary).run(ui, pass, &mut host).view;
+    let events = host.events;
     scene.momentary = momentary;
     if let Some(view) = reported {
         scene.view = view;
     }
-    scene.take_pen_events(escaped);
+    scene.take_pen_events(events, escaped);
     if escaped && scene.pen.draft.is_none() {
         scene.set_tool(Tool::Select);
     }
@@ -774,7 +828,25 @@ fn paint_landing(ui: &Ui, scene: &Scene, points: &[Point]) {
         return;
     }
     let screen: Vec<Pos2> = points.iter().map(|p| view.to_screen(*p)).collect();
-    ui.painter().add(egui::Shape::line(screen, egui::Stroke::new(1.0, egui::Color32::from_rgb(0x26, 0x24, 0x1f))));
+    ui.painter().add(egui::Shape::line(screen, egui::Stroke::new(1.0, overlay_line())));
+}
+
+/// The theme's overlay line colour (its accent), as the tools' last paint read it: the landing line is painted
+/// outside a tool, where no style context reaches. Before any tool has painted, the suite theme's dark accent.
+static OVERLAY_LINE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x378e_f0ff);
+
+fn overlay_line() -> egui::Color32 {
+    let [r, g, b, a] = OVERLAY_LINE.load(std::sync::atomic::Ordering::Relaxed).to_be_bytes();
+    egui::Color32::from_rgba_premultiplied(r, g, b, a)
+}
+
+/// The pen tools' look, from the theme: every line they draw over the paper (the pen draft and its arms, the freehand
+/// stroke, the shape and knife previews, the landing line) is `line`, the accent the selection box and the anchor
+/// overlay use, which reads on the paper and on the dark surround alike.
+fn line_look(style: &craft::ui::style::StyleCx<'_>) -> PenStyle {
+    let look = PenStyle::of(style, &PathOptionsSettings::default());
+    OVERLAY_LINE.store(u32::from_be_bytes(look.line.egui().to_array()), std::sync::atomic::Ordering::Relaxed);
+    look
 }
 
 trait Flatten {
@@ -853,7 +925,7 @@ impl CanvasTool for Freehand {
         if self.stroke.len() < 2 {
             return;
         }
-        let look = PenStyle::of(style, &PathOptionsSettings::default());
+        let look = line_look(style);
         let points: Vec<Pos2> = self.stroke.iter().map(|p| space.view.to_screen(Point::new(p[0], p[1]))).collect();
         draw.stroke(&PaintShape::Path(points), StrokeWidth::Medium, look.line);
     }
@@ -1029,7 +1101,7 @@ impl CanvasTool for ShapeTool {
     fn paint(&self, draw: &Draw<'_>, cx: &ToolContext<'_>) {
         let (Some(space), Some(style)) = (cx.space(), cx.style()) else { return };
         let Some(shaped) = self.shaped() else { return };
-        let look = PenStyle::of(style, &PathOptionsSettings::default());
+        let look = line_look(style);
         let points: Vec<Pos2> = match &shaped {
             Dragged::Line(a, b, _) => vec![space.view.to_screen(*a), space.view.to_screen(*b)],
             Dragged::Closed(sp) => sp.bez_path_points().into_iter().map(|p| space.view.to_screen(p)).collect(),
@@ -1131,7 +1203,7 @@ impl CanvasTool for KnifeTool {
     fn paint(&self, draw: &Draw<'_>, cx: &ToolContext<'_>) {
         let (Some(space), Some(style)) = (cx.space(), cx.style()) else { return };
         let Some((a, b)) = self.end().filter(|_| self.moved) else { return };
-        let look = PenStyle::of(style, &PathOptionsSettings::default());
+        let look = line_look(style);
         draw.dashed(&[space.view.to_screen(a), space.view.to_screen(b)], craft::ui::primitives::Dashes::new(look.dash, look.gap), StrokeWidth::Medium, look.line);
         // Where the release will cut.
         for sp in &self.lines {

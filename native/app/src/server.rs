@@ -36,6 +36,9 @@ pub struct ResolvedLayer {
 #[derive(Deserialize)]
 pub struct ResolvedPath {
     pub points: Vec<[f64; 2]>,
+    /// A closed path that occludes as a solid: what the fill effects fill. The engine's resolved JSON carries it.
+    #[serde(default)]
+    pub filled: bool,
 }
 
 /// One step of a layer's effect stack, as the project stores it. Unknown keys are kept so a
@@ -183,9 +186,6 @@ pub struct Module {
     pub listed: bool,
     #[serde(default)]
     pub description: String,
-    /// The module library's categories (`bench` for a generator with a working bench).
-    #[serde(default)]
-    pub library_categories: Vec<String>,
 }
 
 /// The engine's modules, by id, and the effects and generators in the engine's order for the Add menu and the

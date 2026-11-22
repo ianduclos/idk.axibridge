@@ -84,6 +84,67 @@ def png(width, height, shade):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
 
 
+def read_png(path):
+    """A screenshot as (width, height, rows of RGB(A) bytes, channels), plain Python: 8-bit, non-interlaced."""
+    with open(path, "rb") as handle:
+        data = handle.read()
+    check(data[:8] == b"\x89PNG\r\n\x1a\n", f"{path} is not a PNG")
+    at, idat, width = 8, b"", 0
+    while at < len(data):
+        (n,) = struct.unpack(">I", data[at:at + 4])
+        kind, body = data[at + 4:at + 8], data[at + 8:at + 8 + n]
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", body)
+            check(depth == 8 and interlace == 0 and colour in (2, 6), f"{path}: unsupported PNG (depth {depth}, colour {colour})")
+            channels = 4 if colour == 6 else 3
+        elif kind == b"IDAT":
+            idat += body
+        at += 12 + n
+    raw = zlib.decompress(idat)
+    stride = width * channels
+    rows, prev = [], bytearray(stride)
+    for y in range(height):
+        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - channels] if i >= channels else 0
+            b = prev[i]
+            c = prev[i - channels] if i >= channels else 0
+            if f == 1:
+                line[i] = (line[i] + a) & 255
+            elif f == 2:
+                line[i] = (line[i] + b) & 255
+            elif f == 3:
+                line[i] = (line[i] + (a + b) // 2) & 255
+            elif f == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    return width, height, rows, channels
+
+
+def blueness_along(path, window_w, a, b, samples=7, reach=3):
+    """How blue the picture is along the segment a-b (window points): per sample point between 30 % and 70 % of the
+    way, the largest blue-over-red of the pixels within `reach` device pixels. The theme's accent (#378ef0) scores
+    about 185; white, the paper (#fffcf0) and the ink score 0 or less."""
+    width, height, rows, ch = read_png(path)
+    k = width / window_w
+    out = []
+    for i in range(samples):
+        t = 0.3 + 0.4 * i / (samples - 1)
+        x, y = (a[0] + (b[0] - a[0]) * t) * k, (a[1] + (b[1] - a[1]) * t) * k
+        best = -255
+        for dy in range(-reach, reach + 1):
+            for dx in range(-reach, reach + 1):
+                px, py = int(round(x)) + dx, int(round(y)) + dy
+                if 0 <= px < width and 0 <= py < height:
+                    r, _, bl = rows[py][px * ch:px * ch + 3]
+                    best = max(best, bl - r)
+        out.append(best)
+    return out
+
+
 class Failed(Exception):
     """A scenario's assertion did not hold."""
 
@@ -972,7 +1033,30 @@ def step_effects(run):
     wait("the step removed", lambda: stack() == ["coherent_jitter"])
     one_step(run, rev, "the remove")
     status_is(run, "effect removed")
-    return f"Add `{smooth}` (opens it); `{jitter}` on box off/on; menu Move up (open row follows); menu Remove; one stored change and its status word each"
+    # A fill effect on a layer with nothing closed and filled (the curve) does nothing: its row says so, on the
+    # header and in the body (hand test 2026-11-22, native/app/HAND-FIXES.md bug 2).
+    fill = effect_label(run, "offset_fill")
+    state, face = reveal(run, "Add effect")
+    rev = run.engine.rev()
+    pick_from_select(run, face, fill)
+    wait("the fill step", lambda: stack() == ["coherent_jitter", "offset_fill"])
+    one_step(run, rev, "the fill's add")
+
+    def says_empty(s):
+        heads = [t for t in in_inspector(s, fill) if is_header(s, t)]
+        return heads and any(t["text"] == "nothing to fill" and abs(centre(t)[1] - centre(heads[0])[1]) < 6 for t in panel_texts(s, "Inspector")) \
+            and any(t["text"].startswith("Nothing to fill: this layer has no closed, filled shape") for t in panel_texts(s, "Inspector"))
+    reveal_row(run, fill)
+    run.settled(says_empty, f"`{fill}` on the unfilled curve to say it has nothing to fill")
+    state, header = reveal_row(run, fill)
+    rev = run.engine.rev()
+    run.click(*centre(header), button="right")
+    state = run.settled(lambda s: popup_text(s, "Remove effect") is not None, "the step's menu")
+    run.click(*centre(popup_text(state, "Remove effect")))
+    wait("the fill removed", lambda: stack() == ["coherent_jitter"])
+    one_step(run, rev, "the fill's remove")
+    return (f"Add `{smooth}` (opens it); `{jitter}` on box off/on; menu Move up (open row follows); menu Remove; one stored change and its status word each; "
+            f"`{fill}` on the unfilled curve reads `nothing to fill`")
 
 
 def step_generator(run):
@@ -1026,7 +1110,25 @@ def step_rows_follow(run):
     set_row(run, "Placement", run.ids[DOTS])
     select_layer(run, POLYGON)
     check(open_rows(run, run.ids[POLYGON]) == ["Placement"], f"`{POLYGON}` opened {open_rows(run, run.ids[POLYGON])}, not Placement")
-    return f"`{DEPTH}` kept `{dd}`; 3-step list collapsed with readouts {shown}; `{DOTS}` -> Generator; Placement carried to `{POLYGON}`"
+    # Offset fill added from the inspector on the filled polygon fills it, and its row reads its spacing.
+    poly = run.ids[POLYGON]
+    fill = effect_label(run, "offset_fill")
+    points = lambda: sum(len(p["points"]) for p in run.engine.paths_of(poly) or [])  # noqa: E731
+    before = points()
+    state, face = reveal(run, "Add effect")
+    rev = run.engine.rev()
+    pick_from_select(run, face, fill)
+    wait("the polygon filled", lambda: points() > 3 * before, timeout=20)
+    one_step(run, rev, "the fill's add")
+    state = run.settled(lambda s: [t for t in in_inspector(s, fill) if is_header(s, t)], f"the `{fill}` row")
+    head = [t for t in in_inspector(state, fill) if is_header(state, t)][0]
+    check(readout_of(state, head) != "nothing to fill", f"`{fill}` on the filled polygon says it has nothing to fill")
+    filled = points()
+    rev = run.engine.rev()
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the fill undone", lambda: not run.engine.layer(poly)["effects"] and points() == before)
+    return (f"`{DEPTH}` kept `{dd}`; 3-step list collapsed with readouts {shown}; `{DOTS}` -> Generator; Placement carried to `{POLYGON}`; "
+            f"`{fill}` from the inspector filled it ({before} -> {filled} points), undone")
 
 
 def step_eye_reload(run):
@@ -2090,7 +2192,11 @@ def step_pen_tools(run):
     pen_release(run, (sc[0] + pull[0], sc[1] + pull[1]))
     state = run.settled(lambda s: pen_of(s)["draft"] == 3, "three anchors in the draft")
     check(not layers_of(run, "pen"), "the draft reached the document before Enter")
-    run.shot("pen-draft")
+    picture = run.shot("pen-draft")
+    # The draft's direction handles read on the paper: the out arm (from the third anchor to its handle) is drawn in
+    # the theme's accent, as the path is, not in the handle fill's white (hand test 2026-11-22, native/app/HAND-FIXES.md).
+    arm = blueness_along(picture, state["window"]["w"], sc, (sc[0] + pull[0], sc[1] + pull[1]))
+    check(sum(1 for v in arm if v > 80) >= 5, f"the pen draft's handle arm is not drawn in the accent on the paper: blue-over-red along it {arm}")
     rev = run.engine.rev()
     run.key("Enter")
     state = run.settled(lambda s: pen_of(s)["draft"] == 0 and pen_of(s)["name"] == "select" and layers_of(run, "pen"), "Enter stores the path, back to Select")
@@ -2525,15 +2631,15 @@ def bench_value(state, lab):
 
 
 def bench_dial(run, label, by):
-    """Drags the slider on `label`'s line by `by` points, as a person would: pressed, moved in steps (the status read
+    """Drags the slider under `label`'s line by `by` points, as a person would: pressed, moved in steps (the status read
     between them), released. Returns the statuses seen and the dial's value before and after."""
     state = run.settled(lambda s: bench_texts(s, label), f"the `{label}` dial")
     lab = bench_texts(state, label)[0]
     field = bench_value(state, lab)
     before = field["text"]
-    on_line = abs(centre(field)[1] - centre(lab)[1]) < 6
-    y = centre(field)[1]
-    x0 = lab["x"] + lab["w"] + 24 if on_line else lab["x"] + 14
+    # Bench sliders are stacked: the label and the value on one line, the slider across the column under them.
+    y = centre(lab)[1] + 27
+    x0 = lab["x"] + 14
     run.call("ui.click", {"x": x0, "y": y, "hold": True})
     seen = []
     for i in range(1, 11):
@@ -2546,24 +2652,56 @@ def bench_dial(run, label, by):
     return seen, before, after
 
 
+def workbench(run):
+    return run.inspect().get("workbench") or {}
+
+
+def bench_select(run, label, choice):
+    """Picks `choice` in the bench select labelled `label`."""
+    state = run.settled(lambda s: bench_texts(s, label), f"the `{label}` select")
+    lab = bench_texts(state, label)[0]
+    face = min([t for t in state["texts"] if abs(centre(t)[1] - centre(lab)[1]) < 6 and t["x"] > lab["x"] + lab["w"]], key=lambda t: t["x"])
+    pick_from_select(run, face, choice)
+
+
+def browser_benches(run):
+    """The generators listed under the New Layer browser's Benches heading."""
+    state = run.settled(lambda s: in_dialog(s, "Benches") and in_dialog(s, "Procedural"), "the browser's headings")
+    top, below = in_dialog(state, "Benches")[0], in_dialog(state, "Procedural")[0]
+    return sorted(t["text"] for t in state["texts"] if t["layer"] not in ("Background", "Middle") and top["y"] + 4 < t["y"] < below["y"] - 4)
+
+
 def step_bench(run):
-    """Territory: open the bench, a dial redraws while it moves, Surprise, Keep (one step), close, reopen the kept
-    layer in its bench, close, undo the keep. Gesture Studies through the door: another study, a control, Keep."""
+    """Territory: open the bench, a dial redraws while it moves and edits the current try in place (one thumbnail),
+    Surprise makes a new try, Back returns to the first as it was left, Keep (one step), close, New Layer > Territory
+    opens a new bench whatever is selected, Layer > Open in Bench reopens the kept layer, undo the keep. Gesture
+    Studies through the door: a slow study shows its pending drawing at once (name, timer, veil, Cancel), Cancel goes
+    back, picking again does not wait for the slow one, a dial edits in place, a measuring device draws on the sheet,
+    and Keep makes the drawing, its measurement and the device's layer as one group, one step."""
     before = len(run.engine.project()["layers"])
     run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "territory"}})
     first = bench_ready(run, "the default recipe")
     check(first.startswith("seed 22 "), f"the Territory bench opened on {first!r}, not the default seed 22")
+    check(workbench(run).get("tries") == 1, f"the bench opened with {workbench(run).get('tries')} tries, not one")
     run.shot("bench-territory-open")
-    # A dial redraws while it moves: the status changes between the steps of one drag.
+    # A dial redraws while it moves: the status changes between the steps of one drag; the drag edits the try in place.
     seen, d0, d1 = bench_dial(run, "Drift", 120)
     drawn = [t for t in seen if BENCH_READY.match(t)]
     after_drag = bench_ready(run, "after the drift drag")
     check(len(set(drawn)) >= 2, f"the drawing did not change while the dial moved: {seen}")
     check(after_drag != first, "the drift drag drew the same sheet")
+    wb = workbench(run)
+    check(wb.get("tries") == 1 and wb.get("drawn") == [True], f"a dial drag made new tries: {wb}")
     run.shot("bench-territory-drift")
     bench_click(run, "Surprise")
     surprised = run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"] != after_drag, "a surprise drawing")["status"]
+    wb = workbench(run)
+    check(wb.get("tries") == 2 and wb.get("current") == 0, f"Surprise did not make one new try: {wb}")
     run.shot("bench-territory-surprise")
+    bench_click(run, "Back")
+    run.settled(lambda s: s["status"] == after_drag and (s.get("workbench") or {}).get("current") == 1, "Back to the first try as it was left")
+    bench_click(run, "Surprise")
+    surprised = run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"] not in (after_drag, surprised), "another surprise")["status"]
     rev = run.engine.rev()
     bench_click(run, "Keep as layer")
     wait("the kept territory layer", lambda: len(bench_layers(run, "territory")) == 1)
@@ -2574,9 +2712,22 @@ def step_bench(run):
     check(kept["source"]["params"]["engine"] == "meander-v10-rust" and len(kept["source"]["params"]["strokes"]) > 0, "the kept layer carries no strokes")
     bench_click(run, "Close")
     run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
-    # Reopen the kept layer in its bench (Layer > Open in Bench on the selected layer).
     run.ids["Territory"] = kept["id"]
     wait("the kept layer selected", lambda: run.inspect()["selected"] == [kept["id"]], timeout=10)
+    # New Layer > Territory opens a NEW bench even with a kept Territory layer selected; only Territory and Gesture
+    # Studies stand under Benches (the generators with a bench here).
+    run.click(*footer_button(run.inspect(), "new layer"))
+    benches = browser_benches(run)
+    check(len(benches) == 2 and all(b.split(" (")[0] in ("Gesture Studies", "Territory") for b in benches), f"under Benches: {benches}")
+    run.call("ui.type", {"text": "territory"})
+    run.settled(lambda s: in_dialog(s, "Territory") and not in_dialog(s, "Procedural"), "the browser narrowed to Territory")
+    run.key("Enter")
+    fresh = bench_ready(run, "a new Territory bench")
+    check(fresh.startswith("seed 22 ") and bench_texts(run.inspect(), "Keep makes a new layer"), f"New Layer > Territory did not open a new bench: {fresh!r}")
+    check(len(bench_layers(run, "territory")) == 1, "New Layer > Territory added a layer")
+    bench_click(run, "Close")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    # Reopen the kept layer in its bench (Layer > Open in Bench on the selected layer).
     run.call("app.command", {"id": "axibridge.open_bench"})
     reopened = bench_ready(run, "the kept layer's recipe")
     check(reopened.startswith(f"seed {seed} "), f"the reopened bench shows {reopened!r}, not the kept seed {seed}")
@@ -2592,28 +2743,89 @@ def step_bench(run):
     run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "gesture_studies"}})
     g0 = bench_ready(run, "the first study through Python", timeout=90)
     run.shot("bench-gesture-open")
-    state = run.settled(lambda s: bench_texts(s, "Study"), "the study select")
-    lab = bench_texts(state, "Study")[0]
-    face = min([t for t in state["texts"] if abs(centre(t)[1] - centre(lab)[1]) < 6 and t["x"] > lab["x"] + lab["w"]], key=lambda t: t["x"])
-    pick_from_select(run, face, "Drawing and its measure")
+    # A slow study shows as pending at once: its name in the select and on the badge, a timer, Cancel.
+    bench_select(run, "Study", "Shape atlas")
+    pend = run.settled(lambda s: (s.get("workbench") or {}).get("waiting") and (s.get("workbench") or {}).get("drawing") == "Shape atlas"
+                       and any(t["text"] == "Drawing Shape atlas…" for t in s["texts"]) and any(t["text"] == "Cancel" for t in s["texts"])
+                       and bench_texts(s, "Shape atlas"), "the pending Shape atlas shown at once", timeout=3)
+    time.sleep(1.6)
+    pend = run.inspect()
+    check(pend["workbench"]["waiting"] and pend["workbench"]["elapsed"] >= 1.0 and re.match(r"^drawing Shape atlas… \d+ s", pend["status"]),
+          f"the pending drawing does not count its seconds: {pend['workbench']} {pend['status']!r}")
+    run.shot("bench-gesture-pending")
+    run.click(*centre([t for t in pend["texts"] if t["text"] == "Cancel"][0]))
+    run.settled(lambda s: not s["workbench"]["waiting"] and s["workbench"]["study"] == "hand_drift" and s["status"].startswith("drawing cancelled"),
+                "Cancel back to the drawing shown")
+    # Picking again does not wait for a slow drawing: Shape atlas (about 40 s), then another study after a moment.
+    bench_select(run, "Study", "Shape atlas")
+    run.settled(lambda s: (s.get("workbench") or {}).get("waiting"), "Shape atlas pending")
+    time.sleep(1.5)
+    t0 = time.monotonic()
+    bench_select(run, "Study", "Drawing and its measure")
     run.settled(lambda s: bench_texts(s, "Machine share"), "the study's own controls")
-    g1 = bench_ready(run, "Drawing and its measure", timeout=90)
+    g1 = bench_ready(run, "Drawing and its measure", timeout=20)
+    picked_again = time.monotonic() - t0
+    check(picked_again < 15, f"Drawing and its measure waited {picked_again:.0f} s for the stale Shape atlas")
+    # The bench shell (hand test 2026-11-22, item 5): every slider has its value on its label's line, long labels
+    # included; the Locks header is set as the other labels are; the status bar reads Fit, not the canvas's zoom.
+    state = run.settled(lambda s: bench_texts(s, "Chart rows") and bench_texts(s, "Locks"), "the study's sliders and Locks")
+    for name in ("Machine share", "Chart rows"):
+        lab = bench_texts(state, name)[0]
+        value = bench_value(state, lab)
+        check(abs(centre(value)[1] - centre(lab)[1]) < 6, f"`{name}` has its value off its label's line")
+    locks, study_label = bench_texts(state, "Locks")[0], bench_texts(state, "Study")[0]
+    check(locks["h"] <= study_label["h"] * 1.15, f"the Locks header is set larger ({locks['h']}) than the labels ({study_label['h']})")
+    check(any(t["text"] == "Fit" and t["y"] > state["window"]["h"] - 40 for t in state["texts"]), "the bench's status bar does not read Fit")
+    check(not any(t["text"].strip() == "%" and t["y"] > state["window"]["h"] - 40 for t in state["texts"]), "the bench's status bar shows a zoom percentage")
+    tries = workbench(run).get("tries")
     _, s0, s1 = bench_dial(run, "Machine share", 80)
     g2 = run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"] != g1, "the share's drawing", 90)["status"]
+    check(workbench(run).get("tries") == tries, f"a dial drag made a new try: {tries} -> {workbench(run).get('tries')}")
     run.shot("bench-gesture-share")
+    # A measuring device, drawn on the sheet; Keep makes a group. The scale ruler cannot draw on this study (it does
+    # not fit at true scale): Keep is refused, and Python's reason stays in the status bar.
+    state = run.settled(lambda s: bench_texts(s, "Measure"), "the Measure section")
+    run.click(*centre(bench_texts(state, "Measure")[0]))
+    state = run.settled(lambda s: bench_texts(s, "Scale ruler"), "the devices listed")
+    run.click(*centre(bench_texts(state, "Scale ruler")[0]))
+    run.settled(lambda s: (s.get("workbench") or {}).get("devices") == 1, "the scale ruler on")
+    run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"] != g2 and (s.get("workbench") or {}).get("keeps_group"), "the drawing with the ruler asked", 90)
+    groups = len(run.engine.project().get("groups", []))
+    bench_click(run, "Keep as group")
+    refused = run.settled(lambda s: "found nothing to read" in s["status"], "Python's refusal in the status bar", 60)["status"]
+    time.sleep(1.0)
+    check("found nothing to read" in run.inspect()["status"], "the refusal was overwritten in the status bar")
+    check(len(run.engine.project().get("groups", [])) == groups, "a refused keep made a group")
+    state = run.settled(lambda s: bench_texts(s, "Scale ruler"), "the ruler's box")
+    run.click(*centre(bench_texts(state, "Scale ruler")[0]))
+    run.settled(lambda s: (s.get("workbench") or {}).get("devices") == 0, "the scale ruler off")
+    state = run.settled(lambda s: bench_texts(s, "Pen's flight"), "the pen's flight box")
+    run.click(*centre(bench_texts(state, "Pen's flight")[0]))
+    run.settled(lambda s: (s.get("workbench") or {}).get("devices") == 1, "the pen's flight on")
+    g3 = run.settled(lambda s: BENCH_READY.match(s["status"]) and (s.get("workbench") or {}).get("keeps_group") and not (s.get("workbench") or {}).get("waiting"),
+                     "the drawing with its pen's flight", 90)["status"]
+    run.settled(lambda s: bench_texts(s, "Keep as group"), "Keep as group")
+    run.shot("bench-gesture-measure")
     rev = run.engine.rev()
-    bench_click(run, "Keep as layer")
-    wait("the kept study layer", lambda: len(bench_layers(run, "gesture_studies")) == 1, timeout=90)
+    bench_click(run, "Keep as group")
+    wait("the kept study group", lambda: len(run.engine.project().get("groups", [])) == groups + 1, timeout=90)
     one_step(run, rev, "the study's keep")
-    g = bench_layers(run, "gesture_studies")[0]["source"]["params"]
+    project = run.engine.project()
+    gid = project["groups"][-1]["id"]
+    members = [l for l in bench_layers(run, "gesture_studies") if l.get("group_id") == gid]
+    names = [l["name"] for l in members]
+    check(names == ["Drawing and its measure", "Measure · Chart", "Measure · Pen's flight"], f"the kept group's layers: {names}")
+    g = members[0]["source"]["params"]
     check(g["study"]["id"] == "drawing_and_measure" and g.get("pins") is not None and g.get("library"), "the kept study is not pinned to the library")
+    check(all(l["pen_id"] for l in members[1:]), f"the measurement layers have no pen: {[l['pen_id'] for l in members]}")
     share = g["values"].get("parts.0.modulators.0.share")
     bench_click(run, "Close")
     run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
     run.shot("bench-gesture-kept")
-    return (f"Territory: opened on seed 22, drift {d0} -> {d1} redrew {len(set(drawn))} times mid-drag, Surprise -> {surprised}, kept (one step, seed "
-            f"{seed}), reopened on it, closed, undone; Gesture Studies: {g0} -> study 'Drawing and its measure' -> share {s0} -> {s1} (kept {share}) -> {g2}, "
-            f"kept (one step, pinned)")
+    return (f"Territory: opened on seed 22, drift {d0} -> {d1} redrew {len(set(drawn))} times mid-drag in one try, Surprise a second try, Back to "
+            f"the first as left, kept seed {seed} (one step), New Layer > Territory a new bench with it selected, Open in Bench reopened it, undone; "
+            f"Gesture Studies: {g0} -> Shape atlas pending at once ({pend['status']}), cancelled back, picked again and passed over in {picked_again:.1f} s "
+            f"-> {g1} -> share {s0} -> {s1} (kept {share}), one try -> Scale ruler on, Keep refused ({refused[:60]}…) -> Pen's flight on -> {g3}, kept as a group {names} (one step)")
 
 
 DOCUMENT_STEPS = {

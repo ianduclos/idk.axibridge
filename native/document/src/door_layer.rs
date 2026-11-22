@@ -80,6 +80,61 @@ impl Document {
         Ok(out)
     }
 
+    /// `keep_gesture_study_group(params)`: a Gesture Studies study kept as a group, as the web bench's Keep makes it
+    /// (a voices study, measuring devices on, or measurements the study draws itself): Python's session makes the
+    /// group, its layers (one per voice, measurement role and device with ink), their pens and geometry; the document
+    /// takes them as one undo step, with ids of its own minted in the order Python minted them (the group first). A
+    /// study that keeps as one layer is refused, as the session refuses it (the bench adds such a study as a layer).
+    pub fn keep_gesture_study_group(&mut self, params: &Obj) -> Result<Applied, String> {
+        const SOURCE: &str = "gesture_studies";
+        let label = SourceInfo::get(SOURCE).map(|i| i.label().to_string()).unwrap_or_else(|| "Gesture Studies".into());
+        let assets = self.door_assets()?;
+        let kept = door::keep_group(&Value::Object(params.clone()), self.state.view(), Some(&assets)).map_err(|e| refused(&label, e))?;
+        let mut p = self.state.clone();
+        // Python minted the ids of the pens it added before the group's: the document's sequence skips as many.
+        for _ in 0..kept.pens_minted {
+            let _ = self.new_id();
+        }
+        let gid = self.new_id();
+        let mut ids: HashMap<String, String> = HashMap::new();
+        for old in &kept.minted {
+            let new = loop {
+                let id = self.new_id();
+                if !ids.values().any(|v| *v == id) && id != gid {
+                    break id;
+                }
+            };
+            ids.insert(old.clone(), new);
+        }
+        let mut group = kept.group.as_object().cloned().ok_or("the Python door gave no group")?;
+        group.insert("id".into(), json!(gid));
+        let group = complete_group(&Value::Object(group), None)?;
+        p.groups.push(Arc::new(group.clone()));
+        let mut members = Vec::new();
+        for (layer, paths) in kept.layers {
+            let mut layer = layer.as_object().cloned().ok_or("the Python door gave a layer that is not an object")?;
+            let old = layer.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            let id = ids.get(&old).cloned().ok_or("the Python door's layer ids and minting order differ")?;
+            layer.insert("id".into(), json!(id));
+            layer.insert("group_id".into(), json!(gid));
+            let layer = complete_layer(&Value::Object(layer), None)?;
+            p.layers.push(Arc::new(layer.clone()));
+            p.geometry.insert(id.clone(), Block::made(paths, Some(made_with_python(SOURCE, kept.rev))));
+            members.push(Value::Object(layer));
+        }
+        if !kept.pens_used.is_empty() {
+            let meta = Arc::make_mut(&mut p.meta);
+            let mut pens = meta.get("pens_used").and_then(Value::as_object).cloned().unwrap_or_default();
+            for (id, pen) in &kept.pens_used {
+                pens.insert(id.clone(), crate::model::complete_pen(pen)?);
+            }
+            meta.insert("pens_used".into(), Value::Object(pens));
+        }
+        self.commit_hierarchy(p)?;
+        let ids: Vec<String> = members.iter().filter_map(|l| l.get("id").and_then(Value::as_str).map(String::from)).collect();
+        Ok(Applied { what: "kept as a group", select: Some(ids), answer: json!({"group": Value::Object(group), "layers": members}) })
+    }
+
     /// `add_generated_layer(module, params)` for a module only Python has.
     pub(super) fn add_door_layer(&mut self, module: &str, params: &Obj) -> Result<Applied, String> {
         let info = SourceInfo::get(module).ok_or_else(|| format!("unknown source module: '{module}'"))?;

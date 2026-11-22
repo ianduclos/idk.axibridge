@@ -33,6 +33,9 @@ Commands:
 - `apply`: one effect step on the payload's paths with the payload's ctx (the full
   `EffectContext`), as `compose` calls it.
 - `complete_effect`: header `{effect, params, previous}`: `complete_params` for a kept step.
+- `keep_group`: header `{params, view, assets}`: a Gesture Studies study kept as a group
+  (`Session.keep_gesture_study_group`); the reply's payload holds each member's geometry.
+  `generate` without `keep` also answers the source's preview report (`styles`, `extra`).
 - `placement_frame`: header `{module, params}`: the source's declared frame (`set_view` turns a
   layer placed by its frame through it).
 
@@ -222,6 +225,15 @@ class Door:
         doc = gencache.generate_cached(src, effective)
         header: dict[str, Any] = {"module": module, "params": params, "rev": int(getattr(type(src), "output_rev", 1)),
                                   "label": src.label}
+        if not keep:
+            # A bench's preview: how each run of paths is inked, and what else the bench shows beside the drawing
+            # (Gesture Studies: each measuring device's run, the measurement roles Keep splits off).
+            styles = getattr(src, "preview_styles", None)
+            extra = getattr(src, "preview_extra", None)
+            if styles is not None and (runs := styles(doc)):
+                header["styles"] = runs
+            if extra is not None and (more := extra(doc)):
+                header["extra"] = more
         if keep and h.get("placement", True):
             s = Session()
             s.project.view = "portrait" if h.get("view") == "portrait" else "landscape"
@@ -244,6 +256,36 @@ class Door:
         out = eff.apply(paths, params, ctx)
         doc = PathDocument(layers=[Layer(id=0, name="", paths=list(out))])
         return {"effect": req["module"], "rev": int(getattr(type(eff), "output_rev", 1))}, encode_doc(doc)
+
+    def keep_group(self, h: dict) -> tuple[dict, bytes]:
+        """`Session.keep_gesture_study_group(params)` in a throwaway session: the group a Gesture Studies study keeps
+        as (a voices study, measuring devices on, or measurements the study draws itself), exactly as the web bench's
+        Keep makes it. The header: the group, its layers in drawing order and the pens they use (any missing pen is
+        added to the machine's pen library, as the web app does); `minted`: the layers' ids in the order the session
+        made them (the document mints its own ids in that order); the payload: one doc layer per member, its source
+        geometry. A study that keeps as one layer is refused, as the session refuses it."""
+        from .model import Layer, PathDocument
+        from .registry import get_source
+        from .session import Session
+        self.use_assets(h.get("assets"))
+        s = Session()
+        s.project.view = "portrait" if h.get("view") == "portrait" else "landscape"
+        from .stores import pen_library
+        pens_before = len(pen_library.all())
+        group, layers = s.keep_gesture_study_group(dict(h["params"]))
+        # Pens the keep added to the library took their ids before the group took its own.
+        pens_minted = len(pen_library.all()) - pens_before
+        devices = [d["id"] for d in (layers[0].source.params or {}).get("devices") or []] if layers else []
+        made = [x for x in layers if not (x.source.params or {}).get("measure_device")]
+        made += sorted((x for x in layers if (x.source.params or {}).get("measure_device")),
+                       key=lambda x: devices.index(x.source.params["measure_device"]))
+        used = {x.pen_id for x in layers if x.pen_id}
+        header = {"group": group.model_dump(mode="json"), "layers": [x.model_dump(mode="json") for x in layers],
+                  "minted": [x.id for x in made], "pens_minted": pens_minted,
+                  "pens_used": {pid: pen.model_dump(mode="json") for pid, pen in s.project.pens_used.items() if pid in used},
+                  "rev": int(getattr(type(get_source("gesture_studies")), "output_rev", 1))}
+        doc = PathDocument(layers=[Layer(id=i + 1, name=x.id, paths=list(s.source_geometry[x.id])) for i, x in enumerate(layers)])
+        return header, encode_doc(doc)
 
     def placement_frame(self, h: dict) -> dict:
         from .registry import get_source
@@ -343,6 +385,8 @@ def serve(inp, out) -> None:
                 door = Door()
             if command in ("generate", "apply"):
                 reply, data = getattr(door, command)(header, payload)
+            elif command == "keep_group":
+                reply, data = door.keep_group(header)
             elif command in ("hello", "catalog", "complete_effect", "placement_frame"):
                 reply, data = getattr(door, command)(header), b""
             elif command == "quit":

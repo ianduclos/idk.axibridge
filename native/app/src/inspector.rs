@@ -161,6 +161,28 @@ pub struct Input<'a> {
     pub empty: &'static str,
     /// Document mode: a generator the Rust engine lacks is made through the Python door, and says so.
     pub document: bool,
+    /// Whether the layer's drawing holds a closed, filled path; `None` when that is not known (hidden, not drawn
+    /// yet, a region). A fill step on a layer without one has nothing to fill, and its row says so.
+    pub drawn_filled: Option<bool>,
+}
+
+/// The effects that act on closed, filled paths only, passing everything else through unchanged; each keeps the
+/// filled outlines it fills unless its `outline` is off.
+const FILL_EFFECTS: &[&str] = &["offset_fill", "offset_fill_v2", "hatch_fill", "eigen_fill"];
+
+/// The row's word when a fill step has nothing to fill, and the sentence in its body.
+pub const NOTHING_TO_FILL: &str = "nothing to fill";
+const NOTHING_TO_FILL_WHY: &str =
+    "Nothing to fill: this layer has no closed, filled shape. Open lines and unfilled outlines pass through unchanged; close the path, or turn on the generator's Filled.";
+
+/// A fill step with nothing to fill: enabled, keeping its outline (so a fill it made would leave filled outlines in
+/// the drawing), on a layer whose drawing has no closed, filled path. Effects keep `filled` and closure (the module
+/// contract), so steps after it cannot hide a fill it made.
+fn nothing_to_fill(step: &crate::server::EffectStep, drawn_filled: Option<bool>) -> bool {
+    FILL_EFFECTS.contains(&step.effect.as_str())
+        && step.enabled
+        && step.params.get("outline").and_then(Value::as_bool) != Some(false)
+        && drawn_filled == Some(false)
 }
 
 /// What kind of thing the layer's source is, for the header and the source row.
@@ -427,7 +449,8 @@ fn effect_rows(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inp
             let mut is_open = was;
             let enabled = step.enabled;
             let name = label_of(&step.effect);
-            let value = forms.get(at).and_then(Option::as_ref).and_then(Form::readout).unwrap_or_default();
+            let empty = nothing_to_fill(step, input.drawn_filled);
+            let value = if empty { NOTHING_TO_FILL.to_owned() } else { forms.get(at).and_then(Option::as_ref).and_then(Form::readout).unwrap_or_default() };
             let out = Section::new(Label::from(name.clone()))
                 .open(Bind::bound(&mut is_open))
                 .in_stack(slot)
@@ -450,6 +473,9 @@ fn effect_rows(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inp
                     }
                 })
                 .show(ui, |ui, _| {
+                    if empty {
+                        Text::new(NOTHING_TO_FILL_WHY).shade(Shade::Muted).show(ui);
+                    }
                     let Some(Some(form)) = forms.get_mut(at) else {
                         let effect = &layer.effects[at].effect;
                         Text::new(format!("unknown effect `{effect}`: its params are kept as they are")).shade(Shade::Faint).show(ui);

@@ -11,7 +11,15 @@
 //!   study, its controls, a seed. Slower dials are accepted; the newest request wins.
 //!
 //! The drawing is computed on the bench's own thread, never on the UI thread; a newer request
-//! makes older ones stale. While the bench is open it replaces the canvas, its tool rail and the
+//! makes older ones stale. A drawing being made shows at once and cannot be mistaken for the one
+//! before it: the old drawing fades under a veil, a badge names what is being drawn and counts the
+//! seconds, and Cancel (or Escape) stops it. A Python request that a newer one has made stale is
+//! stopped after a second (`door::interrupt`), so picking again never waits for a slow study.
+//!
+//! The strip of tries: moving a dial, typing a value or changing a choice edits the current try in
+//! place (its thumbnail follows); only a jump makes a new try: Surprise, Seed − / +, a typed seed,
+//! another study, opening or reopening. Back and a click on a thumbnail go to that try as it was
+//! last left. While the bench is open it replaces the canvas, its tool rail and the
 //! side panels (`main.rs`'s body); the title and status bars stay. Close (or Escape) goes back
 //! to the document as it was, the tool included.
 
@@ -19,16 +27,21 @@ use crate::Scene;
 use crate::server::Pick;
 use axibridge_engine::territory::{self, DIALS, Recipe};
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, Props as _, Show as _};
+use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, ParamRows};
 use craft::ui::runtime::env::Label;
+use craft::ui::form::SliderFieldLayout;
+use craft::ui::sections::Section;
 use craft::ui::value_drag::SliderScale;
 use egui::{Color32, Pos2, Rect, Stroke, Ui, vec2};
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::ThreadId;
+use std::time::{Duration, Instant};
 
 type P2 = [f64; 2];
 type Strokes = Arc<Vec<Vec<P2>>>;
@@ -71,23 +84,63 @@ struct Job {
     recipe: Value,
 }
 
+/// A drawing as the thread makes it: its strokes, each stroke's ink where the source says (Gesture Studies' runs),
+/// what else the source reports (each measuring device's run, the measurement roles) and how many layers its document
+/// has (a voices study has one per voice).
+#[derive(Clone)]
+struct Made {
+    strokes: Strokes,
+    inks: Option<Arc<Vec<Color32>>>,
+    extra: Option<Value>,
+    layers: usize,
+}
+
 /// What the thread answers.
 struct Done {
     id: u64,
     recipe: Value,
-    result: Result<Strokes, String>,
+    result: Result<Made, String>,
     ms: f64,
 }
 
-/// One drawing tried: its recipe and strokes (the strip and Back keep the last few).
+/// A drawing made: its recipe and strokes.
+#[derive(Clone)]
+struct Drawn {
+    recipe: Value,
+    strokes: Strokes,
+    inks: Option<Arc<Vec<Color32>>>,
+    extra: Option<Value>,
+    layers: usize,
+    ms: f64,
+}
+
+/// One try of the strip: the recipe as it was last left, and the last drawing made of it.
 #[derive(Clone)]
 struct Try {
     recipe: Value,
-    strokes: Strokes,
-    ms: f64,
+    drawn: Option<Drawn>,
 }
 
 const TRIES: usize = 8;
+/// Measuring devices' placements and the sides each takes (`_gesture_studies/devices.py`).
+const PLACES: [&str; 4] = ["over", "under", "margin", "beside"];
+
+fn sides(place: &str) -> Option<&'static [&'static str]> {
+    match place {
+        "margin" => Some(&["bottom", "top", "left", "right"]),
+        "beside" => Some(&["right", "bottom"]),
+        _ => None,
+    }
+}
+
+#[allow(non_snake_case)]
+fn DEFAULT_SIZE(place: &str) -> f64 {
+    if place == "margin" { 22.0 } else { 60.0 }
+}
+/// Drawings kept by recipe, so going back to values already drawn shows at once.
+const CACHE: usize = 24;
+/// How long a stale Python request may run before a newer one stops it.
+const STALE_AFTER: Duration = Duration::from_millis(1000);
 const PAPER: Color32 = Color32::from_rgb(0xFF, 0xFC, 0xF0);
 const INK: Color32 = Color32::from_rgb(0x10, 0x0F, 0x0F);
 const BED: (f64, f64) = (300.0, 218.0);
@@ -101,15 +154,28 @@ pub struct Bench {
     fields: DialogFields,
     locks: Vec<Param>,
     lock_fields: DialogFields,
-    /// The drawing shown, and whether it is the controls' recipe.
-    shown: Option<Try>,
+    /// The drawing shown (the controls' recipe unless one is being drawn).
+    shown: Option<Drawn>,
+    /// The strip, newest first, and the try the controls edit.
     tries: VecDeque<Try>,
-    /// The newest request sent and whether its answer is still out.
+    cur: usize,
+    cache: VecDeque<Drawn>,
+    /// The newest request sent, whether its answer is still out, and since when.
     sent: u64,
     waiting: bool,
-    /// The drawing thread, started on the first pass (it needs the window's context to wake it).
+    since: Option<Instant>,
+    /// The drawing thread, started on the first pass (it needs the window's context to wake it): its id (to stop its
+    /// Python request), the request it is drawing now (0: none) and the oldest one still worth drawing.
     jobs: Option<Sender<Job>>,
     done: Option<Receiver<Done>>,
+    thread: Option<ThreadId>,
+    running: Arc<AtomicU64>,
+    latest: Arc<AtomicU64>,
+    /// The running request as last seen and since when; the last one stopped.
+    watched: (u64, Instant),
+    stopped: u64,
+    /// The last drawing asked for was cancelled (the status says so until the next request).
+    cancelled: bool,
     /// A request made before the thread started.
     queued: bool,
     /// A kept layer this bench was opened from (Keep still makes a new layer).
@@ -117,28 +183,46 @@ pub struct Bench {
     /// Gesture Studies: every study of the door's catalog and the library entries for the pickers.
     studies: Vec<Value>,
     library: Value,
+    /// Gesture Studies' measuring devices (the door's catalogue, in its order), their rows and values, and each
+    /// device's last spec while it is off (turned on again, it comes back as it was).
+    devices: Vec<Value>,
+    dev_rows: Vec<(String, Vec<Param>)>,
+    dev_fields: DialogFields,
+    dev_memory: std::collections::HashMap<String, Value>,
+    /// The Measure and Locks sections, open or closed.
+    measure_open: bool,
+    locks_open: bool,
     dice: u64,
     pub note: String,
+    /// The readout last written to the status bar: it is written again only when it changes, so a refusal the
+    /// document answers (a Keep Python refuses) stays readable.
+    said: String,
     error: Option<String>,
     kept: u32,
 }
 
-/// The thread that draws: Territory in Rust, Gesture Studies through the door. Newest request wins.
-fn worker(ctx: egui::Context) -> (Sender<Job>, Receiver<Done>) {
+/// The thread that draws: Territory in Rust, Gesture Studies through the door. Newest request wins: requests older
+/// than `latest` are skipped, and `running` names the one being drawn.
+fn worker(ctx: egui::Context, running: Arc<AtomicU64>, latest: Arc<AtomicU64>) -> (Sender<Job>, Receiver<Done>, ThreadId) {
     let (jobs, inbox) = channel::<Job>();
     let (report, done) = channel::<Done>();
-    std::thread::Builder::new()
+    let handle = std::thread::Builder::new()
         .name("axibridge-bench".into())
         .spawn(move || {
             while let Ok(mut job) = inbox.recv() {
                 while let Ok(newer) = inbox.try_recv() {
                     job = newer;
                 }
+                if job.id < latest.load(Ordering::SeqCst) {
+                    continue;
+                }
+                running.store(job.id, Ordering::SeqCst);
                 let start = std::time::Instant::now();
                 let result = match job.kind {
-                    Kind::Territory => Ok(Arc::new(territory::run(&Recipe::from_json(&job.recipe)))),
+                    Kind::Territory => Ok(Made { strokes: Arc::new(territory::run(&Recipe::from_json(&job.recipe))), inks: None, extra: None, layers: 1 }),
                     Kind::Gesture => gesture_strokes(&job.recipe),
                 };
+                running.store(0, Ordering::SeqCst);
                 let ms = start.elapsed().as_secs_f64() * 1000.0;
                 if report.send(Done { id: job.id, recipe: job.recipe, result, ms }).is_err() {
                     return;
@@ -148,19 +232,29 @@ fn worker(ctx: egui::Context) -> (Sender<Job>, Receiver<Done>) {
             }
         })
         .expect("bench thread");
-    (jobs, done)
+    let id = handle.thread().id();
+    (jobs, done, id)
 }
 
 /// A study through the door, as strokes in the bed's millimetres: the study's frame fitted onto
-/// the bed the way a kept layer is placed (landscape).
-fn gesture_strokes(recipe: &Value) -> Result<Strokes, String> {
+/// the bed the way a kept layer is placed (landscape). Each stroke takes the ink the source's
+/// preview runs give it (the study's own inks, the devices' measure inks).
+fn gesture_strokes(recipe: &Value) -> Result<Made, String> {
     let options = axibridge_document::door::GenOptions { keep: false, ..Default::default() };
     let g = axibridge_document::door::generate("gesture_studies", &gesture_params(recipe), &options)?;
     let (w, h) = (g.doc.width.unwrap_or(BED.0), g.doc.height.unwrap_or(BED.1));
     let s = (BED.0 / w).min(BED.1 / h).min(1.0);
     let (ox, oy) = ((BED.0 - s * w) / 2.0, (BED.1 - s * h) / 2.0);
-    let strokes = g.doc.layers.iter().flat_map(|l| l.paths.iter()).filter(|p| p.points.len() > 1).map(|p| p.points.iter().map(|&(x, y)| [ox + s * x, oy + s * y]).collect()).collect();
-    Ok(Arc::new(strokes))
+    let mut runs: Vec<Color32> = Vec::new();
+    for run in g.styles.as_ref().and_then(Value::as_array).into_iter().flatten() {
+        let c = run.get("color").and_then(Value::as_str).and_then(|c| Color32::from_hex(c).ok()).unwrap_or(INK);
+        let n = run.get("paths").and_then(Value::as_u64).unwrap_or(0) as usize;
+        runs.extend(std::iter::repeat_n(c, n));
+    }
+    let paths: Vec<&axibridge_engine::Path> = g.doc.layers.iter().flat_map(|l| l.paths.iter()).collect();
+    let inks = (runs.len() == paths.len()).then(|| Arc::new(paths.iter().zip(&runs).filter(|(p, _)| p.points.len() > 1).map(|(_, c)| *c).collect::<Vec<_>>()));
+    let strokes = paths.iter().filter(|p| p.points.len() > 1).map(|p| p.points.iter().map(|&(x, y)| [ox + s * x, oy + s * y]).collect()).collect();
+    Ok(Made { strokes: Arc::new(strokes), inks, extra: g.extra, layers: g.doc.layers.len() })
 }
 
 /// The gesture bench's recipe as the source's params: the study (the whole snapshot) and the values.
@@ -168,7 +262,7 @@ fn gesture_params(recipe: &Value) -> Value {
     let mut p = Map::new();
     p.insert("study".into(), recipe.get("study").cloned().unwrap_or(Value::Null));
     p.insert("values".into(), recipe.get("values").cloned().unwrap_or_else(|| json!({})));
-    for k in ["library", "pins"] {
+    for k in ["library", "pins", "devices"] {
         if let Some(v) = recipe.get(k).filter(|v| !v.is_null()) {
             p.insert(k.into(), v.clone());
         }
@@ -200,16 +294,32 @@ impl Bench {
             lock_fields: DialogFields::new(),
             shown: None,
             tries: VecDeque::new(),
+            cur: 0,
+            cache: VecDeque::new(),
             sent: 0,
             waiting: false,
+            since: None,
             jobs: None,
             done: None,
+            thread: None,
+            running: Arc::new(AtomicU64::new(0)),
+            latest: Arc::new(AtomicU64::new(0)),
+            watched: (0, Instant::now()),
+            stopped: 0,
+            cancelled: false,
             queued: false,
             origin,
             studies: Vec::new(),
             library: Value::Null,
+            devices: Vec::new(),
+            dev_rows: Vec::new(),
+            dev_fields: DialogFields::new(),
+            dev_memory: std::collections::HashMap::new(),
+            measure_open: false,
+            locks_open: false,
             dice: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64) | 1,
             note: String::new(),
+            said: String::new(),
             error: None,
             kept: 0,
         };
@@ -229,8 +339,17 @@ impl Bench {
         }
         b.note = if b.origin.is_some() { "Reopened from a kept layer · Keep makes a new layer".into() } else { "Keep makes a new layer".into() };
         b.rebuild();
-        b.send();
+        b.begin();
         b
+    }
+
+    /// The first try, once there is a recipe (Gesture Studies has one when the door's catalog arrives).
+    fn begin(&mut self) {
+        if self.tries.is_empty() && !self.recipe.is_null() {
+            self.tries.push_front(Try { recipe: self.recipe.clone(), drawn: None });
+            self.cur = 0;
+        }
+        self.send();
     }
 
     /// Gesture Studies: the studies and library from the door's catalog, once the door is up.
@@ -242,6 +361,7 @@ impl Bench {
         let gs = c.get("gesture_studies").cloned().unwrap_or(Value::Null);
         self.studies = gs.get("studies").and_then(Value::as_array).cloned().unwrap_or_default();
         self.library = gs.get("library").cloned().unwrap_or(Value::Null);
+        self.devices = gs.get("devices").and_then(Value::as_array).cloned().unwrap_or_default();
         if self.studies.is_empty() {
             return false;
         }
@@ -361,6 +481,167 @@ impl Bench {
             }
         }
         self.lock_fields = lock_fields;
+        self.rebuild_devices();
+    }
+
+    /// The Measure section's rows from the recipe's `devices`: per device a box, and while it is on its placement,
+    /// its side (margin and beside) and the controls the catalogue shows for it.
+    fn rebuild_devices(&mut self) {
+        self.dev_rows.clear();
+        self.dev_fields = DialogFields::new();
+        if self.kind != Kind::Gesture {
+            return;
+        }
+        let on = self.recipe.get("devices").and_then(Value::as_array).cloned().unwrap_or_default();
+        for entry in &self.devices {
+            let Some(id) = entry.get("id").and_then(Value::as_str) else { continue };
+            let label = entry.get("label").and_then(Value::as_str).unwrap_or(id).to_owned();
+            let slow = entry.get("slow").and_then(Value::as_str).filter(|s| !s.is_empty());
+            let spec = on.iter().find(|d| d.get("id").and_then(Value::as_str) == Some(id));
+            let mut rows = Vec::new();
+            let key = format!("dev:{id}");
+            let mut toggle = Param::new(key.clone(), Label::from(if slow.is_some() { format!("{label} (slow)") } else { label.clone() }), ParamKind::bool(false));
+            if let Some(doc) = entry.get("doc").and_then(Value::as_str) {
+                toggle = toggle.tooltip(Label::from(slow.map_or_else(|| doc.to_owned(), |s| format!("{doc} ({s})"))));
+            }
+            rows.push(toggle);
+            self.dev_fields.set(key.as_str(), FieldValue::Bool(spec.is_some()));
+            if let Some(spec) = spec {
+                let place = spec.get("place").and_then(Value::as_str).unwrap_or("over").to_owned();
+                let places = PLACES.iter().map(|p| ((*p).to_owned(), Label::from(*p))).collect();
+                rows.push(Param::new(format!("dev:{id}:place"), Label::from("Placement"), ParamKind::choice(places, None)));
+                self.dev_fields.set(format!("dev:{id}:place").as_str(), FieldValue::Text(place.clone()));
+                if let Some(sides) = sides(&place) {
+                    let side = spec.get("side").and_then(Value::as_str).unwrap_or(sides[0]).to_owned();
+                    let opts = sides.iter().map(|x| ((*x).to_owned(), Label::from(format!("{place}, {x}")))).collect();
+                    rows.push(Param::new(format!("dev:{id}:side"), Label::from("Side"), ParamKind::choice(opts, None)));
+                    self.dev_fields.set(format!("dev:{id}:side").as_str(), FieldValue::Text(side));
+                }
+                for p in entry.get("shown").and_then(Value::as_array).into_iter().flatten() {
+                    let Some(name) = p.get("name").and_then(Value::as_str) else { continue };
+                    let lab = Label::from(p.get("label").and_then(Value::as_str).unwrap_or(name).to_owned());
+                    let k = format!("dev:{id}:{name}");
+                    let v = spec.get(name).or_else(|| entry.get("default").and_then(|d| d.get(name))).or_else(|| p.get("default")).cloned().unwrap_or(Value::Null);
+                    let row = match p.get("type").and_then(Value::as_str).unwrap_or("") {
+                        ty @ ("int" | "float") => {
+                            let lo = p.get("min").and_then(Value::as_f64).unwrap_or(0.0);
+                            let hi = p.get("max").and_then(Value::as_f64).unwrap_or(lo + 1.0);
+                            let x = v.as_f64().unwrap_or(lo).clamp(lo, hi);
+                            self.dev_fields.set(k.as_str(), FieldValue::Number(x));
+                            Param::new(k, lab, ParamKind::range(lo, hi, x, SliderScale::Linear)).decimals(if ty == "int" { 0 } else { 2 })
+                        }
+                        "bool" => {
+                            self.dev_fields.set(k.as_str(), FieldValue::Bool(v.as_bool().unwrap_or(false)));
+                            Param::new(k, lab, ParamKind::bool(false))
+                        }
+                        "choice" => {
+                            let opts = p.get("choices").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(|c| (c.to_owned(), Label::from(c.to_owned()))).collect();
+                            self.dev_fields.set(k.as_str(), FieldValue::Text(v.as_str().unwrap_or("").to_owned()));
+                            Param::new(k, lab, ParamKind::choice(opts, None))
+                        }
+                        _ => {
+                            // `drawn_by`: straight rules, or a hand of the library.
+                            let mut opts = vec![(String::new(), Label::from("straight (machine)"))];
+                            for h in self.library.get("hand").and_then(Value::as_array).into_iter().flatten() {
+                                let Some(hid) = h.get("id").and_then(Value::as_str) else { continue };
+                                let hl = h.get("label").and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or(hid);
+                                opts.push((hid.to_owned(), Label::from(hl.to_owned())));
+                            }
+                            self.dev_fields.set(k.as_str(), FieldValue::Text(v.as_str().unwrap_or("").to_owned()));
+                            Param::new(k, lab, ParamKind::choice(opts, None))
+                        }
+                    };
+                    rows.push(row);
+                }
+            }
+            self.dev_rows.push((id.to_owned(), rows));
+        }
+    }
+
+    /// The devices the Measure rows show now, in the catalogue's order (`None`: unchanged).
+    fn read_devices(&mut self) -> Option<Value> {
+        let on = self.recipe.get("devices").and_then(Value::as_array).cloned().unwrap_or_default();
+        let mut out = Vec::new();
+        for entry in &self.devices {
+            let Some(id) = entry.get("id").and_then(Value::as_str) else { continue };
+            let current = on.iter().find(|d| d.get("id").and_then(Value::as_str) == Some(id)).cloned();
+            if !self.dev_fields.bool(&format!("dev:{id}")).unwrap_or(false) {
+                if let Some(c) = current {
+                    self.dev_memory.insert(id.to_owned(), c);
+                }
+                continue;
+            }
+            let Some(mut spec) = current.clone() else {
+                out.push(self.dev_memory.get(id).cloned().or_else(|| entry.get("default").cloned()).unwrap_or_else(|| json!({"id": id})));
+                continue;
+            };
+            let default = entry.get("default").cloned().unwrap_or(Value::Null);
+            if let Some(FieldValue::Text(place)) = self.dev_fields.get(&format!("dev:{id}:place")).cloned()
+                && Some(place.as_str()) != spec.get("place").and_then(Value::as_str)
+            {
+                // A new placement: the catalogue's side and size where it is the device's own, else the first side.
+                let o = spec.as_object_mut().expect("a spec is an object");
+                o.insert("place".into(), json!(place));
+                o.remove("side");
+                o.remove("size");
+                if let Some(sides) = sides(&place) {
+                    let own = default.get("place").and_then(Value::as_str) == Some(place.as_str());
+                    o.insert("side".into(), if own { default.get("side").cloned().unwrap_or(json!(sides[0])) } else { json!(sides[0]) });
+                    o.insert("size".into(), if own { default.get("size").cloned().unwrap_or(json!(DEFAULT_SIZE(&place))) } else { json!(DEFAULT_SIZE(&place)) });
+                }
+                out.push(spec);
+                continue;
+            }
+            if let Some(FieldValue::Text(side)) = self.dev_fields.get(&format!("dev:{id}:side")) {
+                spec["side"] = json!(side);
+            }
+            for p in entry.get("shown").and_then(Value::as_array).into_iter().flatten() {
+                let Some(name) = p.get("name").and_then(Value::as_str) else { continue };
+                let ty = p.get("type").and_then(Value::as_str).unwrap_or("");
+                match (ty, self.dev_fields.get(&format!("dev:{id}:{name}"))) {
+                    ("int", Some(f)) => {
+                        if let Some(v) = num(Some(f)) {
+                            spec[name] = json!(v.round() as i64);
+                        }
+                    }
+                    ("float", Some(f)) => {
+                        if let Some(v) = num(Some(f)) {
+                            spec[name] = json!((v * 1000.0).round() / 1000.0);
+                        }
+                    }
+                    ("bool", Some(FieldValue::Bool(b))) => spec[name] = json!(b),
+                    (_, Some(FieldValue::Text(t))) => spec[name] = json!(t),
+                    _ => {}
+                }
+            }
+            out.push(spec);
+        }
+        let now = if out.is_empty() { Value::Null } else { Value::Array(out) };
+        let was = self.recipe.get("devices").cloned().filter(|v| v.as_array().is_some_and(|a| !a.is_empty())).unwrap_or(Value::Null);
+        (now != was).then_some(now)
+    }
+
+    /// A device's line under its rows: why it drew nothing, from the drawing shown (when it is this recipe's).
+    fn device_note(&self, id: &str) -> Option<String> {
+        let d = self.shown.as_ref().filter(|d| d.recipe == self.recipe && !self.waiting)?;
+        let note = d.extra.as_ref()?.get("devices")?.as_array()?.iter().find(|n| n.get("id").and_then(Value::as_str) == Some(id))?;
+        if let Some(e) = note.get("error").and_then(Value::as_str) {
+            return Some(format!("Could not draw here: {e}"));
+        }
+        if note.get("inks").and_then(Value::as_u64) == Some(0) {
+            let entry = self.devices.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(id))?;
+            return entry.get("empty").and_then(Value::as_str).map(String::from);
+        }
+        let secs = note.get("seconds").and_then(Value::as_f64).unwrap_or(0.0);
+        (secs >= 2.0).then(|| format!("took {secs:.0} s on this drawing"))
+    }
+
+    /// Whether Keep makes a group: measuring devices on, measurements the study draws itself, or a voices study (one
+    /// document layer per voice), as the web bench decides.
+    fn keeps_group(&self, d: &Drawn) -> bool {
+        let devices = d.recipe.get("devices").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        let roles = d.extra.as_ref().and_then(|e| e.get("measure_roles")).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+        self.kind == Kind::Gesture && (devices || roles || d.layers > 1)
     }
 
     /// The recipe the controls show.
@@ -426,19 +707,31 @@ impl Bench {
         }
     }
 
-    /// Asks the thread for the recipe's drawing (the newest request wins).
+    /// Asks the thread for the recipe's drawing (the newest request wins); the current try takes the recipe.
     fn send(&mut self) {
         if self.recipe.is_null() {
             return;
         }
-        if let Some(t) = self.tries.iter().find(|t| t.recipe == self.recipe) {
-            // A try already drawn shows at once.
-            self.shown = Some(t.clone());
+        if let Some(t) = self.tries.get_mut(self.cur) {
+            t.recipe = self.recipe.clone();
+        }
+        // Anything still out is stale now.
+        self.sent += 1;
+        self.latest.store(self.sent, Ordering::SeqCst);
+        self.error = None;
+        self.cancelled = false;
+        let known = self.cache.iter().find(|d| d.recipe == self.recipe).cloned().or_else(|| {
+            self.tries.iter().filter_map(|t| t.drawn.clone()).find(|d| d.recipe == self.recipe)
+        });
+        if let Some(d) = known {
+            // A recipe already drawn shows at once.
+            self.land(d);
             self.waiting = false;
+            self.since = None;
             return;
         }
-        self.sent += 1;
         self.waiting = true;
+        self.since = Some(Instant::now());
         match &self.jobs {
             Some(jobs) => {
                 let _ = jobs.send(Job { id: self.sent, kind: self.kind, recipe: self.recipe.clone() });
@@ -447,57 +740,188 @@ impl Bench {
         }
     }
 
-    fn receive(&mut self, ctx: &egui::Context) {
-        // The drawing shown at the end of a drag joins the strip once the pointer is let go.
-        if !ctx.input(|i| i.pointer.any_down()) {
-            if let Some(t) = self.shown.clone().filter(|t| t.recipe == self.recipe && !self.tries.iter().any(|x| x.recipe == t.recipe)) {
-                self.tries.push_front(t);
-                self.tries.truncate(TRIES);
-            }
+    /// The drawing `d` lands: shown, and the current try's thumbnail when it is that try's recipe.
+    fn land(&mut self, d: Drawn) {
+        if let Some(t) = self.tries.get_mut(self.cur).filter(|t| t.recipe == d.recipe) {
+            t.drawn = Some(d.clone());
         }
+        self.shown = Some(d);
+    }
+
+    fn receive(&mut self, ctx: &egui::Context) {
         if self.jobs.is_none() {
-            let (jobs, done) = worker(ctx.clone());
+            let (jobs, done, thread) = worker(ctx.clone(), self.running.clone(), self.latest.clone());
             self.jobs = Some(jobs);
             self.done = Some(done);
+            self.thread = Some(thread);
             if std::mem::take(&mut self.queued) {
-                self.sent -= 1;
                 self.send();
             }
         }
         let Some(rx) = self.done.as_ref() else { return };
         let got: Vec<Done> = rx.try_iter().collect();
-        // A drawing that lands while a dial is held is shown, not added to the strip: one drag is one try.
-        let dragging = ctx.input(|i| i.pointer.any_down());
         for d in got {
             match d.result {
-                Ok(strokes) => {
-                    let t = Try { recipe: d.recipe, strokes, ms: d.ms };
-                    if !dragging {
-                        self.tries.retain(|x| x.recipe != t.recipe);
-                        self.tries.push_front(t.clone());
-                        self.tries.truncate(TRIES);
-                    }
+                Ok(made) => {
+                    let drawn = Drawn { recipe: d.recipe, strokes: made.strokes, inks: made.inks, extra: made.extra, layers: made.layers, ms: d.ms };
+                    self.cache.retain(|x| x.recipe != drawn.recipe);
+                    self.cache.push_front(drawn.clone());
+                    self.cache.truncate(CACHE);
                     if d.id == self.sent {
-                        self.shown = Some(t);
+                        self.land(drawn);
                         self.waiting = false;
-                        self.error = None;
+                        self.since = None;
                     }
                 }
                 Err(e) => {
-                    if d.id == self.sent {
+                    if d.id == self.sent && e != axibridge_document::door::INTERRUPTED {
                         self.waiting = false;
+                        self.since = None;
                         self.error = Some(e);
                     }
                 }
             }
         }
+        // A Python request a newer one made stale is stopped once it has run a while, so the newer one does not wait
+        // for it (never mid-drag: a dial's run of requests would restart Python again and again).
+        let now = self.running.load(Ordering::SeqCst);
+        if now != self.watched.0 {
+            self.watched = (now, Instant::now());
+        }
+        let held = ctx.input(|i| i.pointer.any_down());
+        if self.kind == Kind::Gesture && self.waiting && now != 0 && now < self.sent && now != self.stopped && !held && self.watched.1.elapsed() > STALE_AFTER {
+            if let Some(thread) = self.thread {
+                axibridge_document::door::interrupt(thread);
+            }
+            self.stopped = now;
+        }
     }
 
-    /// A new recipe from outside the rows (dice, seed steps, a try, the study select).
-    fn set_recipe(&mut self, recipe: Value) {
+    /// A jump (dice, seed steps, a typed seed, another study): a new try at the front of the strip, or the try that
+    /// already has this recipe.
+    fn jump(&mut self, recipe: Value) {
+        // A try left before it ever drew (a slow study picked and passed over) leaves no empty thumbnail.
+        if self.tries.len() > 1 && self.tries.get(self.cur).is_some_and(|t| t.drawn.is_none() && t.recipe != recipe) {
+            self.tries.remove(self.cur);
+            self.cur = 0;
+        }
+        match self.tries.iter().position(|t| t.recipe == recipe) {
+            Some(at) => self.cur = at,
+            None => {
+                self.tries.push_front(Try { recipe: recipe.clone(), drawn: None });
+                self.tries.truncate(TRIES);
+                self.cur = 0;
+            }
+        }
         self.recipe = recipe;
         self.rebuild();
         self.send();
+    }
+
+    /// Goes to try `at` as it was last left (Back, a thumbnail).
+    fn select(&mut self, at: usize) {
+        let Some(t) = self.tries.get(at) else { return };
+        self.cur = at;
+        self.recipe = t.recipe.clone();
+        self.rebuild();
+        self.send();
+    }
+
+    /// An edit from the rows: the current try changes in place, unless the edit is a jump (a typed seed, another
+    /// study).
+    fn edited(&mut self, r: Value) {
+        if self.is_jump(&r) {
+            self.jump(r);
+            return;
+        }
+        let rebuild = r.get("study") != self.recipe.get("study") || r.get("fill") != self.recipe.get("fill");
+        self.recipe = r;
+        if rebuild {
+            self.rebuild();
+        }
+        self.send();
+    }
+
+    fn is_jump(&self, r: &Value) -> bool {
+        // A study's seed that its values leave out is its default (the first edit from the rows writes it in).
+        let default_seed = |v: &Value| {
+            let id = v.get("study").and_then(|s| s.get("id"));
+            self.studies.iter().find(|s| s.get("id") == id).and_then(|s| s.get("defaults")).and_then(|d| d.get("seed")).and_then(Value::as_f64)
+        };
+        let seed = |v: &Value| match self.kind {
+            Kind::Territory => v.get("seed").and_then(Value::as_f64),
+            Kind::Gesture => v.get("values").and_then(|x| x.get("seed")).and_then(Value::as_f64).or_else(|| default_seed(v)),
+        };
+        let study = |v: &Value| v.get("study").and_then(|s| s.get("id")).cloned();
+        study(r) != study(&self.recipe) || (seed(r).is_some() && seed(r) != seed(&self.recipe))
+    }
+
+    /// Cancel: stops the drawing being made. The current try goes back to its last drawing; a try that never drew
+    /// is dropped, and the controls go back to the drawing shown.
+    fn cancel(&mut self) {
+        if !self.waiting {
+            return;
+        }
+        if self.kind == Kind::Gesture
+            && let Some(thread) = self.thread
+        {
+            axibridge_document::door::interrupt(thread);
+        }
+        self.sent += 1;
+        self.latest.store(self.sent, Ordering::SeqCst);
+        self.waiting = false;
+        self.since = None;
+        let back = match self.tries.get(self.cur).and_then(|t| t.drawn.clone()) {
+            Some(d) => Some(d),
+            None if self.tries.len() > 1 => {
+                self.tries.remove(self.cur);
+                let shown = self.shown.as_ref().map(|d| d.recipe.clone());
+                self.cur = self.tries.iter().position(|t| Some(&t.recipe) == shown.as_ref()).unwrap_or(0);
+                self.tries.get(self.cur).and_then(|t| t.drawn.clone()).or_else(|| self.shown.clone())
+            }
+            None => None,
+        };
+        match back {
+            Some(d) => {
+                if let Some(t) = self.tries.get_mut(self.cur) {
+                    t.recipe = d.recipe.clone();
+                }
+                self.recipe = d.recipe.clone();
+                self.shown = Some(d);
+                self.cancelled = true;
+            }
+            None => self.error = Some("cancelled; change a control to draw again".into()),
+        }
+        self.rebuild();
+    }
+
+    /// What is being drawn, for the badge: the study's name, or the seed.
+    fn pending_name(&self) -> String {
+        match self.kind {
+            Kind::Gesture => self.recipe.get("study").and_then(|s| s.get("label")).and_then(Value::as_str).unwrap_or("the study").to_owned(),
+            Kind::Territory => format!("seed {}", self.recipe.get("seed").and_then(Value::as_i64).unwrap_or(0)),
+        }
+    }
+
+    fn elapsed(&self) -> f64 {
+        self.since.map_or(0.0, |t| t.elapsed().as_secs_f64())
+    }
+
+    /// The bench for `ui.inspect` (`workbench`).
+    pub fn report(&self) -> Value {
+        json!({
+            "kind": self.kind.module(),
+            "waiting": self.waiting,
+            "elapsed": self.elapsed(),
+            "drawing": self.waiting.then(|| self.pending_name()),
+            "study": self.recipe.get("study").and_then(|s| s.get("id")),
+            "tries": self.tries.len(),
+            "devices": self.recipe.get("devices").and_then(Value::as_array).map_or(0, Vec::len),
+            "keeps_group": self.shown.as_ref().is_some_and(|d| self.keeps_group(d)),
+            "current": self.cur,
+            "drawn": self.tries.iter().map(|t| t.drawn.is_some()).collect::<Vec<_>>(),
+            "error": self.error,
+        })
     }
 
     fn locked(&self, key: &str) -> bool {
@@ -523,7 +947,7 @@ impl Bench {
                 if !self.locked("seed") {
                     r.seed = 1.0 + (self.roll() * 9999.0).floor();
                 }
-                self.set_recipe(r.to_json());
+                self.jump(r.to_json());
             }
             Kind::Gesture => {
                 let mut r = self.recipe.clone();
@@ -550,12 +974,28 @@ impl Bench {
                     }
                 }
                 r["values"] = Value::Object(values);
-                self.set_recipe(r);
+                self.jump(r);
             }
         }
     }
 
+    /// Whether the controls have a seed (a Gesture Studies study may have none: Seed − / + are then off).
+    fn has_seed(&self) -> bool {
+        match self.kind {
+            Kind::Territory => true,
+            Kind::Gesture => self
+                .recipe
+                .get("study")
+                .and_then(|s| s.get("controls"))
+                .and_then(Value::as_array)
+                .is_some_and(|cs| cs.iter().any(|c| c.get("key").or_else(|| c.get("path")).and_then(Value::as_str) == Some("seed"))),
+        }
+    }
+
     fn step_seed(&mut self, by: f64) {
+        if !self.has_seed() {
+            return;
+        }
         let mut r = self.read();
         match self.kind {
             Kind::Territory => {
@@ -569,15 +1009,12 @@ impl Bench {
                 }
             }
         }
-        self.set_recipe(r);
+        self.jump(r);
     }
 
-    /// Back: the try before the one shown.
+    /// Back: the try before the current one, as it was last left.
     fn back(&mut self) {
-        let at = self.tries.iter().position(|t| t.recipe == self.recipe).map_or(0, |i| i + 1);
-        if let Some(t) = self.tries.get(at).cloned() {
-            self.set_recipe(t.recipe);
-        }
+        self.select(self.cur + 1);
     }
 
     /// The shown drawing is the controls' recipe and can be kept.
@@ -585,7 +1022,21 @@ impl Bench {
         self.shown.as_ref().is_some_and(|t| t.recipe == self.recipe) && !self.waiting
     }
 
-    /// Keep as layer: one stored change through the document (or the engine), one undo step.
+    /// Keep: the request and its body. One stored change through the document (or the engine), one undo step: a new
+    /// layer, or a group (Gesture Studies with devices, its own measurements or voices: `/api/gesture-studies/keep`).
+    fn keep_request(&self) -> Option<(&'static str, Value, bool)> {
+        let t = self.shown.as_ref()?;
+        if self.keeps_group(t) {
+            let mut p = gesture_params(&t.recipe);
+            if let Some(o) = p.as_object_mut() {
+                o.remove("library");
+                o.remove("pins");
+            }
+            return Some(("/api/gesture-studies/keep", json!({"params": p}), true));
+        }
+        Some(("/api/layers/generate", self.keep_body()?, false))
+    }
+
     fn keep_body(&self) -> Option<Value> {
         let t = self.shown.as_ref()?;
         let params = match self.kind {
@@ -627,7 +1078,13 @@ impl Bench {
             }
             None => String::new(),
         };
-        if self.waiting { format!("drawing… {what}") } else { what }
+        if self.waiting {
+            return format!("drawing {}… {:.0} s · Cancel or Escape stops it", self.pending_name(), self.elapsed());
+        }
+        if self.cancelled {
+            return format!("drawing cancelled · {what}");
+        }
+        what
     }
 }
 
@@ -645,6 +1102,7 @@ impl Scene {
     /// Opens a bench: on the lead selected layer when it was kept from one, else a new `kind`.
     pub fn open_bench(&mut self, kind: Option<Kind>) {
         let lead = self.selected.last().and_then(|at| self.layers.get(*at));
+        let had_lead = lead.is_some();
         let from_layer = lead.and_then(|l| {
             let generator = l.source.generator.as_deref()?;
             let k = Kind::of(generator)?;
@@ -655,6 +1113,17 @@ impl Scene {
             (None, Some(k)) => Bench::open(k, None, None),
             (None, None) => Bench::open(Kind::Territory, None, None),
         };
+        self.status = match (&bench.origin, had_lead) {
+            (Some(_), _) => format!("{} bench, reopened from the selected layer", bench.kind.title()),
+            (None, true) => format!("{} bench (the selected layer was not kept from a bench)", bench.kind.title()),
+            (None, false) => format!("{} bench", bench.kind.title()),
+        };
+        self.bench_ws = Some(Box::new(bench));
+    }
+
+    /// A new bench of `kind`, whatever is selected: New Layer's choice of a generator that has a bench.
+    pub fn open_new_bench(&mut self, kind: Kind) {
+        let bench = Bench::open(kind, None, None);
         self.status = format!("{} bench", bench.kind.title());
         self.bench_ws = Some(Box::new(bench));
     }
@@ -666,7 +1135,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     bench.receive(ui.ctx());
     if bench.kind == Kind::Gesture && bench.studies.is_empty() && bench.gesture_catalog() {
         bench.rebuild();
-        bench.send();
+        bench.begin();
     }
     if bench.waiting || (bench.kind == Kind::Gesture && bench.studies.is_empty()) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
@@ -679,21 +1148,47 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     ui.painter().rect_filled(side, 0.0, ui.visuals().panel_fill);
     let mut keep = false;
     let mut close = false;
-    let mut pick: Option<Value> = None;
+    let mut pick: Option<usize> = None;
+    let mut cancel = false;
     // ---- the stage: the drawing, the strip of tries under it
+    // The paper and the strip of tries under it are one block, centred in the stage with even margins; the strip
+    // takes the paper's width and left edge.
     let strip_h = 118.0;
-    let draw_area = Rect::from_min_max(stage.min + vec2(24.0, 24.0), egui::pos2(stage.max.x - 24.0, stage.max.y - strip_h - 16.0));
-    let paper = fit(draw_area, BED.0 / BED.1);
+    let gap = 16.0;
+    let margin = 24.0;
+    let room = Rect::from_min_max(stage.min + vec2(margin, margin), stage.max - vec2(margin, margin + strip_h + gap));
+    let fitted = fit(room, BED.0 / BED.1);
+    let block_h = fitted.height() + gap + strip_h;
+    let top = stage.min.y + ((stage.height() - block_h) / 2.0).max(margin);
+    let paper = Rect::from_min_size(egui::pos2(stage.center().x - fitted.width() / 2.0, top), fitted.size());
     let painter = ui.painter_at(stage);
     painter.rect_filled(paper, 0.0, PAPER);
     let shown = bench.shown.clone();
     if let Some(t) = &shown {
-        paint(&painter, paper, &t.strokes, if t.recipe == bench.recipe { 1.0 } else { 0.45 }, 1);
+        paint(&painter, paper, &t.strokes, t.inks.as_deref().map(Vec::as_slice), if t.recipe == bench.recipe && !bench.waiting { 1.0 } else { 0.45 }, 1);
     }
     if bench.waiting {
-        painter.text(paper.right_top() + vec2(-10.0, 10.0), egui::Align2::RIGHT_TOP, "drawing…", egui::FontId::proportional(13.0), Color32::from_gray(120));
+        // The drawing below is the last one: a veil fades it, and a badge says what is being drawn and for how long.
+        painter.rect_filled(paper, 0.0, PAPER.gamma_multiply(0.72));
+        let title = format!("Drawing {}…", bench.pending_name());
+        let elapsed = format!("{:.0} s", bench.elapsed());
+        let under = if shown.is_some() { "the faded drawing is the previous one" } else { "" };
+        let font = egui::FontId::proportional(17.0);
+        let small = egui::FontId::proportional(12.0);
+        let galley = ui.painter().layout_no_wrap(title.clone(), font.clone(), Color32::WHITE);
+        let w = (galley.size().x + 40.0).max(260.0).min(paper.width() - 20.0);
+        let badge = Rect::from_center_size(paper.center(), vec2(w, 112.0));
+        painter.rect_filled(badge, 8.0, Color32::from_rgba_unmultiplied(0x10, 0x0F, 0x0F, 235));
+        painter.text(badge.center_top() + vec2(0.0, 14.0), egui::Align2::CENTER_TOP, title, font, Color32::WHITE);
+        painter.text(badge.center_top() + vec2(0.0, 40.0), egui::Align2::CENTER_TOP, format!("{elapsed} · {under}").trim_end_matches(" · ").to_owned(), small, Color32::from_gray(200));
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(badge.center_bottom() - vec2(0.0, 26.0), vec2(96.0, 30.0))));
+        inner.vertical_centered(|ui| {
+            if Button::new("Cancel").id_salt("bench-cancel").show(ui).clicked() {
+                cancel = true;
+            }
+        });
     }
-    let strip = Rect::from_min_max(egui::pos2(stage.min.x + 24.0, stage.max.y - strip_h), egui::pos2(stage.max.x - 24.0, stage.max.y - 10.0));
+    let strip = Rect::from_min_max(egui::pos2(paper.min.x, paper.max.y + gap), egui::pos2(paper.max.x, paper.max.y + gap + strip_h - 6.0));
     painter.text(strip.left_top(), egui::Align2::LEFT_TOP, "Recent tries", egui::FontId::proportional(12.0), ui.visuals().weak_text_color());
     let tw = 128.0;
     for (i, t) in bench.tries.iter().enumerate() {
@@ -703,14 +1198,19 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         }
         let p = fit(cell, BED.0 / BED.1);
         painter.rect_filled(p, 0.0, PAPER);
-        paint(&painter, p, &t.strokes, 0.8, 3);
-        let current = t.recipe == bench.recipe;
+        match &t.drawn {
+            Some(d) => paint(&painter, p, &d.strokes, d.inks.as_deref().map(Vec::as_slice), 0.8, 3),
+            None => {
+                painter.text(p.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(16.0), Color32::from_gray(120));
+            }
+        }
+        let current = i == bench.cur;
         if current {
             painter.rect_stroke(p.expand(2.0), 0.0, Stroke::new(2.0, ui.visuals().selection.bg_fill), egui::StrokeKind::Outside);
         }
         let resp = ui.interact(p, ui.make_persistent_id(("bench-try", i)), egui::Sense::click());
         if resp.clicked() && !current {
-            pick = Some(t.recipe.clone());
+            pick = Some(i);
         }
     }
     // ---- the column: title, seed and dice, the controls, locks, Keep
@@ -721,7 +1221,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let can = bench.keepable();
-            if Button::new("Keep as layer").id_salt("bench-keep").enabled(can).show(ui).clicked() {
+            let group = bench.shown.as_ref().is_some_and(|d| bench.keeps_group(d));
+            if Button::new(if group { "Keep as group" } else { "Keep as layer" }).id_salt("bench-keep").enabled(can).show(ui).clicked() {
                 keep = true;
             }
             if Button::new("Close").id_salt("bench-close").show(ui).clicked() {
@@ -732,11 +1233,12 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             Text::new(format!("kept {} layer(s) from this bench", bench.kept)).shade(Shade::Faint).show(ui);
         }
         ui.add_space(6.0);
+        let seeded = bench.has_seed();
         ui.horizontal(|ui| {
-            if Button::new("Seed −").id_salt("bench-prev").show(ui).clicked() {
+            if Button::new("Seed −").id_salt("bench-prev").enabled(seeded).show(ui).clicked() {
                 bench.step_seed(-1.0);
             }
-            if Button::new("Seed +").id_salt("bench-next").show(ui).clicked() {
+            if Button::new("Seed +").id_salt("bench-next").enabled(seeded).show(ui).clicked() {
                 bench.step_seed(1.0);
             }
             if Button::new("Surprise").id_salt("bench-surprise").show(ui).clicked() {
@@ -748,45 +1250,104 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         });
         ui.add_space(4.0);
         if !bench.rows.is_empty() {
-            let changed = ParamRows::new(Label::from("Bench"), &bench.rows, Bind::bound(&mut bench.fields)).seed(Bind::bound(&mut bench.dice)).show(ui).changed;
+            // One layout for every slider, whatever its label's length: the label and the value on one line, the
+            // slider across the column under them.
+            let changed = ParamRows::new(Label::from("Bench"), &bench.rows, Bind::bound(&mut bench.fields))
+                .seed(Bind::bound(&mut bench.dice))
+                .sliders(SliderFieldLayout::Stacked)
+                .show(ui)
+                .changed;
             if changed {
                 let r = bench.read();
                 if r != bench.recipe {
-                    let study_changed = r.get("study") != bench.recipe.get("study");
-                    let fill_changed = r.get("fill") != bench.recipe.get("fill");
-                    bench.recipe = r;
-                    if study_changed || fill_changed {
-                        bench.rebuild();
-                    }
-                    bench.send();
+                    bench.edited(r);
                 }
             }
         } else {
             Text::new(bench.readout()).shade(Shade::Faint).show(ui);
         }
+        if bench.kind == Kind::Gesture && !bench.devices.is_empty() {
+            ui.add_space(8.0);
+            let n = bench.recipe.get("devices").and_then(Value::as_array).map_or(0, Vec::len);
+            let mut changed = false;
+            let rows = bench.dev_rows.clone();
+            let notes: Vec<Option<String>> = rows.iter().map(|(id, r)| if r.len() > 1 { bench.device_note(id) } else { None }).collect();
+            let Bench { measure_open, dev_fields, .. } = &mut **bench;
+            let _ = Section::new(Label::from("Measure")).id_salt("bench-measure").open(Bind::bound(measure_open)).controls(|ui, _| {
+                Text::new(format!("{n} on")).shade(Shade::Muted).show(ui);
+            }).show(ui, |ui, _| {
+                Text::new("Measuring devices drawn on the sheet; Keep puts each on a layer of its own.").shade(Shade::Faint).show(ui);
+                for ((id, rows), note) in rows.iter().zip(&notes) {
+                    // The device's box alone, so every box lines up; then its placement and controls while it is on.
+                    changed |= ParamRows::new(Label::from(format!("Measure {id}")), &rows[..1], Bind::bound(&mut *dev_fields)).show(ui).changed;
+                    if rows.len() > 1 {
+                        changed |= ParamRows::new(Label::from(format!("Measure {id} settings")), &rows[1..], Bind::bound(&mut *dev_fields))
+                            .sliders(SliderFieldLayout::Stacked)
+                            .show(ui)
+                            .changed;
+                    }
+                    if let Some(note) = note {
+                        Text::new(note.clone()).shade(Shade::Muted).show(ui);
+                    }
+                }
+            });
+            if changed && let Some(devices) = bench.read_devices() {
+                let mut r = bench.recipe.clone();
+                if let Some(o) = r.as_object_mut() {
+                    if devices.is_null() {
+                        o.remove("devices");
+                    } else {
+                        o.insert("devices".into(), devices);
+                    }
+                }
+                bench.edited(r);
+                bench.rebuild_devices();
+            }
+        }
         if !bench.locks.is_empty() {
             ui.add_space(8.0);
             let n = bench.locks.iter().filter(|p| bench.lock_fields.bool(&p.key).unwrap_or(false)).count();
-            egui::CollapsingHeader::new(format!("Locks ({n}): Surprise leaves these")).id_salt("bench-locks").default_open(false).show(ui, |ui| {
-                let _ = ParamRows::new(Label::from("Bench locks"), &bench.locks, Bind::bound(&mut bench.lock_fields)).show(ui);
+            let Bench { locks_open, locks, lock_fields, .. } = &mut **bench;
+            let _ = Section::new(Label::from("Locks")).id_salt("bench-locks").open(Bind::bound(locks_open)).controls(|ui, _| {
+                Text::new(format!("{n} locked")).shade(Shade::Muted).show(ui);
+            }).show(ui, |ui, _| {
+                Text::new("Surprise leaves these as they are.").shade(Shade::Faint).show(ui);
+                let _ = ParamRows::new(Label::from("Bench locks"), locks, Bind::bound(lock_fields)).show(ui);
             });
         }
     });
-    if let Some(r) = pick {
-        bench.set_recipe(r);
+    if let Some(at) = pick {
+        bench.select(at);
     }
     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape)) && !craft::ui::runtime::windows::WindowHost::of(ui.ctx()).typing();
+    // Escape stops a drawing being made; with none, it closes the bench.
+    let escape = if escape && bench.waiting {
+        cancel = true;
+        false
+    } else {
+        escape
+    };
+    if cancel {
+        bench.cancel();
+    }
     let readout = bench.readout();
-    let body = if keep && bench.keepable() { bench.keep_body() } else { None };
-    if let Some(body) = body {
+    let request = if keep && bench.keepable() { bench.keep_request() } else { None };
+    if let Some((path, body, group)) = request {
         bench.kept += 1;
-        scene.call("POST", "/api/layers/generate", body, "layer added", Pick::Layer);
-        scene.status = "kept as a new layer".into();
+        if group {
+            // The answer's own word replaces this: "kept as a group", or Python's reason for refusing.
+            scene.call("POST", path, body, "kept as a group", Pick::Group);
+            scene.status = "keeping as a group…".into();
+        } else {
+            scene.call("POST", path, body, "layer added", Pick::Layer);
+            scene.status = "kept as a new layer".into();
+        }
     } else if close || escape {
         scene.bench_ws = None;
         scene.status = "bench closed".into();
-    } else if !readout.is_empty() {
-        scene.status = readout;
+    } else if !readout.is_empty() && readout != bench.said {
+        scene.status = readout.clone();
+        bench.said = readout;
     }
 }
 
@@ -797,12 +1358,12 @@ fn fit(r: Rect, a: f64) -> Rect {
     Rect::from_center_size(r.center(), vec2(w, h))
 }
 
-/// The strokes on `paper` (the bed's millimetres), every `every`-th point.
-fn paint(painter: &egui::Painter, paper: Rect, strokes: &[Vec<P2>], alpha: f32, every: usize) {
+/// The strokes on `paper` (the bed's millimetres), every `every`-th point, each in its ink where `inks` names one.
+fn paint(painter: &egui::Painter, paper: Rect, strokes: &[Vec<P2>], inks: Option<&[Color32]>, alpha: f32, every: usize) {
     let k = paper.width() / BED.0 as f32;
-    let color = INK.gamma_multiply(alpha);
     let width = (0.3 * k).clamp(0.6, 1.6);
-    for s in strokes {
+    for (at, s) in strokes.iter().enumerate() {
+        let color = inks.and_then(|c| c.get(at)).copied().unwrap_or(INK).gamma_multiply(alpha);
         let n = s.len();
         let pts: Vec<Pos2> = s.iter().enumerate().filter(|(i, _)| i % every == 0 || *i == n - 1).map(|(_, p)| paper.min + vec2(p[0] as f32 * k, p[1] as f32 * k)).collect();
         if pts.len() > 1 {

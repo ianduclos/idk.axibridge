@@ -78,11 +78,41 @@ def scripts() -> dict[str, tuple[str, list]]:
             {"op": "add_generator_layer", "module": "text_fill", "params": {}},
             {"op": "update_project", "patch": {"view": "landscape"}},
         ]),
+        # Keep as a group (Gesture Studies bench, measuring devices and the measurements a study draws itself): the
+        # group Python's session keeps, made through the door; one undo step; a study that keeps as one layer refused.
+        "door-keep-group": ("grouped", [
+            {"op": "keep_gesture_study_group", "params": {"study": hd, "values": {}, "devices": [
+                {"id": "scale_ruler", "place": "margin", "side": "bottom", "size": 22.0},
+                {"id": "density_isoline", "place": "under"},
+                {"id": "heading_rose", "place": "beside", "side": "right", "size": 60.0}]}},
+            {"op": "undo"},
+            {"op": "redo"},
+            {"op": "keep_gesture_study_group", "params": {"study": study("drawing_and_measure"), "values": {}}},
+            {"op": "keep_gesture_study_group", "params": {"study": study("drawing_and_measure"), "values": {},
+                                                          "devices": [{"id": "survey_marks", "place": "over"}]}},
+            {"op": "patch_layer", "id": "@-1", "patch": {"visible": False}},
+            {"op": "keep_gesture_study_group", "params": {"study": hd, "values": {}}},  # refused: keeps as one layer
+            {"op": "keep_gesture_study_group", "params": {"study": hd, "values": {}, "devices": [{"id": "nope"}]}},  # refused
+        ]),
         "door-synthesis": ("family", [
             {"op": "add_generator_layer", "module": "synthesis", "params": {}},
             {"op": "add_generator_layer", "module": "hand_drift", "params": {}},
         ]),
     }
+
+
+def seed_pens(table: dict) -> None:
+    """The pens a group keep chooses (a measure pen by ink colour, a pen per voice) put in the machine's library
+    before either side runs, by a throwaway session: the Python side and the door share that library, and whichever
+    made a missing pen first would mint an id the other side never mints."""
+    from axibridge.session import Session
+    for _fixture, ops in table.values():
+        for op in ops:
+            if op["op"] == "keep_gesture_study_group":
+                try:
+                    Session().keep_gesture_study_group(dict(op["params"]))
+                except ValueError:
+                    pass
 
 
 # -- without Python ---------------------------------------------------------------------------
@@ -305,6 +335,7 @@ def main(argv: list[str]) -> int:
         docops.SCR.mkdir(parents=True, exist_ok=True)
         table = scripts()
         names = [a for a in argv if a in table] or list(table)
+        seed_pens(table)
         ok = all([docops.run_one(n, *table[n]) for n in names])
         if not [a for a in argv if a in table]:
             ok = no_python() and ok

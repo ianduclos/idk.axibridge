@@ -11,8 +11,8 @@ use crate::model::id_of;
 use crate::ops::{Applied, Coalesce, Document};
 
 /// Every operation name `apply` accepts.
-pub const OPS: [&str; 18] = [
-    "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets", "duplicate_layer",
+pub const OPS: [&str; 19] = [
+    "keep_gesture_study_group", "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets", "duplicate_layer",
     "duplicate_targets", "group_targets", "ungroup_targets", "transform_targets", "patch_group", "reorder_layers",
     "reparent_targets", "update_project", "append_shape_op", "undo", "redo", "noop",
 ];
@@ -72,6 +72,7 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
             };
             doc.regenerate(s(&op, "id")?, params, Coalesce::from_json(op.get("coalesce")))
         }
+        "keep_gesture_study_group" => doc.keep_gesture_study_group(&op.get("params").and_then(Value::as_object).cloned().ok_or("`params`: an object")?),
         "add_generator_layer" => doc.add_generator_layer(s(&op, "module")?, &op.get("params").and_then(Value::as_object).cloned().unwrap_or_default()),
         "delete_layers" => doc.delete_layers(&strings(&op, "ids")?, op.get("cascade").and_then(Value::as_bool).unwrap_or(true)),
         "delete_targets" => doc.delete_targets(&targets(&op)?),

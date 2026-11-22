@@ -120,7 +120,9 @@ ctl quit                              # the window's own close path
   portrait project shows a quarter turn there), the selection box's corners in millimetres (`box`), the layer under
   the pointer (`hover`), whether a drag is being shown (`moving`) and the last hit test's time (`hit_us`);
   `pass_ms` and `frame_ms` are the last pass's CPU time and the time between frames; `frames` the last 240 frames
-  as `[between frames, eframe's CPU time of the frame, the app's pass]` in ms; `canvas.lines` whether the GPU line
+  as `[between frames, eframe's CPU time of the frame, the app's pass]` in ms; `workbench` the bench while one is open
+  (`kind`, `waiting` with `elapsed` seconds and the `drawing` it waits for, `study`, `tries`, `current`, `drawn`,
+  `devices`, `keeps_group`, `error`); `canvas.lines` whether the GPU line
   renderer is on, the drawing's vertices and the bytes its GPU buffers hold. `app.bench {motion, frames, zoom?,
   center?}` makes the canvas pan in a circle (`pan`), zoom to four times and back (`zoom`) or hold a view (`still`)
   by itself for `frames` frames, from a given zoom (the canvas's `view.zoom`) and centre (mm) when named; its frames

@@ -57,6 +57,8 @@ pub struct Plot {
     /// The bounds of each layer's lines, by position in the project's layers; `None` for a layer with none.
     pub layer_bounds: Vec<Option<DocRect>>,
     pub layer_vertices: Vec<usize>,
+    /// Whether each layer's drawing holds a closed, filled path (what a fill effect fills), by position.
+    pub layer_filled: Vec<bool>,
     /// The lines as the GPU draws them (`lines.rs`), built here, off the UI thread.
     pub geometry: Arc<Geometry>,
 }
@@ -79,8 +81,10 @@ pub fn line(layer: usize, points: Vec<Point>, color: Color32, width_mm: f64) -> 
 pub fn plot_of(resolved: &Resolved, layers: &[ProjectLayer]) -> (Plot, Vec<(Color32, f64)>) {
     let mut lines = Vec::new();
     let mut pens = vec![(Color32::GRAY, 0.2); layers.len()];
+    let mut layer_filled = vec![false; layers.len()];
     for layer in &resolved.layers {
         let Some(at) = layers.iter().position(|known| known.id == layer.id) else { continue };
+        layer_filled[at] = layer.paths.iter().any(closed_filled);
         let pen = (hex(layer.color.as_deref()), layer.line_diameter_mm.unwrap_or(0.2));
         pens[at] = pen;
         for path in layer.paths.iter().filter(|path| path.points.len() > 1) {
@@ -96,7 +100,14 @@ pub fn plot_of(resolved: &Resolved, layers: &[ProjectLayer]) -> (Plot, Vec<(Colo
     }
     let index = Index::build(&lines);
     let geometry = Geometry::build(&lines);
-    (Plot { bed: Size::new(resolved.bed.width, resolved.bed.height), lines, index, layer_bounds, layer_vertices, geometry }, pens)
+    (Plot { bed: Size::new(resolved.bed.width, resolved.bed.height), lines, index, layer_bounds, layer_vertices, layer_filled, geometry }, pens)
+}
+
+/// A closed, filled path: the input the fill effects (offset, hatch, eigen fill) act on; anything else passes them
+/// unchanged. Closed as the modules test it: at least four points, the last on the first.
+pub fn closed_filled(path: &crate::server::ResolvedPath) -> bool {
+    let (Some(first), Some(last)) = (path.points.first(), path.points.last()) else { return false };
+    path.filled && path.points.len() >= 4 && (first[0] - last[0]).abs() < 1e-6 && (first[1] - last[1]).abs() < 1e-6
 }
 
 // -- the grid -------------------------------------------------------------------------------------------------------
