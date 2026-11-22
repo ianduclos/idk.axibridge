@@ -284,3 +284,47 @@ Not run: engine mode (`--engine`) and `--deep`; `docops.py`'s scripts that copy 
 6. New Layer: under Benches only Territory and Gesture Studies; each opens a new bench. Cmd+B on a kept layer.
 7. The bench's column: every slider the same shape; Locks and Measure as the inspector's rows; the status bar
    reads Fit.
+
+## Job A: the door wrote the pen library behind the engine (merge of native/pens, 2026-11-22)
+
+- **Reproduction.** With native/pens merged, `check.py` 14g refused every save: "the engine at … holds a different
+  pen library than …/pens.json". A probe (an isolated config dir with one pen, a door worker, one `keep_group` of
+  Drawing and its measure with Pen's flight, every file hashed before and after) showed the door worker, pid 86002, a
+  second Python process on the same `AXIBRIDGE_CONFIG_DIR`, rewrite `pens.json` and add exactly "Flexoki black" and
+  "Flexoki red", the pens in the failed picture. Nothing else in the config dir changed.
+- **Cause.** `door.py`'s `keep_group` ran `Session.keep_gesture_study_group`, whose `measure_pen` / `voice_pens`
+  (`gesture_studies_session.py`) add a missing pen with `pen_library.upsert`, which persists. In the web app that
+  runs in the engine itself, so its memory and the file stay one; in the door it is a write behind the engine.
+- **What the web app does** when a device needs a pen the library lacks: the keep adds "Flexoki <ink>" to the
+  machine library (the Pens tab then lists it) and the layer uses it. The native app now shows the same result.
+- **Fix.**
+  - `axibridge/door.py`: the door is stateless. `_stateless()` (at the worker's start) makes a JSON store's save,
+    and any file replaced or renamed into `CONFIG_DIR`, raise ("the Python door is stateless…"), so no module can
+    write a machine store from the door, pens, settings, module library, gallery or saved studies alike. `keep_group`
+    chooses pens from a copy of the library read fresh from disk and held in memory only; the pens it lacks come back
+    in the reply (`pens_new`), with their ids minted before the group's, as before.
+  - `native/document`: `keep_gesture_study_group`'s answer carries `pens_new`; the group's layers use them and they
+    are in `pens_used`. The document never writes the library.
+  - `native/app`: the host's answer becomes `Outcome::NewPens`; the next pass stores each pen the library lacks the
+    way File > Pens… stores a pen (`Library::write_all`: through the engine's `POST /api/pens` when one answers,
+    checked against `pens.json` first, else the file), one after another on one writer thread.
+- **Tests.**
+  - `door.py`: new `door-stateless`: a config dir with a pens.json (a pen of no Flexoki ink) and settings.json, then a
+    door session of three group keeps (with devices), a door generation and a door effect: every file
+    byte-identical after. Before the fix the probe showed `pens.json` changed.
+  - `check.py` 14f: after the group keep, the measure pens are in the engine's library, the engine and `pens.json`
+    list the same pens, and the last library write says "saved through the engine"; the keep is then undone (its red
+    ink would sit under 14g's pixel test) and the pens stay in the library.
+- **Two check-script defects found on the merged tree, fixed:**
+  - 14g read "the curve already shows the pen colour (distance 59)": 14f's kept group drew Pen's flight in Flexoki red
+    across the canvas, near 14g's crimson test ink. 14f now undoes its group keep.
+  - 14g "timed out waiting for the width stored" in 2 of 4 runs: `dialog_value` took the leftmost text right of a
+    label, which is the label's own ":" (a separate text) whenever it lies past the label's box by a fraction of a
+    point; the click landed on the colon. The helper now skips the colon. That only showed once the library listed
+    four pens and the dialog's layout shifted.
+- **Also fixed:** `door::tests::interrupt_stops_a_long_request` asserted the door was Off right after the interrupt;
+  with the merged tree's extra tests another test's request can restart the worker in between. It now asserts the
+  door is not Down.
+- **Results on the merged tree:** `check.py` 23 of 23, twice in a row (90 s each); `door.py` 11 of 11 (with
+  `door-stateless`); `cargo test --release` in `native/document` 52 of 52 (twice) and in `native/app` 20 of 20. Not
+  committed; the bundle is not rebuilt (that comes at the end of job B).

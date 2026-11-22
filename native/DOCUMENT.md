@@ -183,8 +183,10 @@ pub struct Document {
 Pens are not document state beyond `pens_used`: the machine pen library is read from
 `CONFIG_DIR/pens.json` (`stores.py:139-142`), merged over `pens_used` exactly as `Session.pens()`
 does (`session.py:488-494`), and a pen is copied into `pens_used` whenever a layer starts using it
-(`session.py:496-500`). Stage 1 reads the library only; editing pens stays in the web app until the
-native app has a pen editor.
+(`session.py:496-500`). Stage 1 read the library only. Since 2026-11-22 the native app edits it too
+(File > Pens…, `app/src/pens.rs`, `document/src/pens.rs`): through the engine's pen routes while an engine answers
+on the app's port, else by an atomic re-read-and-replace of the file; a changed file is re-read and handed to the
+document (`Command::SetPens`), which refreshes its `pens_used` copies outside history as `upsert_pen` does.
 
 The canvas view (zoom, pan) is not document state: it goes into an unversioned `window.json` in the
 package (D1) and never makes the document dirty. The project's `view` (portrait or landscape) is

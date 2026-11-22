@@ -34,7 +34,9 @@ Commands:
   `EffectContext`), as `compose` calls it.
 - `complete_effect`: header `{effect, params, previous}`: `complete_params` for a kept step.
 - `keep_group`: header `{params, view, assets}`: a Gesture Studies study kept as a group
-  (`Session.keep_gesture_study_group`); the reply's payload holds each member's geometry.
+  (`Session.keep_gesture_study_group`); the reply's payload holds each member's geometry, its header the pens the
+  group uses and those the machine's library lacks (`pens_new`), which the door does not store.
+- The door is stateless: it never writes a machine-level store (`_stateless`).
   `generate` without `keep` also answers the source's preview report (`styles`, `extra`).
 - `placement_frame`: header `{module, params}`: the source's declared frame (`set_view` turns a
   layer placed by its frame through it).
@@ -158,10 +160,42 @@ def decode_request(buf: bytes) -> dict[str, Any]:
 
 # --- the worker ----------------------------------------------------------------------------
 
+def _stateless() -> None:
+    """The door never writes a machine-level store (`CONFIG_DIR`: pens.json, settings, the module library, the gallery,
+    saved studies): it is a worker the app starts beside the Python app, which keeps those stores in its memory and
+    rewrites them whole, so a write from here would land behind its back. Reads stay as they are; a JSON store's save
+    and any file replaced or renamed into `CONFIG_DIR` raise instead, so a module that tries says so loudly."""
+    from . import stores
+    root = os.path.realpath(stores.CONFIG_DIR)
+
+    def inside(path) -> bool:
+        target = os.path.realpath(os.path.abspath(os.fspath(path)))
+        try:
+            return os.path.commonpath([root, target]) == root
+        except ValueError:
+            return False
+
+    def refuse(what) -> PermissionError:
+        return PermissionError(f"the Python door is stateless: it does not write {what} (the app's machine stores)")
+
+    def json_save(self, obj) -> None:
+        raise refuse(self.path)
+    stores._JsonStore.save = json_save
+    for name in ("replace", "rename"):
+        real = getattr(os, name)
+
+        def guarded(src, dst, *args, _real=real, **kwargs):
+            if inside(dst):
+                raise refuse(dst)
+            return _real(src, dst, *args, **kwargs)
+        setattr(os, name, guarded)
+
+
 class Door:
     def __init__(self) -> None:
         from .registry import load_builtin_modules
         load_builtin_modules()
+        _stateless()
         #: name -> (path, size, mtime_ns) of what is in this process's asset store
         self.assets: dict[str, tuple[str, int, int]] = {}
 
@@ -264,17 +298,27 @@ class Door:
         added to the machine's pen library, as the web app does); `minted`: the layers' ids in the order the session
         made them (the document mints its own ids in that order); the payload: one doc layer per member, its source
         geometry. A study that keeps as one layer is refused, as the session refuses it."""
+        from . import gesture_studies_session as GSS
         from .model import Layer, PathDocument
         from .registry import get_source
         from .session import Session
+        from .stores import PenLibrary
         self.use_assets(h.get("assets"))
         s = Session()
         s.project.view = "portrait" if h.get("view") == "portrait" else "landscape"
-        from .stores import pen_library
-        pens_before = len(pen_library.all())
-        group, layers = s.keep_gesture_study_group(dict(h["params"]))
-        # Pens the keep added to the library took their ids before the group took its own.
-        pens_minted = len(pen_library.all()) - pens_before
+        # The keep chooses pens from the machine's library as it is on disk now, and adds the ones it lacks to a copy
+        # held here only: those come back in the reply (`pens_new`), for the app to store the way its Pens editor
+        # does. Their ids were minted before the group's.
+        held = PenLibrary()
+        held._persist = lambda: None
+        known = {p.id for p in held.all()}
+        machine, GSS.pen_library = GSS.pen_library, held
+        try:
+            group, layers = s.keep_gesture_study_group(dict(h["params"]))
+        finally:
+            GSS.pen_library = machine
+        new = [p for p in held.all() if p.id not in known]
+        pens_minted = len(new)
         devices = [d["id"] for d in (layers[0].source.params or {}).get("devices") or []] if layers else []
         made = [x for x in layers if not (x.source.params or {}).get("measure_device")]
         made += sorted((x for x in layers if (x.source.params or {}).get("measure_device")),
@@ -282,6 +326,7 @@ class Door:
         used = {x.pen_id for x in layers if x.pen_id}
         header = {"group": group.model_dump(mode="json"), "layers": [x.model_dump(mode="json") for x in layers],
                   "minted": [x.id for x in made], "pens_minted": pens_minted,
+                  "pens_new": [p.model_dump(mode="json") for p in new],
                   "pens_used": {pid: pen.model_dump(mode="json") for pid, pen in s.project.pens_used.items() if pid in used},
                   "rev": int(getattr(type(get_source("gesture_studies")), "output_rev", 1))}
         doc = PathDocument(layers=[Layer(id=i + 1, name=x.id, paths=list(s.source_geometry[x.id])) for i, x in enumerate(layers)])

@@ -83,6 +83,10 @@ impl Scene {
         let change = match pending {
             Pending::Effects(_, what) => Change::Patch { layer: id, patch: json!({ "effects": layer.effects }), what },
             Pending::Layer(_, patch) => {
+                // A pen picked with several layers selected goes to all of them, one step (document mode).
+                if self.pen_to_selection(&id, &patch) {
+                    return;
+                }
                 let what = word_of_patch(&patch);
                 Change::Patch { layer: id, patch: serde_json::Value::Object(patch), what }
             }

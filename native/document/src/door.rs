@@ -375,6 +375,9 @@ pub struct KeptGroup {
     pub minted: Vec<String>,
     /// Pens the keep added to the machine's library: their ids were minted before the group's.
     pub pens_minted: usize,
+    /// The pens the group uses that the machine's library lacks (the door stores nothing): the app stores them as its
+    /// Pens editor does.
+    pub pens_new: Vec<Value>,
     pub pens_used: serde_json::Map<String, Value>,
     pub rev: i64,
 }
@@ -396,6 +399,7 @@ pub fn keep_group(params: &Value, view: &str, assets: Option<&serde_json::Map<St
         layers: layers.into_iter().zip(doc.layers.into_iter().map(|l| l.paths)).collect(),
         minted: head.get("minted").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
         pens_minted: head.get("pens_minted").and_then(Value::as_u64).unwrap_or(0) as usize,
+        pens_new: head.get("pens_new").and_then(Value::as_array).cloned().unwrap_or_default(),
         pens_used: head.get("pens_used").and_then(Value::as_object).cloned().unwrap_or_default(),
         rev: head.get("rev").and_then(Value::as_i64).unwrap_or(1),
     })
@@ -518,7 +522,8 @@ mod tests {
         let (got, took) = worker.join().unwrap();
         assert_eq!(got.unwrap_err(), INTERRUPTED);
         assert!(took < Duration::from_secs(10), "the stopped request took {took:?}");
-        assert_eq!(status(), Status::Off);
+        // Off, unless another test's request (the worker is one per process) has started it again since: never Down.
+        assert!(!matches!(status(), Status::Down(_)), "an interrupt left the door down: {:?}", status());
         let again = generate("magnetic_field", &json!({"seed": 7}), &GenOptions::default()).expect("the door starts again");
         assert!(again.doc.layers.iter().map(|l| l.paths.len()).sum::<usize>() > 0);
         stop();

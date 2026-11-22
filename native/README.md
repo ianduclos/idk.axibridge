@@ -58,6 +58,15 @@ package (`DOCUMENT.md` section D). The window starts on a new document and `--op
   app's Machine panel does) and does not close while a job runs. `doc.plot_request` and `doc.plan` show the request
   and its estimate to a script; no control method starts motion. Report: `app/PLOT-RESULTS.md`.
 
+- **Pens (File > Pens…, document mode):** a dialog over the machine pen library (`CONFIG_DIR/pens.json`, shared
+  with the web app): the pens with colour and line width, New, Duplicate, Delete (twice), every field of `Pen` with
+  its bounds. A change goes through the engine's `POST/DELETE /api/pens` when an engine answers on the app's port
+  (refused when that engine's library is not this file), else into the file by an atomic re-read-and-replace; the
+  app re-reads the file when it changes on disk, so the web app's edits reach the open document. Layers: the
+  inspector's pen picker (swatches), several selected layers take a pen in one undo step, the canvas draws each layer
+  in its pen's colour, line width and opacity (as a tint toward the paper). The Plot dialog shows whether holder
+  calibration is on and each pass's shift. Report: `app/PENS-RESULTS.md`.
+
 `--engine` (or `--url`) is the old way: the window edits the Python engine's project over
 HTTP, as described below. Agents reach a document-mode window through the control channel's
 `doc.*` methods (`src/control.rs`, including `doc.save`, `doc.save_as`, `doc.open`, `doc.new`

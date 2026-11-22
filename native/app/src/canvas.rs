@@ -63,6 +63,19 @@ pub struct Plot {
     pub geometry: Arc<Geometry>,
 }
 
+/// The paper the drawing is shown on.
+pub const PAPER: Color32 = Color32::from_rgb(0xf2, 0xf0, 0xe5);
+
+/// A pen's ink as the canvas shows it: lightened toward the paper by the pen's opacity, opaque. The web app's ink
+/// view strokes each path with `stroke-opacity`; the GPU lines here are drawn segment by segment, where a
+/// translucent colour would darken every joint, so the opacity is taken as a tint instead (overlapping lines do not
+/// darken each other).
+pub fn inked(color: Color32, opacity: f64) -> Color32 {
+    let o = opacity.clamp(0.0, 1.0) as f32;
+    let mix = |c: u8, p: u8| (f32::from(p) + (f32::from(c) - f32::from(p)) * o).round() as u8;
+    Color32::from_rgb(mix(color.r(), PAPER.r()), mix(color.g(), PAPER.g()), mix(color.b(), PAPER.b()))
+}
+
 fn hex(color: Option<&str>) -> Color32 {
     let parsed = color.and_then(|c| c.strip_prefix('#')).filter(|c| c.len() == 6).and_then(|c| u32::from_str_radix(c, 16).ok());
     match parsed {
@@ -85,7 +98,7 @@ pub fn plot_of(resolved: &Resolved, layers: &[ProjectLayer]) -> (Plot, Vec<(Colo
     for layer in &resolved.layers {
         let Some(at) = layers.iter().position(|known| known.id == layer.id) else { continue };
         layer_filled[at] = layer.paths.iter().any(closed_filled);
-        let pen = (hex(layer.color.as_deref()), layer.line_diameter_mm.unwrap_or(0.2));
+        let pen = (inked(hex(layer.color.as_deref()), layer.opacity.unwrap_or(1.0)), layer.line_diameter_mm.unwrap_or(0.2));
         pens[at] = pen;
         for path in layer.paths.iter().filter(|path| path.points.len() > 1) {
             lines.push(line(at, path.points.iter().map(|p| Point::new(p[0], p[1])).collect(), pen.0, pen.1));
@@ -882,7 +895,7 @@ fn hover_shape(scene: &Scene, layer: usize, m: Option<Affine>) -> Option<HoverSh
 fn paint(ui: &Ui, scene: &Scene, space: craft::ui::canvas::CanvasSpace) {
     let plot = &scene.plot;
     let corners = space.view.quad(DocRect::from_origin_size(Point::ORIGIN, plot.bed));
-    let paper = Shape::convex_polygon(corners.to_vec(), Color32::from_rgb(0xf2, 0xf0, 0xe5), Stroke::NONE);
+    let paper = Shape::convex_polygon(corners.to_vec(), PAPER, Stroke::NONE);
     if lines::available() {
         let mut shapes = vec![paper];
         let frame = gpu_lines(scene, &space);

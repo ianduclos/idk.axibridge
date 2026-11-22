@@ -85,6 +85,8 @@ impl Document {
     /// group, its layers (one per voice, measurement role and device with ink), their pens and geometry; the document
     /// takes them as one undo step, with ids of its own minted in the order Python minted them (the group first). A
     /// study that keeps as one layer is refused, as the session refuses it (the bench adds such a study as a layer).
+    /// Pens the group needs that the machine's library lacks come back in the answer's `pens_new`: in the web app the
+    /// session adds them to the library; here the app does, by the path its Pens editor uses.
     pub fn keep_gesture_study_group(&mut self, params: &Obj) -> Result<Applied, String> {
         const SOURCE: &str = "gesture_studies";
         let label = SourceInfo::get(SOURCE).map(|i| i.label().to_string()).unwrap_or_else(|| "Gesture Studies".into());
@@ -132,7 +134,8 @@ impl Document {
         }
         self.commit_hierarchy(p)?;
         let ids: Vec<String> = members.iter().filter_map(|l| l.get("id").and_then(Value::as_str).map(String::from)).collect();
-        Ok(Applied { what: "kept as a group", select: Some(ids), answer: json!({"group": Value::Object(group), "layers": members}) })
+        // `pens_new`: the pens the machine's library lacks; the document never writes the library, the app stores them.
+        Ok(Applied { what: "kept as a group", select: Some(ids), answer: json!({"group": Value::Object(group), "layers": members, "pens_new": kept.pens_new}) })
     }
 
     /// `add_generated_layer(module, params)` for a module only Python has.

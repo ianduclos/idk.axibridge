@@ -101,6 +101,35 @@ def scripts() -> dict[str, tuple[str, list]]:
     }
 
 
+def stateless(table: dict) -> bool:
+    """A door session leaves every file in its config dir byte-identical: the door is stateless and never writes a
+    machine store (pens.json above all: a keep's measure pens come back in its reply instead). Run before the pens
+    are seeded, so a keep that needs pens the library lacks is part of it."""
+    import hashlib
+    cfg = P(os.environ["AXIBRIDGE_CONFIG_DIR"])
+
+    def snap() -> dict:
+        return {str(f.relative_to(cfg)): hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(cfg.rglob("*")) if f.is_file()}
+    folder = docops.fixture("grouped")
+    # Files the door reads and must not touch: a library with a pen of no Flexoki ink (so a keep's measure pens are
+    # all missing from it), and machine settings.
+    for name, body in (("pens.json", {"pens": [{"id": "c0ffee01", "name": "Check pen", "color": "#c03030"}]}),
+                       ("settings.json", {"projects_root": str(cfg / "projects")})):
+        if not (cfg / name).exists():
+            (cfg / name).write_text(json.dumps(body, indent=2))
+    ops = table["door-keep-group"][1] + [table["door-gesture"][1][0],
+                                         {"op": "patch_layer", "id": "@0", "patch": {"effects": [{"effect": "hand", "params": {}}]}}]
+    before = snap()
+    rs = docops.run_rust(folder, ops, True)
+    after = snap()
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    kept = [r for r in rs if r.get("op") == "keep_gesture_study_group" and r.get("ok")]
+    ok = not changed and len(kept) >= 2
+    print(f"{'PASS' if ok else 'FAIL'} door-stateless           {len(ops)} door steps ({len(kept)} group keeps): "
+          + (f"config dir byte-identical ({len(before)} files)" if not changed else f"CHANGED {changed}"))
+    return ok
+
+
 def seed_pens(table: dict) -> None:
     """The pens a group keep chooses (a measure pen by ink colour, a pen per voice) put in the machine's library
     before either side runs, by a throwaway session: the Python side and the door share that library, and whichever
@@ -335,8 +364,9 @@ def main(argv: list[str]) -> int:
         docops.SCR.mkdir(parents=True, exist_ok=True)
         table = scripts()
         names = [a for a in argv if a in table] or list(table)
+        quiet = stateless(table)
         seed_pens(table)
-        ok = all([docops.run_one(n, *table[n]) for n in names])
+        ok = all([docops.run_one(n, *table[n]) for n in names]) and quiet
         if not [a for a in argv if a in table]:
             ok = no_python() and ok
             ok = effects() and ok

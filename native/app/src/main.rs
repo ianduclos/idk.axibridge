@@ -30,6 +30,7 @@ mod lines;
 mod local;
 mod ops;
 mod pen;
+mod pens;
 mod plotting;
 mod prompt;
 mod server;
@@ -115,6 +116,9 @@ pub enum AppCmd {
     /// starts nothing on the machine.
     #[command(label = "Plot…")]
     Plot,
+    /// Document mode: the Pens dialog (`pens.rs`): the machine pen library, shared with the web app.
+    #[command(label = "Pens…")]
+    Pens,
     /// Opens a bench: the selected layer's when it was kept from one, else the one named by the `bench`
     /// parameter (`territory`, `gesture_studies`), else Territory.
     #[command(label = "Open in Bench", default = "Cmd+B")]
@@ -234,6 +238,10 @@ struct Scene {
     /// The bench while one is open (it takes over the body).
     bench_ws: Option<Box<bench::Bench>>,
     plot_wanted: bool,
+    /// The machine pen library (`CONFIG_DIR/pens.json`), its writes and the Pens dialog (`pens.rs`).
+    library: pens::Library,
+    /// Pens a stored change used that the library lacks, to store in it at the next pass (`pens_tick`).
+    pens_to_store: Vec<Value>,
 }
 
 impl Scene {
@@ -346,6 +354,7 @@ impl Scene {
                     }
                 }
                 Outcome::Status(note) => self.status = note,
+                Outcome::NewPens(pens) => self.pens_to_store.extend(pens),
                 Outcome::Then(..) => {}
                 Outcome::Fallback(name, why) => {
                     self.status = format!("{name}: {why}; opening it in engine mode");
@@ -589,7 +598,7 @@ impl ShellApp for App {
         }
         commands = commands.state(AppCmd::Ungroup, on(group)).state(AppCmd::NewLayer, on(matches!(self.phase, Phase::Ready(_))));
         let document = matches!(&self.phase, Phase::Ready(state) if state.scene.is_document());
-        commands = commands.state(AppCmd::Plot, on(document));
+        commands = commands.state(AppCmd::Plot, on(document)).state(AppCmd::Pens, on(document));
         let (tool, repeat, subtract) = match &self.phase {
             Phase::Ready(state) => (state.scene.tool, state.scene.repeat, state.scene.subtract),
             _ => (pen::Tool::Select, false, false),
@@ -631,6 +640,7 @@ impl ShellApp for App {
                 Some(AppCmd::RefreshDrawing) => scene.refresh_drawing(),
                 Some(AppCmd::OpenOther) => scene.ask_open_other(),
                 Some(AppCmd::Plot) => scene.plot_wanted = true,
+                Some(AppCmd::Pens) => scene.library.wanted = true,
                 Some(AppCmd::OpenBench) => {
                     let kind = fired.command.params.get("bench").and_then(Value::as_str).and_then(bench::Kind::of);
                     scene.open_bench(kind);
@@ -755,6 +765,7 @@ impl ShellApp for App {
                     state.scene.view = bench.view(start, state.scene.plot.bed, bench.samples.len() as u32);
                     ui.ctx().request_repaint();
                 }
+                state.scene.pens_tick(ui.ctx());
                 state.scene.receive();
                 state.scene.pen_flush(ui.ctx());
                 if let Some(name) = self.open.take() {
@@ -792,6 +803,7 @@ impl ShellApp for App {
                 prompt::show(ui, &mut state.scene);
                 file::show(ui, &mut state.scene);
                 plotting::show(ui, &mut state.scene);
+                pens::show(ui, &mut state.scene);
                 state.scene.sync_when_idle(ui.ctx());
                 state.scene.store_when_released(ui.ctx());
                 // An Open panel needs no parent window; it shows free-standing on macOS.
@@ -862,6 +874,7 @@ impl ShellApp for App {
                     bench: self.bench.as_ref().map(Bench::report),
                     plot: scene.plot_dialog.as_ref().map(plotting::PlotDialog::report),
                     workbench: scene.bench_ws.as_ref().map(|b| b.report()),
+                    pens: scene.library.report(),
                 });
             }
             control.pass_ended(ui.ctx());
@@ -959,6 +972,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
                 item(AppCmd::SaveAs.into()),
                 Node::Separator,
                 item(AppCmd::Plot.into()),
+                item(AppCmd::Pens.into()),
                 Node::Separator,
                 item(AppCmd::Reload.into()),
             ],
@@ -1180,6 +1194,8 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             plot_dialog: None,
             bench_ws: None,
             plot_wanted: false,
+            library: pens::Library::new(local::config_dir().join("pens.json")),
+            pens_to_store: Vec::new(),
         },
     }
 }

@@ -55,6 +55,11 @@ pub struct Pass {
     body: Value,
     /// This pass's own estimate.
     pub job: Summary,
+    /// The pen's barrel diameter (mm), as the engine will plot it (its library over the document's `pens_used`).
+    pub barrel: Option<f64>,
+    /// The nib offset the holder calibration gives that barrel (`pens::nib_offset`); the pass is moved by its
+    /// negative. None when calibration is off or the pass has no pen.
+    pub offset: Option<(f64, f64)>,
 }
 
 /// What an estimate says, without its move list.
@@ -83,6 +88,9 @@ pub struct Plan {
     pub note: String,
     pub plotted: Value,
     pub passes: Vec<Pass>,
+    /// The engine's holder calibration `(dx, dy)` per mm of barrel (zero: pen registration off); None when its
+    /// settings could not be read.
+    pub calibration: Option<(f64, f64)>,
 }
 
 /// What the dialog's threads report.
@@ -230,6 +238,15 @@ pub fn estimate(base: &str, remote: &Remote, gone: Option<&AtomicBool>, note: &d
     note("estimating…".into());
     let url = format!("{base}/api/plan/document");
     let answer = post(&url, &body, Duration::from_secs(300))?;
+    // Pen registration: the engine's holder calibration and its pens (its library wins over the document's).
+    let calibration = get(&format!("{base}/api/settings")).ok().map(|s| crate::pens::calibration(&s));
+    let mut pens: std::collections::HashMap<String, Value> =
+        body["pens_used"].as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+    for p in get(&format!("{base}/api/pens")).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default() {
+        if let Some(id) = p.get("id").and_then(Value::as_str) {
+            pens.insert(id.to_owned(), p.clone());
+        }
+    }
     let warnings: Vec<String> = answer.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(|w| w.as_str().map(str::to_owned)).collect();
     let mut passes = Vec::new();
     for p in answer.get("passes").and_then(Value::as_array).into_iter().flatten() {
@@ -238,8 +255,12 @@ pub fn estimate(base: &str, remote: &Remote, gone: Option<&AtomicBool>, note: &d
         pass_body["target"] = json!(target);
         // The whole drawing's warnings already cover every point of every pass.
         let pass_answer = post(&url, &pass_body, Duration::from_secs(300))?;
+        let pen_id = p.get("pen_id").and_then(Value::as_str).unwrap_or("").to_owned();
+        let (barrel, offset) = crate::pens::pass_registration(calibration, pens.get(&pen_id));
         passes.push(Pass {
-            pen_id: p.get("pen_id").and_then(Value::as_str).unwrap_or("").to_owned(),
+            barrel,
+            offset,
+            pen_id,
             name: p.get("name").and_then(Value::as_str).unwrap_or("").to_owned(),
             color: p.get("color").and_then(Value::as_str).unwrap_or("").to_owned(),
             target,
@@ -254,6 +275,7 @@ pub fn estimate(base: &str, remote: &Remote, gone: Option<&AtomicBool>, note: &d
         note: answer.get("estimator_note").and_then(Value::as_str).unwrap_or("").to_owned(),
         plotted: answer.get("plotted").cloned().unwrap_or(Value::Null),
         passes,
+        calibration,
     })
 }
 
@@ -595,7 +617,9 @@ impl PlotDialog {
             "engine": self.base, "started_engine": self.started_engine, "port": self.port, "machine": self.machine,
             "queue": format!("{:?}", self.queue), "note": self.note, "log": self.log,
             "plan": self.plan.as_ref().map(|p| json!({"rev": p.rev, "total": p.all.total, "warnings": p.warnings, "plotted": p.plotted,
-                "passes": p.passes.iter().map(|x| json!({"pen_id": x.pen_id, "name": x.name, "target": x.target, "total": x.job.total})).collect::<Vec<_>>()})),
+                "passes": p.passes.iter().map(|x| json!({"pen_id": x.pen_id, "name": x.name, "color": x.color, "target": x.target, "total": x.job.total,
+                    "barrel": x.barrel, "offset": x.offset.map(|(dx, dy)| [dx, dy])})).collect::<Vec<_>>(),
+                "calibration": p.calibration.map(|(dx, dy)| json!({"dx_per_mm": dx, "dy_per_mm": dy, "on": dx != 0.0 || dy != 0.0}))})),
             "progress": self.progress,
         })
     }
@@ -688,6 +712,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                         line(ui, format!("Warning: {warning}"));
                     }
                     ui.add_space(6.0);
+                    line(ui, crate::pens::registration_line(plan.calibration));
                     line(ui, format!("Passes ({})", plan.passes.len()));
                     for (i, pass) in plan.passes.iter().enumerate() {
                         let mark = match d.queue {
@@ -698,7 +723,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                             _ => "",
                         };
                         let pen = if pass.pen_id.is_empty() { "no pen".to_owned() } else { format!("{} ({})", pass.name, pass.color) };
-                        line(ui, format!("{}. {pen} · {}{mark}", i + 1, duration(pass.job.total)));
+                        let shift = crate::pens::shift_text(plan.calibration, pass.barrel, pass.offset);
+                        line(ui, format!("{}. {pen} · {}{shift}{mark}", i + 1, duration(pass.job.total)));
                     }
                 }
             }
@@ -803,8 +829,8 @@ mod queue_tests {
         let handle = axibridge_document::host::Handle::start(doc, || {});
         let mut d = PlotDialog::new(handle.remote(), 1, Arc::new(|| {}));
         std::mem::forget(handle);
-        let pass = |i: usize| Pass { pen_id: format!("p{i}"), name: format!("P{i}"), color: String::new(), target: format!("pen:p{i}"), body: Value::Null, job: Summary::default() };
-        d.plan = Some(Plan { rev: 0, all: Summary::default(), warnings: Vec::new(), note: String::new(), plotted: Value::Null, passes: (0..passes).map(pass).collect() });
+        let pass = |i: usize| Pass { pen_id: format!("p{i}"), name: format!("P{i}"), color: String::new(), target: format!("pen:p{i}"), body: Value::Null, job: Summary::default(), barrel: None, offset: None };
+        d.plan = Some(Plan { rev: 0, all: Summary::default(), warnings: Vec::new(), note: String::new(), plotted: Value::Null, passes: (0..passes).map(pass).collect(), calibration: None });
         d.machine = Some(json!({"job_state": "idle"}));
         d
     }

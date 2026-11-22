@@ -127,6 +127,8 @@ pub struct AppState {
     pub plot: Option<Value>,
     /// The bench workspace while one is open (`bench::Bench::report`): what it is drawing, for how long, its tries.
     pub workbench: Option<Value>,
+    /// The machine pen library, its last write and the Pens dialog (`pens::Library::report`).
+    pub pens: Value,
 }
 
 /// The flags as this app spells them, for usage errors.
@@ -289,6 +291,7 @@ impl Control {
                     "bench": state.bench,
                     "plot": state.plot,
                     "workbench": state.workbench,
+                    "pens": state.pens,
                     "window": window,
                 })))
             }
@@ -488,7 +491,7 @@ fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value
                 .layers
                 .iter()
                 .map(|l| {
-                    let mut out = json!({ "id": l.id, "color": l.color, "line_diameter_mm": l.line_diameter_mm,
+                    let mut out = json!({ "id": l.id, "color": l.color, "line_diameter_mm": l.line_diameter_mm, "opacity": l.opacity,
                                           "points": l.paths.iter().map(|p| p.points.len()).sum::<usize>(), "sha": shas.get(l.id.as_str()) });
                     if points {
                         let filled = by_id.get(l.id.as_str());

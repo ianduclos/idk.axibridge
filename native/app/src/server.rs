@@ -30,6 +30,9 @@ pub struct ResolvedLayer {
     pub id: String,
     pub color: Option<String>,
     pub line_diameter_mm: Option<f64>,
+    /// The pen's opacity (`/api/compose/resolved` sends it); none: opaque.
+    #[serde(default)]
+    pub opacity: Option<f64>,
     pub paths: Vec<ResolvedPath>,
 }
 
@@ -488,6 +491,9 @@ pub enum Outcome {
     Then(Box<Outcome>, String),
     /// A word for the status bar, nothing else.
     Status(String),
+    /// Document mode: pens a change used that the machine's library lacks (a Gesture Studies group's measure pens),
+    /// to store in the library as the Pens editor stores a pen.
+    NewPens(Vec<Value>),
     /// Document mode: the project `0` cannot be opened as a document (`1` says why); open it in
     /// engine mode instead.
     Fallback(String, String),

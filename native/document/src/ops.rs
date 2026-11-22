@@ -32,6 +32,10 @@ use crate::model::{
 mod door_layer;
 pub use door_layer::made_with_python;
 
+// Pens: several layers given one pen in one step, the machine library replaced, its file written (DOCUMENT.md B1).
+#[path = "pens.rs"]
+pub mod pens;
+
 /// `BED_WIDTH`, `BED_HEIGHT`.
 pub const BED: (f64, f64) = (300.0, 218.0);
 /// `tween.MAX_CHAIN_KEYS`

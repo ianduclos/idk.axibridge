@@ -2818,14 +2818,251 @@ def step_bench(run):
     g = members[0]["source"]["params"]
     check(g["study"]["id"] == "drawing_and_measure" and g.get("pins") is not None and g.get("library"), "the kept study is not pinned to the library")
     check(all(l["pen_id"] for l in members[1:]), f"the measurement layers have no pen: {[l['pen_id'] for l in members]}")
+    # The measure pens the library lacked reach it as the Pens editor stores a pen (the engine's route), never written
+    # by the door behind the engine's back: the engine's library and pens.json stay one (hand fixes, job A).
+    wanted = {l["pen_id"] for l in members[1:]}
+    engine_ids = lambda: {p["id"] for p in run.python.get("/api/pens")}  # noqa: E731
+    wait("the measure pens in the machine library", lambda: wanted <= engine_ids() and run.inspect()["pens"]["writing"] == 0, timeout=20)
+    check(engine_ids() == {p["id"] for p in file_pens(run)}, "the engine's pen library and pens.json disagree after the keep")
+    check(run.inspect()["pens"]["last"].startswith("saved through the engine"), f"the measure pens were not stored through the engine: {run.inspect()['pens']['last']}")
     share = g["values"].get("parts.0.modulators.0.share")
     bench_click(run, "Close")
     run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
     run.shot("bench-gesture-kept")
+    # The group's red measure ink would sit under the next steps' pictures: the keep is undone (one step); its pens
+    # stay in the machine library, which undo does not touch.
+    rev = run.engine.rev()
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the group keep undone", lambda: not [l for l in run.engine.project()["layers"] if l.get("group_id") == gid])
+    one_step(run, rev, "the group keep's undo")
+    check(wanted <= engine_ids(), "undo took the measure pens out of the machine library")
     return (f"Territory: opened on seed 22, drift {d0} -> {d1} redrew {len(set(drawn))} times mid-drag in one try, Surprise a second try, Back to "
             f"the first as left, kept seed {seed} (one step), New Layer > Territory a new bench with it selected, Open in Bench reopened it, undone; "
             f"Gesture Studies: {g0} -> Shape atlas pending at once ({pend['status']}), cancelled back, picked again and passed over in {picked_again:.1f} s "
-            f"-> {g1} -> share {s0} -> {s1} (kept {share}), one try -> Scale ruler on, Keep refused ({refused[:60]}…) -> Pen's flight on -> {g3}, kept as a group {names} (one step)")
+            f"-> {g1} -> share {s0} -> {s1} (kept {share}), one try -> Scale ruler on, Keep refused ({refused[:60]}…) -> Pen's flight on -> {g3}, kept as a group {names} (one step), its pens stored through the engine, undone")
+
+
+# -- pens (document mode): the library editor, a pen on two layers, registration in the Plot dialog -----------------
+
+INK = "Check ink"
+INK_COLOR = "#c02050"
+
+
+def pens_state(run):
+    return run.inspect()["pens"]
+
+
+def library_pen(run, name):
+    return next((p for p in pens_state(run)["pens"] if p["name"] == name), None)
+
+
+def file_pens(run):
+    path = os.path.join(run.config, "pens.json")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)["pens"]
+
+
+def dialog_texts(state, words):
+    return [t for t in state["texts"] if t["text"] == words and t["layer"] == "Foreground"]
+
+
+def dialog_value(state, label):
+    """The field right of a dialog row's label, on its line."""
+    lab = dialog_texts(state, label)
+    check(lab, f"no `{label}` in the dialog")
+    lab = lab[0]
+    # The label's colon is a text of its own, between the label and the field: never the field.
+    same = [t for t in state["texts"] if t["layer"] == "Foreground" and abs(centre(t)[1] - centre(lab)[1]) < 6 and t["x"] > lab["x"] + lab["w"]
+            and t["text"].strip() != ":"]
+    check(same, f"no field beside `{label}`")
+    return min(same, key=lambda t: t["x"])
+
+
+def pixels(path):
+    """The picture at `path` as (width, height, rows of (r, g, b)), through macOS's own sips (a BMP, read here)."""
+    bmp = path[:-4] + ".bmp"
+    subprocess.run(["sips", "-s", "format", "bmp", path, "--out", bmp], capture_output=True, check=True)
+    with open(bmp, "rb") as handle:
+        data = handle.read()
+    os.remove(bmp)
+    start, width, height, bpp = struct.unpack_from("<I", data, 10)[0], *struct.unpack_from("<ii", data, 18), struct.unpack_from("<H", data, 28)[0]
+    step = bpp // 8
+    stride = (width * step + 3) & ~3
+    top_down = height < 0
+    height = abs(height)
+
+    def at(x, y):
+        row = y if top_down else height - 1 - y
+        o = start + row * stride + x * step
+        return data[o + 2], data[o + 1], data[o]
+
+    return width, height, at
+
+
+def ink_near(run, path, points, want):
+    """The pixel colour nearest to `want` (r, g, b) around each of `points` (mm) in the picture at `path`, and its
+    distance: a pen's colour seen on the canvas."""
+    state = run.inspect()
+    width, height, at = pixels(path)
+    scale = width / state["window"]["w"]
+    best = (1e9, None)
+    for p in points:
+        sx, sy = to_screen(state, *p)
+        cx, cy = int(sx * scale), int(sy * scale)
+        for dy in range(-4, 5):
+            for dx in range(-4, 5):
+                x, y = cx + dx, cy + dy
+                if 0 <= x < width and 0 <= y < height:
+                    c = at(x, y)
+                    d = math.dist(c, want)
+                    if d < best[0]:
+                        best = (d, c)
+    return best
+
+
+def rgb(hexcolor):
+    return tuple(int(hexcolor[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def step_pens(run):
+    """File > Pens…: a new pen through the check's engine (its route, so the engine's memory and pens.json agree), named,
+    coloured and widened in the dialog; given to two selected layers from the inspector's picker in one step, seen in
+    doc.state, doc.resolved and the canvas picture's pixels; undone and redone; carried by the plot request; its
+    holder-calibration shift listed in the Plot dialog's passes; an outside edit (the web app's route) re-read from the
+    file; deleted from the library while the document keeps drawing it; saved, quit, reopened on a library without
+    it."""
+    python = run.python
+    curve, polygon = run.ids[CURVE], run.ids[POLYGON]
+    before = len(pens_state(run)["pens"])
+    run.call("app.command", {"id": "axibridge.pens"})
+    state = run.settled(lambda s: s["pens"]["editor"] is not None and dialog_texts(s, "New pen"), "the Pens dialog")
+    run.click(*centre(dialog_texts(state, "New pen")[0]))
+    state = run.settled(lambda s: len(s["pens"]["pens"]) == before + 1 and s["pens"]["writing"] == 0, "the new pen in the library")
+    check(state["pens"]["last"].startswith("saved through the engine"), f"the new pen was not saved through the engine: {state['pens']['last']}")
+    new = next(p for p in state["pens"]["pens"] if p["name"] == "new pen")
+    pid = new["id"]
+    check(any(p["id"] == pid for p in python.get("/api/pens")), "the engine does not have the new pen")
+    check(any(p["id"] == pid for p in file_pens(run)), "pens.json does not have the new pen")
+    # Name, colour (the hex field beside the colour well), line width: each typed and committed, each stored.
+    names = dialog_texts(state, "new pen")
+    type_into(run, max(names, key=lambda t: t["y"]), INK)
+    run.settled(lambda s: library_pen(run, INK) and s["pens"]["writing"] == 0, "the pen renamed")
+    state = run.settled(lambda s: dialog_texts(s, "#26241f"), "the hex field")
+    type_into(run, dialog_texts(state, "#26241f")[0], INK_COLOR)
+    run.settled(lambda s: (library_pen(run, INK) or {}).get("color") == INK_COLOR and s["pens"]["writing"] == 0, "the colour stored")
+    state = run.inspect()
+    type_into(run, dialog_value(state, "Line width (mm)"), "1.2")
+    run.settled(lambda s: (library_pen(run, INK) or {}).get("line_diameter_mm") == 1.2 and s["pens"]["writing"] == 0, "the width stored")
+    engine_pen = next(p for p in python.get("/api/pens") if p["id"] == pid)
+    check(engine_pen["name"] == INK and engine_pen["color"] == INK_COLOR and engine_pen["line_diameter_mm"] == 1.2, f"the engine's pen: {engine_pen}")
+    check(next(p for p in file_pens(run) if p["id"] == pid) == engine_pen, "pens.json and the engine disagree")
+    run.shot("pens-editor")
+    run.click(*centre(dialog_texts(run.inspect(), "Close")[0]))
+    run.settled(lambda s: s["pens"]["editor"] is None, "the Pens dialog closed")
+    # The canvas before: no pen colour on the curve.
+    resolved = run.engine.resolved(exact=True)
+    curve_points = [tuple(p) for path in next(l for l in resolved["layers"] if l["id"] == curve)["paths"] for p in path["points"][::7]][:40]
+    far, _ = ink_near(run, run.shot("pens-before"), curve_points, rgb(INK_COLOR))
+    check(far > 60, f"the curve already shows the pen colour (distance {far:.0f})")
+    # Two layers selected; the pen picked in the inspector goes to both, one step.
+    run.click(*centre(row_of(run.inspect(), "Layers", CURVE)))
+    run.settled(lambda s: s["selected"] == [curve], "the curve selected")
+    run.click(*centre(row_of(run.inspect(), "Layers", POLYGON)), command=True)
+    run.settled(lambda s: sorted(s["selected"]) == sorted([curve, polygon]), "the curve and the polygon selected")
+    set_row(run, "Pen & occlusion", polygon)
+    state, label = reveal(run, "pen")
+    face, _ = value_beside(state, label)
+    rev = run.engine.rev()
+    pick_from_select(run, face, INK)
+    wait("the pen on both layers", lambda: run.engine.layer(curve).get("pen_id") == pid and run.engine.layer(polygon).get("pen_id") == pid)
+    one_step(run, rev, "the pen on two layers")
+    status_is(run, "pen")
+    doc = run.call("doc.state")["project"]
+    check(doc["pens_used"][pid]["color"] == INK_COLOR and doc["pens_used"][pid]["line_diameter_mm"] == 1.2, f"pens_used: {doc['pens_used'].get(pid)}")
+    resolved = run.engine.resolved(exact=True)
+    shown = {l["id"]: l for l in resolved["layers"]}
+    check(all(shown[i]["color"] == INK_COLOR and shown[i]["line_diameter_mm"] == 1.2 and shown[i]["opacity"] == 1.0 for i in (curve, polygon)),
+          f"doc.resolved: {[(shown[i]['color'], shown[i]['line_diameter_mm']) for i in (curve, polygon)]}")
+    run.settled(lambda s: in_inspector(s, INK), "the pen's name on the select")
+    near, seen = ink_near(run, run.shot("pens-on-two-layers"), curve_points, rgb(INK_COLOR))
+    check(near < 30, f"the canvas does not show the pen colour on the curve: nearest {seen}, distance {near:.0f}")
+    # Undo: both layers lose it in one step; redo brings both back.
+    rev = run.engine.rev()
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the pen undone on both", lambda: run.engine.layer(curve).get("pen_id") is None and run.engine.layer(polygon).get("pen_id") is None)
+    one_step(run, rev, "the undo")
+    run.call("app.command", {"id": "edit.redo"})
+    wait("the pen redone on both", lambda: run.engine.layer(curve).get("pen_id") == pid and run.engine.layer(polygon).get("pen_id") == pid)
+    # The plot request carries the pen: the layers' pen and the document's copy of it.
+    body = run.call("doc.plot_request", {"wait": 60})["body"]
+    sent = {l["id"]: l for l in body["layers"]}
+    check(sent[curve]["pen_id"] == pid and sent[polygon]["pen_id"] == pid, "the plot request's layers lack the pen")
+    check(body["pens_used"][pid]["color"] == INK_COLOR and body["pens_used"][pid]["line_diameter_mm"] == 1.2, f"the plot request's pen: {body['pens_used'].get(pid)}")
+    # Pen registration: holder calibration on in the check's engine; the Plot dialog lists each pass's shift. No Start.
+    python.request("PUT", "/api/settings", {"holder_calibration": {"dx_per_mm": 0.02, "dy_per_mm": -0.01}})
+    try:
+        run.call("app.command", {"id": "axibridge.plot"})
+        p = wait_plot(run, "the estimate with registration", lambda p: p["plan"] and p["queue"] == "Ready(0)", timeout=90)
+        cal = p["plan"]["calibration"]
+        check(cal and cal["on"] and cal["dx_per_mm"] == 0.02, f"calibration: {cal}")
+        ink_pass = next((x for x in p["plan"]["passes"] if x["pen_id"] == pid), None)
+        check(ink_pass is not None, f"no pass for the pen: {p['plan']['passes']}")
+        barrel = ink_pass["barrel"]
+        check(ink_pass["offset"] == [0.02 * barrel, -0.01 * barrel], f"the pass's offset: {ink_pass}")
+        state = run.settled(lambda s: any(t["text"].startswith("Pen registration: on") for t in s["texts"]), "the registration line")
+        shift = [t["text"] for t in state["texts"] if INK in t["text"] and "shifted" in t["text"]]
+        check(shift and "shifted -0.20, +0.10 mm" in shift[0], f"the pass line: {shift}")
+        check(job_idle(run), "the estimate moved the machine")
+        run.shot("pens-plot-registration")
+        run.click(*centre(dialog_button(run.inspect(), "Close")))
+        wait("the dialog closed", lambda: plot_state(run) is None, timeout=5)
+    finally:
+        python.request("PUT", "/api/settings", {"holder_calibration": {"dx_per_mm": 0.0, "dy_per_mm": 0.0}})
+    # An outside edit (the web app's Pens tab is this route): the app re-reads the file; the document follows.
+    python.request("POST", "/api/pens", {**engine_pen, "opacity": 0.5})
+    wait("the outside edit in the document", lambda: run.call("doc.state")["project"]["pens_used"][pid]["opacity"] == 0.5, timeout=10)
+    wait("the outside edit on the canvas", lambda: next(l for l in run.engine.resolved()["layers"] if l["id"] == curve)["opacity"] == 0.5, timeout=10)
+    run.settled(lambda s: (library_pen(run, INK) or {}).get("opacity") == 0.5, "the outside edit in the library")
+    # Deleted from the library: the document keeps its copy and draws with it.
+    run.call("app.command", {"id": "axibridge.pens"})
+    state = run.settled(lambda s: s["pens"]["editor"] is not None and dialog_texts(s, INK), "the Pens dialog again")
+    ink_row = min(dialog_texts(state, INK), key=lambda t: t["y"])
+    run.click(*centre(ink_row))
+    state = run.settled(lambda s: s["pens"]["editor"]["selected"] == pid and dialog_texts(s, "Delete"), "the pen selected in the dialog")
+    run.click(*centre(dialog_texts(state, "Delete")[0]))
+    state = run.settled(lambda s: dialog_texts(s, "Delete: click again"), "the delete asked again")
+    run.shot("pens-delete-confirm")
+    run.click(*centre(dialog_texts(state, "Delete: click again")[0]))
+    run.settled(lambda s: library_pen(run, INK) is None and s["pens"]["writing"] == 0, "the pen gone from the library")
+    check(not any(p["id"] == pid for p in python.get("/api/pens")) and not any(p["id"] == pid for p in file_pens(run)), "the pen is still in the engine or the file")
+    run.click(*centre(dialog_texts(run.inspect(), "Close")[0]))
+    run.settled(lambda s: s["pens"]["editor"] is None, "the Pens dialog closed")
+    shown = {l["id"]: l for l in run.engine.resolved()["layers"]}
+    check(shown[curve]["color"] == INK_COLOR and run.call("doc.state")["project"]["pens_used"][pid]["color"] == INK_COLOR, "the document lost the deleted pen")
+    # Saved, quit, reopened on a library without the pen: it opens, draws in the pen's colour, and the picker has it.
+    run.call("app.command", {"id": "axibridge.save"})
+    run.settled(lambda s: s["status"].startswith("saved") and not s["dirty"], "saved")
+    run.call("app.quit")
+    run.app.wait(20)
+    run.start(open_name="check-doc")
+    run.settled(lambda s: s["status"].startswith("opened") and find(s, "Layers", CURVE), "the document reopened")
+    check(library_pen(run, INK) is None, "the pen came back into the library")
+    doc = run.call("doc.state")["project"]
+    layers = {l["id"]: l for l in doc["layers"]}
+    check(layers[curve]["pen_id"] == pid and layers[polygon]["pen_id"] == pid and doc["pens_used"][pid]["color"] == INK_COLOR, "the reopened document lost the pen")
+    shown = {l["id"]: l for l in run.engine.resolved(exact=True)["layers"]}
+    check(shown[curve]["color"] == INK_COLOR and shown[curve]["line_diameter_mm"] == 1.2 and shown[curve]["opacity"] == 0.5, f"reopened: {shown[curve]['color']} {shown[curve]['line_diameter_mm']}")
+    near, seen = ink_near(run, run.shot("pens-reopened-without-library-pen"), curve_points, rgb("#d9889b"))
+    check(near < 30, f"the reopened canvas does not show the half-opaque pen colour: nearest {seen}, distance {near:.0f}")
+    select_layer(run, CURVE)
+    set_row(run, "Pen & occlusion", curve)
+    run.settled(lambda s: in_inspector(s, INK), "the picker naming the document's pen")
+    return (f"new pen through the engine ({pid}), named, {INK_COLOR}, 1.2 mm, engine = pens.json; on 2 layers in one step "
+            f"(doc.state, doc.resolved, canvas pixel distance {near:.0f}); undo/redo one step; plot request carries it; registration "
+            f"on: pass shifted {-ink_pass['offset'][0]:+.2f}, {-ink_pass['offset'][1]:+.2f} mm; outside edit re-read; deleted from the "
+            "library, kept by the document; saved, reopened without it, drawn and named")
 
 
 DOCUMENT_STEPS = {
@@ -2834,7 +3071,8 @@ DOCUMENT_STEPS = {
                                      ("14c replay on the engine, compared", step_document_replay),
                                      ("14d document: save, reopen, undo, recovery", step_document_save_reopen),
                                      ("14e pen tools: pen, bend, undo, draw, save and reopen", step_pen_tools),
-                                     ("14f bench: Territory live, Gesture Studies through the door", step_bench)],
+                                     ("14f bench: Territory live, Gesture Studies through the door", step_bench),
+                                     ("14g pens: editor, a pen on two layers, registration, save and reopen", step_pens)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot)],
     "g open project": [("g document: open another, re-import", step_document_open)],

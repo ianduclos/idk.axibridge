@@ -54,6 +54,9 @@ pub enum Command {
     Replace { doc: Box<Document>, tag: u64 },
     /// Asks for a `Changed` of the current state (a reload).
     Reload { tag: u64 },
+    /// The machine pen library changed (`pens.json` re-read): the document resolves and plots with these pens
+    /// from now on (`Document::set_library`); a `Changed` ("pens") follows when anything changed.
+    SetPens { pens: Vec<Value> },
     /// One operation from another client (an agent on the control channel): applied in order
     /// with the app's own, answered on `reply`; its `Changed` carries `external: true`.
     Remote { op: Value, reply: Sender<Result<Value, String>> },
@@ -224,6 +227,11 @@ impl Remote {
         let (reply, answer) = channel();
         self.commands.send(Command::Then { command: Box::new(command), reply }).map_err(|_| "the document host has stopped".to_string())?;
         answer.recv_timeout(timeout).map_err(|_| "the document host did not answer".to_string())?
+    }
+
+    /// The machine pen library changed: the document takes it (`Command::SetPens`); does not wait.
+    pub fn set_pens(&self, pens: Vec<Value>) {
+        let _ = self.commands.send(Command::SetPens { pens });
     }
 
     /// A recovery point now, if there is unkept work; blocks until it is on disk (a signal
@@ -764,6 +772,16 @@ fn host_loop(doc: Document, inbox: Receiver<Command>, report: Sender<Event>, sha
                 None
             }
             Command::Reload { tag } => Some(host.changed("reloaded", None, Value::Null, tag, false, None)),
+            Command::SetPens { pens } => {
+                if host.doc.set_library(pens) {
+                    *shared.context.lock().unwrap_or_else(PoisonError::into_inner) = (host.doc.pens.clone(), host.doc.unreadable.clone());
+                    let event = host.changed("pens", None, Value::Null, 0, false, None);
+                    post(&shared, host.doc.rev(), host.doc.state().clone(), false);
+                    Some(event)
+                } else {
+                    None
+                }
+            }
             Command::Open { path, tag } => {
                 let pens = host.doc.pens.clone();
                 match Document::open(&path, pens) {
