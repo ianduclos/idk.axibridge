@@ -1,20 +1,51 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-11-21
+updated: 2026-11-22
 machine: mac+pi
-summary: The native Rust app holds the project in Rust, resolves in-process, lets agents in, and since stage two of the document design saves and reopens it as a .axibridge package with recovery points inside; the scripted check passes but Ian has not saved a real project by hand yet; the web app stays as the tagged checkpoint and the lab.
+summary: The native Rust app now saves documents with versions inside, has pen, draw, shape and knife tools, a Plot dialog over the Python engine (simulator-tested only), a Python door for generators and effects Rust lacks, and a first bench workspace (Territory in Rust, Gesture Studies through the door); all of it passes the scripted check and none of it has been tried by Ian by hand.
 next:
-  - Ian — save and reopen a real project by hand in the native app (the eight steps in native/document/parity/RESULTS-stage2.md, phase C); stage two is done only after that
-  - Fresh session — stage three of the document in Rust (versions, named snapshots, the size cap, garbage collection), after Ian's hand test
-  - Ian — try the native app by hand and rule on the helpers' "choices made" (native/BACKLOG.md)
-  - Engine — the two blocked projects need the fast-marching generators (try them under the 0.05 mm tolerance); lineart_hatch and the research benches remain
-  - Plot arrangement of the window, with Ian present
+  - Ian — try the native build by hand (native/app/dist/AxiBridge Native.app): save and reopen, pen tools, a bench, then Plot on an isolated simulator first; the hand-test lists are in native/document/parity/RESULTS-stage2.md, native/app/PEN-RESULTS.md, native/BENCH-RESULTS.md and native/app/PLOT-RESULTS.md
+  - Ian — rule on the pen's feel (editing needs Cmd held; straight segments do not bend), the tool rail, the bench layout and the Plot dialog's choices
+  - Fresh session — whatever his hand tests turn up; then fill, a Versions menu, more benches, the plot arrangement of the window with Ian present
+  - First plot from the native app on real hardware is Ian's, with a small drawing; the web app's own plot now runs through axibridge/plotting.py and has not met paper since the move
   - Older open items — test_fill_tool_ui quick_click_with_gap, region-step memo, Python reloop's unseeded random source, the selection/eraser/scissor spec
 handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**22 November, new capability in the native app:** Ian: "tbh idc if old
+projects are picture perfect. today is a new day", then asked for benches and
+pen tools in Rust, drawing on the Craft libraries, and picked plotting and
+effects through the door from a gap list. Built by Opus helpers (two in their
+own worktrees, merged with his go), each part reviewed, rerun and committed by
+the main session.
+
+- Versions in the document (`559d0d9`): named snapshots, a dated list that
+  thins out, restore as an undoable edit, a size cap, cleanup of unused pieces
+  that cancels on any doubt. Library only: no Versions menu. Stage three
+  stopped there by his ruling (no module revisions).
+- Pen, freehand draw, shape and knife on the canvas (merge `2712872`), on the
+  Craft pen, which behaves like Photoshop's, not the web pen.
+- The Python door (`ec7c265`, `050209d`): generators and effects Rust lacks
+  are made by a worker the app starts; results are frozen or kept in the file,
+  so a document reopens without Python.
+- Territory ported to Rust (`17ca273`): same strokes as the JS engine within
+  4.45e-13 mm on 88 cases, three to four times faster.
+- The bench workspace (`cfce69e`): Territory with live dials, Gesture Studies
+  through the door.
+- Plotting: Python routes that plot a handed-over drawing through the one
+  plotting path (`c549c86`, the session's plot code moved to
+  `axibridge/plotting.py`), and File > Plot… in the native app (merge
+  `2ce3e4c`). Simulator only; never on hardware.
+
+Last runs by the main session: `check.py` document mode 22 of 22, document
+tests 44, app tests 15, door parity and effects parity identical. Full Python
+suite (helper's run, before the bench): 2668 passed, 2 skipped, 2 browser UI
+failures that pass alone. Nothing here was tried by hand. Not pushed (55 local
+commits). Branches `native/pen-tools` and `native/plot` are merged and still
+exist with their worktrees under `~/worktrees/claude/`.
 
 **21 November, the document's file (stage two of native/DOCUMENT.md):** built
 by one Opus helper in three phases, each reviewed, rerun and committed by the
