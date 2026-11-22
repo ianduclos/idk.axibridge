@@ -777,6 +777,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 paint(ui, scene, space);
                 return;
             }
+            crate::pen::Tool::Shape(_) | crate::pen::Tool::Knife => {
+                crate::pen::other_pass(ui, scene, tool_pass(&body.env).as_ref());
+                paint(ui, scene, space);
+                return;
+            }
             crate::pen::Tool::Select => {}
         }
         // The canvas controls: the hover outline, the marquee and the selection box, then the tool, then the picture.

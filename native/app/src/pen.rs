@@ -47,6 +47,10 @@ pub enum Tool {
     Pen,
     /// Freehand strokes into a drawing layer.
     Draw,
+    /// A rectangle, an ellipse or a line from a drag.
+    Shape(ShapeKind),
+    /// A straight cut across the selected pen layer.
+    Knife,
 }
 
 impl Tool {
@@ -55,6 +59,8 @@ impl Tool {
             Tool::Select => "select",
             Tool::Pen => "pen",
             Tool::Draw => "draw",
+            Tool::Shape(_) => "shape",
+            Tool::Knife => "knife",
         }
     }
 }
@@ -287,6 +293,8 @@ impl Scene {
             self.draw.stroke.clear();
             self.draw.pressing = false;
         }
+        self.shape.start = None;
+        self.knife.start = None;
         self.tool = tool;
         self.status = format!("{} tool", tool.word());
     }
@@ -304,7 +312,7 @@ impl Scene {
 
     /// Edit › Delete under the Pen: the anchors selected on the pen layer go (one undo step); the layers stay.
     pub fn tool_delete(&mut self) -> bool {
-        if self.tool == Tool::Select {
+        if matches!(self.tool, Tool::Select | Tool::Shape(_) | Tool::Knife) {
             return false;
         }
         if self.tool == Tool::Pen && self.pen.selection.path == Some(LAYER_KEY) && !self.pen.selection.anchors.is_empty() {
@@ -856,5 +864,546 @@ impl CanvasTool for Freehand {
 
     fn command_form(&self) -> ToolPath {
         ToolPath::Freehand("drag on the paper to draw a stroke into the selected drawing layer, or a new one")
+    }
+}
+
+// -- the shape tool -------------------------------------------------------------------------------------------------
+
+/// What the Shape tool drags out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShapeKind {
+    #[default]
+    Rect,
+    Ellipse,
+    Line,
+}
+
+impl ShapeKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            ShapeKind::Rect => "rect",
+            ShapeKind::Ellipse => "ellipse",
+            ShapeKind::Line => "line",
+        }
+    }
+}
+
+/// The circle constant: arms this fraction of the radius put a cubic within about 0.02 % of a quarter circle
+/// (`shapes.js`'s `KAPPA`).
+const KAPPA: f64 = 0.552_284_749_830_793_6;
+/// Below this a drag was a click, not a shape (`shapes.js`'s `MIN_SIZE`).
+const MIN_SIZE: f64 = 0.5;
+/// E flips Subtract while the Shape tool is the tool (`shapes.js`'s key).
+static SHAPE_KEYS: [craft::keymap::Chord; 1] = [craft::keymap::Chord::plain(craft::keymap::Key::E)];
+
+/// A shape dragged out and let go: a closed subpath on the bed (rectangle, ellipse), or a line's two ends and the
+/// seconds it took.
+pub enum Dragged {
+    Closed(EditSubpath),
+    Line(Point, Point, f64),
+}
+
+/// The Shape tool: a rectangle, an ellipse or a straight line from a drag. ⇧ makes a square or circle, or keeps a
+/// line on 45° steps; ⌥ draws a rectangle or ellipse from its centre (`shapes.js`).
+#[derive(Default)]
+pub struct ShapeTool {
+    pub kind: ShapeKind,
+    start: Option<(Point, f64)>,
+    end: Point,
+    mods: craft::keymap::Mods,
+    time: f64,
+    done: Option<Dragged>,
+    escaped: bool,
+    flip_subtract: bool,
+    /// Subtract is on: the preview is dashed.
+    pub subtract: bool,
+    pub stored: u32,
+}
+
+fn clamp_bed(p: Point) -> Point {
+    Point::new(p.x.clamp(0.0, BED.0), p.y.clamp(0.0, BED.1))
+}
+
+impl ShapeTool {
+    /// What the drag makes now: a box (x0, y0, x1, y1) for a rectangle or an ellipse, the two ends for a line.
+    fn shaped(&self) -> Option<Dragged> {
+        let (start, t0) = self.start?;
+        let (mut dx, mut dy) = (self.end.x - start.x, self.end.y - start.y);
+        if self.kind == ShapeKind::Line {
+            if self.mods.shift {
+                let a = (dy.atan2(dx) / std::f64::consts::FRAC_PI_4).round() * std::f64::consts::FRAC_PI_4;
+                let r = dx.hypot(dy);
+                (dx, dy) = (r * a.cos(), r * a.sin());
+            }
+            let end = clamp_bed(Point::new(start.x + dx, start.y + dy));
+            return Some(Dragged::Line(start, end, (self.time - t0).max(0.0)));
+        }
+        if self.mods.shift {
+            let m = dx.abs().max(dy.abs());
+            dx = if dx == 0.0 { m } else { m * dx.signum() };
+            dy = if dy == 0.0 { m } else { m * dy.signum() };
+        }
+        let a = if self.mods.alt { Point::new(start.x - dx, start.y - dy) } else { start };
+        let b = Point::new(start.x + dx, start.y + dy);
+        let (p, q) = (clamp_bed(Point::new(a.x.min(b.x), a.y.min(b.y))), clamp_bed(Point::new(a.x.max(b.x), a.y.max(b.y))));
+        Some(Dragged::Closed(if self.kind == ShapeKind::Ellipse { ellipse(p, q) } else { rectangle(p, q) }))
+    }
+}
+
+fn rectangle(p: Point, q: Point) -> EditSubpath {
+    let corners = [p, Point::new(q.x, p.y), q, Point::new(p.x, q.y)];
+    EditSubpath::new(corners.iter().map(|c| Knot::corner(*c)).collect(), true)
+}
+
+/// Four anchors with arms KAPPA of the radius, clockwise from the top on screen (y down), as `ellipseAnchors`.
+fn ellipse(p: Point, q: Point) -> EditSubpath {
+    let (cx, cy, rx, ry) = ((p.x + q.x) / 2.0, (p.y + q.y) / 2.0, (q.x - p.x) / 2.0, (q.y - p.y) / 2.0);
+    let (hx, hy) = (KAPPA * rx, KAPPA * ry);
+    let knot = |x: f64, y: f64, ix: f64, iy: f64| Knot::new(Point::new(x, y), Point::new(x + ix, y + iy), Point::new(x - ix, y - iy), true);
+    EditSubpath::new(vec![knot(cx, cy - ry, -hx, 0.0), knot(cx + rx, cy, 0.0, -hy), knot(cx, cy + ry, hx, 0.0), knot(cx - rx, cy, 0.0, hy)], true)
+}
+
+impl CanvasTool for ShapeTool {
+    fn press(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) -> ToolAction {
+        let Some(space) = cx.space() else { return ToolAction::Ignored };
+        let p = clamp_bed(space.view.to_doc(pointer.pos));
+        self.start = Some((p, pointer.time));
+        self.end = p;
+        self.mods = pointer.mods;
+        self.time = pointer.time;
+        ToolAction::Claimed
+    }
+
+    fn drag(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
+        let Some(space) = cx.space() else { return };
+        self.end = space.view.to_doc(pointer.pos);
+        self.mods = pointer.mods;
+        self.time = pointer.time;
+    }
+
+    fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
+        self.drag(pointer, cx);
+        let shaped = self.shaped();
+        self.start = None;
+        // A drag smaller than half a millimetre is a click: nothing.
+        self.done = shaped.filter(|s| match s {
+            Dragged::Line(a, b, _) => a.distance(*b) >= MIN_SIZE,
+            Dragged::Closed(sp) => {
+                let xs = sp.knots.iter().map(|k| k.anchor.x);
+                let ys = sp.knots.iter().map(|k| k.anchor.y);
+                let span = |v: Vec<f64>| v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min);
+                span(xs.collect()) >= MIN_SIZE && span(ys.collect()) >= MIN_SIZE
+            }
+        });
+    }
+
+    fn cancel(&mut self, reason: CancelReason, _: &mut ToolContext<'_>) {
+        self.start = None;
+        if matches!(reason, CancelReason::Escape) {
+            self.escaped = true;
+        }
+    }
+
+    fn claims(&self) -> craft::ui::canvas::ToolClaims {
+        craft::ui::canvas::ToolClaims::NONE.keys(&SHAPE_KEYS)
+    }
+
+    fn key(&mut self, key: &craft::ui::canvas::ToolKey, _: &mut ToolContext<'_>) -> bool {
+        match key {
+            craft::ui::canvas::ToolKey::Cancel => {
+                self.escaped = true;
+                true
+            }
+            craft::ui::canvas::ToolKey::Kept(chord) if *chord == SHAPE_KEYS[0] => {
+                self.flip_subtract = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn takes(&self, button: PointerButton, mods: craft::keymap::Mods) -> bool {
+        button == PointerButton::Primary && !mods.cmd
+    }
+
+    fn paint(&self, draw: &Draw<'_>, cx: &ToolContext<'_>) {
+        let (Some(space), Some(style)) = (cx.space(), cx.style()) else { return };
+        let Some(shaped) = self.shaped() else { return };
+        let look = PenStyle::of(style, &PathOptionsSettings::default());
+        let points: Vec<Pos2> = match &shaped {
+            Dragged::Line(a, b, _) => vec![space.view.to_screen(*a), space.view.to_screen(*b)],
+            Dragged::Closed(sp) => sp.bez_path_points().into_iter().map(|p| space.view.to_screen(p)).collect(),
+        };
+        if self.subtract && !matches!(shaped, Dragged::Line(..)) {
+            draw.dashed(&points, craft::ui::primitives::Dashes::new(look.dash, look.gap), StrokeWidth::Medium, look.line);
+        } else {
+            draw.stroke(&PaintShape::Path(points), StrokeWidth::Medium, look.line);
+        }
+    }
+
+    fn cursor(&self, _: &ToolContext<'_>) -> Cursor {
+        Cursor::System(CursorIcon::Crosshair)
+    }
+
+    fn command_form(&self) -> ToolPath {
+        ToolPath::Freehand("drag out a rectangle, an ellipse or a line; Shift constrains, Alt draws from the centre")
+    }
+}
+
+// -- the knife ------------------------------------------------------------------------------------------------------
+
+/// The knife: a straight cut dragged across the selected pen layer; on release every subpath it crosses is cut there
+/// (an open line splits, a closed one opens), one undo step. ⇧ snaps the cut's direction to 15° steps (`pen_knife.js`).
+#[derive(Default)]
+pub struct KnifeTool {
+    start: Option<(Point, Pos2)>,
+    to: Point,
+    shift: bool,
+    moved: bool,
+    /// The target's subpaths on the bed, for the crossings the drag shows.
+    pub lines: Vec<EditSubpath>,
+    done: Option<(Point, Point)>,
+    escaped: bool,
+    pub cuts: u32,
+}
+
+impl KnifeTool {
+    fn end(&self) -> Option<(Point, Point)> {
+        let (a, _) = self.start?;
+        let mut d = self.to - a;
+        if self.shift {
+            let step = 15f64.to_radians();
+            let ang = (d.y.atan2(d.x) / step).round() * step;
+            let r = d.hypot();
+            d = craft_behavior::kurbo::Vec2::new(r * ang.cos(), r * ang.sin());
+        }
+        Some((a, a + d))
+    }
+}
+
+impl CanvasTool for KnifeTool {
+    fn press(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) -> ToolAction {
+        let Some(space) = cx.space() else { return ToolAction::Ignored };
+        let p = space.view.to_doc(pointer.pos);
+        self.start = Some((p, pointer.pos));
+        self.to = p;
+        self.shift = pointer.mods.shift;
+        self.moved = false;
+        ToolAction::Claimed
+    }
+
+    fn drag(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
+        let Some(space) = cx.space() else { return };
+        self.to = space.view.to_doc(pointer.pos);
+        self.shift = pointer.mods.shift;
+        if let Some((_, at)) = self.start {
+            self.moved |= at.distance(pointer.pos) > cx.slop;
+        }
+    }
+
+    fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
+        self.drag(pointer, cx);
+        if self.moved {
+            self.done = self.end();
+        }
+        self.start = None;
+    }
+
+    fn cancel(&mut self, reason: CancelReason, _: &mut ToolContext<'_>) {
+        self.start = None;
+        if matches!(reason, CancelReason::Escape) {
+            self.escaped = true;
+        }
+    }
+
+    fn key(&mut self, key: &craft::ui::canvas::ToolKey, _: &mut ToolContext<'_>) -> bool {
+        if matches!(key, craft::ui::canvas::ToolKey::Cancel) {
+            self.escaped = true;
+            return true;
+        }
+        false
+    }
+
+    fn takes(&self, button: PointerButton, mods: craft::keymap::Mods) -> bool {
+        button == PointerButton::Primary && !mods.cmd
+    }
+
+    fn paint(&self, draw: &Draw<'_>, cx: &ToolContext<'_>) {
+        let (Some(space), Some(style)) = (cx.space(), cx.style()) else { return };
+        let Some((a, b)) = self.end().filter(|_| self.moved) else { return };
+        let look = PenStyle::of(style, &PathOptionsSettings::default());
+        draw.dashed(&[space.view.to_screen(a), space.view.to_screen(b)], craft::ui::primitives::Dashes::new(look.dash, look.gap), StrokeWidth::Medium, look.line);
+        // Where the release will cut.
+        for sp in &self.lines {
+            for (k, t, straight) in crossings(sp, a, b) {
+                if let Some(p) = crossing_point(sp, k, t, straight) {
+                    draw.fill(&PaintShape::Circle(space.view.to_screen(p), look.handle.side / 2.0), look.selected);
+                }
+            }
+        }
+    }
+
+    fn cursor(&self, _: &ToolContext<'_>) -> Cursor {
+        Cursor::System(CursorIcon::Crosshair)
+    }
+
+    fn command_form(&self) -> ToolPath {
+        ToolPath::Freehand("drag a straight cut across the selected pen layer's lines; Shift snaps it to 15° steps")
+    }
+}
+
+/// The point of a crossing (`crossings`' parameter: along the line for a straight segment, the cubic's otherwise).
+fn crossing_point(sp: &EditSubpath, k: usize, t: f64, straight: bool) -> Option<Point> {
+    use craft_behavior::kurbo::ParamCurve as _;
+    let c = sp.segment(k)?;
+    Some(if straight { c.p0.lerp(c.p3, t) } else { c.eval(t) })
+}
+
+/// A crossing this close to a segment's end is the anchor itself.
+const T_EPS: f64 = 1e-6;
+
+/// Where the cut a–b crosses the subpath: (segment, parameter, straight). A straight segment's parameter is the
+/// distance along the line; a curved one's is the cubic's. The very ends of an open subpath are not crossings.
+fn crossings(sp: &EditSubpath, a: Point, b: Point) -> Vec<(usize, f64, bool)> {
+    use craft_behavior::kurbo::{Line, ParamCurve as _, PathSeg};
+    let mut out: Vec<(usize, f64, bool)> = Vec::new();
+    if a.distance(b) < 1e-12 {
+        return out;
+    }
+    let n = sp.segment_count();
+    for k in 0..n {
+        let Some(c) = sp.segment(k) else { continue };
+        let straight = sp.is_straight(k);
+        let seg = if straight { PathSeg::Line(Line::new(c.p0, c.p3)) } else { PathSeg::Cubic(c) };
+        for hit in seg.intersect_line(Line::new(a, b)) {
+            let t = hit.segment_t.clamp(0.0, 1.0);
+            if !sp.closed && ((k == 0 && t < T_EPS) || (k + 1 == n && t > 1.0 - T_EPS)) {
+                continue;
+            }
+            // A crossing through an anchor is found on both of its segments: once is enough.
+            let p = seg.eval(t);
+            let seen = out.iter().any(|&(k2, t2, s2)| crossing_point(sp, k2, t2, s2).is_some_and(|q| q.distance(p) < 1e-7));
+            if !seen {
+                out.push((k, t, straight));
+            }
+        }
+    }
+    out
+}
+
+/// `pen_ops.js`'s `knife`: the subpath cut at every crossing of a–b. Each crossing becomes a shared end point (curves
+/// split by de Casteljau, so the drawn shape is unchanged); the pieces are open; a closed subpath crossed once opens
+/// there. Pieces of fewer than two anchors are dropped. `None` when nothing is crossed.
+fn knife(sp: &EditSubpath, a: Point, b: Point) -> Option<Vec<EditSubpath>> {
+    let found = crossings(sp, a, b);
+    if found.is_empty() {
+        return None;
+    }
+    let n0 = sp.knots.len();
+    let mut cuts: Vec<usize> = Vec::new();
+    let mut splits: Vec<(usize, f64, bool)> = Vec::new();
+    for (k, t, straight) in found {
+        if t > 1.0 - T_EPS {
+            cuts.push((k + 1) % n0);
+        } else if t < T_EPS {
+            cuts.push(k);
+        } else {
+            splits.push((k, t, straight));
+        }
+    }
+    // Split last-first so earlier indices hold; a second split of the same segment rescales onto its left piece.
+    splits.sort_by(|p, q| q.0.cmp(&p.0).then(q.1.total_cmp(&p.1)));
+    let mut cur = sp.clone();
+    let (mut last_k, mut last_t) = (usize::MAX, 1.0);
+    for (k, t, straight) in splits {
+        let t = if k == last_k { t / last_t } else { t };
+        let ins = k + 1;
+        let inserted = if straight {
+            let (a0, b0) = cur.segment_ends(k)?;
+            let p = cur.knots[a0].anchor.lerp(cur.knots[b0].anchor, t);
+            cur.knots.insert(ins, Knot::corner(p));
+            Some(ins)
+        } else {
+            cur.insert_at(k, t)
+        };
+        if inserted.is_none() {
+            continue;
+        }
+        for c in &mut cuts {
+            if *c >= ins {
+                *c += 1;
+            }
+        }
+        cuts.push(ins);
+        (last_k, last_t) = (k, t);
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let n = cur.knots.len();
+    let (seq, bounds): (Vec<usize>, Vec<usize>) = if cur.closed {
+        let c0 = cuts[0];
+        let seq = (0..=n).map(|k| (c0 + k) % n).collect();
+        let mut bounds: Vec<usize> = std::iter::once(0).chain(cuts.iter().map(|c| (c + n - c0) % n)).chain(std::iter::once(n)).collect();
+        bounds.sort_unstable();
+        bounds.dedup();
+        (seq, bounds)
+    } else {
+        let mut bounds: Vec<usize> = std::iter::once(0).chain(cuts.iter().copied()).chain(std::iter::once(n - 1)).collect();
+        bounds.sort_unstable();
+        bounds.dedup();
+        ((0..n).collect(), bounds)
+    };
+    let is_cut = |pos: usize| cur.closed || cuts.contains(&seq[pos]);
+    let mut pieces = Vec::new();
+    for w in bounds.windows(2) {
+        let (s, e) = (w[0], w[1]);
+        if e <= s {
+            continue;
+        }
+        let mut knots: Vec<Knot> = seq[s..=e].iter().map(|&i| cur.knots[i]).collect();
+        if is_cut(s) {
+            let k = &mut knots[0];
+            *k = Knot::new(k.anchor, k.anchor, k.out_ctrl, false);
+        }
+        if is_cut(e) {
+            let last = knots.len() - 1;
+            let k = &mut knots[last];
+            *k = Knot::new(k.anchor, k.in_ctrl, k.anchor, false);
+        }
+        if knots.len() >= 2 {
+            pieces.push(EditSubpath::new(knots, false));
+        }
+    }
+    Some(pieces)
+}
+
+// -- the shape and knife passes and what they store -----------------------------------------------------------------
+
+impl Scene {
+    /// The lead selected layer when it is a layer of one of `modules` the tools can edit (`tool_target`).
+    fn tool_target_of(&self, modules: &[&str]) -> Option<(String, Affine, String)> {
+        modules.iter().find_map(|m| self.tool_target(m).map(|(id, a)| (id, a, (*m).to_owned())))
+    }
+
+    /// A closed subpath on the bed appended to the selected pen layer as one more subpath (one undo step).
+    fn append_subpath(&mut self, id: &str, m: &Affine, sub: &EditSubpath) {
+        let Some(at) = self.layer_at(id) else { return };
+        let mut params = self.layers[at].source.params.clone().unwrap_or_default();
+        let mut list = params.get("subpaths").and_then(Value::as_array).cloned().unwrap_or_default();
+        list.push(subpath_json(sub, &m.inverse(), None));
+        params.insert("subpaths".into(), Value::Array(list));
+        self.call("POST", format!("/api/layers/{id}/regenerate"), json!({ "params": params }), "shape added", Pick::Keep);
+    }
+
+    /// A dragged shape stored as the web's Shape tool stores it: a line is a stroke (a drawing layer); a rectangle
+    /// or an ellipse is a pen subpath appended to the selected pen layer, an add or subtract op on a selected shape
+    /// or brush layer (a pen layer converts to a shape layer for a subtract), or a new pen layer. One undo step.
+    fn store_shape(&mut self, shape: Dragged) -> bool {
+        let sub = match shape {
+            Dragged::Line(a, b, seconds) => {
+                self.store_stroke(vec![[a.x, a.y, 0.0], [b.x, b.y, seconds]]);
+                self.shape.stored += 1;
+                return true;
+            }
+            Dragged::Closed(sub) => sub,
+        };
+        let target = self.tool_target_of(&["pen", "shape", "brush"]);
+        match target {
+            None if self.subtract => {
+                self.status = "subtract: select a pen, brush or shape layer to bite into".to_owned();
+                return false;
+            }
+            None => {
+                let json = subpath_json(&sub, &Affine::IDENTITY, None);
+                self.call("POST", "/api/layers/generate", json!({ "module": "pen", "params": { "subpaths": [json] } }), "pen layer", Pick::Layer);
+            }
+            Some((id, m, module)) if module == "pen" && !self.subtract => self.append_subpath(&id, &m, &sub),
+            Some((id, m, _)) => {
+                let local = subpath_json(&sub, &m.inverse(), None);
+                let mode = if self.subtract { "subtract" } else { "add" };
+                let op = json!({ "kind": "pen", "mode": mode, "anchors": local["anchors"], "closed": true });
+                self.call("POST", format!("/api/layers/{id}/shape_op"), json!({ "op": op }), "shape op", Pick::Keep);
+            }
+        }
+        self.shape.stored += 1;
+        self.pen.landing = Some(sub);
+        true
+    }
+
+    /// A knife cut across the selected pen layer: every subpath it crosses is replaced by its pieces, one undo step.
+    fn store_cut(&mut self, a: Point, b: Point) {
+        let Some((id, m)) = self.tool_target("pen") else {
+            self.status = "select a pen layer to cut".to_owned();
+            return;
+        };
+        let at = self.layer_at(&id).expect("the target is a layer");
+        let mut params = self.layers[at].source.params.clone().unwrap_or_default();
+        let subs = params.get("subpaths").and_then(Value::as_array).cloned().unwrap_or_default();
+        let inverse = m.inverse();
+        let mut cut = false;
+        let mut out = Vec::new();
+        for json in &subs {
+            let sp = subpath_of(json, &m);
+            match knife(&sp, a, b) {
+                Some(pieces) => {
+                    cut = true;
+                    out.extend(pieces.iter().map(|p| {
+                        let mut v = subpath_json(p, &inverse, Some(json));
+                        v["kind"] = json!("bezier");
+                        v
+                    }));
+                }
+                None => out.push(json.clone()),
+            }
+        }
+        if !cut {
+            self.status = "the cut crosses no line of the pen layer".to_owned();
+            return;
+        }
+        params.insert("subpaths".into(), Value::Array(out));
+        self.call("POST", format!("/api/layers/{id}/regenerate"), json!({ "params": params }), "cut", Pick::Keep);
+        self.knife.cuts += 1;
+    }
+}
+
+/// The Shape tool's pass and the Knife's: the tool, then what it finished stored.
+pub fn other_pass(ui: &mut Ui, scene: &mut Scene, pass: Option<&ToolPass>) {
+    scene.refresh_pen_paths();
+    let Some(pass) = pass else { return };
+    let mut momentary = std::mem::replace(&mut scene.momentary, craft::ui::canvas::Momentary::new(craft::ui::canvas::NavigationOptions::default()));
+    let reported = match scene.tool {
+        Tool::Shape(kind) => {
+            scene.shape.kind = kind;
+            scene.shape.subtract = scene.subtract;
+            ToolHost::new().momentary(&mut momentary).run(ui, pass, &mut scene.shape).view
+        }
+        Tool::Knife => {
+            scene.knife.lines = scene.pen.paths.iter().flat_map(|p| p.subpaths.iter().cloned()).collect();
+            ToolHost::new().momentary(&mut momentary).run(ui, pass, &mut scene.knife).view
+        }
+        _ => None,
+    };
+    scene.momentary = momentary;
+    if let Some(view) = reported {
+        scene.view = view;
+    }
+    if std::mem::take(&mut scene.shape.flip_subtract) {
+        scene.subtract = !scene.subtract;
+        scene.status = if scene.subtract { "shapes subtract".to_owned() } else { "shapes add".to_owned() };
+    }
+    if let Some(shape) = scene.shape.done.take()
+        && scene.store_shape(shape)
+        && !scene.repeat
+    {
+        scene.set_tool(Tool::Select);
+    }
+    if let Some((a, b)) = scene.knife.done.take() {
+        scene.store_cut(a, b);
+    }
+    if std::mem::take(&mut scene.shape.escaped) | std::mem::take(&mut scene.knife.escaped) {
+        scene.set_tool(Tool::Select);
+    }
+    if let Some(landing) = scene.pen.landing.clone() {
+        paint_landing(ui, scene, &landing.bez_path_points());
     }
 }

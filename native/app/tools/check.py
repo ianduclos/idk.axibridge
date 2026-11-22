@@ -2194,6 +2194,58 @@ def step_pen_tools(run):
     run.call("app.command", {"id": "axibridge.tool_repeat"})
     run.key("Escape")
     run.settled(lambda s: pen_of(s)["name"] == "select" and not pen_of(s)["repeat"], "Repeat off, Select")
+    # Shape: with nothing selected, U and a drag make a rectangle, a new pen layer of four corners (one step), and the
+    # tool goes back to Select.
+    canvas_click(run, empty_point(run))
+    run.settled(lambda s: s["selected"] == [], "empty paper clears the selection")
+    run.key("U")
+    state = run.settled(lambda s: pen_of(s)["name"] == "shape" and pen_of(s)["shape"] == "rect", "U takes the rectangle")
+    r0, r1 = (150.0, 20.0), (190.0, 50.0)
+    s0, s1 = screen_in_view(state, r0), screen_in_view(state, r1)
+    before_pens = {l["id"] for l in layers_of(run, "pen")}
+    rev = run.engine.rev()
+    pen_drag(run, s0, (s1[0] - s0[0], s1[1] - s0[1]))
+    pen_release(run, s1)
+    wait("the rectangle stored", lambda: len(layers_of(run, "pen")) == len(before_pens) + 1)
+    state = run.settled(lambda s: pen_of(s)["name"] == "select", "back to Select after the shape")
+    one_step(run, rev, "the rectangle")
+    rect = next(l for l in layers_of(run, "pen") if l["id"] not in before_pens)
+    rsub = rect["source"]["params"]["subpaths"]
+    check(len(rsub) == 1 and rsub[0]["closed"] and len(rsub[0]["anchors"]) == 4, f"the rectangle's subpaths: {rsub}")
+    corners = sorted((a["x"], a["y"]) for a in rsub[0]["anchors"])
+    want = sorted([r0, (r1[0], r0[1]), r1, (r0[0], r1[1])])
+    check(all(abs(c[0] - w[0]) < 0.6 and abs(c[1] - w[1]) < 0.6 for c, w in zip(corners, want)), f"corners {corners}, dragged {want}")
+    check(state["selected"] == [rect["id"]], "the new rectangle layer is not selected")
+    run.shot("shape-rectangle")
+    # Knife: K and a Shift-drag across the rectangle, a little off level: the cut snaps level (15° steps) and opens
+    # the rectangle into two pieces where it crosses the sides, one step; the drawing keeps its extent.
+    run.key("K")
+    state = run.settled(lambda s: pen_of(s)["name"] == "knife" and pen_of(s)["pen"]["target"] == rect["id"], "K takes the knife on the rectangle")
+    k0 = screen_in_view(state, (140.0, 35.0))
+    k1 = screen_in_view(state, (200.0, 37.0))
+    box_before = bounds_of([seg for seg in segments_of(run)[rect["id"]]])
+    rev = run.engine.rev()
+    run.call("ui.click", {"x": k0[0], "y": k0[1], "hold": True, "shift": True})
+    for i in range(1, 13):
+        run.call("ui.move", {"x": k0[0] + (k1[0] - k0[0]) * i / 12, "y": k0[1] + (k1[1] - k0[1]) * i / 12, "shift": True})
+    run.shot("knife-drag")
+    run.call("ui.release", {"x": k1[0], "y": k1[1]})
+    wait("the cut stored", lambda: len(run.engine.layer(rect["id"])["source"]["params"]["subpaths"]) == 2)
+    state = run.settled(lambda s: pen_of(s)["cuts"] >= 1, "the cut shown")
+    one_step(run, rev, "the cut")
+    pieces = run.engine.layer(rect["id"])["source"]["params"]["subpaths"]
+    check(all(not p["closed"] for p in pieces), "a piece of the cut rectangle is still closed")
+    ends = [(p["anchors"][0], p["anchors"][-1]) for p in pieces]
+    cut_ys = [a["y"] for pair in ends for a in pair]
+    # Level: every cut end on one height (Shift snapped the 2 mm rise away), at the press's height (35 mm through the
+    # screen's points).
+    check(max(cut_ys) - min(cut_ys) < 1e-9 and abs(cut_ys[0] - 35.0) < 0.05, f"the cut is not level at y 35 (Shift did not snap it): {cut_ys}")
+    box_after = bounds_of([seg for seg in segments_of(run)[rect["id"]]])
+    check(all(abs(a - b) < 1e-6 for a, b in zip(box_before, box_after)), f"the cut changed the drawing's extent: {box_before} -> {box_after}")
+    check(pen_of(state)["name"] == "knife", "the knife did not stay the tool")
+    run.shot("knife-cut")
+    run.key("Escape")
+    run.settled(lambda s: pen_of(s)["name"] == "select", "Escape leaves the knife")
     # Save, quit, start again on the document: the pen and drawing layers come back as they were.
     run.call("app.command", {"id": "axibridge.save"})
     run.settled(lambda s: s["status"].startswith("saved") and not s["dirty"], "saved")
@@ -2217,7 +2269,8 @@ def step_pen_tools(run):
     run.shot("pen-reopened")
     return (f"P, 2 clicks + a drag, Enter: one step, a new pen layer of 3 anchors, back to Select; Cmd-drag bend live "
             f"({revs} coalesced revisions), one undo; undo x2 to nothing, redo x2; N: a {len(strokes[0])}-point stroke, one step; "
-            "Escape to Select; Escape drops a draft; Repeat keeps the Pen; saved, reopened equal")
+            "Escape to Select; Escape drops a draft; Repeat keeps the Pen; U: a rectangle, one step; K: a Shift-snapped cut "
+            "opens it into 2 pieces, one step, extent kept; saved, reopened equal")
 
 
 def step_document_open(run):
