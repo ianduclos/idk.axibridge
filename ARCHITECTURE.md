@@ -216,6 +216,28 @@ tolerance, including old projects with simplification disabled. The optional
 control selects a coarser tolerance; source recordings and edit geometry are
 unchanged.
 
+### Plotting path, and the native app's handoff (2026-11-22)
+
+Everything between a resolved drawing and `manager.start_plot` (flatten per
+layer, pen-offset compensation, the plot-pass optimiser, backend params with
+pen height overrides, pen-pass order) lives in `axibridge/plotting.py` as
+plain functions of a `Project` and its resolved geometry. The session's
+`plot_document`, `_optimize`, `effective_params`, `params_for`, `pens` and
+`_grouped_pass_ids` delegate to it; nothing else may copy it.
+
+The native app plots through the same functions: `POST /api/plot/document`
+(`axibridge/plot_handover.py`) takes what its canvas shows (per layer, in
+drawing order, the exact resolved geometry as base64 of `door.encode_paths`,
+plus pens, plot options, backend params, guide, target), builds a transient
+`Project` of baked layers, and runs `plotting.plot_document` on it with the
+native canvas's own resolve: one resolve, one plotting path, and the
+session's project and undo history are never touched. A `pen:<id>` target is
+one pass of the guided queue and wears its pen's heights, as sheet and tray
+passes do; the reply lists the drawing's passes. On top of the soft envelope
+it refuses any point outside the 300 x 218 mm bed (with the machine origin),
+whatever the soft-limit toggle says. `POST /api/plan/document` is its
+estimate. Wire format and choices: `docs/reviews/plot-handoff-2026-11-22.md`.
+
 ### Module library
 
 Generators and effects have separate selection browsers backed by a local

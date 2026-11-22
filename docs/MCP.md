@@ -75,6 +75,10 @@ Every tool takes `target`:
 - `call_api` refuses machine motion, calibration, non-GET `/api/limits` on
   live ("changes the machine's soft limits") and (on live) server restart,
   after normalising the path (percent-encoding, dot segments, slashes).
+  Machine motion includes `POST /api/plot/document` (the native app's
+  plotting handoff, `native/DOCUMENT.md` section G), refused on every target
+  and with no dedicated tool; its read-only twin `POST /api/plan/document`
+  stays reachable.
   Paths are percent-decoded before sending, so endpoints that need encoded
   characters are not reachable through `call_api`. On every target it also
   refuses a non-GET `/api/settings` whose body sets `projects_root`: on the

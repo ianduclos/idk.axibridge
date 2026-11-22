@@ -50,6 +50,10 @@ class SoftLimits(BaseModel):
 
 #: sub-0.1mm overshoot is float noise, not a real envelope violation
 _ENVELOPE_TOL_MM = 0.1
+#: the hard bed check's tolerance: a nanometre-scale overshoot is float noise
+#: (vpype's crop to the bed edge lands at 300.00000000000006), far below one
+#: motor step; anything larger is a real point outside the bed
+BED_TOL_MM = 1e-6
 
 
 def find_ebb_port() -> str | None:
@@ -253,9 +257,42 @@ class MachineManager:
                 )
         return warnings
 
-    def start_plot(self, doc: PathDocument, params: BaseModel) -> None:
+    def bed_problems(self, doc: PathDocument, width: float, height: float) -> list[str]:
+        """A hard bed check, independent of the soft-limit toggle: every point,
+        shifted by the machine origin, must lie in [0, width] x [0, height] mm
+        within ``BED_TOL_MM`` (float noise only). Non-finite coordinates fail."""
+        ox, oy = self.active.origin_offset() if self.active.connected else (0.0, 0.0)
+        bad = 0
+        xmin = ymin = float("inf")
+        xmax = ymax = float("-inf")
+        for layer in doc.layers:
+            for path in layer.paths:
+                for x, y in path.points:
+                    px, py = x + ox, y + oy
+                    if not (-BED_TOL_MM <= px <= width + BED_TOL_MM
+                            and -BED_TOL_MM <= py <= height + BED_TOL_MM):  # NaN fails too
+                        bad += 1
+                    xmin, ymin = min(xmin, px), min(ymin, py)
+                    xmax, ymax = max(xmax, px), max(ymax, py)
+        if not bad:
+            return []
+        offset_note = (f" (machine origin is offset by ({ox:.1f}, {oy:.1f}) mm)"
+                       if abs(ox) > 0.05 or abs(oy) > 0.05 else "")
+        return [f"{bad} point(s) outside the bed 0..{width:g} x 0..{height:g} mm "
+                f"(machine-frame bounds ({xmin:.3f},{ymin:.3f})-({xmax:.3f},{ymax:.3f}))"
+                + offset_note]
+
+    def start_plot(self, doc: PathDocument, params: BaseModel,
+                   bed: tuple[float, float] | None = None) -> None:
+        """Start ``doc`` on the active backend. ``bed`` (width, height), when
+        given, adds :meth:`bed_problems` as a refusal that the soft-limit
+        toggle cannot lift, checked under the same lock as the start."""
         with self._lock:
             b = self._require_idle()
+            if bed is not None:
+                hard = self.bed_problems(doc, *bed)
+                if hard:
+                    raise RuntimeError("; ".join(hard) + " — nothing was sent to the machine")
             problems = self.check_envelope(doc)
             if problems:
                 raise RuntimeError("; ".join(problems) + " — disable soft limits to plot anyway")

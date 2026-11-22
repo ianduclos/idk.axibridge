@@ -32,7 +32,8 @@ from fastapi import APIRouter, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, BeforeValidator, Field, model_validator
 
-from . import calibration, compose, curvefit, depth_pro, gencache, logbuf, project_io, svg_io, system_fonts, trajectory
+from . import calibration, compose, curvefit, depth_pro, gencache, logbuf, plot_handover, project_io, svg_io, system_fonts, trajectory
+from .plot_handover import Handover, PlotHandover
 from .assets import AssetStore, SEQUENCE_FRAME_RE, asset_store, safe_asset_name
 from .fill_geometry import MAX_ANCHORS, MAX_RING_VERTICES
 from .compose import PaperGuide, PlotOptions, Project
@@ -1503,6 +1504,32 @@ def get_plan(
     }
 
 
+@router.post("/plan/document")
+def plan_handed_over_document(body: PlotHandover) -> dict[str, Any]:
+    """``/api/plan`` for a drawing the native app hands over: the planned job
+    for exactly the document ``/api/plot/document`` would send, with the
+    soft-envelope warnings plus the bed check that route refuses on, and the
+    drawing's pen passes. Read-only: no machine, no session."""
+    try:
+        handover = Handover(body)
+        doc = handover.document()
+        params = handover.params(manager.active_id)
+        job = _estimate_plot(doc, params)
+    except KeyError as e:
+        raise _fail(e, 404)
+    except Exception as e:
+        raise _fail(e, 400)
+    return {
+        "target": handover.target,
+        "job": job.model_dump(),
+        "warnings": manager.bed_problems(doc, *plot_handover.BED) + manager.check_envelope(doc),
+        "estimator_note": _estimator_note(),
+        "estimator_kind": "native" if manager.active_id == "native" else "approximate",
+        "plotted": plot_handover.summary(doc),
+        "passes": handover.passes(),
+    }
+
+
 def _doc_preview_layers(doc: Any, pen_ids: list[str]) -> dict[str, Any]:
     """Per-layer payload for a transient sheet/staged document, shaped like
     :func:`get_resolved` so the canvas can render it through the same
@@ -2163,6 +2190,33 @@ def plot_start(body: PlotStartBody) -> dict[str, Any]:
     except RuntimeError as e:
         raise _fail(e)
     return manager.status()
+
+
+@router.post("/plot/document")
+def plot_handed_over_document(body: PlotHandover) -> dict[str, Any]:
+    """Plot a drawing the native app hands over (native/DOCUMENT.md section G):
+    its canvas's exact resolved geometry per layer, run through the SAME
+    plotting path as ``/api/plot/start`` (``axibridge.plotting``: flatten,
+    pen-offset compensation, optimisation, effective params) and the same
+    ``manager.start_plot``. Never resolves geometry and never touches the
+    session's project. Refusals: 422 a malformed body, 400 a drawing that does
+    not decode or validate, 409 busy / not connected / nothing to plot /
+    outside the bed (0..300 x 0..218 mm, with the machine origin, whatever the
+    soft-limit toggle says) / outside the soft envelope. Progress: the usual
+    SSE ``job`` and ``status`` events. Wire format: plot_handover.py."""
+    try:
+        handover = Handover(body)
+        doc = handover.document()
+        params = handover.params(manager.active_id)
+        if not any(layer.paths for layer in doc.layers):
+            raise RuntimeError("nothing to plot (no resolved geometry in target)")
+        manager.start_plot(doc, params, bed=plot_handover.BED)
+    except (KeyError, ValueError, IndexError) as e:
+        raise _fail(e, 400)
+    except RuntimeError as e:
+        raise _fail(e)
+    return {**manager.status(), "target": handover.target,
+            "plotted": plot_handover.summary(doc), "passes": handover.passes()}
 
 
 @router.post("/plot/pause")

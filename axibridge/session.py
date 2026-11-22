@@ -21,7 +21,7 @@ import threading
 from collections import OrderedDict, deque
 from typing import Any, NamedTuple
 
-from . import compose, gencache, tween
+from . import compose, gencache, plotting, tween
 from .compose import (
     Affine,
     CanvasLayer,
@@ -488,10 +488,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
     def pens(self) -> dict[str, Pen]:
         """Library pens, with the project's snapshots as fallback for pens
         that travelled with the file but aren't in this machine's drawer."""
-        merged = dict(self.project.pens_used)
-        for pen in pen_library.all():
-            merged[pen.id] = pen
-        return merged
+        return plotting.merged_pens(self.project.pens_used)
 
     def _snapshot_pen(self, pen_id: str | None) -> None:
         if pen_id:
@@ -1863,14 +1860,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
         )
 
     def _grouped_pass_ids(self, target: str = "all", master_t: float | None = None) -> list[str]:
-        resolved = self.resolved(master_t)
-        rank: dict[str, int] = {}
-        for i, layer in enumerate(self.project.layers):
-            if target != "all" and layer.id != target:
-                continue
-            if layer.visible and resolved.get(layer.id):
-                rank.setdefault(layer.pen_id or "", i)
-        return sorted(rank, key=lambda p: rank.get(p, 1 << 30))
+        return plotting.pass_order(self.project, self.resolved(master_t), target)
 
     @staticmethod
     def _crop_from_format(fmt: dict[str, Any]) -> str:
@@ -3434,90 +3424,22 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             self.project, self.resolved(master_t), self.pens(), target)
 
     def _pen_offsets(self) -> dict[str, tuple[float, float]]:
-        cal = settings_store.settings.holder_calibration
-        if cal.is_zero:
-            return {}
-        pens = self.pens()
-        out: dict[str, tuple[float, float]] = {}
-        for layer in self.project.layers:
-            pen = pens.get(layer.pen_id or "")
-            if pen:
-                out[layer.id] = cal.offset_for(pen.barrel_diameter_mm)
-        return out
+        return plotting.pen_offsets(self.project, self.pens())
 
     def plot_document(self, target: str = "all",
                       master_t: float | None = None) -> PathDocument:
         """What actually gets plotted: resolved geometry, pen-offset
         compensated, then plot-pass optimised. ``master_t`` scrubs the master
         timeline (see :meth:`resolved`) — the hook for frame-by-frame render."""
-        doc = compose.flatten_to_document(
-            self.project, self.resolved(master_t), self.pens(), target, self._pen_offsets()
-        )
-        return self._optimize(doc)
+        return plotting.plot_document(self.project, self.resolved(master_t),
+                                      self.pens(), target)
 
     def _crop_rect(self) -> tuple[float, float, float, float] | None:
-        """The active crop rectangle (mode -> rect, inset by ``crop_margin_mm``
-        on all four sides), or None when crop is off or the margin collapses
-        the rect to non-positive width/height. Never raises."""
-        opts = self.project.plot_options
-        if opts.crop == "off":
-            return None
-        if opts.crop == "guide":
-            g = self.project.guide
-            x, y, w, h = g.x, g.y, g.width, g.height
-        elif opts.crop == "bed":
-            x, y, w, h = 0.0, 0.0, compose.BED_WIDTH, compose.BED_HEIGHT
-        else:  # "custom"
-            x, y, w, h = opts.crop_x, opts.crop_y, opts.crop_w, opts.crop_h
-        m = opts.crop_margin_mm
-        x, y = x + m, y + m
-        w, h = w - 2 * m, h - 2 * m
-        if w <= 0 or h <= 0:
-            return None
-        return (x, y, w, h)
+        """The active crop rectangle (see :func:`plotting.crop_rect`)."""
+        return plotting.crop_rect(self.project)
 
     def _optimize(self, doc: PathDocument) -> PathDocument:
-        opts = self.project.plot_options
-        crop_rect = self._crop_rect()
-        cmds: list[str] = []
-        if crop_rect is not None:
-            x, y, w, h = crop_rect
-            cmds.append(f"crop {x}mm {y}mm {w}mm {h}mm")
-        if opts.merge:
-            cmds.append(f"linemerge --tolerance {opts.merge_tolerance_mm}mm")
-        if opts.reloop:
-            cmds.append("reloop")
-        if opts.sort:
-            cmds.append("linesort")
-        # Baseline applies even when a saved project disabled simplification.
-        # Simplify passages before sorting/merging so dense recordings do not
-        # send hundreds of thousands of redundant vertices through vpype.
-        from shapely.geometry import LineString
-
-        tolerance = max(compose.PLOT_SIMPLIFY_BASELINE_MM,
-                        opts.simplify_tolerance_mm if opts.simplify else 0.0)
-        layers = []
-        for layer in doc.layers:
-            paths = []
-            for path in layer.paths:
-                checkpoint()
-                if len(path.points) > 2:
-                    points = list(LineString(path.points).simplify(
-                        tolerance, preserve_topology=False).coords)
-                    paths.append(path.model_copy(update={"points": points}))
-                else:
-                    paths.append(path)
-            layers.append(layer.model_copy(update={"paths": paths}))
-        out = doc.model_copy(update={"layers": layers})
-        if cmds and out.layers:
-            import vpype_cli
-
-            checkpoint()
-            vdoc = vpype_cli.execute(" ".join(cmds), document=doc_to_vpype(out))
-            checkpoint()
-            out = doc_from_vpype(vdoc, source=doc.source)
-            out.width, out.height = doc.width, doc.height
-        return out
+        return plotting.optimize(self.project, doc)
 
     def cropped(self, doc: PathDocument) -> PathDocument:
         """Apply ONLY the active crop to ``doc`` via the same vpype round-trip
@@ -3618,10 +3540,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
     # -- backend params (stored in the project, per spec) -----------------------
 
     def params_for(self, backend_id: str):
-        backend = manager.backends[backend_id]
-        machine = settings_store.settings.backend_params.get(backend_id, {})
-        stored = self.project.backend_params.get(backend_id, {})
-        return backend.Params(**{**machine, **stored})
+        return plotting.params_for(self.project, backend_id)
 
     def set_params(self, backend_id: str, values: dict[str, Any]) -> dict[str, Any]:
         backend = manager.backends[backend_id]
@@ -3641,34 +3560,12 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
 
     @staticmethod
     def _apply_pen_overrides(params, pen: Pen | None):
-        """Fold a pen's height overrides (pen_pos_down/up, when set) into the
-        backend params. Pure — returns ``params`` unchanged when there is no
-        pen or nothing to override."""
-        if not pen:
-            return params
-        overrides = {}
-        if pen.pen_pos_down is not None and "pen_pos_down" in type(params).model_fields:
-            overrides["pen_pos_down"] = pen.pen_pos_down
-        if pen.pen_pos_up is not None and "pen_pos_up" in type(params).model_fields:
-            overrides["pen_pos_up"] = pen.pen_pos_up
-        return params.model_copy(update=overrides) if overrides else params
+        return plotting.apply_pen_overrides(params, pen)
 
     def effective_params(self, backend_id: str, target: str = "all",
                          pen: Pen | None = None):
-        """Backend params with a pen's height overrides applied. An explicit
-        ``pen`` wins (the sheet plot pass hands its pass pen directly);
-        otherwise, when a single layer is targeted (the manual multi-pen unit
-        of work) its pen's overrides apply."""
-        params = self.params_for(backend_id)
-        if pen is not None:
-            return self._apply_pen_overrides(params, pen)
-        if target != "all":
-            try:
-                layer = self.project.layer(target)
-            except KeyError:
-                return params
-            return self._apply_pen_overrides(params, self.pens().get(layer.pen_id or ""))
-        return params
-
+        """Backend params with a pen's height overrides applied (see
+        :func:`plotting.effective_params`)."""
+        return plotting.effective_params(self.project, self.pens(), backend_id, target, pen)
 
 session = Session()
