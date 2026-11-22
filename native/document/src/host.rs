@@ -593,7 +593,9 @@ impl Host {
                 self.file_event(
                     "saved",
                     json!({"path": path, "written": report.written, "skipped": report.skipped, "seconds": report.total_s,
-                           "state": report.state, "drawing": if chosen.is_none() { "none" } else if current { "current" } else { "stale" }}),
+                           "state": report.state, "drawing": if chosen.is_none() { "none" } else if current { "current" } else { "stale" },
+                           "thinned": report.thinned, "cap": report.cap, "copied": report.copied,
+                           "missing_versions": report.missing_versions, "gc": report.gc}),
                     tag,
                 )
             }

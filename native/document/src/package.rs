@@ -20,7 +20,22 @@
 //! versions index the same way, one full flush of the drive, then `document.json.tmp`, full
 //! flush, rename over `document.json` (the commit), `fsync` of the folder. A crash before the
 //! rename leaves the previous `document.json` and some pieces nothing names; a crash after it
-//! leaves the new one. Nothing is deleted here: garbage collection is stage 3.
+//! leaves the new one. Nothing is deleted here: garbage collection (`gc.rs`) runs after the
+//! commit, from the caller (`Document::save`, `axdoc save --gc`).
+//!
+//! Stage 3 (DOCUMENT.md L phase A) adds, without a new `format_version` (every key is optional
+//! and a stage-2 package reads as before):
+//!
+//! * the dated list: `saves` entries carry `kind` (`save`, or `recovery` for a recovery point
+//!   that was restored or saved over) and `layers`; it is thinned at every save (`versions.rs`);
+//! * named snapshots: `snapshots` entries `{id, name, state, at, layers}`, never thinned, never
+//!   capped; a recovery point carries the snapshots kept since the last save;
+//! * the size cap of D5 (a): the undo and redo states written are trimmed, oldest undo first,
+//!   then the furthest redo, never the last undo step, until the pieces only they and the dated
+//!   list reach weigh no more than the current state and its drawing. In memory nothing is
+//!   trimmed;
+//! * a version this package lacks (Save As to a new file, a recovery point of the untitled
+//!   store) is copied in from the package it was read from, manifest last.
 //!
 //! Unknown keys of `document.json` and of the versions index are kept and written back. A
 //! `format_version` higher than this build knows is refused with a plain message.
@@ -44,8 +59,8 @@ use crate::resolve::Drawing;
 pub const FORMAT: &str = "axibridge-document";
 /// The newest `format_version` this build reads and the one it writes.
 pub const FORMAT_VERSION: u64 = 1;
-const STATE_FORMAT: &str = "axibridge-state";
-const VERSIONS_FORMAT: &str = "axibridge-versions";
+pub(crate) const STATE_FORMAT: &str = "axibridge-state";
+pub(crate) const VERSIONS_FORMAT: &str = "axibridge-versions";
 /// The compositor's REV (C2): 1 until revisions are recorded (stage 3).
 pub const COMPOSITOR_REV: u64 = 1;
 
@@ -56,13 +71,40 @@ const DOCUMENT_KEYS: [&str; 13] = [
 ];
 const VERSIONS_KEYS: [&str; 6] = ["format", "format_version", "undo", "redo", "saves", "snapshots"];
 
+/// A version kept in memory: the state, the asset table and unreadable layers it had.
+#[derive(Clone)]
+pub struct Version {
+    pub state: State,
+    pub assets: AssetTable,
+    pub unreadable: Vec<(String, String)>,
+}
+
+/// Versions kept this session and not yet in any package, by manifest name.
+#[derive(Clone, Default)]
+pub struct Held(pub BTreeMap<String, Version>);
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.keys()).finish()
+    }
+}
+
 /// What a package holds beyond the state and its stacks.
 #[derive(Clone, Debug, Default)]
 pub struct FileMeta {
-    /// The versions index's `saves`, oldest first: `{state: <manifest>, at: <time>}`.
+    /// The dated list (the versions index's `saves`), oldest first: `{state: <manifest>, at:
+    /// <time>, kind?: "save" | "recovery", layers?}`. Stage-2 entries have no `kind` (a save).
     pub saves: Vec<Value>,
-    /// Named snapshots (stage 3), carried unchanged.
+    /// Named snapshots, oldest first: `{id, name, state, at, layers}`.
     pub snapshots: Vec<Value>,
+    /// Dated entries to add at the next save, before its own: recovery points restored.
+    pub pending: Vec<Value>,
+    /// Snapshots kept this session whose state is in memory only (written at the next save
+    /// or recovery point).
+    pub held: Held,
+    /// Packages the versions were read from, where a save to another package finds the pieces
+    /// it lacks.
+    pub sources: Vec<PathBuf>,
     /// The free-text note (decision 5).
     pub note: String,
     /// `document.json` keys this build does not know.
@@ -162,24 +204,12 @@ fn pretty_into(out: &mut String, v: &Value, depth: usize) {
 
 /// `YYYY-MM-DDTHH:MM:SSZ` for now (UTC).
 pub fn now_utc() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as i64;
-    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
-    // Howard Hinnant's civil_from_days.
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
+    crate::versions::utc_of(crate::versions::now_secs())
 }
 
 /// A JSON piece's `format` and `format_version`, checked: another format is refused, a newer
 /// version is refused with a plain message.
-fn check_format(v: &Value, want: &str, what: &str) -> Result<(), String> {
+pub(crate) fn check_format(v: &Value, want: &str, what: &str) -> Result<(), String> {
     let f = v.get("format").and_then(Value::as_str);
     if f != Some(want) {
         return Err(format!("{what} is not an AxiBridge {want} (format: {})", f.unwrap_or("none")));
@@ -212,28 +242,54 @@ pub struct WriteReport {
     pub pieces_s: f64,
     pub commit_s: f64,
     pub total_s: f64,
-    /// The versions index's `saves` after this save (the caller keeps it in `FileMeta`).
+    /// The versions index's `saves` (the dated list, thinned) and `snapshots` after this save
+    /// (the caller keeps them in `FileMeta`).
     pub saves: Vec<Value>,
+    pub snapshots: Vec<Value>,
     pub saved_at: String,
     /// The current state's manifest.
     pub state: String,
+    /// Dated entries thinning left out.
+    pub thinned: usize,
+    /// What the size cap measured and left out (`null` without the cap).
+    pub cap: Value,
+    /// Pieces copied in from another package (versions this one lacked).
+    pub copied: usize,
+    /// Versions the index names that no package at hand holds (kept in the index: `verify`
+    /// reports them and garbage collection cancels while they are missing).
+    pub missing_versions: Vec<String>,
+    /// The package's `recovery.json` exists and does not read; a save leaves it in place.
+    pub recovery_unreadable: bool,
+    /// What garbage collection did after the commit, when the caller ran it.
+    pub gc: Option<Value>,
 }
+
+/// A piece as the size cap counts it: (name, extension) -> bytes.
+type Sized = BTreeMap<(Hash, String), u64>;
 
 /// Writes pieces into a package's store, or only names them (`store: None`): the content id
 /// of a state is the name its manifest would have, computed the same way without writing.
+/// With `seen` set, every piece named is recorded with its size (the size cap's measure).
 struct Writer {
     store: Option<Store>,
     done: HashSet<(Hash, &'static str)>,
     hash_s: f64,
+    seen: Option<Sized>,
 }
 
 impl Writer {
     fn new(dir: &FsPath) -> Writer {
-        Writer { store: Some(Store::new(dir)), done: HashSet::new(), hash_s: 0.0 }
+        Writer { store: Some(Store::new(dir)), done: HashSet::new(), hash_s: 0.0, seen: None }
     }
 
     fn dry() -> Writer {
-        Writer { store: None, done: HashSet::new(), hash_s: 0.0 }
+        Writer { store: None, done: HashSet::new(), hash_s: 0.0, seen: None }
+    }
+
+    fn note(&mut self, h: &Hash, ext: &str, len: u64) {
+        if let Some(seen) = self.seen.as_mut() {
+            seen.insert((*h, ext.to_string()), len);
+        }
     }
 
     fn store(&mut self) -> &mut Store {
@@ -244,6 +300,7 @@ impl Writer {
         let t = Instant::now();
         let h = pieces::hash(bytes);
         self.hash_s += t.elapsed().as_secs_f64();
+        self.note(&h, ext, bytes.len() as u64);
         if let Some(store) = self.store.as_mut() {
             store.put_hashed(&h, bytes, ext)?;
         }
@@ -259,6 +316,10 @@ impl Writer {
         let t = Instant::now();
         let h = a.hash()?;
         self.hash_s += t.elapsed().as_secs_f64();
+        if self.seen.is_some() {
+            let len = a.len()?;
+            self.note(&h, ext, len);
+        }
         if let Some(store) = self.store.as_mut() {
             let bytes = a.bytes()?;
             if store.has_len(&h, ext, bytes.len() as u64) {
@@ -275,6 +336,7 @@ impl Writer {
         let t = Instant::now();
         let (h, bytes) = g.piece()?;
         self.hash_s += t.elapsed().as_secs_f64();
+        self.note(&h, "geom", pieces::encoded_len(&g.paths) as u64);
         if self.done.contains(&(h, "geom")) {
             return Ok(h);
         }
@@ -299,6 +361,7 @@ impl Writer {
         let bytes = pieces::encode(paths)?;
         let h = pieces::hash(&bytes);
         self.hash_s += t.elapsed().as_secs_f64();
+        self.note(&h, "geom", bytes.len() as u64);
         if self.done.insert((h, "geom")) {
             if let Some(store) = self.store.as_mut() {
                 store.put_hashed(&h, &bytes, "geom")?;
@@ -385,16 +448,26 @@ impl Writer {
 
     /// The asset table and the unreadable layers as every manifest records them.
     fn tables(&mut self, doc: &Document) -> Result<(Value, Value), String> {
+        self.tables_of(&doc.assets, &doc.unreadable)
+    }
+
+    fn tables_of(&mut self, table: &AssetTable, unreadable_layers: &[(String, String)]) -> Result<(Value, Value), String> {
         let mut assets = Map::new();
-        for (name, a) in &doc.assets {
+        for (name, a) in table {
             let h = self.put_asset(a, &ext_of(name))?;
             assets.insert(name.clone(), json!(hex(&h)));
         }
         let mut unreadable = Map::new();
-        for (id, why) in &doc.unreadable {
+        for (id, why) in unreadable_layers {
             unreadable.insert(id.clone(), json!(why));
         }
         Ok((Value::Object(assets), Value::Object(unreadable)))
+    }
+
+    /// The manifest of a version held in memory, with its own asset table.
+    fn version(&mut self, v: &Version) -> Result<Hash, String> {
+        let (assets, unreadable) = self.tables_of(&v.assets, &v.unreadable)?;
+        self.manifest(&v.state, &assets, &unreadable)
     }
 
     /// Manifests of both stacks (oldest first) and of the current state.
@@ -498,31 +571,136 @@ pub fn write(dir: &FsPath, doc: &Document, resolved: Option<(&Drawing, Exactness
     write_saved(dir, doc, resolved.map(|(drawing, exactness)| Resolved { drawing, exactness, current: true, held: Vec::new() }))
 }
 
+/// How a save writes its history (stage 3).
+#[derive(Clone, Debug)]
+pub struct WriteOptions {
+    /// Applies the size cap of D5 (a) to the undo and redo states written.
+    pub cap: bool,
+    /// History the cap always allows, in bytes, however small the drawing: without it, a
+    /// small document (whose manifests outweigh its geometry) would lose its undo steps across
+    /// sessions to save a few kilobytes. A choice of stage 3, not of the design note.
+    pub cap_floor: u64,
+    /// The clock the dated list is thinned against, in seconds since the epoch (UTC); `None`
+    /// is now. Tests pin it.
+    pub now: Option<i64>,
+}
+
+/// [`WriteOptions::cap_floor`]'s default: 1 MiB.
+pub const CAP_FLOOR: u64 = 1 << 20;
+
+impl Default for WriteOptions {
+    fn default() -> Self {
+        WriteOptions { cap: true, cap_floor: CAP_FLOOR, now: None }
+    }
+}
+
 /// [`write`] with a drawing that may be of an earlier state, or hold saved layers.
 pub fn write_saved(dir: &FsPath, doc: &Document, resolved: Option<Resolved>) -> Result<WriteReport, String> {
+    write_with(dir, doc, resolved, &WriteOptions::default())
+}
+
+/// [`write_saved`] with the cap and the clock chosen.
+pub fn write_with(dir: &FsPath, doc: &Document, resolved: Option<Resolved>, opts: &WriteOptions) -> Result<WriteReport, String> {
     let t0 = Instant::now();
     create_package(dir)?;
     let mut w = Writer::new(dir);
 
-    // 1. Assets and uploads, then every state's pieces and its manifest (2).
+    // 1. What the current state needs, written whatever the cap decides: assets and uploads,
+    // its pieces and manifest, the resolved drawing. Recorded with sizes: the cap's "drawing
+    // alone".
+    w.seen = Some(Sized::new());
     let (assets, unreadable) = w.tables(doc)?;
-    let (undo_names, redo_names, current) = w.all_states(doc, &assets, &unreadable)?;
+    let current = w.manifest(doc.state(), &assets, &unreadable)?;
     let fields = w.state_fields(doc.state(), &assets, &unreadable)?;
     let resolved_json = match &resolved {
         None => Value::Null,
         Some(r) => w.resolved(r, &current, doc)?,
     };
+    let base = w.seen.take().unwrap_or_default();
 
-    let saved_at = now_utc();
-    let mut saves = doc.file.saves.clone();
-    saves.push(json!({"state": hex(&current), "at": saved_at}));
+    // 2. The dated list (D4): earlier entries, recovery points restored (`pending`) or saved
+    // over (a `recovery.json` this save is about to replace), then this save; thinned.
+    let now_s = opts.now.unwrap_or_else(crate::versions::now_secs);
+    let saved_at = crate::versions::utc_of(now_s);
+    let seen_points = recovery_points(dir, doc);
+    let mut dated = doc.file.saves.clone();
+    for e in doc.file.pending.iter().chain(seen_points.dated.iter()) {
+        let state = e.get("state").and_then(Value::as_str);
+        let dup = dated.iter().any(|d| d.get("state") == e.get("state") && d.get("at") == e.get("at"));
+        if !dup && state.is_some() && state != Some(hex(&current).as_str()) {
+            dated.push(e.clone());
+        }
+    }
+    dated.push(json!({"state": hex(&current), "at": saved_at, "kind": "save", "layers": doc.state().layers.len()}));
+    let listed = dated.len();
+    let dated = crate::versions::thin(&dated, now_s);
+    let thinned = listed - dated.len();
+    let mut snapshots = doc.file.snapshots.clone();
+    for e in &seen_points.snapshots {
+        if !snapshots.iter().any(|s| s.get("id") == e.get("id")) {
+            snapshots.push(e.clone());
+        }
+    }
+
+    // Where the pieces of versions this package lacks are: the packages the document was read
+    // from, its untitled package, the recovery points seen.
+    let mut sources: Vec<PathBuf> = Vec::new();
+    for d in doc.file.sources.iter().chain(doc.disk.path.iter()).chain(doc.disk.untitled.iter()).chain(seen_points.dirs.iter()) {
+        if d.as_path() != dir && !sources.contains(d) {
+            sources.push(d.clone());
+        }
+    }
+
+    // 3. The undo and redo states written: all of them, or what the size cap keeps.
+    let (undo, redo) = doc.stacks();
+    let (u0, r0, cap_json) = if opts.cap {
+        let mut dirs = vec![dir.to_path_buf()];
+        dirs.extend(sources.iter().cloned());
+        size_cap(doc, &assets, &unreadable, &undo, &redo, &dated, &snapshots, &base, &dirs, opts.cap_floor)?
+    } else {
+        (0, 0, Value::Null)
+    };
+    let mut undo_names = Vec::new();
+    for st in &undo[u0..] {
+        undo_names.push(json!(hex(&w.manifest(st, &assets, &unreadable)?)));
+    }
+    let mut redo_names = Vec::new();
+    for st in &redo[r0..] {
+        redo_names.push(json!(hex(&w.manifest(st, &assets, &unreadable)?)));
+    }
+
+    // 4. Every version the index names: a held one written, one this package lacks copied in.
+    let mut copied = 0usize;
+    let mut missing = Vec::new();
+    for e in dated.iter().chain(snapshots.iter()) {
+        let Some(name) = e.get("state").and_then(Value::as_str) else { continue };
+        let Ok(h) = parse_hex(name) else {
+            missing.push(name.to_string());
+            continue;
+        };
+        if let Some(v) = doc.file.held.0.get(name) {
+            let m = w.version(v)?;
+            if m != h {
+                return Err(format!("a kept version no longer has its manifest name {name}; nothing was saved"));
+            }
+            continue;
+        }
+        if w.store().has(&h, "json") {
+            continue;
+        }
+        match copy_version(&sources, w.store(), &h) {
+            Ok(n) => copied += n,
+            Err(_) => missing.push(name.to_string()),
+        }
+    }
+
     let mut versions = Obj::new();
     versions.insert("format".into(), json!(VERSIONS_FORMAT));
     versions.insert("format_version".into(), json!(FORMAT_VERSION));
     versions.insert("undo".into(), Value::Array(undo_names));
     versions.insert("redo".into(), Value::Array(redo_names));
-    versions.insert("saves".into(), Value::Array(saves.clone()));
-    versions.insert("snapshots".into(), Value::Array(doc.file.snapshots.clone()));
+    versions.insert("saves".into(), Value::Array(dated.clone()));
+    versions.insert("snapshots".into(), Value::Array(snapshots.clone()));
     for (k, v) in &doc.file.versions_extra {
         if !VERSIONS_KEYS.contains(&k.as_str()) {
             versions.insert(k.clone(), v.clone());
@@ -531,11 +709,11 @@ pub fn write_saved(dir: &FsPath, doc: &Document, resolved: Option<Resolved>) -> 
     let versions = w.put_json(&Value::Object(versions))?;
     let pieces_s = t0.elapsed().as_secs_f64();
 
-    // 3. One full flush: the commit must not reach the disk before the pieces it names.
+    // 5. One full flush: the commit must not reach the disk before the pieces it names.
     let t1 = Instant::now();
     w.store().flush()?;
 
-    // 4. The description, then the rename that commits it.
+    // 6. The description, then the rename that commits it.
     let mut d = Obj::new();
     d.insert("format".into(), json!(FORMAT));
     d.insert("format_version".into(), json!(FORMAT_VERSION));
@@ -566,10 +744,255 @@ pub fn write_saved(dir: &FsPath, doc: &Document, resolved: Option<Resolved>) -> 
         pieces_s,
         commit_s,
         total_s: t0.elapsed().as_secs_f64(),
-        saves,
+        saves: dated,
+        snapshots,
         saved_at,
         state: hex(&current),
+        thinned,
+        cap: cap_json,
+        copied,
+        missing_versions: missing,
+        recovery_unreadable: seen_points.unreadable,
+        gc: None,
     })
+}
+
+/// Recovery points a save replaces: the package's own `recovery.json` and the untitled
+/// package's. Their states join the dated list (saved over), their snapshots the snapshots.
+struct SeenPoints {
+    dated: Vec<Value>,
+    snapshots: Vec<Value>,
+    dirs: Vec<PathBuf>,
+    /// The package's own `recovery.json` exists but does not read: the save leaves it in place,
+    /// and garbage collection then cancels (it may name pieces).
+    unreadable: bool,
+}
+
+fn recovery_points(dir: &FsPath, doc: &Document) -> SeenPoints {
+    let mut out = SeenPoints { dated: Vec::new(), snapshots: Vec::new(), dirs: Vec::new(), unreadable: false };
+    let mut dirs = vec![dir.to_path_buf()];
+    if let Some(u) = doc.disk.untitled.as_ref().filter(|u| u.as_path() != dir) {
+        dirs.push(u.clone());
+    }
+    for (i, d) in dirs.iter().enumerate() {
+        if !d.join(RECOVERY).exists() {
+            continue;
+        }
+        match recovery_info(d) {
+            Some(r) => {
+                out.dated.push(json!({"state": r.state, "at": r.at, "kind": "recovery"}));
+                out.snapshots.extend(r.snapshots.iter().cloned());
+                out.dirs.push(d.clone());
+            }
+            None if i == 0 => out.unreadable = true,
+            None => {}
+        }
+    }
+    out
+}
+
+/// Copies the manifest `h` and every piece it names from the first of `sources` that holds it
+/// into `store`, the manifest last, so it never names a piece the store lacks. Each piece is
+/// checked against its name as it is read. Returns how many pieces were written.
+fn copy_version(sources: &[PathBuf], store: &mut Store, h: &Hash) -> Result<usize, String> {
+    for dir in sources {
+        let src = Store::new(dir);
+        if !src.has(h, "json") {
+            continue;
+        }
+        let bytes = src.get(h, "json")?;
+        let m = json_of(&bytes, &format!("manifest {}", hex(h)))?;
+        let mut refs = Vec::new();
+        state_refs(&m, &mut refs);
+        let before = store.written;
+        for (name, ext, _) in refs {
+            let ph = parse_hex(&name)?;
+            if store.has(&ph, &ext) {
+                continue;
+            }
+            let b = src.get(&ph, &ext)?;
+            store.put_hashed(&ph, &b, &ext)?;
+        }
+        store.put_hashed(h, &bytes, "json")?;
+        return Ok(store.written - before);
+    }
+    Err(format!("no package at hand holds version {}", hex(h)))
+}
+
+/// Every piece the manifest `h` reaches, with its size, from the first of `dirs` that holds
+/// it. What cannot be read counts as nothing, so the cap then trims less, never more.
+fn disk_refs(dirs: &[PathBuf], h: &Hash) -> Sized {
+    let mut out = Sized::new();
+    for dir in dirs {
+        let store = Store::new(dir);
+        let Ok(bytes) = store.get(h, "json") else { continue };
+        out.insert((*h, "json".into()), bytes.len() as u64);
+        let Ok(m) = json_of(&bytes, "manifest") else { return out };
+        let mut refs = Vec::new();
+        state_refs(&m, &mut refs);
+        for (name, ext, _) in refs {
+            if let Ok(ph) = parse_hex(&name) {
+                let len = fs::metadata(store.path(&ph, &ext)).map(|m| m.len()).unwrap_or(0);
+                out.insert((ph, ext), len);
+            }
+        }
+        return out;
+    }
+    out
+}
+
+/// Every piece a state's manifest reaches, with its size, the manifest included; nothing is
+/// written.
+fn state_sized(st: &State, assets: &Value, unreadable: &Value) -> Result<Sized, String> {
+    let mut w = Writer::dry();
+    w.seen = Some(Sized::new());
+    w.manifest(st, assets, unreadable)?;
+    Ok(w.seen.take().unwrap_or_default())
+}
+
+/// The size cap of D5 (a), on what a save writes: how many of the oldest undo states and of the
+/// furthest redo states to leave out, so that the pieces reachable only from undo, redo and the
+/// dated list weigh no more than those of the current state and its resolved drawing
+/// (`base`), or `floor`, whichever is more. Pieces a named snapshot reaches are outside the cap
+/// (counted neither way). Oldest
+/// undo first, then the furthest redo; the last undo step is always kept, and the dated list
+/// is never trimmed here (thinning bounds it).
+#[allow(clippy::too_many_arguments)]
+fn size_cap(
+    doc: &Document,
+    assets: &Value,
+    unreadable: &Value,
+    undo: &[&State],
+    redo: &[&State],
+    dated: &[Value],
+    snapshots: &[Value],
+    base: &Sized,
+    dirs: &[PathBuf],
+    floor: u64,
+) -> Result<(usize, usize, Value), String> {
+    let version_sized = |e: &Value| -> Result<Sized, String> {
+        let Some(name) = e.get("state").and_then(Value::as_str) else { return Ok(Sized::new()) };
+        if let Some(v) = doc.file.held.0.get(name) {
+            let mut w = Writer::dry();
+            let (a, u) = w.tables_of(&v.assets, &v.unreadable)?;
+            return state_sized(&v.state, &a, &u);
+        }
+        Ok(match parse_hex(name) {
+            Ok(h) => disk_refs(dirs, &h),
+            Err(_) => Sized::new(),
+        })
+    };
+    let mut outside: HashSet<(Hash, String)> = base.keys().cloned().collect();
+    for e in snapshots {
+        outside.extend(version_sized(e)?.into_keys());
+    }
+    let base_bytes: u64 = base.values().sum();
+    let allowed = base_bytes.max(floor);
+    // Each history piece: its size and how many kept entries reach it.
+    let mut held: HashMap<(Hash, String), (u64, usize)> = HashMap::new();
+    let mut weight = 0u64;
+    let add = |sized: &Sized, held: &mut HashMap<(Hash, String), (u64, usize)>, weight: &mut u64| {
+        for (k, len) in sized {
+            if outside.contains(k) {
+                continue;
+            }
+            let e = held.entry(k.clone()).or_insert((*len, 0));
+            if e.1 == 0 {
+                *weight += e.0;
+            }
+            e.1 += 1;
+        }
+    };
+    let undo_sized: Vec<Sized> = undo.iter().map(|st| state_sized(st, assets, unreadable)).collect::<Result<_, _>>()?;
+    let redo_sized: Vec<Sized> = redo.iter().map(|st| state_sized(st, assets, unreadable)).collect::<Result<_, _>>()?;
+    for s in undo_sized.iter().chain(redo_sized.iter()) {
+        add(s, &mut held, &mut weight);
+    }
+    for e in dated {
+        let s = version_sized(e)?;
+        add(&s, &mut held, &mut weight);
+    }
+    let before = weight;
+    let drop = |sized: &Sized, held: &mut HashMap<(Hash, String), (u64, usize)>, weight: &mut u64| {
+        for k in sized.keys() {
+            if let Some(e) = held.get_mut(k) {
+                e.1 -= 1;
+                if e.1 == 0 {
+                    *weight -= e.0;
+                }
+            }
+        }
+    };
+    let (mut u0, mut r0) = (0, 0);
+    while weight > allowed && undo.len() - u0 > 1 {
+        drop(&undo_sized[u0], &mut held, &mut weight);
+        u0 += 1;
+    }
+    while weight > allowed && r0 < redo.len() {
+        drop(&redo_sized[r0], &mut held, &mut weight);
+        r0 += 1;
+    }
+    Ok((
+        u0,
+        r0,
+        json!({"drawing_bytes": base_bytes, "allowed_bytes": allowed, "history_bytes": before, "history_bytes_written": weight,
+               "undo": undo.len(), "undo_left_out": u0, "redo": redo.len(), "redo_left_out": r0}),
+    ))
+}
+
+/// A version's state, asset table and unreadable layers, read from the first of `dirs` that
+/// holds its manifest; every piece is checked against its name. The asset bytes are also
+/// returned for the engine's store.
+pub fn read_version(dirs: &[PathBuf], name: &str) -> Result<(Version, Vec<(String, Vec<u8>)>), String> {
+    let h = parse_hex(name)?;
+    for dir in dirs {
+        if !Store::new(dir).has(&h, "json") {
+            continue;
+        }
+        let mut r = Reader::new(dir);
+        let m = r.json(&h)?;
+        check_format(&m, STATE_FORMAT, "a state manifest")?;
+        let state = r.state(&m)?;
+        let (assets, store_assets) = r.assets(&m)?;
+        return Ok((Version { state, assets, unreadable: unreadable_of(&m) }, store_assets));
+    }
+    Err(format!("version {name} is not in this document's package"))
+}
+
+/// The pieces a version's manifest names that are missing from the first of `dirs` holding it:
+/// `None` when no package holds the manifest.
+pub fn version_missing(dirs: &[PathBuf], name: &str) -> Option<usize> {
+    let h = parse_hex(name).ok()?;
+    for dir in dirs {
+        let store = Store::new(dir);
+        if !store.has(&h, "json") {
+            continue;
+        }
+        let m = json_of(&store.get(&h, "json").ok()?, "manifest").ok()?;
+        let mut refs = Vec::new();
+        state_refs(&m, &mut refs);
+        return Some(refs.iter().filter(|(n, ext, _)| parse_hex(n).map_or(true, |ph| !store.has(&ph, ext))).count());
+    }
+    None
+}
+
+/// A version's layer count, read from its manifest.
+pub fn version_layers(dirs: &[PathBuf], name: &str) -> Option<usize> {
+    let h = parse_hex(name).ok()?;
+    for dir in dirs {
+        let store = Store::new(dir);
+        if store.has(&h, "json") {
+            let m = json_of(&store.get(&h, "json").ok()?, "manifest").ok()?;
+            return m.get("project").and_then(|p| p.get("layers")).and_then(Value::as_array).map(Vec::len);
+        }
+    }
+    None
+}
+
+/// The manifest name of a state with the given asset table and unreadable layers (the content
+/// id `content_id` gives the current state); nothing is written.
+pub fn version_name(v: &Version) -> Result<Hash, String> {
+    Writer::dry().version(v)
 }
 
 /// The state manifest `document.json` describes: the last `saves` entry of its versions index.
@@ -577,7 +1000,14 @@ fn saved_state_of(dir: &FsPath, d: &Value) -> Result<String, String> {
     let store = Store::new(dir);
     let index = json_of(&store.get(&hash_field(d.get("versions"), "versions")?, "json")?, "versions index")?;
     let saves = index.get("saves").and_then(Value::as_array).ok_or("versions index: no saves")?;
-    let last = saves.last().and_then(|s| s.get("state")).and_then(Value::as_str).ok_or("versions index: no saves")?;
+    // The last save, not a recovery point listed in the dated list.
+    let last = saves
+        .iter()
+        .rev()
+        .find(|e| e.get("kind").and_then(Value::as_str).unwrap_or("save") == "save")
+        .and_then(|s| s.get("state"))
+        .and_then(Value::as_str)
+        .ok_or("versions index: no saves")?;
     Ok(last.to_string())
 }
 
@@ -604,7 +1034,7 @@ pub fn rewrite_resolved(dir: &FsPath, state: &str, doc: &Document, resolved: Res
 // -- recovery points (D7) ---------------------------------------------------------------------
 
 pub const RECOVERY: &str = "recovery.json";
-const RECOVERY_FORMAT: &str = "axibridge-recovery";
+pub(crate) const RECOVERY_FORMAT: &str = "axibridge-recovery";
 
 /// What `recovery.json` says, without reading the states it names.
 #[derive(Clone, Debug)]
@@ -618,12 +1048,16 @@ pub struct RecoveryInfo {
     pub imported_from: Option<String>,
     pub undo: usize,
     pub redo: usize,
+    /// The named snapshots the document had (stage 3): those kept since the last save are
+    /// unkept work as much as the state is.
+    pub snapshots: Vec<Value>,
 }
 
 impl RecoveryInfo {
     pub fn to_json(&self) -> Value {
         json!({"state": self.state, "at": self.at, "base": self.base, "name": self.name,
-               "imported_from": self.imported_from, "undo": self.undo, "redo": self.redo})
+               "imported_from": self.imported_from, "undo": self.undo, "redo": self.redo,
+               "snapshots": self.snapshots.len()})
     }
 }
 
@@ -636,6 +1070,9 @@ pub fn write_recovery(dir: &FsPath, doc: &Document, base: Option<&Hash>) -> Resu
     let mut w = Writer::new(dir);
     let (assets, unreadable) = w.tables(doc)?;
     let (undo, redo, current) = w.all_states(doc, &assets, &unreadable)?;
+    for v in doc.file.held.0.values() {
+        w.version(v)?;
+    }
     w.store().flush()?;
     let info = RecoveryInfo {
         state: hex(&current),
@@ -645,9 +1082,11 @@ pub fn write_recovery(dir: &FsPath, doc: &Document, base: Option<&Hash>) -> Resu
         imported_from: doc.imported_from.as_ref().map(|p| p.display().to_string()),
         undo: undo.len(),
         redo: redo.len(),
+        snapshots: doc.file.snapshots.clone(),
     };
     let mut v = info.to_json();
     let o = v.as_object_mut().expect("an object");
+    o.insert("snapshots".into(), Value::Array(doc.file.snapshots.clone()));
     o.insert("format".into(), json!(RECOVERY_FORMAT));
     o.insert("format_version".into(), json!(FORMAT_VERSION));
     o.insert("undo".into(), Value::Array(undo));
@@ -671,6 +1110,7 @@ pub fn recovery_info(dir: &FsPath) -> Option<RecoveryInfo> {
         imported_from: s("imported_from"),
         undo: n("undo"),
         redo: n("redo"),
+        snapshots: v.get("snapshots").and_then(Value::as_array).cloned().unwrap_or_default(),
     })
 }
 
@@ -683,6 +1123,7 @@ pub struct Recovered {
     pub assets: AssetTable,
     pub unreadable: Vec<(String, String)>,
     pub note: String,
+    pub snapshots: Vec<Value>,
 }
 
 pub fn read_recovery(dir: &FsPath) -> Result<Recovered, String> {
@@ -699,10 +1140,19 @@ pub fn read_recovery(dir: &FsPath) -> Result<Recovered, String> {
     let undo = r.stack(&v, "undo")?;
     let redo = r.stack(&v, "redo")?;
     axibridge_engine::image::assets::store().replace_all(store_assets);
-    Ok(Recovered { state, undo, redo, assets, unreadable, note: v.get("note").and_then(Value::as_str).unwrap_or("").to_string() })
+    Ok(Recovered {
+        state,
+        undo,
+        redo,
+        assets,
+        unreadable,
+        note: v.get("note").and_then(Value::as_str).unwrap_or("").to_string(),
+        snapshots: v.get("snapshots").and_then(Value::as_array).cloned().unwrap_or_default(),
+    })
 }
 
-/// Removes `recovery.json` (its pieces stay for the GC of stage 3).
+/// Removes `recovery.json` (its pieces go at the next garbage collection, unless a version
+/// still names them).
 pub fn remove_recovery(dir: &FsPath) -> Result<(), String> {
     match fs::remove_file(dir.join(RECOVERY)) {
         Ok(()) => sync_dir(dir),
@@ -916,6 +1366,8 @@ pub fn read_timed(dir: &FsPath) -> Result<(Document, ReadTimes), String> {
             .as_object()
             .map(|m| m.iter().filter(|(k, _)| !VERSIONS_KEYS.contains(&k.as_str())).map(|(k, x)| (k.clone(), x.clone())).collect())
             .unwrap_or_default(),
+        sources: vec![dir.to_path_buf()],
+        ..Default::default()
     };
     Ok((doc, times))
 }
@@ -979,7 +1431,7 @@ pub struct Verify {
 }
 
 /// Every reference a state (manifest or `document.json`) makes: (piece, ext, counts).
-fn state_refs(m: &Value, out: &mut Vec<(String, String, Option<(u64, u64)>)>) {
+pub(crate) fn state_refs(m: &Value, out: &mut Vec<(String, String, Option<(u64, u64)>)>) {
     for (_, e) in m.get("geometry").and_then(Value::as_object).into_iter().flatten() {
         let counts = e.get("paths").and_then(Value::as_u64).zip(e.get("points").and_then(Value::as_u64));
         out.push((e.get("piece").and_then(Value::as_str).unwrap_or("").to_string(), "geom".into(), counts));
@@ -1105,6 +1557,9 @@ pub fn verify(dir: &FsPath) -> Result<Verify, String> {
                         names.push(h.as_str().unwrap_or("").to_string());
                     }
                 }
+                for e in rv.get("snapshots").and_then(Value::as_array).into_iter().flatten() {
+                    names.push(e.get("state").and_then(Value::as_str).unwrap_or("").to_string());
+                }
                 for m in names {
                     refs.push((m.clone(), "json".into(), None));
                     if let Some(mv) = json_pieces.get(&m) {
@@ -1182,7 +1637,18 @@ pub fn info(dir: &FsPath) -> Result<Value, String> {
 
 // -- the state as the tests compare it -------------------------------------------------------
 
-fn export_one(st: &State) -> Value {
+/// One version as the tests compare it: its state as [`export_state`] exports a state, its
+/// asset table hashed, its unreadable layers.
+pub fn export_version(v: &Version) -> Result<Value, String> {
+    let mut assets = Map::new();
+    for (name, a) in &v.assets {
+        assets.insert(name.clone(), json!(hex(&a.hash()?)));
+    }
+    Ok(json!({"state": export_one(&v.state), "assets": assets,
+              "unreadable": v.unreadable.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>()}))
+}
+
+pub fn export_one(st: &State) -> Value {
     let mut ids: Vec<&String> = st.geometry.keys().collect();
     ids.sort();
     let mut geometry = Map::new();
@@ -1273,7 +1739,10 @@ mod tests {
         let v = verify(&dir).unwrap();
         assert!(v.problems.is_empty(), "{:?}", v.problems);
         assert_eq!(v.stray, 0);
-        assert_eq!(read(&dir).unwrap().file.saves.len(), 2);
+        // Stage 3: two saves in one clock hour thin to one (D4), the newest.
+        let saves = read(&dir).unwrap().file.saves;
+        assert_eq!((saves.len(), rep2.thinned), (1, 1));
+        assert_eq!(saves[0]["at"], json!(rep2.saved_at));
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -32,6 +32,21 @@
 //!   axdoc open PACKAGE          reads it and prints the read's timings
 //!   axdoc hash FILE             times the engine's SHA-256 on FILE (risk H9)
 //!
+//! Versions and garbage collection (DOCUMENT.md L phase A):
+//!
+//!   axdoc save ... [--gc] [--no-cap]
+//!       `save` takes the package's lock for its write (refused when another process holds
+//!       it); --gc collects garbage after the commit, as the app's Save does; --no-cap writes
+//!       every undo and redo state (the size table's "before the cap").
+//!   axdoc gc PACKAGE [--dry-run]   mark and sweep under the package's lock; prints the report
+//!   axdoc versions PACKAGE         the named snapshots and the dated list, newest first
+//!   axdoc restore-check SRC PACKAGE [--pens F] [--with-history]
+//!       Restore parity on an old folder SRC, in one process: keep a version, edit, Save As
+//!       PACKAGE (which must not exist), keep another, edit, save, reopen, restore each version
+//!       and the oldest dated save, compare state and resolved drawing with what was kept,
+//!       undo and redo the restore, save (with garbage collection), verify, reopen and restore
+//!       again. Prints one JSON line of checks; exit 1 when one fails.
+//!
 //! The document's file life through the host (DOCUMENT.md K phase B):
 //!
 //!   axdoc session [--open PATH] [--pens F] [--recovery-every SECONDS]
@@ -74,9 +89,13 @@ fn main() {
         Some("export-state") if args.len() >= 3 => export(&args[2]),
         Some("open") if args.len() >= 3 => open_timed(&args[2]),
         Some("hash") if args.len() >= 3 => hash_speed(&args[2]),
+        Some("gc") if args.len() >= 3 => collect(&args[2], flag("--dry-run")),
+        Some("versions") if args.len() >= 3 => versions(&args[2]),
+        Some("restore-check") if args.len() >= 4 => checks::restore(&args[2], &args[3], pens, flag("--with-history")),
         _ => Err("usage: axdoc replay SCRIPT FOLDER [--pens F] [--resolve] [--pin] [--budget-points N] | axdoc resolve FOLDER [--fast] \
                   | axdoc save SRC PACKAGE [--script S] [--no-resolve|--keep-resolved] [--fast] [--export-before F] [--announce] \
-                  | axdoc info|verify|export-state|open PACKAGE | axdoc cat PIECE_FILE|PACKAGE HASH [--json|--svg]"
+                  | axdoc info|verify|export-state|open|versions PACKAGE | axdoc gc PACKAGE [--dry-run] \
+                  | axdoc restore-check SRC PACKAGE [--with-history] | axdoc cat PIECE_FILE|PACKAGE HASH [--json|--svg]"
             .into()),
     };
     if let Err(e) = result {
@@ -244,7 +263,25 @@ fn save(src: &str, dst: &str, pens: Vec<Value>, flag: &dyn Fn(&str) -> bool, val
         Some((_, e)) => Some(package::exactness_of(e)?),
         None => None,
     };
-    let rep = package::write(Path::new(dst), &doc, drawing.as_ref().map(|(d, _)| d).zip(exactness))?;
+    // The write holds the package's lock, as the app's does, so a garbage collection elsewhere
+    // never runs during it.
+    let dst = Path::new(dst);
+    std::fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+    let lock = package::lock(dst)?.ok_or_else(|| format!("another process has {} open", dst.display()))?;
+    let resolved = drawing.as_ref().map(|(d, _)| d).zip(exactness).map(|(drawing, exactness)| package::Resolved { drawing, exactness, current: true, held: Vec::new() });
+    let opts = package::WriteOptions { cap: !flag("--no-cap"), ..Default::default() };
+    let rep = package::write_with(dst, &doc, resolved, &opts)?;
+    let gc = if flag("--gc") {
+        if flag("--announce") {
+            // The kill loop reads this after a kill: the commit was done and the sweep began.
+            use std::io::Write;
+            println!("collecting");
+            std::io::stdout().flush().map_err(|e| e.to_string())?;
+        }
+        axibridge_document::gc::gc(dst, &lock, false).to_json()
+    } else {
+        Value::Null
+    };
     println!(
         "{}",
         json!({
@@ -252,9 +289,34 @@ fn save(src: &str, dst: &str, pens: Vec<Value>, flag: &dyn Fn(&str) -> bool, val
             "resolved": drawing.is_some(), "unsupported": unsupported,
             "write": {"written": rep.written, "skipped": rep.skipped, "bytes": rep.bytes, "document_bytes": rep.document_bytes,
                       "hash_s": rep.hash_s, "pieces_s": rep.pieces_s, "commit_s": rep.commit_s, "total_s": rep.total_s,
-                      "state": rep.state, "saves": rep.saves.len()},
+                      "state": rep.state, "saves": rep.saves.len(), "thinned": rep.thinned, "cap": rep.cap,
+                      "copied": rep.copied, "missing_versions": rep.missing_versions},
+            "gc": gc,
         })
     );
+    Ok(())
+}
+
+/// `axdoc gc PACKAGE [--dry-run]`: under the package's lock, or refused.
+fn collect(dir: &str, dry_run: bool) -> Result<(), String> {
+    let dir = Path::new(dir);
+    if !dir.join("document.json").is_file() && !dir.join(package::RECOVERY).is_file() {
+        return Err(format!("{} is not a package", dir.display()));
+    }
+    let lock = package::lock(dir)?.ok_or_else(|| format!("another process has {} open; nothing was collected", dir.display()))?;
+    let r = axibridge_document::gc::gc(dir, &lock, dry_run);
+    let mut v = r.to_json();
+    if dry_run {
+        v["would_sweep"] = json!(r.swept_names);
+    }
+    println!("{}", package::pretty(&v).trim_end());
+    Ok(())
+}
+
+/// `axdoc versions PACKAGE`.
+fn versions(dir: &str) -> Result<(), String> {
+    let doc = package::read(Path::new(dir))?;
+    println!("{}", package::pretty(&doc.versions()).trim_end());
     Ok(())
 }
 
@@ -553,5 +615,156 @@ mod session {
                 other => out(json!({"reply": other, "error": "unknown command"})),
             }
         }
+    }
+}
+
+/// `axdoc restore-check`: restore parity on one real project (DOCUMENT.md L task 5).
+mod checks {
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    use axibridge_document::import::import_folder;
+    use axibridge_document::package::{self, Resolved};
+    use axibridge_document::replay::{apply, paths_sha};
+    use axibridge_document::resolve::{resolve, Drawing};
+    use axibridge_document::Document;
+    use axibridge_engine::compose::{ResolveOptions, Resolver};
+    use axibridge_engine::context::Exactness;
+    use serde_json::{json, Value};
+
+    const MOVE: &str = r#"{"a": 1, "b": 0, "c": 0, "d": 1, "e": 4.5, "f": -1.25}"#;
+
+    /// The exact resolve: the drawing and, per layer, its coordinates' hash; `None` when a
+    /// module is not in Rust (then only states are compared).
+    fn draw(doc: &Document, r: &mut Resolver) -> Result<Option<(Drawing, Value)>, String> {
+        Ok(match resolve(doc.state(), &doc.pens, &doc.unreadable, r, None)? {
+            Ok(d) => {
+                let v = json!(d.layers.iter().map(|(id, p)| json!([id, paths_sha(p)])).collect::<Vec<_>>());
+                Some((d, v))
+            }
+            Err(_) => None,
+        })
+    }
+
+    struct Checks {
+        rows: Vec<Value>,
+        ok: bool,
+    }
+
+    impl Checks {
+        fn check(&mut self, name: &str, pass: bool) {
+            self.ok &= pass;
+            self.rows.push(json!([name, pass]));
+        }
+    }
+
+    fn exported(doc: &Document) -> Value {
+        package::export_one(doc.state())
+    }
+
+    fn assets_cover(doc: &Document, want: &HashMap<String, String>) -> bool {
+        want.iter().all(|(k, h)| doc.assets.get(k).and_then(|a| a.hash().ok()).map(|x| axibridge_document::pieces::hex(&x)).as_deref() == Some(h.as_str()))
+    }
+
+    fn asset_hashes(doc: &Document) -> HashMap<String, String> {
+        doc.assets.iter().filter_map(|(k, a)| a.hash().ok().map(|h| (k.clone(), axibridge_document::pieces::hex(&h)))).collect()
+    }
+
+    fn save(doc: &mut Document, r: &mut Resolver, path: Option<&Path>) -> Result<package::WriteReport, String> {
+        let d = draw(doc, r)?;
+        let resolved = d.as_ref().map(|(drawing, _)| Resolved { drawing, exactness: Exactness::Exact, current: true, held: Vec::new() });
+        match path {
+            Some(p) => doc.save_as(p, false, resolved),
+            None => doc.save(resolved),
+        }
+    }
+
+    pub fn restore(src: &str, pkg: &str, pens: Vec<Value>, history: bool) -> Result<(), String> {
+        let (src, pkg) = (Path::new(src), Path::new(pkg));
+        if pkg.exists() {
+            return Err(format!("{} exists; restore-check writes a new package", pkg.display()));
+        }
+        let mut c = Checks { rows: Vec::new(), ok: true };
+        let mut r = Resolver::new(ResolveOptions::default())?;
+        let mut doc = import_folder(src, pens.clone())?;
+        if history {
+            let older = axibridge_document::import::folder_history(src, doc.state())?;
+            doc.prepend_history(older);
+        }
+        let mut saved: HashMap<String, Value> = HashMap::new();
+
+        // v0: the project as imported.
+        let (e0, a0, d0) = (exported(&doc), asset_hashes(&doc), draw(&doc, &mut r)?.map(|x| x.1));
+        let v0 = doc.keep_version("v0")?;
+        // Edits on a layer of its own, so they apply to every project (an animation family
+        // refuses a selection of only some of its members).
+        let script = vec![
+            json!({"op": "add_generator_layer", "module": "lissajous", "params": {"freq_x": 5}}),
+            json!({"op": "transform_targets", "targets": [{"kind": "layer", "id": "@-1"}], "delta": serde_json::from_str::<Value>(MOVE).unwrap()}),
+            json!({"op": "patch_layer", "id": "@-1", "patch": {"name": "restore check"}}),
+        ];
+        for op in &script {
+            apply(&mut doc, op)?;
+        }
+        let rep = save(&mut doc, &mut r, Some(pkg))?;
+        saved.insert(rep.state.clone(), exported(&doc));
+        // v1: after the edits and the Save As rename.
+        let (e1, d1) = (exported(&doc), draw(&doc, &mut r)?.map(|x| x.1));
+        let v1 = doc.keep_version("v1")?;
+        let rep = save(&mut doc, &mut r, None)?;
+        saved.insert(rep.state.clone(), exported(&doc));
+        apply(&mut doc, &json!({"op": "patch_layer", "id": "@-1", "patch": {"visible": false}}))?;
+        let rep = save(&mut doc, &mut r, None)?;
+        saved.insert(rep.state.clone(), exported(&doc));
+        let e2 = exported(&doc);
+        drop(doc);
+
+        let mut o = Document::open(pkg, pens.clone())?;
+        let list = o.versions();
+        let snaps = list["snapshots"].as_array().cloned().unwrap_or_default();
+        let dated = list["dated"].as_array().cloned().unwrap_or_default();
+        c.check("both snapshots listed, pieces present", snaps.len() == 2 && snaps.iter().all(|s| s["pieces_present"] == json!(true)));
+        c.check("dated list not empty, pieces present", !dated.is_empty() && dated.iter().all(|s| s["pieces_present"] == json!(true)));
+
+        let undo_before = o.stacks().0.len();
+        o.restore_version(v0["id"].as_str().unwrap())?;
+        c.check("v0: state", exported(&o) == e0);
+        c.check("v0: assets", assets_cover(&o, &a0));
+        c.check("v0: drawing", draw(&o, &mut r)?.map(|x| x.1) == d0);
+        c.check("v0: one undo step", o.stacks().0.len() == (undo_before + 1).min(50));
+        o.undo()?;
+        c.check("v0: undo returns to the saved state", exported(&o) == e2);
+        o.redo()?;
+        c.check("v0: redo restores it again", exported(&o) == e0);
+        o.restore_version(v1["id"].as_str().unwrap())?;
+        c.check("v1: state", exported(&o) == e1);
+        c.check("v1: drawing", draw(&o, &mut r)?.map(|x| x.1) == d1);
+        if let Some(oldest) = dated.last() {
+            o.restore_version(oldest["id"].as_str().unwrap())?;
+            let want = saved.get(oldest["state"].as_str().unwrap_or(""));
+            c.check("oldest dated save: state", want == Some(&exported(&o)));
+        }
+        let rep = save(&mut o, &mut r, None)?;
+        let gc = rep.gc.clone().unwrap_or(Value::Null);
+        c.check("gc after the save ran", gc["cancelled"].is_null());
+        let v = package::verify(pkg)?;
+        c.check("verify after gc", v.problems.is_empty() && v.unreferenced == 0 && v.stray == 0);
+        drop(o);
+        let mut o = Document::open(pkg, pens)?;
+        o.restore_version(v0["id"].as_str().unwrap())?;
+        c.check("v0 after gc and reopen: state", exported(&o) == e0);
+        c.check("v0 after gc and reopen: drawing", draw(&o, &mut r)?.map(|x| x.1) == d0);
+        o.restore_version(v1["id"].as_str().unwrap())?;
+        c.check("v1 after gc and reopen: state", exported(&o) == e1);
+        let failed: Vec<&Value> = c.rows.iter().filter(|r| r[1] == json!(false)).collect();
+        println!(
+            "{}",
+            json!({"ok": c.ok, "drawing": d0.is_some(), "checks": c.rows.len(), "failed": failed,
+                   "snapshots": snaps.len(), "dated": dated.len(), "gc": gc, "cap": rep.cap})
+        );
+        if !c.ok {
+            std::process::exit(1);
+        }
+        Ok(())
     }
 }

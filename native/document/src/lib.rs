@@ -13,12 +13,15 @@
 //!   folder, written atomically;
 //! * [`file`]: the document's file life: open, save, dirty, the lock, recovery points, the
 //!   untitled store;
+//! * [`versions`], [`gc`]: versions (stage 3): named snapshots, the dated list and its
+//!   thinning, restore as an undoable edit; garbage collection of unreached pieces;
 //! * [`host`]: the document host and resolver threads the app talks to;
 //! * [`replay`]: the edit-script runner the parity harness drives (`axdoc replay`).
 
 pub mod affine;
 pub mod catalog;
 pub mod file;
+pub mod gc;
 pub mod groups;
 pub mod history;
 pub mod host;
@@ -30,5 +33,6 @@ pub mod package;
 pub mod pieces;
 pub mod replay;
 pub mod resolve;
+pub mod versions;
 
 pub use ops::{Applied, Coalesce, Document};

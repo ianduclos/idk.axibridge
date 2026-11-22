@@ -8,7 +8,9 @@ write a package (`axdoc save ... --export-before`), `axdoc verify` it, read it b
 the current state and of every state of both stacks (Python-shaped project JSON, text-equal,
 so 3 is not 3.0), every block's coordinates as raw bits with its `made_with`, uploads, the
 asset table and the resolved drawing. Then it is saved again from itself (pieces already
-there) and opened with timings.
+there) and opened with timings. Since stage 3 the stacks written are what the size cap keeps
+(the newest part of each); the comparison is with that part, and the row says how many states
+the cap left out.
 
     .venv/bin/python native/document/parity/roundtrip.py              # every project
     .venv/bin/python native/document/parity/roundtrip.py angels teste # some
@@ -124,6 +126,12 @@ def one(src: P) -> dict:
     row["verify"] = ver["ok"]
     row["verify_problems"] = ver["problems"][:3]
     before = json.loads(before_f.read_text())
+    # Stage 3: the size cap (D5 (a)) may leave the oldest undo states and the furthest redo
+    # states out of what is written; the round trip compares what was kept, exactly.
+    cap = saved["write"].get("cap") or {}
+    row["cap_left_out"] = [cap.get("undo_left_out", 0), cap.get("redo_left_out", 0)]
+    before["undo"] = before["undo"][cap.get("undo_left_out", 0):]
+    before["redo"] = before["redo"][cap.get("redo_left_out", 0):]
     after = json.loads(run("export-state", pkg).stdout)
     row["equal"] = before == after
     row["first_difference"] = None if row["equal"] else diff(before, after)

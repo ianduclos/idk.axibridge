@@ -16,6 +16,14 @@ killed writes in place).
     .venv/bin/python native/document/parity/killloop.py --n 100 --home   # 100 in a new temporary folder
                                                                          # in $HOME (the projects' volume)
     .venv/bin/python native/document/parity/killloop.py --project teste
+    .venv/bin/python native/document/parity/killloop.py --gc             # stage 3: the child also
+                                                                         # collects garbage after its commit
+
+With `--gc` (DOCUMENT.md L task 5) the child runs `axdoc save ... --gc`, which deletes the
+pieces the other version alone reached once its own description is committed, and the kill
+window covers the write and the sweep. The rule is the same: the package reads as A or B and
+passes `verify` (extra pieces allowed, a missing one never). Kills that landed after the
+commit, during or after the sweep, are counted (the child says `collecting` first).
 """
 from __future__ import annotations
 
@@ -51,16 +59,17 @@ def export(pkg: P):
     return json.loads(axdoc("export-state", pkg).stdout)
 
 
-def write_time(src: P, over: P, work: P) -> float:
-    """An undisturbed save of `src` over a fresh copy of `over`, in seconds (best of 3)."""
+def write_time(src: P, over: P, work: P, gc: bool) -> float:
+    """An undisturbed save of `src` over a fresh copy of `over` (and its sweep, with `gc`), in
+    seconds (best of 3)."""
     best = 1e9
     for _ in range(3):
         tmp = work / "timing.axibridge"
         if tmp.exists():
             shutil.rmtree(tmp)
         shutil.copytree(over, tmp)
-        out = json.loads(axdoc("save", src, tmp, "--keep-resolved").stdout)
-        best = min(best, out["write"]["total_s"])
+        out = json.loads(axdoc("save", src, tmp, "--keep-resolved", *(["--gc"] if gc else [])).stdout)
+        best = min(best, out["write"]["total_s"] + ((out.get("gc") or {}).get("seconds") or 0.0))
         shutil.rmtree(tmp)
     return best
 
@@ -69,6 +78,7 @@ def main(argv: list[str]) -> int:
     n = 300
     project = "angels"
     home = "--home" in argv
+    gc = "--gc" in argv
     if "--n" in argv:
         n = int(argv[argv.index("--n") + 1])
     if "--project" in argv:
@@ -103,10 +113,12 @@ def main(argv: list[str]) -> int:
         shutil.rmtree(work)
     work.mkdir(parents=True, exist_ok=True)
     try:
-        t_write = max(write_time(b, a, work), write_time(a, b, work))
+        t_write = max(write_time(b, a, work, gc), write_time(a, b, work, gc))
         pkg = work / "doc.axibridge"
         current = None
-        counts = {"kept A": 0, "kept B": 0, "became A": 0, "became B": 0, "finished before the kill": 0}
+        counts = {"kept A": 0, "kept B": 0, "became A": 0, "became B": 0, "finished before the kill": 0,
+                  "killed after the commit (sweeping)": 0}
+        unreferenced_seen = 0
         failures = []
         for i in range(n):
             if current is None or rng.random() < 0.5:
@@ -115,7 +127,8 @@ def main(argv: list[str]) -> int:
                 shutil.copytree(a, pkg)
                 current = "A"
             target = "B" if current == "A" else "A"
-            child = subprocess.Popen([str(AXDOC), "save", str(b if target == "B" else a), str(pkg), "--keep-resolved", "--announce"],
+            child = subprocess.Popen([str(AXDOC), "save", str(b if target == "B" else a), str(pkg), "--keep-resolved", "--announce",
+                                      *(["--gc"] if gc else [])],
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             line = child.stdout.readline().strip()
             if line != "writing":
@@ -126,10 +139,13 @@ def main(argv: list[str]) -> int:
             if child.poll() is None:
                 os.kill(child.pid, signal.SIGKILL)
             child.wait()
+            rest = child.stdout.read()
             if child.returncode == 0:
                 counts["finished before the kill"] += 1
             elif child.returncode != -signal.SIGKILL:
                 failures.append(f"{i}: the child failed by itself (exit {child.returncode}): {child.stderr.read()[:300]}")
+            elif "collecting" in rest:
+                counts["killed after the commit (sweeping)"] += 1
             child.stdout.close()
             child.stderr.close()
             v = axdoc("verify", pkg, check=False)
@@ -138,6 +154,7 @@ def main(argv: list[str]) -> int:
                 failures.append(f"{i}: verify: {ver['problems'][:3]}")
                 current = None
                 continue
+            unreferenced_seen += ver.get("unreferenced", 0) > 0
             got = export(pkg)
             if got == want[current]:
                 counts[f"kept {current}"] += 1
@@ -148,8 +165,8 @@ def main(argv: list[str]) -> int:
                 failures.append(f"{i}: the package is neither A nor B")
                 current = None
         stray = sum(1 for _ in (pkg / "pieces").glob("tmp-*")) if pkg.exists() else 0
-        result = {"project": project, "where": str(work), "kills": n, "write_s": t_write, "counts": counts,
-                  "stray_tmp_in_last_package": stray, "failures": failures}
+        result = {"project": project, "where": str(work), "kills": n, "gc": gc, "write_s": t_write, "counts": counts,
+                  "packages_left_with_extra_pieces": unreferenced_seen, "stray_tmp_in_last_package": stray, "failures": failures}
         print(json.dumps(result, indent=1))
         return 1 if failures else 0
     finally:

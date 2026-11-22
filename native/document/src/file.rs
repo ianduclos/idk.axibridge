@@ -61,6 +61,8 @@ pub struct FileState {
     /// Opened from an old folder whose stored history the host is still to read and attach
     /// (`import::folder_history`, after the drawing is shown).
     pub history_pending: bool,
+    /// The named snapshots as last saved or opened: a snapshot kept since is unkept work.
+    pub saved_snapshots: Vec<Value>,
     lock: Option<Lock>,
     untitled_lock: Option<Lock>,
 }
@@ -143,6 +145,11 @@ pub fn untitled_offers() -> Vec<UntitledOffer> {
     out
 }
 
+/// Whether a recovery point holds snapshots the package does not list.
+fn new_snapshots(point: &[Value], known: &[Value]) -> bool {
+    point.iter().any(|e| !known.iter().any(|k| k.get("id") == e.get("id")))
+}
+
 fn is_package(p: &FsPath) -> bool {
     p.join("document.json").is_file()
 }
@@ -187,7 +194,9 @@ impl Document {
         doc.disk.lock = lock;
         let saved = package::content_id(&doc)?;
         doc.disk.saved = Some(saved);
-        doc.disk.recovery = package::recovery_info(path).filter(|r| r.state != hex(&saved));
+        doc.disk.saved_snapshots = doc.file.snapshots.clone();
+        let known = doc.file.snapshots.clone();
+        doc.disk.recovery = package::recovery_info(path).filter(|r| r.state != hex(&saved) || new_snapshots(&r.snapshots, &known));
         Ok(doc)
     }
 
@@ -200,6 +209,9 @@ impl Document {
         doc.assets = r.assets;
         doc.unreadable = r.unreadable;
         doc.file.note = r.note;
+        doc.file.snapshots = r.snapshots;
+        doc.file.sources = vec![dir.to_path_buf()];
+        doc.file.pending.push(json!({"state": info.state, "at": info.at, "kind": "recovery"}));
         doc.pens = pens;
         doc.imported_from = info.imported_from.as_ref().map(PathBuf::from);
         doc.disk.untitled = Some(dir.to_path_buf());
@@ -213,12 +225,24 @@ impl Document {
         self.disk.path.as_deref()
     }
 
-    /// Changed since it was last saved, opened or started (by content).
+    /// Changed since it was last saved, opened or started (by content), or a version kept
+    /// since then.
     pub fn dirty(&self) -> bool {
-        match (self.disk.saved, package::content_id(self)) {
+        match (self.disk.saved, self.point_id()) {
             (Some(saved), Ok(now)) => saved != now,
             _ => true,
         }
+    }
+
+    /// What a recovery point would hold: the content id, or, with snapshots kept since the
+    /// last save, a hash of it and of the snapshots.
+    fn point_id(&self) -> Result<Hash, String> {
+        let id = package::content_id(self)?;
+        if self.file.snapshots == self.disk.saved_snapshots {
+            return Ok(id);
+        }
+        let v = json!({"state": hex(&id), "snapshots": self.file.snapshots});
+        Ok(crate::pieces::hash(&crate::pieces::json_bytes(&v)))
     }
 
     /// Where the first Save proposes to put a document that has no package yet: beside the
@@ -246,10 +270,21 @@ impl Document {
         if self.disk.read_only {
             return Err("another app has this document open, so it opened read-only: use Save As".into());
         }
-        let report = package::write_saved(&path, self, resolved)?;
+        let mut report = package::write_saved(&path, self, resolved)?;
         self.after_save(&report)?;
-        package::remove_recovery(&path)?;
+        if !report.recovery_unreadable {
+            package::remove_recovery(&path)?;
+        }
+        report.gc = Some(self.collect(&path));
         Ok(report)
+    }
+
+    /// Garbage collection after a commit (D5 step 5), under this document's lock.
+    fn collect(&self, path: &FsPath) -> Value {
+        match &self.disk.lock {
+            Some(lock) => crate::gc::gc(path, lock, false).to_json(),
+            None => json!({"cancelled": "the package's lock is not held"}),
+        }
     }
 
     /// Saves as the package `path` (`.axibridge` added when missing). When the name differs
@@ -299,12 +334,14 @@ impl Document {
             }
             lock = Some(package::lock(&path)?.ok_or_else(|| format!("another app has {} open", path.display()))?);
         }
-        let report = package::write_saved(&path, self, resolved)?;
+        let mut report = package::write_saved(&path, self, resolved)?;
         self.disk.path = Some(path.clone());
         self.disk.read_only = false;
         self.disk.lock = lock;
         self.after_save(&report)?;
-        package::remove_recovery(&path)?;
+        if !report.recovery_unreadable {
+            package::remove_recovery(&path)?;
+        }
         if !moved {
             // Its recovery points are now kept work; the untitled package goes (D7: "Saving
             // moves it to its chosen place").
@@ -314,11 +351,19 @@ impl Document {
             }
         }
         self.disk.untitled = None;
+        report.gc = Some(self.collect(&path));
         Ok(report)
     }
 
     fn after_save(&mut self, report: &WriteReport) -> Result<(), String> {
         self.file.saves = report.saves.clone();
+        self.file.snapshots = report.snapshots.clone();
+        self.file.pending.clear();
+        self.file.held.0.clear();
+        if let Some(p) = &self.disk.path {
+            self.file.sources = vec![p.clone()];
+        }
+        self.disk.saved_snapshots = report.snapshots.clone();
         let id = crate::pieces::parse_hex(&report.state)?;
         self.disk.saved = Some(id);
         self.disk.last_point = Some(id);
@@ -334,7 +379,7 @@ impl Document {
     /// wrote still in the package: that point holds work nobody has any more, and would be offered
     /// on the next open; it is removed. A point an earlier session left is never touched here.
     pub fn write_recovery_point(&mut self) -> Result<Option<PathBuf>, String> {
-        let now = package::content_id(self)?;
+        let now = self.point_id()?;
         if self.disk.saved == Some(now) {
             let stale = self.disk.last_point.is_some_and(|p| Some(p) != self.disk.saved);
             if let (true, Some(path), false) = (stale, &self.disk.path, self.disk.read_only) {
@@ -378,7 +423,14 @@ impl Document {
         };
         self.replace_contents(r.state, r.undo, r.redo, r.assets, r.unreadable);
         self.file.note = r.note;
-        self.disk.last_point = crate::pieces::parse_hex(&offer.state).ok();
+        for e in r.snapshots {
+            if !self.file.snapshots.iter().any(|s| s.get("id") == e.get("id")) {
+                self.file.snapshots.push(e);
+            }
+        }
+        // A restored point joins the dated list at the next save.
+        self.file.pending.push(json!({"state": offer.state, "at": offer.at, "kind": "recovery"}));
+        self.disk.last_point = self.point_id().ok();
         Ok(())
     }
 
@@ -408,6 +460,7 @@ impl Document {
             "recovery": self.disk.recovery.as_ref().map(RecoveryInfo::to_json),
             "saved": self.disk.saved.as_ref().map(hex),
             "saves": self.file.saves.len(),
+            "snapshots": self.file.snapshots.len(),
         })
     }
 

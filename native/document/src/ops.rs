@@ -118,6 +118,14 @@ impl Asset {
         }
     }
 
+    /// Its size in bytes; a file's is read from its metadata, not its bytes.
+    pub fn len(&self) -> Result<u64, String> {
+        match &self.src {
+            AssetSrc::Bytes(b) => Ok(b.len() as u64),
+            AssetSrc::File(p) => std::fs::metadata(p).map(|m| m.len()).map_err(|e| format!("{}: {e}", p.display())),
+        }
+    }
+
     pub fn hash(&self) -> Result<crate::pieces::Hash, String> {
         if let Some(h) = self.hash.get() {
             return Ok(*h);
@@ -236,7 +244,7 @@ impl Document {
 
     /// `_checkpoint(coalesce)` then the candidate becomes current: one undo step (or a
     /// continuation of the running coalesced one), one revision.
-    fn commit(&mut self, candidate: State, coalesce: Option<CoalesceKey>) {
+    pub(crate) fn commit(&mut self, candidate: State, coalesce: Option<CoalesceKey>) {
         self.history.checkpoint(&self.state, coalesce);
         self.state = candidate;
         self.rev += 1;
