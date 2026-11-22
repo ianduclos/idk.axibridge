@@ -1080,8 +1080,8 @@ sweep and leaves every piece in place.
    `versions()` (both lists, newest first, with date, name, layer count and whether its drawing
    pieces are present), `restore_version(id)` as one ordinary undoable edit (the current state
    goes on the undo stack; assets follow the version's table, D6 "Assets").
-2. Thinning of the dated list (D4): everything for a day, then one per hour for a day... as D4
-   says: hourly for a day, daily for a month, then gone. Applied at Save. The newest entry and
+2. Thinning of the dated list (D4): at most one entry per hour for the last day, one per day
+   for the last month, older ones gone. Applied at Save. The newest entry and
    every named snapshot always stay. A pure function of (entries, now), unit tested with fixed
    clocks.
 3. The size cap (D5 (a)): the persisted undo stack is the session's (up to 50), trimmed oldest
