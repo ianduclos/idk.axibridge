@@ -313,3 +313,8 @@ with shape and knife. It was never opened.
   on a curved segment or a closed curve, several crossings on one segment, the knife on a moved or grouped layer.
   The knife's handling of curves is untested anywhere.
 - **Engine mode was not run.** `POST /api/layers/{id}/shape_op` is the endpoint Python already serves.
+
+**Knife tests (2026-11-22, third round):**
+- Five unit tests now cover the cutting function (`cargo test --release` in `native/app`, `pen::knife_tests`): a curved open path, a closed curve, two crossings on one segment, a cut through an anchor, and a layer placed turned 30°, scaled 1.5 and moved. They check that the pieces trace the shape within 0.001 mm and that every cut end lies on the cut line (1e-6 mm). All 5 pass, all 7 app tests pass, and `check.py` passes 20 of 20.
+- They found one bug, now fixed. With three or more crossings on one segment, the knife rescaled each later split by the previous split's rescaled parameter instead of its place on the whole segment (`pen_ops.js` keeps the original). On an S curve a cut end came out 0.0066 mm off the line.
+- Each crossing of a curve is now also refined with Newton's method on the signed distance to the line. This guards against kurbo's closed-form root drifting where the curve is steep; it was not what the S curve needed. `store_cut` now goes through a pure `cut_subpaths`, which is what the placed-layer test exercises.

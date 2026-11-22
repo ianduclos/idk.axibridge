@@ -1159,6 +1159,29 @@ fn crossing_point(sp: &EditSubpath, k: usize, t: f64, straight: bool) -> Option<
     Some(if straight { c.p0.lerp(c.p3, t) } else { c.eval(t) })
 }
 
+/// A cubic's crossing of the line a–b made exact: kurbo's closed-form root can be off by 1e-4 in `t` where the curve
+/// is steep, a few hundredths of a millimetre on the paper; Newton's steps on the signed distance to the line take
+/// it to the floating-point limit.
+fn polish(c: &craft_behavior::kurbo::CubicBez, t: f64, a: Point, b: Point) -> f64 {
+    use craft_behavior::kurbo::{ParamCurve as _, ParamCurveDeriv as _};
+    let d = b - a;
+    let deriv = c.deriv();
+    let mut t = t;
+    for _ in 0..8 {
+        let f = (c.eval(t) - a).cross(d);
+        let df = deriv.eval(t).to_vec2().cross(d);
+        if df.abs() < 1e-12 {
+            break;
+        }
+        let next = (t - f / df).clamp(0.0, 1.0);
+        if (next - t).abs() < 1e-15 {
+            break;
+        }
+        t = next;
+    }
+    t
+}
+
 /// A crossing this close to a segment's end is the anchor itself.
 const T_EPS: f64 = 1e-6;
 
@@ -1177,6 +1200,7 @@ fn crossings(sp: &EditSubpath, a: Point, b: Point) -> Vec<(usize, f64, bool)> {
         let seg = if straight { PathSeg::Line(Line::new(c.p0, c.p3)) } else { PathSeg::Cubic(c) };
         for hit in seg.intersect_line(Line::new(a, b)) {
             let t = hit.segment_t.clamp(0.0, 1.0);
+            let t = if straight { t } else { polish(&c, t, a, b) };
             if !sp.closed && ((k == 0 && t < T_EPS) || (k + 1 == n && t > 1.0 - T_EPS)) {
                 continue;
             }
@@ -1215,8 +1239,9 @@ fn knife(sp: &EditSubpath, a: Point, b: Point) -> Option<Vec<EditSubpath>> {
     splits.sort_by(|p, q| q.0.cmp(&p.0).then(q.1.total_cmp(&p.1)));
     let mut cur = sp.clone();
     let (mut last_k, mut last_t) = (usize::MAX, 1.0);
-    for (k, t, straight) in splits {
-        let t = if k == last_k { t / last_t } else { t };
+    for (k, at, straight) in splits {
+        // The left piece of the last split on this segment covers 0..last_t of it: rescale onto that piece.
+        let t = if k == last_k { at / last_t } else { at };
         let ins = k + 1;
         let inserted = if straight {
             let (a0, b0) = cur.segment_ends(k)?;
@@ -1235,10 +1260,15 @@ fn knife(sp: &EditSubpath, a: Point, b: Point) -> Option<Vec<EditSubpath>> {
             }
         }
         cuts.push(ins);
-        (last_k, last_t) = (k, t);
+        // The segment's own parameter, not the rescaled one (`pen_ops.js` keeps `s.t`): a third split on the segment
+        // is rescaled by the second's place on the whole segment.
+        (last_k, last_t) = (k, at);
     }
     cuts.sort_unstable();
     cuts.dedup();
+    if cuts.is_empty() {
+        return None;
+    }
     let n = cur.knots.len();
     let (seq, bounds): (Vec<usize>, Vec<usize>) = if cur.closed {
         let c0 = cuts[0];
@@ -1275,6 +1305,29 @@ fn knife(sp: &EditSubpath, a: Point, b: Point) -> Option<Vec<EditSubpath>> {
         }
     }
     Some(pieces)
+}
+
+/// A pen layer's subpaths (params, in the layer's frame) cut by a–b on the bed, where `m` places the layer: the
+/// subpaths the cut crosses are replaced by their pieces (`kind` "bezier"), the others kept verbatim. `None` when
+/// the cut crosses nothing.
+fn cut_subpaths(subs: &[Value], m: &Affine, a: Point, b: Point) -> Option<Vec<Value>> {
+    let inverse = m.inverse();
+    let mut cut = false;
+    let mut out = Vec::new();
+    for json in subs {
+        match knife(&subpath_of(json, m), a, b) {
+            Some(pieces) => {
+                cut = true;
+                out.extend(pieces.iter().map(|p| {
+                    let mut v = subpath_json(p, &inverse, Some(json));
+                    v["kind"] = json!("bezier");
+                    v
+                }));
+            }
+            None => out.push(json.clone()),
+        }
+    }
+    cut.then_some(out)
 }
 
 // -- the shape and knife passes and what they store -----------------------------------------------------------------
@@ -1339,27 +1392,10 @@ impl Scene {
         let at = self.layer_at(&id).expect("the target is a layer");
         let mut params = self.layers[at].source.params.clone().unwrap_or_default();
         let subs = params.get("subpaths").and_then(Value::as_array).cloned().unwrap_or_default();
-        let inverse = m.inverse();
-        let mut cut = false;
-        let mut out = Vec::new();
-        for json in &subs {
-            let sp = subpath_of(json, &m);
-            match knife(&sp, a, b) {
-                Some(pieces) => {
-                    cut = true;
-                    out.extend(pieces.iter().map(|p| {
-                        let mut v = subpath_json(p, &inverse, Some(json));
-                        v["kind"] = json!("bezier");
-                        v
-                    }));
-                }
-                None => out.push(json.clone()),
-            }
-        }
-        if !cut {
+        let Some(out) = cut_subpaths(&subs, &m, a, b) else {
             self.status = "the cut crosses no line of the pen layer".to_owned();
             return;
-        }
+        };
         params.insert("subpaths".into(), Value::Array(out));
         self.call("POST", format!("/api/layers/{id}/regenerate"), json!({ "params": params }), "cut", Pick::Keep);
         self.knife.cuts += 1;
@@ -1405,5 +1441,208 @@ pub fn other_pass(ui: &mut Ui, scene: &mut Scene, pass: Option<&ToolPass>) {
     }
     if let Some(landing) = scene.pen.landing.clone() {
         paint_landing(ui, scene, &landing.bez_path_points());
+    }
+}
+
+/// The knife's cutting function (`knife`, `cut_subpaths`): the pieces together trace the shape that was cut, within
+/// 0.001 mm, and every cut end lies on the cut line.
+#[cfg(test)]
+mod knife_tests {
+    use super::*;
+    use craft_behavior::kurbo::Line;
+
+    const SHAPE_TOL: f64 = 0.001;
+    const ON_LINE: f64 = 1e-6;
+
+    fn p(x: f64, y: f64) -> Point {
+        Point::new(x, y)
+    }
+
+    /// The subpath as a fine polyline (0.00001 mm).
+    fn trace(sp: &EditSubpath) -> Vec<Point> {
+        let mut out = Vec::new();
+        craft_behavior::kurbo::flatten(sp.bez_path(), 1e-5, |el| match el {
+            craft_behavior::kurbo::PathEl::MoveTo(q) | craft_behavior::kurbo::PathEl::LineTo(q) => out.push(q),
+            craft_behavior::kurbo::PathEl::ClosePath => {
+                if let Some(first) = out.first().copied() {
+                    out.push(first);
+                }
+            }
+            _ => {}
+        });
+        out
+    }
+
+    fn to_polyline(q: Point, line: &[Point]) -> f64 {
+        line.windows(2)
+            .map(|w| {
+                let (a, b) = (w[0], w[1]);
+                let ab = b - a;
+                let len = ab.hypot2();
+                let t = if len > 0.0 { ((q - a).dot(ab) / len).clamp(0.0, 1.0) } else { 0.0 };
+                (q - (a + ab * t)).hypot()
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// Every point of `whole` lies on some piece and every point of every piece on `whole`, within SHAPE_TOL.
+    fn same_shape(whole: &EditSubpath, pieces: &[EditSubpath]) {
+        let w = trace(whole);
+        let ps: Vec<Vec<Point>> = pieces.iter().map(trace).collect();
+        for q in &w {
+            let d = ps.iter().map(|l| to_polyline(*q, l)).fold(f64::INFINITY, f64::min);
+            assert!(d < SHAPE_TOL, "the whole's point {q:?} is {d} mm from every piece");
+        }
+        for l in &ps {
+            for q in l {
+                let d = to_polyline(*q, &w);
+                assert!(d < SHAPE_TOL, "a piece's point {q:?} is {d} mm from the whole");
+            }
+        }
+    }
+
+    /// The ends of the pieces made by the cut (all of them for a closed subpath; for an open one all but its own two
+    /// ends) lie on the cut line a–b; returns how many there are.
+    fn ends_on_line(whole: &EditSubpath, pieces: &[EditSubpath], a: Point, b: Point) -> usize {
+        let own: Vec<Point> = if whole.closed { Vec::new() } else { vec![whole.knots[0].anchor, whole.knots.last().unwrap().anchor] };
+        let line = Line::new(a, b);
+        let mut n = 0;
+        for piece in pieces {
+            assert!(!piece.closed, "a piece is closed");
+            assert!(piece.knots.len() >= 2, "a piece of fewer than two anchors");
+            for end in [piece.knots[0].anchor, piece.knots.last().unwrap().anchor] {
+                if own.iter().any(|o| o.distance(end) < 1e-9) {
+                    continue;
+                }
+                let d = to_polyline(end, &[line.p0, line.p1]);
+                assert!(d < ON_LINE, "a cut end {end:?} is {d} mm off the cut line");
+                n += 1;
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn a_curved_open_path_is_cut_where_the_line_crosses_it() {
+        // An S of two smooth segments.
+        let s = EditSubpath::new(
+            vec![
+                Knot::new(p(0.0, 0.0), p(0.0, 0.0), p(30.0, -40.0), false),
+                Knot::smooth(p(50.0, 0.0), p(70.0, 40.0)),
+                Knot::new(p(100.0, 0.0), p(80.0, -40.0), p(100.0, 0.0), false),
+            ],
+            false,
+        );
+        let (a, b) = (p(-10.0, 3.0), p(110.0, -2.0));
+        assert_eq!(crossings(&s, a, b).iter().filter(|c| c.0 == 1).count(), 3, "the second segment is crossed three times");
+        let pieces = knife(&s, a, b).expect("the line crosses the S");
+        same_shape(&s, &pieces);
+        let ends = ends_on_line(&s, &pieces, a, b);
+        assert_eq!(ends, 2 * (pieces.len() - 1), "every inner end is a cut end");
+        assert!(pieces.len() >= 2);
+    }
+
+    #[test]
+    fn a_closed_curve_opens_into_two_pieces() {
+        let e = ellipse(p(20.0, 10.0), p(80.0, 50.0));
+        let (a, b) = (p(0.0, 33.0), p(100.0, 27.0));
+        let pieces = knife(&e, a, b).expect("the line crosses the ellipse");
+        assert_eq!(pieces.len(), 2, "two crossings make two pieces");
+        same_shape(&e, &pieces);
+        assert_eq!(ends_on_line(&e, &pieces, a, b), 4);
+        // Crossed once only (a line from inside), it opens into one piece starting and ending at the cut.
+        let (a, b) = (p(50.0, 30.0), p(100.0, 30.0));
+        let pieces = knife(&e, a, b).expect("the half line crosses once");
+        assert_eq!(pieces.len(), 1);
+        same_shape(&e, &pieces);
+        assert_eq!(ends_on_line(&e, &pieces, a, b), 2);
+    }
+
+    #[test]
+    fn two_crossings_on_one_segment() {
+        // One arch: a single cubic the level line crosses twice.
+        let arch = EditSubpath::new(
+            vec![Knot::new(p(0.0, 0.0), p(0.0, 0.0), p(0.0, 100.0), false), Knot::new(p(100.0, 0.0), p(100.0, 100.0), p(100.0, 0.0), false)],
+            false,
+        );
+        let (a, b) = (p(-5.0, 30.0), p(105.0, 30.0));
+        assert_eq!(crossings(&arch, a, b).len(), 2);
+        let pieces = knife(&arch, a, b).expect("two crossings");
+        assert_eq!(pieces.len(), 3);
+        same_shape(&arch, &pieces);
+        assert_eq!(ends_on_line(&arch, &pieces, a, b), 4);
+        // The same on a straight segment crossed by a line along it is no crossing; a straight one crossed twice
+        // cannot be, so a polyline zigzag stands in: three crossings, four pieces.
+        let zig = EditSubpath::new([p(0.0, 0.0), p(20.0, 40.0), p(40.0, 0.0), p(60.0, 40.0)].map(Knot::corner).to_vec(), false);
+        let (a, b) = (p(-1.0, 20.0), p(61.0, 20.0));
+        let pieces = knife(&zig, a, b).expect("three crossings");
+        assert_eq!(pieces.len(), 4);
+        same_shape(&zig, &pieces);
+        assert_eq!(ends_on_line(&zig, &pieces, a, b), 6);
+    }
+
+    #[test]
+    fn a_cut_through_an_anchor_splits_there_once() {
+        // Through a corner anchor of a polyline.
+        let v = EditSubpath::new([p(0.0, 0.0), p(50.0, 50.0), p(100.0, 0.0)].map(Knot::corner).to_vec(), false);
+        let (a, b) = (p(50.0, 80.0), p(50.0, 20.0));
+        assert_eq!(crossings(&v, a, b).len(), 1, "the anchor is one crossing, not one per segment");
+        let pieces = knife(&v, a, b).expect("the line passes the middle anchor");
+        assert_eq!(pieces.len(), 2);
+        assert_eq!(pieces[0].knots.last().unwrap().anchor, p(50.0, 50.0));
+        assert_eq!(pieces[1].knots[0].anchor, p(50.0, 50.0));
+        same_shape(&v, &pieces);
+        assert_eq!(ends_on_line(&v, &pieces, a, b), 2);
+        // Through a smooth anchor of a closed curve (the ellipse's top and bottom).
+        let e = ellipse(p(20.0, 10.0), p(80.0, 50.0));
+        let (a, b) = (p(50.0, 0.0), p(50.0, 60.0));
+        let pieces = knife(&e, a, b).expect("through two anchors");
+        assert_eq!(pieces.len(), 2);
+        assert!(pieces.iter().all(|piece| piece.knots.len() == 3), "each half keeps its own anchors, no new ones");
+        same_shape(&e, &pieces);
+        assert_eq!(ends_on_line(&e, &pieces, a, b), 4);
+        // The very ends of an open line are not cuts.
+        assert!(knife(&v, p(0.0, -10.0), p(0.0, 10.0)).is_none());
+    }
+
+    #[test]
+    fn a_placed_layer_is_cut_where_its_ink_is_and_written_back_in_its_own_frame() {
+        // A layer turned 30°, scaled 1.5 and moved; its params hold an open curve and a closed one, and a third
+        // subpath the cut misses, which must come back verbatim.
+        let m = Affine::translate((120.0, 40.0)) * Affine::rotate(30f64.to_radians()) * Affine::scale(1.5);
+        let open = json!({"anchors": [
+            {"x": 0.0, "y": 0.0, "in_handle": null, "out_handle": [10.0, 25.0], "join": "corner"},
+            {"x": 40.0, "y": 10.0, "in_handle": [-12.0, -6.0], "out_handle": [12.0, 6.0], "join": "symmetric"},
+            {"x": 70.0, "y": 0.0, "in_handle": [5.0, 20.0], "out_handle": null, "join": "corner"}], "closed": false, "kind": "bezier"});
+        let closed = subpath_json(&ellipse(p(0.0, 30.0), p(60.0, 60.0)), &Affine::IDENTITY, None);
+        let far = json!({"anchors": [{"x": 400.0, "y": 400.0}, {"x": 410.0, "y": 400.0}], "closed": false, "extra": 7});
+        let subs = vec![open.clone(), closed.clone(), far.clone()];
+        // A cut across the placed ink: from beside the layer's origin, through both curves on the bed.
+        let (a, b) = (m * p(35.0, -20.0), m * p(25.0, 80.0));
+        let out = cut_subpaths(&subs, &m, a, b).expect("the cut crosses the placed curves");
+        assert_eq!(out.last(), Some(&far), "the subpath the cut misses is written back verbatim");
+        assert!(out[..out.len() - 1].iter().all(|v| v["kind"] == json!("bezier") && v["closed"] == json!(false)));
+        // The open curve's pieces come first, then the closed curve's, as their wholes were listed.
+        let (whole_open, whole_closed) = (subpath_of(&open, &m), subpath_of(&closed, &m));
+        let n_open = knife(&whole_open, a, b).expect("the cut crosses the open curve").len();
+        let pieces: Vec<EditSubpath> = out[..out.len() - 1].iter().map(|v| subpath_of(v, &m)).collect();
+        let (from_open, from_closed) = pieces.split_at(n_open);
+        assert!(!from_closed.is_empty(), "the cut crosses the closed curve");
+        same_shape(&whole_open, from_open);
+        same_shape(&whole_closed, from_closed);
+        assert_eq!(ends_on_line(&whole_open, from_open, a, b), 2 * (from_open.len() - 1));
+        assert_eq!(ends_on_line(&whole_closed, from_closed, a, b), 2 * from_closed.len());
+        // Written in the layer's own frame: the cut ends lie on the cut line taken back through the placement.
+        let local = (m.inverse() * a, m.inverse() * b);
+        let cut_ends = out[..out.len() - 1]
+            .iter()
+            .flat_map(|v| {
+                let an = v["anchors"].as_array().unwrap();
+                [an[0].clone(), an[an.len() - 1].clone()]
+            })
+            .map(|an| p(an["x"].as_f64().unwrap(), an["y"].as_f64().unwrap()))
+            .filter(|q| to_polyline(*q, &[local.0, local.1]) < ON_LINE)
+            .count();
+        assert_eq!(cut_ends, 2 * (from_open.len() - 1) + 2 * from_closed.len(), "a cut end in the layer's frame is off the cut line");
     }
 }
