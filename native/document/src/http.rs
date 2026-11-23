@@ -21,6 +21,16 @@ pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
         // Document mode only: the gallery's asset as a layer, its paths in the body (the app reads the record).
         ("POST", ["gallery", "insert"]) => json!({ "op": "insert_gallery_asset", "name": get("name"), "paths": get("paths") }),
         ("POST", ["layers", "order"]) => json!({ "op": "reorder_layers", "ids": get("ids") }),
+        // The Fill tool (the engine's route, its body as is) and versions (the native document's own routes).
+        ("POST", ["layers", "fill"]) => {
+            let mut op = body.as_object().cloned().unwrap_or_default();
+            op.insert("op".into(), json!("add_fill_layer"));
+            Value::Object(op)
+        }
+        ("POST", ["versions"]) => json!({ "op": "keep_version", "name": get("name") }),
+        ("POST", ["versions", "list"]) => json!({ "op": "versions" }),
+        ("POST", ["versions", id, "restore"]) => json!({ "op": "restore_version", "id": id }),
+        ("DELETE", ["versions", id]) => json!({ "op": "delete_version", "id": id }),
         ("POST", ["layers", id, "regenerate"]) => json!({ "op": "regenerate", "id": id, "params": get("params"), "coalesce": get("coalesce") }),
         ("POST", ["layers", id, "shape_op"]) => json!({ "op": "append_shape_op", "id": id, "shape": get("op") }),
         ("POST", ["layers", id, "duplicate"]) => json!({ "op": "duplicate_layer", "id": id }),

@@ -3746,6 +3746,11 @@ def step_library(run):
     return (f"engine star shown; native star, preset `Check hexagon`, apply (one step, one use, undo/redo) all in the engine's "
             f"/api/module-library; polygon saved to the gallery and listed by the engine, the engine's asset shown here; preview "
             f"{state['library']['gallery']['preview']['lines']} lines; added centred on the guide in one step, undone; {ready} identifier pictures")
+def step_tools(run):
+    """Fill, occlusion on the canvas, versions, the Pen's modes, Draw's brushes, Finder (`check_tools.py`)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_tools
+    return check_tools.step_tools(run, globals())
 
 
 DOCUMENT_STEPS = {
@@ -3757,7 +3762,8 @@ DOCUMENT_STEPS = {
                                      ("14f bench: Territory live, Gesture Studies through the door", step_bench),
                                      ("14g pens: editor, a pen on two layers, registration, save and reopen", step_pens),
                                      ("14h library and gallery: stars, presets, apply, save, preview, insert", step_library),
-                                     ("14i animation: animate, scrub, keys, play, a group, save, un-animate", step_animation)],
+                                     ("14i animation: animate, scrub, keys, play, a group, save, un-animate", step_animation),
+                                     ("14j tools: fill, occlusion, versions, pen modes, brushes, Finder", step_tools)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
                                 ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets)],

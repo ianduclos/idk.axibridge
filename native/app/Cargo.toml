@@ -27,6 +27,13 @@ axibridge-engine = { path = "../engine" }
 
 # The engine's release profile (native/engine/Cargo.toml): a dependency does not bring its own,
 # and the parity harness proves the engine under exactly these settings (`AXENGINE_BUILD=app`).
+# Opening a document from Finder (`src/finder.rs`): an Open Documents Apple Event handler, at the
+# versions winit already brings in (Cargo.lock), with only the classes used.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSNotification", "NSObject", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"] }
+
 [profile.release]
 opt-level = 3
 debug = 1

@@ -11,15 +11,14 @@ use crate::model::id_of;
 use crate::ops::{Applied, Coalesce, Document};
 
 /// Every operation name `apply` accepts.
-pub const OPS: [&str; 41] = [
-    "keep_gesture_study_group", "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets", "duplicate_layer",
-    "duplicate_targets", "group_targets", "ungroup_targets", "transform_targets", "patch_group", "reorder_layers",
-    "reparent_targets", "update_project", "append_shape_op", "assign_pen", "undo", "redo", "noop",
+pub const OPS: [&str; 35] = [
+    "add_fill_layer", "keep_gesture_study_group", "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets",
+    "duplicate_layer", "duplicate_targets", "group_targets", "ungroup_targets", "transform_targets", "patch_group", "reorder_layers",
+    "reparent_targets", "update_project", "append_shape_op", "assign_pen", "insert_gallery_asset", "undo", "redo", "noop",
     "animate_layer", "unanimate_layer", "add_chain_keyframe", "remove_chain_keyframe", "reorder_chain_keyframes", "set_tween_params",
     // the tray (ops::staging)
     "capture_to_staging", "rename_capture_group", "delete_capture_group", "duplicate_capture_group", "reorder_capture_groups",
     "rebake_capture_group", "insert_staged_sheet",
-    "reparent_targets", "update_project", "append_shape_op", "assign_pen", "insert_gallery_asset", "undo", "redo", "noop",
 ];
 
 /// `"@N"` / `"@gN"` references replaced by ids, everywhere in `v`.
@@ -67,6 +66,9 @@ fn targets(op: &Value) -> Result<Vec<Target>, String> {
 pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
     let op = bind(doc, op);
     let name = s(&op, "op")?;
+    if let Some(done) = crate::version_ops::apply(doc, name, &op) {
+        return done;
+    }
     match name {
         "patch_layer" => doc.patch_layer(s(&op, "id")?, &obj(&op, "patch")?),
         "regenerate" => {
@@ -91,6 +93,7 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
         "reparent_targets" => doc.reparent_targets(&targets(&op)?, op.get("parent_id").and_then(Value::as_str), op.get("before_id").and_then(Value::as_str)),
         "update_project" => doc.update_project(&obj(&op, "patch")?),
         "append_shape_op" => doc.append_shape_op(s(&op, "id")?, op.get("shape").ok_or("`shape`: a shape op object is required")?),
+        "add_fill_layer" => doc.add_fill_layer(&op),
         "assign_pen" => doc.assign_pen(&strings(&op, "ids")?, op.get("pen_id").and_then(Value::as_str)),
         "animate_layer" => doc.animate_layer(s(&op, "id")?),
         "unanimate_layer" => doc.unanimate_layer(s(&op, "id")?),
@@ -109,7 +112,7 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
         "rebake_capture_group" => doc.rebake_capture_group(s(&op, "group_id")?),
         "insert_staged_sheet" => doc.insert_staged_sheet(s(&op, "group_id")?, op.get("sheet_id").and_then(Value::as_str)),
         "noop" => Ok(Applied { what: "noop", select: None, answer: Value::Null }),
-        other => Err(format!("unknown op `{other}` (ops: {})", OPS.join(", "))),
+        other => Err(format!("unknown op `{other}` (ops: {}, keep_version, restore_version, delete_version, versions)", OPS.join(", "))),
     }
 }
 

@@ -72,15 +72,18 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Every method the channel answers; anything else is an error reply that names these.
-const METHODS: [&str; 30] = [
+const METHODS: [&str; 35] = [
     "app.bench",
     "app.command",
+    "app.open_urls",
     "app.quit",
     "app.window",
     "doc.apply",
     "doc.catalog",
     "doc.export",
+    "doc.delete_version",
     "doc.file",
+    "doc.keep_version",
     "doc.log",
     "doc.new",
     "doc.open",
@@ -88,12 +91,14 @@ const METHODS: [&str; 30] = [
     "doc.plot_request",
     "doc.request",
     "doc.resolved",
+    "doc.restore_version",
     "doc.save",
     "doc.save_as",
     "doc.sheet",
     "doc.sheet_request",
     "doc.state",
     "doc.timeline",
+    "doc.versions",
     "methods",
     "ui.click",
     "ui.inspect",
@@ -269,7 +274,7 @@ impl Control {
             return Reply::from_result(Err(format!("unknown method `{method}` (methods: {})", METHODS.join(", "))));
         }
         match method {
-            "methods" => Reply::from_result(Ok(json!(METHODS))),
+            "methods" => Reply::from_result(Ok(json!(METHODS.as_slice()))),
             // The window's own close path, so the project is checkpointed and an owned engine stopped.
             "app.quit" => {
                 WindowHost::of(ctx).act(ViewportId::ROOT, WindowAction::Close);
@@ -325,6 +330,16 @@ impl Control {
                 Reply::from_result(Ok(json!({ "motion": motion, "frames": frames })))
             }
             "app.window" => Reply::from_result(window(ctx, &request.params)),
+            // Documents as Finder hands them over: through the application delegate's `application:openURLs:` (`finder.rs`).
+            "app.open_urls" => {
+                let paths: Vec<String> = request.params.get("paths").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p.as_str().map(String::from)).collect();
+                #[cfg(target_os = "macos")]
+                let done = crate::finder::simulate(&paths).map(|_| json!({ "sent": paths.len() }));
+                #[cfg(not(target_os = "macos"))]
+                let done: Result<Value, String> = Err("macOS only".into());
+                ctx.request_repaint();
+                Reply::from_result(done)
+            }
             m if m.starts_with("doc.") => {
                 let Some(doc) = self.doc.as_ref() else {
                     return Reply::from_result(Err(format!("`{m}`: the window is in engine mode; use the engine's HTTP API")));
@@ -522,6 +537,12 @@ fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value
             Ok(json!({ "ready": true, "rev": rev, "exact": exact, "layers": layers, "bed": { "width": resolved.bed.width, "height": resolved.bed.height } }))
         }
         "doc.apply" => doc.apply(params.clone()),
+        // File > Versions… for agents (`version_ops.rs`): the lists, keep (a name), restore and delete (an id).
+        "doc.versions" | "doc.keep_version" | "doc.restore_version" | "doc.delete_version" => {
+            let mut op = params.as_object().cloned().unwrap_or_default();
+            op.insert("op".into(), json!(&method[4..]));
+            doc.apply(Value::Object(op)).map(|done| done.get("answer").cloned().unwrap_or(Value::Null))
+        }
         "doc.request" => {
             let method = params.get("method").and_then(Value::as_str).unwrap_or("GET").to_ascii_uppercase();
             let path = params.get("path").and_then(Value::as_str).ok_or("`path` is required")?;

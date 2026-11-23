@@ -49,6 +49,15 @@ Every tool takes `target`:
   file yet must be saved under a name first), `recover` (a recovery point,
   offered when it opens again) or `discard`. They map onto the control
   channel's `doc.save`, `doc.save_as`, `doc.open`, `doc.new` and `doc.file`.
+  The Fill tool and versions (branch native/tools) go through `call_api` on
+  `native` too: `POST /api/layers/fill` (the engine's body: `point`, `gap_mm`,
+  `detail`, `fill_effect`, `outline`, optional `revision`; the document finds
+  the face in its exact drawing), and the document's own version routes, which
+  the engine does not have: `POST /api/versions {name}` keeps this version,
+  `POST /api/versions/list` lists named and dated versions, `POST
+  /api/versions/{id}/restore` restores one (one undo step), `DELETE
+  /api/versions/{id}` deletes a named one. The control channel names them
+  `doc.versions`, `doc.keep_version`, `doc.restore_version`, `doc.delete_version`.
   Not on `native`: `try_generator` / `try_effects` (they need the engine's
   preview endpoints), the timeline `t`, and everything that moves the machine
   (refused, and there is no route to one: the native document has no

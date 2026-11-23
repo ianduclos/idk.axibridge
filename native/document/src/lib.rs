@@ -47,6 +47,7 @@ pub mod versions;
 // Sheets, the tray and output files (native/app/RESULTS-sheets.md).
 pub mod export;
 pub mod sheets;
+pub mod version_ops;
 
 pub use ops::{Applied, Coalesce, Document};
 /// Pens: the library, `pens_used`, and the library file (`ops::pens`).

@@ -22,6 +22,9 @@ mod control;
 mod edits;
 mod engine;
 mod file;
+#[cfg(target_os = "macos")]
+mod finder;
+mod fill;
 mod form;
 mod gallery;
 mod inspector;
@@ -30,8 +33,10 @@ mod layers;
 mod library;
 mod lines;
 mod local;
+mod occlusion;
 mod ops;
 mod pen;
+mod pen_modes;
 mod pens;
 mod plotting;
 mod prompt;
@@ -39,6 +44,8 @@ mod server;
 mod timeline;
 mod output;
 mod sheets;
+mod tool_options;
+mod versions;
 
 use craft::layers::ui::options::LayersSettings;
 use craft::theme::ModeChoice;
@@ -157,6 +164,9 @@ pub enum AppCmd {
     /// Document mode: the selected layer's drawing (or the open bench's) kept in the gallery.
     #[command(label = "Save to Gallery…")]
     SaveToGallery,
+    /// Document mode: File > Versions… (`versions.rs`): keep, list, restore and delete versions of the document.
+    #[command(label = "Versions…")]
+    Versions,
     /// Opens a bench: the selected layer's when it was kept from one, else the one named by the `bench`
     /// parameter (`territory`, `gesture_studies`), else Territory.
     #[command(label = "Open in Bench", default = "Cmd+B")]
@@ -191,9 +201,20 @@ pub enum AppCmd {
     /// Rectangles and ellipses bite out of the selected pen, brush or shape layer instead of adding (E in the tool).
     #[command(label = "Shapes Subtract", icon = "minus", kind = "toggle")]
     ToolSubtract,
+    /// The Fill tool: a click inside a face bounded by the visible lines makes it a filled pen layer (`fill.rs`).
+    #[command(label = "Fill", icon = "paint_bucket", kind = "tool", default = "G")]
+    ToolFill,
     /// The Pen's draft closes and is stored, wherever the pointer is (Shift+Enter does the same while drawing).
     #[command(label = "Close Path", default = "C")]
     ToolClosePath,
+}
+
+/// `ui.inspect`'s `canvas.tool.finder`: the open-from-Finder delegate (`finder.rs`).
+fn finder_report() -> Value {
+    #[cfg(target_os = "macos")]
+    return finder::report();
+    #[cfg(not(target_os = "macos"))]
+    Value::Null
 }
 
 /// Everything the window's panels and bars read and edit.
@@ -291,6 +312,12 @@ struct Scene {
     modlib: library::LibraryUi,
     /// The line-asset gallery (`CONFIG_DIR/gallery/`) and its dialogs (`gallery.rs`).
     gallery: gallery::GalleryUi,
+    /// The Fill tool (`fill.rs`), and File > Versions… while it is open (`versions.rs`).
+    fill: fill::FillState,
+    versions: Option<versions::VersionsDialog>,
+    versions_wanted: bool,
+    /// The Pen's mode and Draw's brush (`pen_modes.rs`).
+    modes: pen_modes::Modes,
 }
 
 impl Scene {
@@ -448,7 +475,8 @@ impl Scene {
             _ => "",
         };
         let tool = json!({ "name": self.tool.word(), "shape": shape, "subtract": self.subtract, "repeat": self.repeat, "pen": self.pen.report(),
-                           "draft": self.pen.draft_len(), "strokes": self.draw.stored, "shapes": self.shape.stored, "cuts": self.knife.cuts });
+                           "draft": self.pen.draft_len(), "strokes": self.draw.stored, "shapes": self.shape.stored, "cuts": self.knife.cuts,
+                           "fill": self.fill.report(), "versions": self.versions.as_ref().map(versions::VersionsDialog::report), "occlusion": self.occlusion_report(), "finder": finder_report() });
         json!({ "view": view, "box": corners, "hover": hover, "moving": edit.moving(), "hit_us": edit.hit_micros, "lines": lines, "tool": tool })
     }
 
@@ -647,7 +675,6 @@ impl ShellApp for App {
         }
         commands = commands.state(AppCmd::Ungroup, on(group)).state(AppCmd::NewLayer, on(matches!(self.phase, Phase::Ready(_))));
         let document = matches!(&self.phase, Phase::Ready(state) if state.scene.is_document());
-        commands = commands.state(AppCmd::Plot, on(document)).state(AppCmd::Pens, on(document));
         let anim = match &self.phase {
             Phase::Ready(state) => timeline::commands(&state.scene),
             _ => [false; 3],
@@ -659,6 +686,7 @@ impl ShellApp for App {
         for command in [AppCmd::ModuleLibrary, AppCmd::Gallery, AppCmd::SaveToGallery] {
             commands = commands.state(command, on(document));
         }
+        commands = commands.state(AppCmd::Plot, on(document)).state(AppCmd::Pens, on(document)).state(AppCmd::Versions, on(document));
         let (tool, repeat, subtract) = match &self.phase {
             Phase::Ready(state) => (state.scene.tool, state.scene.repeat, state.scene.subtract),
             _ => (pen::Tool::Select, false, false),
@@ -723,6 +751,8 @@ impl ShellApp for App {
                 Some(AppCmd::ToolEllipse) => scene.set_tool(pen::Tool::Shape(pen::ShapeKind::Ellipse)),
                 Some(AppCmd::ToolLine) => scene.set_tool(pen::Tool::Shape(pen::ShapeKind::Line)),
                 Some(AppCmd::ToolKnife) => scene.set_tool(pen::Tool::Knife),
+                Some(AppCmd::ToolFill) => scene.set_tool(pen::Tool::Fill),
+                Some(AppCmd::Versions) => scene.versions_wanted = true,
                 Some(AppCmd::ToolClosePath) => {
                     let _ = scene.close_draft();
                 }
@@ -842,6 +872,11 @@ impl ShellApp for App {
                 state.scene.pens_tick(ui.ctx());
                 state.scene.receive();
                 state.scene.pen_flush(ui.ctx());
+                state.scene.brush_tick();
+                #[cfg(target_os = "macos")]
+                if let Some(path) = finder::take().pop() {
+                    state.scene.replace(file::Replace::Path(path));
+                }
                 if let Some(name) = self.open.take() {
                     state.scene.worker.change(Change::Open(name));
                 }
@@ -882,6 +917,7 @@ impl ShellApp for App {
                 library::show(ui, &mut state.scene);
                 gallery::show(ui, &mut state.scene);
                 gallery::show_save(ui, &mut state.scene);
+                versions::show(ui, &mut state.scene);
                 state.scene.sync_when_idle(ui.ctx());
                 state.scene.store_when_released(ui.ctx());
                 // An Open panel needs no parent window; it shows free-standing on macOS.
@@ -1033,7 +1069,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
     let library = [AppCmd::ModuleLibrary, AppCmd::Gallery, AppCmd::SaveToGallery].map(|command| item(command.into()));
     let group = [AppCmd::Group, AppCmd::Ungroup].map(|command| item(command.into()));
     let animate = [AppCmd::Animate, AppCmd::AddKeyframe, AppCmd::Unanimate].map(|command| item(command.into()));
-    let tools = [AppCmd::ToolSelect, AppCmd::ToolPen, AppCmd::ToolDraw, AppCmd::ToolRect, AppCmd::ToolEllipse, AppCmd::ToolLine, AppCmd::ToolKnife, AppCmd::ToolClosePath]
+    let tools = [AppCmd::ToolSelect, AppCmd::ToolPen, AppCmd::ToolDraw, AppCmd::ToolRect, AppCmd::ToolEllipse, AppCmd::ToolLine, AppCmd::ToolKnife, AppCmd::ToolFill, AppCmd::ToolClosePath]
         .map(|command| item(command.into()));
     let clip = [EditCommands::Cut, EditCommands::Copy, EditCommands::Paste].map(|command| item(command.into()));
     let zoom = [ViewCommands::ZoomIn, ViewCommands::ZoomOut, ViewCommands::FitOnScreen, ViewCommands::PrintSize].map(|command| item(command.into()));
@@ -1055,6 +1091,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
                 Node::Separator,
                 item(AppCmd::Plot.into()),
                 item(AppCmd::Pens.into()),
+                item(AppCmd::Versions.into()),
                 item(AppCmd::Sheets.into()),
                 Node::submenu(
                     "Export",
@@ -1137,7 +1174,7 @@ impl DockPanels<Panel> for Scene {
 }
 
 /// Each tool command and the tool it selects.
-const TOOLS: [(AppCmd, pen::Tool); 7] = [
+const TOOLS: [(AppCmd, pen::Tool); 8] = [
     (AppCmd::ToolSelect, pen::Tool::Select),
     (AppCmd::ToolPen, pen::Tool::Pen),
     (AppCmd::ToolDraw, pen::Tool::Draw),
@@ -1145,6 +1182,7 @@ const TOOLS: [(AppCmd, pen::Tool); 7] = [
     (AppCmd::ToolEllipse, pen::Tool::Shape(pen::ShapeKind::Ellipse)),
     (AppCmd::ToolLine, pen::Tool::Shape(pen::ShapeKind::Line)),
     (AppCmd::ToolKnife, pen::Tool::Knife),
+    (AppCmd::ToolFill, pen::Tool::Fill),
 ];
 
 /// The canvas's tools: Select, Pen, Draw, the shapes and the knife, and under them the Pen's Repeat toggle. A click runs the tool's command,
@@ -1167,6 +1205,7 @@ fn tool_rail(ui: &mut Ui, scene: &mut Scene) {
             ],
         ),
         ToolSlot::ending_group(4, vec![RailTool::new(Tool::Knife, AppCmd::ToolKnife)]),
+        ToolSlot::ending_group(5, vec![RailTool::new(Tool::Fill, AppCmd::ToolFill)]),
     ];
     let (repeat, subtract) = (scene.repeat, scene.subtract);
     let out = ToolRail::new("Tools", &slots, &scene.tool, &scene.rail_last).show_column(ui, |ui, _| {
@@ -1287,6 +1326,10 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             draw: pen::Freehand::default(),
             shape: pen::ShapeTool::default(),
             knife: pen::KnifeTool::default(),
+            fill: Default::default(),
+            versions: None,
+            versions_wanted: false,
+            modes: Default::default(),
             subtract: false,
             rail_last: craft::ui::rails::LastUsed::default(),
             plot_dialog: None,
@@ -1405,6 +1448,9 @@ fn attach(url: String, ctx: egui::Context) -> Receiver<Result<Start, String>> {
 }
 
 fn main() -> eframe::Result {
+    // An application delegate for documents opened from Finder, set when launching is about to finish (`finder.rs`).
+    #[cfg(target_os = "macos")]
+    finder::install();
     // Before any thread starts: a TERM, INT or HUP stops an engine this process starts.
     engine::stop_on_signals();
     let args: Vec<String> = std::env::args().skip(1).collect();

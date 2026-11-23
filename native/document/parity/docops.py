@@ -158,7 +158,31 @@ def build_grouped() -> P:
     return _save(s, "grouped")
 
 
+def build_fill() -> P:
+    """Pen layers whose lines bound faces for the Fill tool: a square, a ring (a square with a square hole), a circle
+    of four arcs, and an open square with a 1 mm gap in its top edge (closed by Gap)."""
+    if (SCR / "fixture-fill" / "project.json").exists():
+        return SCR / "fixture-fill"
+    s = _fresh_session()
+    k = 0.5522847498 * 15
+    corner = lambda x, y: {"x": x, "y": y, "in_handle": None, "out_handle": None}  # noqa: E731
+    sq = lambda x, y, w: {"anchors": [corner(x, y), corner(x + w, y), corner(x + w, y + w), corner(x, y + w)], "closed": True}  # noqa: E731
+    circle = {"anchors": [
+        {"x": 200.0, "y": 35.0, "in_handle": [-k, 0.0], "out_handle": [k, 0.0]},
+        {"x": 215.0, "y": 50.0, "in_handle": [0.0, -k], "out_handle": [0.0, k]},
+        {"x": 200.0, "y": 65.0, "in_handle": [k, 0.0], "out_handle": [-k, 0.0]},
+        {"x": 185.0, "y": 50.0, "in_handle": [0.0, k], "out_handle": [0.0, -k]}], "closed": True}
+    opened = {"anchors": [corner(161.0, 120.0), corner(200.0, 120.0), corner(200.0, 160.0), corner(160.0, 160.0), corner(160.0, 120.0)], "closed": False}
+    s.add_generated_layer("pen", {"subpaths": [sq(20.0, 20.0, 50.0)]})
+    s.add_generated_layer("pen", {"subpaths": [sq(90.0, 20.0, 60.0), sq(110.0, 40.0, 20.0)]})
+    s.add_generated_layer("pen", {"subpaths": [circle]})
+    s.add_generated_layer("pen", {"subpaths": [opened]})
+    return _save(s, "fill")
+
+
 def fixture(name: str) -> P:
+    if name == "fill":
+        return build_fill()
     if name == "family":
         return build_family()
     if name == "grouped":
@@ -241,6 +265,9 @@ def py_apply(s, op):
         from axibridge.model import Path
         paths = [Path(points=[tuple(pt) for pt in q["points"]], filled=q.get("filled", False)) for q in op["paths"]]
         return s.insert_gallery_asset(op["name"], paths)
+    if name == "add_fill_layer":
+        return s.add_fill_layer(point=tuple(op["point"]), revision=op.get("revision", s.edit_rev), gap_mm=op.get("gap_mm", 0.0),
+                                detail=op.get("detail", 1.0), fill_effect=op.get("fill_effect"), outline=op.get("outline", True))
     if name == "update_project":
         from axibridge.api import ProjectPatch
         return s.update_project(ProjectPatch.model_validate(op["patch"]).model_dump(exclude_none=True))
@@ -341,8 +368,16 @@ def canonical(step: dict) -> dict:
     return {k: walk(v) for k, v in step.items()}
 
 
+#: Scripts compared within a tolerance (mm) instead of bit for bit, and why. The Fill tool's curve fit sums in order
+#: where numpy sums pairwise, so a fitted handle can differ in its last bits (seen: 1.6e-14 mm); Ian's ruling allows
+#: under 0.05 mm. In these scripts the fitted layers' geometry and resolve hashes are set aside (their params are
+#: compared within the tolerance); every other layer, and every structural field, is still compared bit for bit.
+TOLERANT = {"fill-face": 1e-6}
+TOLERANCE = 0.0
+
+
 def diff(a, b, path="") -> str | None:
-    """The first difference between two JSON values, types strict (int / float / bool)."""
+    """The first difference between two JSON values, types strict (int / float / bool); floats within TOLERANCE."""
     if type(a) is not type(b):
         return f"{path or '/'}: {type(a).__name__} {a!r:.80} vs {type(b).__name__} {b!r:.80}"
     if isinstance(a, dict):
@@ -361,6 +396,8 @@ def diff(a, b, path="") -> str | None:
             d = diff(x, y, f"{path}[{i}]")
             if d:
                 return d
+        return None
+    if isinstance(a, float) and TOLERANCE and abs(a - b) <= TOLERANCE:
         return None
     if a != b and not (isinstance(a, float) and a != a and b != b):
         return f"{path or '/'}: {a!r:.80} vs {b!r:.80}"
@@ -397,6 +434,8 @@ def compare(py: list, rs: list) -> list[str]:
         # source_geometry when it resolves; the document never stores it (the engine
         # materialises at every resolve). The resolved drawing below covers it.
         tweens = {l["id"] for l in p["project"]["layers"] if l["source"]["type"] == "tween"}
+        fitted = {l["id"] for l in p["project"]["layers"] if l["name"] == "Found face"} if TOLERANCE else set()
+        tweens |= fitted
         strip = lambda g: {k: v for k, v in g.items() if k not in tweens}  # noqa: E731
         d = diff(strip(p["geometry"]), strip(r["geometry"]), "geometry")
         if d:
@@ -407,7 +446,8 @@ def compare(py: list, rs: list) -> list[str]:
             elif "unsupported" in r["resolved"]:
                 problems.append(f"{where}: rust cannot resolve: {r['resolved']['unsupported']}")
             else:
-                d = diff(p["resolved"], r["resolved"], "resolved")
+                aside = lambda g: {k: v for k, v in g.items() if k not in fitted}  # noqa: E731
+                d = diff(aside(p["resolved"]), aside(r["resolved"]), "resolved")
                 if d:
                     problems.append(f"{where}: {d}")
         if problems:
@@ -615,6 +655,18 @@ SCRIPTS: dict[str, tuple[str, list]] = {
         {"op": "patch_layer", "id": "@-1", "patch": {"transform": MOVE}},
         {"op": "undo"},
     ]),
+    # the native Fill tool: faces found among the resolved lines, frozen as styled pen layers
+    "fill-face": ("fill", [
+        {"op": "add_fill_layer", "point": [30.5, 30.25], "fill_effect": "hatch_fill"},
+        {"op": "add_fill_layer", "point": [95.5, 25.25], "fill_effect": "offset_fill", "outline": False},
+        {"op": "add_fill_layer", "point": [120.5, 50.25]},                                   # inside the hole: the hole
+        {"op": "add_fill_layer", "point": [200.5, 50.25], "detail": 0.4},
+        {"op": "add_fill_layer", "point": [5.5, 5.25]},                                      # outside every face: refused
+        {"op": "add_fill_layer", "point": [30.5, 30.25], "fill_effect": None, "outline": False},  # both off: refused
+        {"op": "add_fill_layer", "point": [180.5, 140.25]},                                  # the open square: no face
+        {"op": "add_fill_layer", "point": [180.5, 140.25], "gap_mm": 1.5, "fill_effect": "hatch_fill"},  # bridged
+        {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
+    ]),
     # the synthetic family: animation keys, nested groups, an occluder, a region
     "family-patch": ("family", [
         {"op": "patch_layer", "id": "@4", "patch": {"transform": MOVE}},       # the tween: keys move
@@ -760,6 +812,8 @@ def build_axdoc():
 
 
 def run_one(name: str, fixture_name: str, ops: list, resolve: bool = True) -> bool:
+    global TOLERANCE
+    TOLERANCE = TOLERANT.get(name, 0.0)
     folder = fixture(fixture_name)
     py = run_python(folder, ops, resolve)
     rs = run_rust(folder, ops, resolve)
@@ -767,7 +821,7 @@ def run_one(name: str, fixture_name: str, ops: list, resolve: bool = True) -> bo
     problems = compare(py, rs)
     refused = sum(1 for s in py[1:] if not s["ok"])
     skipped = len(SKIPPED) - before
-    status = "PASS" if not problems else "FAIL"
+    status = ("PASS" if not problems else "FAIL") + (f" (within {TOLERANCE} mm)" if TOLERANCE else "")
     note = f", {skipped} resolves not comparable (engine gap: tweens in a grouped project)" if skipped else ""
     print(f"{status} {name:24s} {fixture_name:10s} {len(ops):3d} steps ({refused} refused on both sides{note})")
     for p in problems[:5]:
