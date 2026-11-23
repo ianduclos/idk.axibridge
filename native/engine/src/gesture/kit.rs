@@ -9,9 +9,9 @@
 //! naming any other module answers "not ported" before anything is drawn, so the caller keeps the
 //! Python door for it.
 //!
-//! Marks and inks carry only what reaches the drawing: points, the `age` channel the trail
-//! gallery reads, a mark's role and its part. The kit's other channels and meta (hand logs,
-//! fit records, library use) never change a coordinate.
+//! Marks and inks carry only what reaches the drawing: points, the channels a stage wrote (the
+//! `age` channel the trail gallery reads, r / phi / W / M for the nib), a mark's role and its
+//! part. The kit's meta (hand logs, fit records, library use) never changes a coordinate.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -35,8 +35,8 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 const PORTED: &[(&str, &[&str])] = &[
     ("arranger", &["single"]),
     ("voice", &["hand", "drift", "belt", "trail_brood"]),
-    ("modulator", &[]),
-    ("renderer", &["wire", "trail_gallery"]),
+    ("modulator", &["wire", "constant", "timing", "field"]),
+    ("renderer", &["wire", "trail_gallery", "nib"]),
 ];
 
 // ---------------------------------------------------------------------------
@@ -435,6 +435,9 @@ pub fn unported(recipe: &Value) -> Option<String> {
         if let Some(Value::Array(ms)) = p.get("modulators") {
             for m in ms {
                 if let Some(id) = id_of(m) {
+                    if let Some(why) = m.as_object().and_then(|o| super::kitnib::unported_params(&id, o)) {
+                        return Some(why);
+                    }
                     named.push(("modulator", id));
                 }
             }
@@ -498,6 +501,51 @@ pub struct Mark {
     /// meta "role" ("mother", "larva"), else None
     pub role: Option<&'static str>,
     pub part: usize,
+    /// every other channel a stage wrote (r, phi, W, M, tremor, ...); a required channel that is
+    /// absent holds its default (`DEFAULT_CHANNELS`), see [`Mark::chan`]
+    pub ch: std::collections::BTreeMap<String, Vec<f64>>,
+}
+
+/// `core.DEFAULT_CHANNELS`.
+pub fn default_channel(name: &str) -> Option<f64> {
+    match name {
+        "r" => Some(0.0),
+        "phi" => Some(pyfloat::radians(35.0)),
+        "W" => Some(3.5),
+        "M" => Some(9.0),
+        _ => None,
+    }
+}
+
+impl Mark {
+    pub fn new(points: Vec<Pt>) -> Mark {
+        Mark { points, age: None, role: None, part: 0, ch: Default::default() }
+    }
+
+    /// `mark[name]` for a required channel (its default when no stage wrote it), or a written one.
+    pub fn chan(&self, name: &str) -> Vec<f64> {
+        if name == "age" {
+            if let Some(a) = &self.age {
+                return a.clone();
+            }
+        }
+        match self.ch.get(name) {
+            Some(v) => v.clone(),
+            None => vec![default_channel(name).unwrap_or(f64::NAN); self.points.len()],
+        }
+    }
+
+    /// The channel names the mark carries (required ones included).
+    pub fn channel_names(&self) -> Vec<String> {
+        let mut v: Vec<String> = ["M", "W", "phi", "r"].iter().map(|s| s.to_string()).collect();
+        v.extend(self.ch.keys().cloned());
+        if self.age.is_some() {
+            v.push("age".into());
+        }
+        v.sort();
+        v.dedup();
+        v
+    }
 }
 
 /// An ink: a pen path as the renderer returns it.
@@ -512,6 +560,8 @@ pub struct Ink {
 
 /// What a stage knows (`core.Ctx`).
 pub struct Ctx<'a> {
+    pub frame: [f64; 2],
+    pub sheet_seed: i64,
     pub box_: [f64; 4],
     pub seed: i64,
     pub stage: String,
@@ -571,7 +621,8 @@ pub fn place(p: &[Pt], s: f64, off: Pt) -> Vec<Pt> {
 pub fn fitted(lines: Vec<(Vec<Pt>, Option<Vec<f64>>, Option<&'static str>)>, b: [f64; 4]) -> Vec<Mark> {
     let refs: Vec<&[Pt]> = lines.iter().map(|(p, _, _)| p.as_slice()).filter(|p| !p.is_empty()).collect();
     let (s, off) = fit(&refs, b);
-    lines.into_iter().map(|(p, age, role)| Mark { points: place(&p, s, off), age, role, part: 0 }).collect()
+    lines.into_iter().map(|(p, age, role)| Mark { points: place(&p, s, off), age, role, part: 0, ch: Default::default() })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -586,7 +637,17 @@ fn obj(v: &Value) -> &Map<String, Value> {
 fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
     let f = |k: &str| p[k].as_f64().unwrap();
     match (kind, p["id"].as_str().unwrap()) {
-        ("renderer", "wire") => 0.5 * f("pen"),
+        ("renderer", "wire") | ("renderer", "nib") => 0.5 * f("pen"),
+        ("modulator", "constant") => {
+            let o = |k: &str| p[k].as_f64().filter(|&v| v != 0.0);
+            let w = o("W").unwrap_or(0.0);
+            let m = if o("r").unwrap_or(0.0) > 1.0 { o("M").unwrap_or(0.0) } else { 0.0 };
+            0.5 * pyfloat::max(w, m)
+        }
+        ("modulator", "timing") => {
+            if f("amount") > 0.0 { 0.5 * 1.6 * f("mass_width") + 3.5 * f("pen") * f("jitter_gain") } else { 0.0 }
+        }
+        ("modulator", "field") => if f("amount") > 0.0 { 0.5 * 1.25 * 9.0 + 0.4 } else { 0.0 },
         ("renderer", "trail_gallery") => {
             0.5 * pyfloat::max(f("w1") * pyfloat::max(f("chamber"), 1.0), f("mother_w")) + 0.5 * f("pen") + 0.5
         }
@@ -627,14 +688,17 @@ pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, St
             let mut out = Vec::new();
             for (i, p) in parts.iter().enumerate() {
                 let v = obj(&p["voice"]);
-                let ctx = Ctx { box_: bx, seed: seed + i as i64, stage: "voice".into(),
+                let ctx = Ctx { frame: [w, h], sheet_seed: seed, box_: bx, seed: seed + i as i64, stage: "voice".into(),
                                 module: v["id"].as_str().unwrap().into(), lib };
                 let mut ms = super::kitmods::voice(&ctx, v)?;
                 for m in &mut ms {
                     m.part = i;
                 }
-                if !p["modulators"].as_array().unwrap().is_empty() {
-                    return Err("kit modulators are not ported".into());
+                for (j, m) in p["modulators"].as_array().unwrap().iter().enumerate() {
+                    let m = obj(m);
+                    let mctx = Ctx { frame: [w, h], sheet_seed: seed, box_: bx, seed: seed + i as i64,
+                                     stage: format!("modulator.{j}"), module: m["id"].as_str().unwrap().into(), lib };
+                    ms = super::kitnib::modulate(&mctx, m, ms)?;
                 }
                 out.extend(ms);
             }
@@ -645,7 +709,7 @@ pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, St
     let mut inks = Vec::new();
     for (i, r) in renderers.iter().enumerate() {
         let mine: Vec<&Mark> = marks.iter().filter(|m| m.part == i).collect();
-        let ctx = Ctx { box_: bx, seed: seed + i as i64, stage: "renderer".into(), module: r["id"].as_str().unwrap().into(), lib };
+        let ctx = Ctx { frame: [w, h], sheet_seed: seed, box_: bx, seed: seed + i as i64, stage: "renderer".into(), module: r["id"].as_str().unwrap().into(), lib };
         let out = super::kitmods::render(&ctx, r, &mine)?;
         inks.extend(out.into_iter().map(|k| Ink { part: i, ..k }));
     }

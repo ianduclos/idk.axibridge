@@ -7,11 +7,11 @@ use crate::geom::Pt;
 use super::regime::{self, densify, maximum, plen, polys, ring, smoothstep, split_runs, Knn, Stroke};
 use super::scipy::{self, Mode};
 
-const LANE_SPACING: f64 = 0.85;
-const LANE_COVER: f64 = 0.95;
+pub const LANE_SPACING: f64 = 0.85;
+pub const LANE_COVER: f64 = 0.95;
 const CHAIN_PXMM: f64 = 10.0;
 
-fn mass_fill(st: &Stroke) -> Stroke {
+pub fn mass_fill(st: &Stroke) -> Stroke {
     let mut f: Vec<f64> = st.r.iter().map(|&r| smoothstep((r - 1.0) / 0.25)).collect();
     if let Some(sf) = &st.fill {
         f = f.iter().zip(sf).map(|(&a, &b)| maximum(a, b)).collect();
@@ -21,7 +21,7 @@ fn mass_fill(st: &Stroke) -> Stroke {
     s
 }
 
-fn with_fill(st: &Stroke, f: &[f64]) -> Stroke {
+pub fn with_fill(st: &Stroke, f: &[f64]) -> Stroke {
     let m = mass_fill(st);
     let mf = m.fill.as_ref().unwrap();
     let mut s = st.clone();
@@ -33,7 +33,7 @@ fn with_fill(st: &Stroke, f: &[f64]) -> Stroke {
 }
 
 /// `ideal_ink(G, runs, pen)`.
-fn ideal_ink(g: &Option<Geom>, runs: &[Vec<Pt>], pen: f64) -> Result<Option<Geom>, String> {
+pub fn ideal_ink(g: &Option<Geom>, runs: &[Vec<Pt>], pen: f64) -> Result<Option<Geom>, String> {
     let b16 = Buffer { quad_segs: 16, ..Buffer::METHOD };
     let mut parts = Vec::new();
     if let Some(gg) = g.as_ref().filter(|g| !g.is_empty()) {
@@ -49,25 +49,25 @@ fn ideal_ink(g: &Option<Geom>, runs: &[Vec<Pt>], pen: f64) -> Result<Option<Geom
     Ok(if parts.is_empty() { None } else { Some(poly::unary_union(parts.iter())?) })
 }
 
-struct Frame {
-    p: Vec<Pt>,
-    a: Vec<f64>,
-    u: Vec<Pt>,
-    t: Vec<Pt>,
-    n: Vec<Pt>,
-    h: Vec<f64>,
-    f: Vec<f64>,
-    closed: bool,
+pub struct Frame {
+    pub p: Vec<Pt>,
+    pub a: Vec<f64>,
+    pub u: Vec<Pt>,
+    pub t: Vec<Pt>,
+    pub n: Vec<Pt>,
+    pub h: Vec<f64>,
+    pub f: Vec<f64>,
+    pub closed: bool,
 }
 
-fn gradient_pts(p: &[Pt]) -> Vec<Pt> {
+pub fn gradient_pts(p: &[Pt]) -> Vec<Pt> {
     let xs: Vec<f64> = p.iter().map(|q| q.0).collect();
     let ys: Vec<f64> = p.iter().map(|q| q.1).collect();
     super::npmath::gradient(&xs).into_iter().zip(super::npmath::gradient(&ys)).collect()
 }
 
 /// `_centre_frame(st, pen)`.
-fn centre_frame(st: &Stroke, pen: f64) -> Option<Frame> {
+pub fn centre_frame(st: &Stroke, pen: f64) -> Option<Frame> {
     let pr = regime::prep(st, pen);
     let p = pr.q.points.clone();
     if p.len() < 3 {
@@ -99,7 +99,7 @@ fn centre_frame(st: &Stroke, pen: f64) -> Option<Frame> {
 }
 
 /// `_runs(mask, closed)`.
-fn runs(mask: &[bool], closed: bool) -> Vec<Vec<usize>> {
+pub fn runs(mask: &[bool], closed: bool) -> Vec<Vec<usize>> {
     let idx: Vec<usize> = (0..mask.len()).filter(|&i| mask[i]).collect();
     if idx.is_empty() {
         return vec![];
@@ -121,7 +121,7 @@ fn runs(mask: &[bool], closed: bool) -> Vec<Vec<usize>> {
 }
 
 /// `_clip(paths, region, min_len)`.
-fn clip_paths(paths: Vec<Vec<Pt>>, region: &mut Geom, min_len: f64) -> Result<Vec<Vec<Pt>>, String> {
+pub fn clip_paths(paths: Vec<Vec<Pt>>, region: &mut Geom, min_len: f64) -> Result<Vec<Vec<Pt>>, String> {
     if region.is_empty() {
         return Ok(vec![]);
     }
@@ -173,7 +173,7 @@ fn coverage_mask(paths: &[Vec<Pt>], pen: f64, bx: (f64, f64, f64, f64), pxmm: f6
     (m, h, w)
 }
 
-fn dist(a: Pt, b: Pt) -> f64 {
+pub fn dist(a: Pt, b: Pt) -> f64 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     (dx * dx + dy * dy).sqrt()
 }
@@ -269,7 +269,7 @@ fn chain(paths: Vec<Vec<Pt>>, pen: f64, cover: &[Vec<Pt>]) -> Vec<Vec<Pt>> {
 }
 
 /// `_lanes_c(fr, pen)`.
-fn lanes_c(fr: &Frame, pen: f64) -> Vec<Vec<Pt>> {
+pub fn lanes_c(fr: &Frame, pen: f64) -> Vec<Vec<Pt>> {
     let sp = LANE_SPACING * pen;
     let cov = LANE_COVER * pen;
     let live: Vec<bool> = fr.f.iter().map(|&f| f < 0.95).collect();
@@ -298,7 +298,7 @@ fn lanes_c(fr: &Frame, pen: f64) -> Vec<Vec<Pt>> {
 }
 
 /// `_lanes_e(fr, pen)`.
-fn lanes_e(fr: &Frame, pen: f64) -> Vec<Vec<Pt>> {
+pub fn lanes_e(fr: &Frame, pen: f64) -> Vec<Vec<Pt>> {
     let n = fr.p.len();
     let sin: Vec<f64> = (0..n).map(|i| (fr.u[i].0 * fr.t[i].1 - fr.u[i].1 * fr.t[i].0).abs()).collect();
     let live: Vec<bool> = fr.f.iter().map(|&f| f < 0.95).collect();
@@ -333,7 +333,7 @@ fn lanes_e(fr: &Frame, pen: f64) -> Vec<Vec<Pt>> {
 }
 
 /// `touch_up(paths, ink, pen)`.
-fn touch_up(paths: &[Vec<Pt>], ink: &Option<Geom>, pen: f64) -> Result<Vec<Vec<Pt>>, String> {
+pub fn touch_up(paths: &[Vec<Pt>], ink: &Option<Geom>, pen: f64) -> Result<Vec<Vec<Pt>>, String> {
     let Some(ink) = ink.as_ref().filter(|g| !g.is_empty()) else { return Ok(vec![]) };
     if paths.is_empty() {
         return Ok(vec![]);

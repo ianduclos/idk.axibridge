@@ -388,6 +388,23 @@ fn timing_memo() -> &'static TimingMemo {
 
 /// `run_hand_drift`'s `load_timing`: the engine's own tempo (`hands.load_timing`: `timing.npz`,
 /// `t = arange(n) / fps`) when it has one, else the library's (`engine._hd_timing`).
+/// The kit's `ctx.use("tempo", id)`: always the library entry (`library.decode_tempo`).
+pub fn load_library_tempo(lib: &FrozenLibrary, name: &str) -> Result<Arc<super::prosody::Timing>, String> {
+    let e = lib.entry("tempo", name)?;
+    lib.check_generate(&e)?;
+    let key = format!("{}|lib|{name}|{}", lib.root.display(), lib.hash_of("tempo", name).unwrap_or_default());
+    if let Some(t) = timing_memo().lock().unwrap().get(&key) {
+        return Ok(t.clone());
+    }
+    let folder = lib.folder("tempo", name);
+    let a = read_npz(&folder.join(e["files"]["profile"].as_str().ok_or("entry: files.profile")?))?;
+    let get = |k: &str| a.get(k).map(|x| x.data.clone()).ok_or_else(|| format!("tempo lacks {k}"));
+    let t = get("t")?;
+    let fps = 1.0 / (t[1] - t[0]);
+    let t = Arc::new(super::prosody::Timing { speed: get("speed")?, phi: get("phi")?, jitter: get("jitter")?, t, fps });
+    Ok(timing_memo().lock().unwrap().entry(key).or_insert(t).clone())
+}
+
 pub fn load_timing(data: &Data, lib: &FrozenLibrary, name: &str) -> Result<Arc<super::prosody::Timing>, String> {
     let own = TIMING_IDS.contains(&name);
     let key = if own {

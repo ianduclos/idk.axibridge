@@ -40,23 +40,25 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
    `eigh` decides whether a part is turned 180°. The first measurement for each new facility
    is its bits against numpy's, before any module uses it.
 
-## Where things stand (read this first; updated 2026-11-22 after slice 3)
+## Where things stand (read this first; updated 2026-11-22 after slice 4, part 1)
 
 | slice | state | check |
 |---|---|---|
 | 1. Hand Drift, Regimes off | **done**, bit-identical | `parity/gesture.py` |
 | 2. Hand Drift regimes (timing, field, inks a / b+ / c / e / c+e) | **done**; bit-identical except a rare `cKDTree` tie (one known case, with a contact sheet) | `parity/gesture.py`, `parity/gesture_sheets.py` |
 | 3. kit core + `hand` / `drift` / `belt` / `trail_brood` voices + `wire` / `trail_gallery` renderers (morphing_belt, leaf_miner, brood_gallery) | **done**, bit-identical (177 drawings) | `parity/gesture.py` (`--kit` for these alone) |
-| 4. nib / regime renderers and their modulators | **next**, not started; see "Slice 4: what to do" | |
+| 4a. the `nib` renderer (every style), Pillow's raster, the `wire` / `constant` / `timing` / `field` modulators, Mark channels (danced_chain, two_voices) | **done**, bit-identical (106 drawings) | `parity/gesture.py` (`--nib` for these alone, `--pildraw` for the raster) |
+| 4b. the rest of slice 4: poly_converse / poly_page arrangers, the dance voice and own_tempo, the prosody family, dev_chorus and voices studies, merged_shadow | **next**; see "Slice 4b: what to do" | |
 | 5 to 10 | not started | see (e) |
 
 **How a fresh agent picks this up:**
 
 1. Read this file, then PORTING.md rules 1 to 38.
-2. Run `.venv/bin/python native/engine/parity/gesture.py`, about 6 minutes. It should end
-   `NO FAILURES (1 known divergent, listed above)`: 368 identical, 52 raise in both, 9 not
-   ported (expected), of 430 cases. `--kit` runs the kit cases alone (about 1 minute).
-3. Start slice 4 from the "Slice 4: what to do" notes at the end.
+2. Run `.venv/bin/python native/engine/parity/gesture.py`: about 30 minutes under load (Python is most of it). It should
+   end `NO FAILURES (1 known divergent, listed above)`: 474 identical, 56 raise in both, 9 not
+   ported (expected), of 540 cases. `--kit` runs the kit cases
+   (slices 3 and 4), `--nib` the slice-4 cases alone, `--pildraw` the Pillow raster check.
+3. Start slice 4b from the "Slice 4b: what to do" notes at the end.
 
 The code is in `native/engine/src/gesture/`, one file per Python file or facility. The
 headers name the Python each file ports.
@@ -732,35 +734,121 @@ outside this branch.
 - Matmul shapes other than `(n, 2) @ (2, 2)`; settings outside the 209 cases (a flip would show
   as a structure failure in `gesture.py`, not as a small distance); other machines (rules 13, 35).
 
-## Slice 4: what to do
+## Slice 4a: the nib renderer and the seed modulators (done 2026-11-22)
 
-The nib and regime renderers and their modulators, for danced_chain, two_voices, three_voices,
-annotated_page, conversation, chorus, the swell trio and merged_shadow. A trace of those 10 studies
-(defaults plus 5 random settings each) executes about **3,400 lines in 29 files**, beyond slice 3:
-`_research/regime.py` 317, `penrender.py` 229, `poly_sheets.py` 349, `swell_ink.py` 250,
-`poly_converse.py` 141, `prosody_modulators.py` 124, `measure_pairs.py` 116, `voices_corpus.py`
-96, `dev_beads.py` 96 (beyond `solid`), `prosody_renderers.py` 63, `modulators_base.py` 59,
-`prosody_arrangers.py` 39, `regime_field.py` 39, `voices_machine_diagram.py` 34,
-`gesture_timing.py` 29, `dev_chorus.py` 27, `prosody_voices.py` 25, `renderers_base.py` 27 (the
-`nib` renderer). Notes for it:
+Two more kit studies draw in Rust with every control: **danced_chain** (drift voice, `timing`
+modulator, `nib` renderer style e) and **two_voices** (drift voice under `constant` + `field`,
+nib c, beside a hand voice under `wire`, wire renderer). Any kit recipe on the ported modules
+works, so the `nib` renderer runs every style it offers (a, b, b+, c, e, c+e, b++c+e) and the
+four seed modulators run in any order. `field` presets other than `noise` answer `NotPorted`
+(`kitnib::unported_params`).
 
-1. **The kit's `regime.py` and `penrender.py` are NOT slice 2's.** Diffing them against
-   `_hand_drift/` function by function: of the 27 functions in the Hand Drift `regime.py`, 16 are
-   identical and 10 differ (`_geom_parts` and `from_field` by about 20 lines each; `make`,
-   `_prep`, `_hulls`, `_attribute`, `_outline_rings`, `_densify`, `_fill_paths` by 3 to 13); the
-   kit adds 30 functions. Of `penrender.py`'s 12, 3 are identical; `_coverage_mask` (38 lines
-   differ: the kit's is the Pillow raster of GESTURE-PORT (c)), `chain` (39), `_clip` (18),
-   `_lanes_e` (16) and `ideal_ink` (12) differ most; the kit adds 24. Port them as new files
-   (`kitregime.rs`, `kitpen.rs`) and share only what the diff shows identical. Scratch diff script:
-   parse both files with `ast`, compare `ast.get_source_segment` per function.
-2. **Pillow's `ImageDraw.line(width)` and `ellipse`** for the coverage mask: port `draw.c`
-   (wide lines as polygons, ellipse scanlines) and check masks pixel for pixel first.
-3. **Modulators come in:** `Part.modulate` (channels must pass through; the kit raises
-   `ChannelError` when one is dropped), and the `r`, `phi`, `W`, `M` channels with their defaults
-   (`REQUIRED_CHANNELS`, `DEFAULT_CHANNELS` in `core.py`) and `interp_channel` kinds. `kit::Mark`
-   carries only `age` today: give it a channel map.
-4. **New arrangers** `dev_chorus`, `poly_converse`, `poly_page`, and a voices study (chorus,
-   swell_answer: `keep: voices`, one layer per voice, `voice` param) need the voices glue of
-   `gesture_studies._generate` (slice 8 in (e) lists it; chorus pulls it into slice 4).
-5. Extend `kit::PORTED`, add each new study to `kit_cases` with its control grid, and remove it
-   from the not-ported list there.
+### What was built
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/pildraw.rs` | Pillow 12.3.0's `Draw.c` and `ImageDraw.line` on an `L` image: `polygon_generic` (the scanline fill with its corner fix-ups), `ImagingDrawWideLine`, Bresenham `line8`, `ellipseNew` (the quarter iterator), `pieNew` with its clip tree and `normalize_angles`, and `ImageDraw.line(..., joint="curve")` (pie slices at the joints, gap lines past width 8) | 560 |
+| `src/gesture/kitpen.rs` | the kit's `penrender.py` as the `nib` renderer's hook: `_coverage_mask` (Pillow), `chain` (argmin ring entry, stable sort), `inset` (b, b+), `combined` / the lane strategies (c, e, c+e, b++c+e), `renderers_base._on_outline` | 330 |
+| `src/gesture/kitnib.rs` | `core.Mark.remap` / `resampled` / `interp_channel` (linear, axial, nearest), `_median_channel`, `modulators_base` (`wire`, `constant`, `timing`, `field` with `noise`), `renderers_base.nib` (marks inked in parallel, in order) | 290 |
+| `regime.rs` (+) | the kit's `regime.render`: `raw_parts`, `_splice`, `_merge_open`, `render_kit`, `ink_width`, `argmin_dist` | +150 |
+| `penrender.rs`, `prosody.rs`, `library.rs` (+) | the shared helpers made public; `line_profiles` with `q_mass` and `jitter_gain`; `noise_fronts` with `scale`; `load_library_tempo` (the kit's `ctx.use("tempo")`) | +40 |
+| `kit.rs` (+) | Mark channels (`ch`, `chan` with `DEFAULT_CHANNELS`), `Ctx.frame` / `sheet_seed`, modulators run per part (`Part.modulate`), reaches of `nib`, `constant`, `timing`, `field` | +70 |
+| `parity/gesture.py` (+) | `nib_cases` (111 cases), `--nib`, `--pildraw` (Pillow against `pildraw.rs` on 560 canvases) | +190 |
+
+**What the diff against slice 2 showed.** The kit's `regime.py` differs from the Hand Drift copy
+almost only in comments: `_densify` is the per-segment loop the app vectorised (same points),
+`_geom_parts` gained an `edge_fn` (None unless a stroke carries wet or edge meta, which no ported
+voice writes) and more per-sample fields (only `P`, `f`, `H` reach the fill), and the kit's
+`render` splices line runs into the rings they touch. So `geom_parts`, `outline_rings` and
+`fill_paths` are shared; `render_kit` adds the splice. `penrender.py` really differs (the bullets
+at the top of `kitpen.rs`); `_centre_frame`, `_lanes_c`, `_lanes_e`, `touch_up`, `ideal_ink` and
+`_mass_fill` are shared.
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py --pildraw --both` | Pillow vs `pildraw.rs`: **560 of 560 canvases identical** (130,591,576 pixels) with the edge x fused; the plain form misses 51 canvases |
+| 2 | `parity/gesture.py --nib` | **106 identical bit for bit, 4 raise in both, 1 not ported (expected: field preset radial), 0 FAIL, of 111 cases** (105 in the full run plus the corrected `timing after constant W 1` fork, re-run alone) |
+| 3 | `parity/gesture.py` | kit specs match; rng 51 of 51. **474 identical bit for bit, 56 raise in both, 9 not ported (expected), 1 known divergent (slice 2's), 0 FAIL, of 540 cases**; Python 1,288 s, Rust 360 s over the identical cases, under load |
+| 4 | `cargo test --release` | 76 passed, 1 ignored |
+| 5 | `parity.py` | `ALL BIT-IDENTICAL`, exit 0 (no registered module changed) |
+
+The 111 slice-4 cases: each study's defaults and 4 seeds (0 and 2^31 - 1 included); every numeric
+control at its bounds and middle; 12 library tempos; 6 sampled routes for each `hands` control and
+6 dry-voice hands; 8 random settings per study over every control; every nib style on both studies;
+nib pens 0.05, 0.2, 0.55 and 1.2 mm (Pillow widths 1, 4, 11 and 24 px, so every joint branch);
+timing with wrist_nib off, amount 0, jitter 0 / 4, q_mass 1.5 / 30, after a `constant`, on a hand
+voice; field smooth 0 / 12, seed_offset, amount 0, a tall frame; `constant` with every channel;
+constant without field; a `wire` modulator before the nib; margin 5; field preset radial (not
+ported); 4 raising cases (unknown tempo, amount out of range, a bad style, W 0).
+
+### Traps found
+
+1. **Pillow's polygon fill is FMA-contracted.** `polygon_generic`'s scanline x,
+   `(y - e->y0) * e->dx + e->x0` in `float`, is an `fmaf` in the wheel: the plain form misses
+   pixels on 51 of 560 canvases, the fused one none (measured with long oblique wide lines; short
+   dense pen paths do not show it). The other float expressions (`ROUND_UP`'s `f + 0.5F` in
+   float, the clip tree in double) match as written. `FUSED_EDGE_X` is a switch only so
+   `--pildraw --both` can show the difference.
+2. **Pillow takes `(int)` of every coordinate and `float` angles.** `draw_lines` truncates each
+   vertex; the joint pie slices get `start - 90` as a C `float`, normalised in mixed float /
+   double exactly as `normalize_angles` writes it.
+3. **`_on_outline` is O(points x boundary) in GEOS.** `shapely.distance(points(p), G.boundary)`
+   for each closed path took 9 s of a 14 s drawing. `kitpen::Outline` indexes the boundary
+   segments once per mark and evaluates GEOS's own `pointToSegment` (GEOS builds with
+   `-ffp-contract=off`, so plain arithmetic) only on segments whose box comes within the
+   tolerance, which gives GEOS's decision. 35 ms.
+4. **`chain` is O(paths x ring vertices) per join.** A ring is now measured only when its box
+   could hold one of the six nearest candidates; the stable sort of the measured ones gives
+   Python's six in Python's order (the box bound carries a 1e-12 relative margin).
+5. **The kit's channels default lazily.** A Mark carries only the channels a stage wrote; a
+   required one (r, phi, W, M) reads as `DEFAULT_CHANNELS`. Python fills them as constant arrays,
+   and `np.interp` / the axial interpolation of a constant are that constant exactly, so the
+   two agree under every `remap`. `tremor` and `dance_t` are not carried: no ported module reads
+   them.
+
+### Speed
+
+The machine was shared with several other agents' builds through this slice (load average 20 to
+150), so only CPU-bound stage times are worth quoting. two_voices defaults: Rust about 4 s wall
+under load (regime.render 1.3 s, ideal ink + touch_up 1.7 s, the coverage mask 0.7 s, chain
+joins 23 ms, outline tests 35 ms); Python took 57 s wall in the same conditions (9.1 / 2.2 s on a
+quiet machine in the survey). Over the 105 identical cases of the `--nib` run, under the same load: Python 1,640 s, Rust 606 s (median 3x per case, max 19x); the slowest, nib pen 0.05 (81,532 points, a 1-px Pillow line), 358 s against 116 s. What is left is GEOS, the same calls Python makes (the
+union of the stadium hulls, touch_up's union of buffered passes), and the 13 M-pixel coverage
+mask; as in slice 2, going much faster needs Fast-mode unions, which is Ian's call. Re-time
+on a quiet machine.
+
+### What the bench gains
+
+Once native/app calls `gesture::generate`, danced_chain and two_voices (the 2 to 9 s studies)
+and nib recipes on these modules draw without Python.
+
+## Slice 4b: what to do
+
+The rest of slice 4. The remaining studies and the modules each needs beyond what is ported:
+
+| study | arranger | parts (voice, modulators, renderer) | new modules |
+|---|---|---|---|
+| conversation | `poly_converse` | hand+timing+nib, hand | the arranger only (`poly_converse.py`, `poly_sheets.py` helpers) |
+| annotated_page | `poly_page` | drift, hand, hand+timing+nib | the arranger only (`poly_sheets.py`) |
+| three_voices | single | dance+own_tempo+nib, hand, hand | `voices_corpus.dance` (a library `dance_trail`), `own_tempo` |
+| bold_swell | single | hand+prosody, renderer swell | `prosody_modulators.prosody`, `swell_ink.swell` |
+| swell_sentence | single | drift_tokens+prosody, swell_dots | `prosody_voices.drift_tokens`, `swell_dots` |
+| swell_answer | dev_chorus (`keep: voices`) | hand+prosody+wire, hand+prosody+swell | `dev_chorus`, the voices glue |
+| chorus | dev_chorus (`keep: voices`) | drift_tokens+prosody+nib, +restate, hand+prosody+dev_beads x2 | `restate` (`prosody_renderers.py`), `dev_beads` beyond `solid` |
+| merged_shadow | single, renderer measure_wire | drift+measure_shadow | `measure_pairs` (`measure_shadow`, `measure_wire`): slice 5's family, maybe leave it there |
+
+Suggested order: conversation and annotated_page (arrangers only, the cheapest wins), then
+three_voices, then the prosody family with dev_chorus and the voices glue (slice 8 in (e)
+lists that glue: `gesture_studies._generate` with `keep: voices`, one layer per voice, the
+`voice` param). Notes:
+
+1. Add each study to `NIB_STUDIES` in `parity/gesture.py` (its grid is generic over its
+   controls, including `trail`, `tempo`, `hand`, `hands` controls) and remove it from the
+   not-ported list in `kit_cases` (three_voices is there now).
+2. The control grid's random settings sample hands, tempos and trails from the frozen library;
+   a raising case is "raises in both", never a FAIL, but check new raises are expected.
+3. `np.tanh` (measure_pairs) is numpy's own SIMD, not libm: measure before porting.
+4. Keep `--pildraw` green if `pildraw.rs` grows (e.g. `swell_ink` may draw with Pillow too:
+   check what it calls).

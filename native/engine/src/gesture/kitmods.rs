@@ -286,6 +286,7 @@ pub fn render(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<
                 .map(|m| Ink { points: m.points.clone(), closed: false, filled: false, pen, part: 0 }).collect())
         }
         "trail_gallery" => trail_gallery(ctx, r, marks),
+        "nib" => super::kitnib::nib(r, marks),
         other => Err(format!("kit renderer {other:?} is not ported")),
     }
 }

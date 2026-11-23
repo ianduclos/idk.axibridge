@@ -28,7 +28,7 @@ fn clip(x: f64, lo: f64, hi: f64) -> f64 {
     minimum(maximum(x, lo), hi)
 }
 
-fn unwrap_pi(phi: &[f64]) -> Vec<f64> {
+pub fn unwrap_pi(phi: &[f64]) -> Vec<f64> {
     unwrap(&phi.iter().map(|p| 2.0 * p).collect::<Vec<_>>()).into_iter().map(|v| v / 2.0).collect()
 }
 
@@ -58,16 +58,22 @@ fn ink_profile(tm: &Timing, s_grid: &[f64], sigma_ink: f64) -> (Vec<f64>, Vec<f6
     (q, phi, jit)
 }
 
-struct Profiles {
-    r: Vec<f64>,
-    mass: Vec<f64>,
-    phi: Vec<f64>,
-    jitter: Vec<f64>,
+pub struct Profiles {
+    pub r: Vec<f64>,
+    pub mass: Vec<f64>,
+    pub phi: Vec<f64>,
+    pub jitter: Vec<f64>,
 }
 
 /// `line_profiles(tm, s_grid, W=, shape_w=, pen=)` (q_line 1, q_mass 6, jitter_gain 1).
 fn line_profiles(tm: &Timing, s_grid: &[f64], w: f64, shape_w: f64, pen: f64) -> Profiles {
-    let (q_line, q_mass, gain) = (1.0f64, 6.0f64, 1.0f64);
+    line_profiles_q(tm, s_grid, w, shape_w, pen, 6.0, 1.0)
+}
+
+/// `line_profiles(..., q_mass=, jitter_gain=)` with q_line 1 and the wrist nib (the kit's
+/// `gesture_timing.line_profiles` computes the same r, mass, phi and jitter).
+pub fn line_profiles_q(tm: &Timing, s_grid: &[f64], w: f64, shape_w: f64, pen: f64, q_mass: f64, gain: f64) -> Profiles {
+    let q_line = 1.0f64;
     let (q, phi, jit) = ink_profile(tm, s_grid, 0.6 * w);
     let lql = libm_log(q_line);
     let den = libm_log(q_mass) - lql;
@@ -170,7 +176,12 @@ fn grid_shape(aspect: f64) -> (usize, usize) {
 
 /// `noise_fronts(seed, aspect=)`: the field raster, r in [0, 2].
 fn noise_fronts(seed: i64, aspect: f64) -> (Vec<f64>, usize, usize) {
-    let (scale, th, bleed_lo, bleed_hi) = (0.13f64, [-0.35f64, 0.55], 0.03f64, 0.6f64);
+    noise_fronts_s(seed, aspect, 0.13)
+}
+
+/// `noise_fronts(seed, scale=, aspect=)` (the kit's `regime_field.noise_fronts` is the same raster).
+pub fn noise_fronts_s(seed: i64, aspect: f64, scale: f64) -> (Vec<f64>, usize, usize) {
+    let (th, bleed_lo, bleed_hi) = ([-0.35f64, 0.55], 0.03f64, 0.6f64);
     let shape = grid_shape(aspect);
     let cell = 1.0 / shape.1.max(1) as f64;
     let n = noise_grid([seed, 0], shape, scale / cell / 2.0);

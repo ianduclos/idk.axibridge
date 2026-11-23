@@ -43,8 +43,37 @@ fn rng_streams(specs: &Value, out: &mut impl Write) {
     }
 }
 
+/// `--pildraw`: Pillow drawing ops on blank L canvases; out = the pixels of each, in order.
+fn pildraw(specs: &Value, out: &mut impl Write) {
+    use axibridge_engine::gesture::pildraw::{Canvas, FUSED_EDGE_X};
+    let pts = |v: &Value| -> Vec<(f64, f64)> {
+        v.as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect()
+    };
+    for s in specs.as_array().expect("a list") {
+        FUSED_EDGE_X.store(s.get("fused").and_then(Value::as_bool).unwrap_or(true), std::sync::atomic::Ordering::Relaxed);
+        let mut c = Canvas::new(s["w"].as_i64().unwrap() as i32, s["h"].as_i64().unwrap() as i32);
+        for op in s["ops"].as_array().unwrap() {
+            match op["op"].as_str().unwrap() {
+                "line" => c.line(&pts(&op["xy"]), 255, op["width"].as_i64().unwrap() as i32, op["curve"].as_bool().unwrap()),
+                "ellipse" => {
+                    let p = pts(&op["xy"]);
+                    c.ellipse_filled([p[0], p[1]], 255);
+                }
+                o => panic!("unknown op {o}"),
+            }
+        }
+        out.write_all(&c.px).unwrap();
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 4 && args[1] == "--pildraw" {
+        let specs: Value = serde_json::from_str(&std::fs::read_to_string(&args[2]).expect("specs")).expect("JSON");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        pildraw(&specs, &mut out);
+        return;
+    }
     if args.len() >= 4 && args[1] == "--rng" {
         let specs: Value = serde_json::from_str(&std::fs::read_to_string(&args[2]).expect("specs")).expect("JSON");
         let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));

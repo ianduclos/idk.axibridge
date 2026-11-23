@@ -637,6 +637,162 @@ pub fn render_parts(strokes: &[Stroke], pen: f64) -> Result<Parts, String> {
     Ok(Parts { g, runs: clean(runs), rings: clean(rings), fill: clean(fill) })
 }
 
+/// The kit's `regime.render` pieces before cleaning: G, F, line runs, outline rings, fill contours.
+pub struct RawParts {
+    pub g: Option<Geom>,
+    pub f: Option<Geom>,
+    pub runs: Vec<Vec<Pt>>,
+    pub rings: Vec<Vec<Pt>>,
+    pub fill: Vec<Vec<Pt>>,
+}
+
+/// `_geom_parts`, `_outline_rings` and `_fill_paths` as the kit's `render` calls them (no edge
+/// process: no stroke here carries wet / edge meta).
+pub fn raw_parts(sts: &[Stroke], pen: f64) -> Result<RawParts, String> {
+    let (g, f, runs, samples) = geom_parts(sts, pen)?;
+    let rings = match &g {
+        Some(gg) => outline_rings(gg, pen, 0.02 * pen * pen)?,
+        None => vec![],
+    };
+    let fill = match (&g, &f) {
+        (Some(gg), Some(ff)) if !samples.is_empty() => fill_paths(gg, ff, pen, &samples)?,
+        _ => vec![],
+    };
+    Ok(RawParts { g, f, runs, rings, fill })
+}
+
+/// `int(np.argmin(np.linalg.norm(ps - pt, axis=1)))` and that distance (the first minimum).
+pub fn argmin_dist(ps: &[Pt], pt: Pt) -> (usize, f64) {
+    let mut j = 0;
+    let mut dj = norm2(ps[0], pt);
+    for (v, &q) in ps.iter().enumerate().skip(1) {
+        let d = norm2(q, pt);
+        if d < dj {
+            dj = d;
+            j = v;
+        }
+    }
+    (j, dj)
+}
+
+pub fn norm2(a: Pt, b: Pt) -> f64 {
+    let (dx, dy) = (a.0 - b.0, a.1 - b.1);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// `_merge_open(paths, tol)`: closed paths first, then the open ones joined end to start.
+pub fn merge_open(paths: Vec<Vec<Pt>>, tol: f64) -> Vec<Vec<Pt>> {
+    let is_closed = |p: &Vec<Pt>| p.len() > 2 && allclose(p[0], p[p.len() - 1]);
+    let (mut closed, mut opn): (Vec<Vec<Pt>>, Vec<Vec<Pt>>) = paths.into_iter().partition(is_closed);
+    let mut changed = true;
+    while changed && opn.len() > 1 {
+        changed = false;
+        'outer: for i in 0..opn.len() {
+            for j in 0..opn.len() {
+                if i == j {
+                    continue;
+                }
+                if norm2(opn[i][opn[i].len() - 1], opn[j][0]) <= tol {
+                    let b = opn[j][1..].to_vec();
+                    opn[i].extend(b);
+                    opn.remove(j);
+                    changed = true;
+                    break 'outer;
+                }
+            }
+        }
+    }
+    closed.append(&mut opn);
+    closed
+}
+
+/// `_splice(runs, rings, tol)`: a line run whose end touches a ring continues round it.
+pub fn splice(runs: &[Vec<Pt>], rings: &[Vec<Pt>], tol: f64) -> Vec<Vec<Pt>> {
+    let mut used = vec![false; rings.len()];
+    let mut out = Vec::new();
+    for rp in runs {
+        let mut path = rp.clone();
+        for end_last in [true, false] {
+            let pt = if end_last { path[path.len() - 1] } else { path[0] };
+            let (mut best, mut bi, mut bj) = (tol, usize::MAX, 0usize);
+            for (k, rg) in rings.iter().enumerate() {
+                if used[k] {
+                    continue;
+                }
+                // np.argmin: the first minimum
+                let (j, dj) = argmin_dist(&rg[..rg.len() - 1], pt);
+                if dj <= best {
+                    best = dj;
+                    bi = k;
+                    bj = j;
+                }
+            }
+            if bi != usize::MAX {
+                let rg = &rings[bi][..rings[bi].len() - 1];
+                let mut lp: Vec<Pt> = rg[bj..].to_vec();
+                lp.extend_from_slice(&rg[..bj]);
+                lp.push(rg[bj]);
+                if end_last {
+                    path.extend(lp);
+                } else {
+                    lp.extend(path);
+                    path = lp;
+                }
+                used[bi] = true;
+            }
+        }
+        out.push(path);
+    }
+    let mut out = merge_open(out, tol);
+    out.extend(rings.iter().zip(&used).filter(|(_, u)| !**u).map(|(r, _)| r.clone()));
+    out
+}
+
+/// The kit's `regime.render(strokes, pen)` (fill, splice, concentric): the polylines and the
+/// raw parts its `nib_renderer` hook receives.
+pub fn render_kit(strokes: &[Stroke], pen: f64) -> Result<(Vec<Vec<Pt>>, Option<RawParts>), String> {
+    let sts: Vec<Stroke> = strokes.iter().filter(|s| !s.is_empty()).cloned().collect();
+    if sts.is_empty() {
+        return Ok((vec![], None));
+    }
+    let parts = raw_parts(&sts, pen)?;
+    let mut paths = splice(&parts.runs, &parts.rings, 0.05 * pen + 1e-9);
+    paths.extend(parts.fill.iter().cloned());
+    paths.retain(|p| p.len() >= 2);
+    Ok((paths, Some(parts)))
+}
+
+/// `ink_width(st, pen, sigma=)`: the full ink width across the path at every sample.
+pub fn ink_width(st: &Stroke, pen: f64, sigma: Option<f64>) -> Vec<f64> {
+    let (a, rho) = footprint(st, pen);
+    let p = &st.points;
+    if p.len() < 2 {
+        return rho.iter().map(|r| 2.0 * r).collect();
+    }
+    let grad = |q: &[Pt]| -> (Vec<f64>, Vec<f64>) {
+        let xs: Vec<f64> = q.iter().map(|v| v.0).collect();
+        let ys: Vec<f64> = q.iter().map(|v| v.1).collect();
+        (npmath::gradient(&xs), npmath::gradient(&ys))
+    };
+    let (mut gx, mut gy) = if st.closed {
+        let mut ext = vec![p[p.len() - 1]];
+        ext.extend_from_slice(p);
+        ext.push(p[0]);
+        let (x, y) = grad(&ext);
+        (x[1..x.len() - 1].to_vec(), y[1..y.len() - 1].to_vec())
+    } else {
+        grad(p)
+    };
+    if let Some(s) = sigma.filter(|&s| s != 0.0) {
+        gx = super::scipy::gaussian_filter1d(&gx, s, super::scipy::Mode::Reflect);
+        gy = super::scipy::gaussian_filter1d(&gy, s, super::scipy::Mode::Reflect);
+    }
+    (0..p.len()).map(|i| {
+        let theta = libm_atan2(-gy[i], gx[i]);
+        2.0 * a[i] * libm_sin(theta - st.phi[i]).abs() + 2.0 * rho[i]
+    }).collect()
+}
+
 /// `from_field(points, field_fn, phi=, W=, mass=)` with scalar phi, W, mass.
 pub fn from_field(p: &[Pt], field: &dyn Fn(&[f64], &[f64]) -> Vec<f64>, phi: f64, w: f64, mass: f64) -> Stroke {
     let step = crate::pyfloat::max(w / 4.0, 0.05);

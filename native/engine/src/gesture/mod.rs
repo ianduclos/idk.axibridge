@@ -16,11 +16,14 @@
 pub mod handdrift;
 pub mod kit;
 pub mod kitmods;
+pub mod kitnib;
+pub mod kitpen;
 pub mod library;
 pub mod npmath;
 pub mod nprandom;
 pub mod npz;
 pub mod penrender;
+pub mod pildraw;
 pub mod prosody;
 pub mod regime;
 pub mod scipy;

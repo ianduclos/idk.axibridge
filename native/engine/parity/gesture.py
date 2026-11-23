@@ -6,6 +6,8 @@
     .venv/bin/python native/engine/parity/gesture.py -v         # one line per case
     .venv/bin/python native/engine/parity/gesture.py --only TEXT # the cases whose label contains TEXT
     .venv/bin/python native/engine/parity/gesture.py --kit       # the kit studies only (slice 3 on)
+    .venv/bin/python native/engine/parity/gesture.py --nib       # the nib / regime studies only (slice 4)
+    .venv/bin/python native/engine/parity/gesture.py --pildraw   # Pillow's ImageDraw vs pildraw.rs, pixels
 
 The Python side is exactly what the bench and a kept layer run:
 `GestureStudiesSource().generate(GestureStudiesParams(**params))`. The Rust side is
@@ -25,6 +27,7 @@ then long mixed streams of `random`, `uniform`, `integers` (ranges from 1 to 2^4
 from __future__ import annotations
 
 import json
+import math
 import random
 import struct
 import subprocess
@@ -217,7 +220,7 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
         add("leaf_miner frass wander", "leaf_miner", {"renderer.frass": "wander"})
         add("brood_gallery count 5", "brood_gallery", {"parts.0.voice.count": 5, "seed": 3})
         add("morphing_belt morph", "morphing_belt", {"parts.0.voice.gain_end": 2.6})
-        add("not ported: danced_chain (nib renderer)", builtin_study("danced_chain"))
+        add("not ported: chorus (voices)", builtin_study("chorus"))
         return out
     for sid in studies:
         for seed in (0, 1, 7, 12345, 2_147_483_647):
@@ -346,9 +349,136 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
                                               lambda cs: cs + [{"path": "parts.0.voice.id", "label": "x", "type": "choice", "choices": ["hand"]}]))
     add("raises: belt read_box degenerate", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(read_box=[0, 0, 0, 10])))
     # not ported here: later slices; Rust must say so and never draw
-    for sid in ("danced_chain", "two_voices", "chorus", "sampler", "river_zoom", "shape_atlas", "numbered_atlas"):
+    for sid in ("chorus", "sampler", "river_zoom", "shape_atlas", "numbered_atlas", "three_voices"):
         add(f"not ported: {sid}", builtin_study(sid))
     add("not ported: leaf_miner with a device", "leaf_miner", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
+    return out + nib_cases(quick)
+
+
+def library_ids(kind: str) -> list[str]:
+    from axibridge.sources._gesture_studies import frozen_library as FL
+    from axibridge.sources._gesture_studies import studies as ST
+    return sorted(ST.library_ids(FL.FrozenLibrary(), kind))
+
+
+#: slice 4: the nib / regime studies and what each grid adds
+NIB_STUDIES = ("danced_chain", "two_voices")
+
+
+def control_value(c: dict, rnd: random.Random, choices: list | None = None):
+    """A random value for a study control (library ids for hand / hands / tempo / trail)."""
+    t = c["type"]
+    if t == "float":
+        return rnd.uniform(c["min"], c["max"])
+    if t == "int":
+        return rnd.randint(int(c["min"]), int(min(c["max"], 2**31 - 1)))
+    if t == "hand":
+        return rnd.choice(library_hands())
+    if t == "hands":
+        return rnd.sample(library_hands(), rnd.randint(c.get("min_len", 1), c.get("max_len", 4)))
+    if t == "tempo":
+        return rnd.choice(library_ids("tempo"))
+    if t == "trail":
+        return rnd.choice(library_ids("dance_trail"))
+    if t in ("choice", "toggles"):
+        return rnd.choice(choices)
+    if t == "bool":
+        return rnd.random() < 0.5
+    raise ValueError(t)
+
+
+def nib_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice 4: each nib / regime study's defaults, seeds, every numeric control at its bounds
+    and middle, every library choice a control offers (sampled), random settings, and forks that
+    reach every nib style and every modulator branch."""
+    from axibridge.sources._gesture_studies import studies as ST, frozen_library as FL
+    out: list[tuple[str, dict]] = []
+    studies = {sid: builtin_study(sid) for sid in NIB_STUDIES}
+
+    def add(label, st, values=None, **extra):
+        st = studies[st] if isinstance(st, str) else st
+        p = {"study": st, "values": values or {}}
+        p.update(extra)
+        out.append((label, p))
+
+    def fork(sid, edit, controls=None):
+        st = json.loads(json.dumps(studies[sid]))
+        st.update({"id": f"my_{sid}", "label": f"My {sid}", "version": 2, "parent": {"id": sid, "version": 1}})
+        edit(st["recipe"])
+        if controls is not None:
+            st["controls"] = controls(st["controls"])
+        return st
+
+    for sid in studies:
+        add(f"{sid} defaults", sid)
+    if quick:
+        return out
+    rnd = random.Random(4)
+    for sid, st in studies.items():
+        ctrls = ST.check_study(ST.Study(**st), FL.FrozenLibrary()).controls
+        for seed in (0, 1, 12345, 2_147_483_647):
+            add(f"{sid} seed {seed}", sid, {"seed": seed})
+        for c in st["controls"]:
+            k = c.get("key") or c["path"]
+            if c["type"] in ("int", "float") and k != "seed":
+                lo, hi = c["min"], c["max"]
+                mid = (lo + hi) / 2 if c["type"] == "float" else int((lo + hi) // 2)
+                for v in (lo, hi, mid):
+                    add(f"{sid} {k} {v}", sid, {k: v, "seed": 41})
+            elif c["type"] in ("choice",):
+                for v in next(x for x in ctrls if x.key == k).choices:
+                    add(f"{sid} {k} {v}", sid, {k: v, "seed": 42})
+            elif c["type"] in ("hand", "tempo", "trail", "hands"):
+                for i in range(6 if c["type"] != "tempo" else 12):
+                    v = control_value(c, rnd)
+                    add(f"{sid} {k} {v}", sid, {k: v, "seed": 43 + i})
+        for i in range(8):
+            v = {}
+            for c in st["controls"]:
+                k = c.get("key") or c["path"]
+                ch = next(x for x in ctrls if x.key == k).choices if c["type"] in ("choice", "toggles") else None
+                v[k] = control_value(c, rnd, ch)
+            add(f"{sid} random {i}", sid, v)
+    # every nib style on the danced chain and on the field voice
+    for style in ("a", "b", "b+", "c", "e", "c+e", "b++c+e"):
+        add(f"fork: danced_chain nib {style}", fork("danced_chain", lambda r, s=style: r["renderer"].update(style=s)))
+        add(f"fork: two_voices nib {style}", fork("two_voices", lambda r, s=style: r["parts"][0]["renderer"].update(style=s)),
+            {"seed": 77})
+    for pen in (0.05, 0.2, 0.55, 1.2):                   # Pillow widths 1, 4, 11, 24 px: every joint branch
+        add(f"fork: danced_chain nib pen {pen}", fork("danced_chain", lambda r, p=pen: r["renderer"].update(pen=p)))
+    # timing modulator branches
+    add("fork: timing wrist_nib off", fork("danced_chain", lambda r: r["parts"][0]["modulators"][0].update(wrist_nib=False)))
+    add("fork: timing amount 0", fork("danced_chain", lambda r: r["parts"][0]["modulators"][0].update(amount=0.0)),
+        {"parts.0.modulators.0.amount": 0.0})
+    add("fork: timing jitter 0, q_mass 1.5, pen 2", fork("danced_chain", lambda r: r["parts"][0]["modulators"][0].update(
+        jitter_gain=0.0, q_mass=1.5, pen=2.0)))
+    add("fork: timing jitter 4, q_mass 30", fork("danced_chain", lambda r: r["parts"][0]["modulators"][0].update(
+        jitter_gain=4.0, q_mass=30.0)))
+    add("fork: timing after constant W 1", fork("danced_chain", lambda r: r["parts"][0]["modulators"].insert(
+        0, {"id": "constant", "r": None, "phi": 20.0, "W": 1.0, "M": None}),
+        lambda cs: [dict(c, path=c["path"].replace("modulators.0", "modulators.1")) for c in cs]))
+    add("fork: timing on a hand voice, smooth joins", fork("danced_chain", lambda r: r["parts"][0].update(
+        voice={"id": "hand", "hand": "bubble", "length": 3.0, "joins": "smooth"}),
+        lambda cs: [c for c in cs if not c["path"].startswith("parts.0.voice")]))
+    # field / constant / wire branches
+    add("fork: field smooth 0", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(smooth=0.0)))
+    add("fork: field smooth 12, seed_offset 9", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(
+        smooth=12.0, seed_offset=9)))
+    add("fork: field amount 0", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(amount=0.0)),
+        {"parts.0.modulators.1.amount": 0.0})
+    add("fork: constant r 2 phi -60 W 6 M 20", fork("two_voices", lambda r: r["parts"][0]["modulators"].__setitem__(
+        0, {"id": "constant", "r": 2.0, "phi": -60.0, "W": 6.0, "M": 20.0})))
+    add("fork: constant only (no field)", fork("two_voices", lambda r: r["parts"][0]["modulators"].pop(1),
+                                               lambda cs: [c for c in cs if "modulators.1" not in c["path"]]))
+    add("fork: wire modulator then nib", fork("two_voices", lambda r: r["parts"][0]["modulators"].append({"id": "wire"})))
+    add("fork: field on a tall frame", fork("two_voices", lambda r: r.update(frame=[120.0, 300.0])))
+    add("fork: margin 5 with nib", fork("danced_chain", lambda r: r.update(margin=5.0)))
+    add("not ported: field preset radial", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(preset="radial")))
+    # raising
+    add("raises: tempo unknown", "danced_chain", {"parts.0.modulators.0.tempo": "nope"})
+    add("raises: amount 3", "danced_chain", {"parts.0.modulators.0.amount": 3.0})
+    add("raises: nib style bad", fork("danced_chain", lambda r: r["renderer"].update(style="z")))
+    add("raises: constant W 0", fork("two_voices", lambda r: r["parts"][0]["modulators"][0].update(W=0.0)))
     return out
 
 
@@ -527,7 +657,7 @@ def compare(doc, rust) -> str | None:
 
 
 def run_cases(quick: bool, verbose: bool, only: str | None = None, kit_only: bool = False) -> bool:
-    cs = kit_cases(quick) if kit_only else cases(quick)
+    cs = kit_cases(quick) if kit_only else nib_cases(quick) if kit_only is None else cases(quick)
     if only:
         cs = [c for c in cs if only in c[0]]
     path_in = common.SCRATCH / "gesture-cases.json"
@@ -607,17 +737,103 @@ def run_cases(quick: bool, verbose: bool, only: str | None = None, kit_only: boo
     return not fails, len(known)
 
 
+# ---------------------------------------------------------------------------
+# Pillow's ImageDraw (src/gesture/pildraw.rs), pixel for pixel
+# ---------------------------------------------------------------------------
+
+def pildraw_specs(fused: bool = True) -> list[dict]:
+    """Random canvases of Pillow draw ops, shaped like the coverage mask's: dense pen paths
+    (2 to 6 px steps, curvy, some with sharp turns and repeats), straight runs, every width a pen
+    from 0.05 to 3 mm reaches at 20 px/mm (1 to 60), plus the end-cap ellipses."""
+    rnd = random.Random(20261122)
+    specs = []
+    for c in range(400):                       # long oblique wide lines: the edge x in float
+        w, h = rnd.randint(200, 900), rnd.randint(200, 900)
+        ops = []
+        for _ in range(rnd.randint(4, 12)):
+            xy = [(rnd.uniform(-20, w + 20), rnd.uniform(-20, h + 20)) for _ in range(rnd.randint(2, 4))]
+            ops.append({"op": "line", "xy": xy, "width": rnd.randint(2, 61), "curve": rnd.random() < 0.7})
+        specs.append({"w": w, "h": h, "ops": ops, "fused": fused})
+    for c in range(160):
+        w, h = rnd.randint(40, 420), rnd.randint(40, 300)
+        ops = []
+        for _ in range(rnd.randint(1, 6)):
+            width = rnd.choice([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 20, 31, 40, 60])
+            n = rnd.randint(2, 60)
+            x, y = rnd.uniform(-10, w + 10), rnd.uniform(-10, h + 10)
+            a = rnd.uniform(0, 6.3)
+            step = rnd.choice([0.3, 1.0, 2.0, 4.0, 6.0, 25.0])
+            xy = [(x, y)]
+            for _ in range(n - 1):
+                a += rnd.gauss(0, 0.4) if rnd.random() < 0.9 else rnd.uniform(-3, 3)
+                if rnd.random() < 0.05:
+                    xy.append(xy[-1])
+                    continue
+                if rnd.random() < 0.1:                 # axis-aligned and integer points
+                    x, y = float(round(x + step)), float(round(y))
+                else:
+                    x, y = x + step * math.cos(a), y + step * math.sin(a)
+                xy.append((x, y))
+            ops.append({"op": "line", "xy": xy, "width": width, "curve": rnd.random() < 0.9})
+            r = 0.5 * width + rnd.choice([0.0, 0.25, -0.3])
+            for v in (xy[0], xy[-1]):
+                if r > 0 and v[0] - r >= 0 and v[1] - r >= 0:
+                    ops.append({"op": "ellipse", "xy": [(v[0] - r, v[1] - r), (v[0] + r, v[1] + r)]})
+        specs.append({"w": w, "h": h, "ops": ops, "fused": fused})
+    return specs
+
+
+def pil_canvas(spec) -> np.ndarray:
+    from PIL import Image, ImageDraw
+    img = Image.new("L", (spec["w"], spec["h"]), 0)
+    dr = ImageDraw.Draw(img)
+    for op in spec["ops"]:
+        if op["op"] == "line":
+            dr.line([tuple(v) for v in op["xy"]], fill=255, width=op["width"], joint="curve" if op["curve"] else None)
+        else:
+            dr.ellipse([op["xy"][0][0], op["xy"][0][1], op["xy"][1][0], op["xy"][1][1]], fill=255)
+    return np.asarray(img)
+
+
+def check_pildraw(verbose: bool, fused: bool = True) -> bool:
+    specs = pildraw_specs(fused)
+    path_in = common.SCRATCH / "gesture-pildraw.json"
+    path_out = common.SCRATCH / "gesture-pildraw.bin"
+    path_in.write_text(json.dumps(specs))
+    subprocess.run([str(BIN), "--pildraw", str(path_in), str(path_out)], check=True)
+    buf = path_out.read_bytes()
+    pos, bad, px = 0, 0, 0
+    for i, s in enumerate(specs):
+        n = s["w"] * s["h"]
+        rust = np.frombuffer(buf[pos:pos + n], np.uint8).reshape(s["h"], s["w"])
+        pos += n
+        py = pil_canvas(s)
+        px += n
+        if not np.array_equal(py, rust):
+            bad += 1
+            if verbose or bad <= 5:
+                d = np.argwhere(py != rust)
+                print(f"  pildraw canvas {i}: {len(d)} pixels differ, first {d[:3].tolist()}")
+    print(f"pildraw (fused edge x = {fused}): {len(specs) - bad}/{len(specs)} canvases identical ({px} pixels)")
+    return bad == 0
+
+
 def main(argv) -> int:
     import export_kit_specs
     if export_kit_specs.main(["--check"]):
         return 1
     build()
     verbose = "-v" in argv
+    if "--pildraw" in argv:
+        ok = check_pildraw(verbose, True)
+        if "--both" in argv:
+            check_pildraw(verbose, False)
+        return 0 if ok else 1
     ok = check_rng(verbose)
     n_known = 0
     if "--rng" not in argv:
         only = argv[argv.index("--only") + 1] if "--only" in argv else None
-        ok_cases, n_known = run_cases("--quick" in argv, verbose, only, "--kit" in argv)
+        ok_cases, n_known = run_cases("--quick" in argv, verbose, only, None if "--nib" in argv else "--kit" in argv)
         ok = ok_cases and ok
     if not ok:
         print("FAILURES")
