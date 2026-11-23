@@ -98,3 +98,35 @@ taken. 15d then passed three times in a row.
 
 - `native/app/Cargo.lock` and `native/document/Cargo.lock` were left modified by the merges: the engine gained
   `skrifa` (the text port) and the dependents' lockfiles had not been updated. Committed.
+
+## Follow-up: "the document reopened" timeouts (t12z, 14i twice, 14e once)
+
+**Not slow and not a hang: the step was fragile.** Both 14i failure dumps show the document open (the group's row
+listed, clean, nothing in flight) with the status line reading `shape tool` / `fill tool`: the waits required the
+status line to start with "opened", a passing message that any later one replaces, here a tool picked by a click on
+the tool rail of the window in the back (those runs counted 32 to 45 real pointer events: Ian at the machine).
+Measured with the new timing (`reopens:` in check.py's summary line, launch to document open): **0.3 to 0.7 s** at
+load 3 to 6 over eleven runs, **0.6 to 0.9 s** with all 12 cores saturated (load 29 to 43). Fix, in the step only:
+one `reopen` helper for the four reopen sites waits on the document itself (the window's file is the package and
+not untitled, the expected layer listed, clean, nothing in flight, no recovery offer), never on the status line.
+
+Two more things the loaded runs surfaced:
+
+- **A real door defect (`native/document/src/door.rs`).** Under load 14f once failed with "the Python door stopped
+  (failed to fill whole buffer)". `interrupt` kills the worker under the `running` lock; `exchange` cleared
+  `running` and reset `interrupted` separately, so a kill that landed after the reply was read left a dead worker
+  installed and the *next* request failed. Now `exchange` takes the request off the wire and the flag in one step
+  under that lock; a killed worker is dropped and its request answers `INTERRUPTED`. Verified by a check.py run with
+  all cores saturated (37 of 37, load 30 to 43) and the door's own tests; the exact window (a kill between the
+  reply's last byte and the lock) cannot be hit deterministically without test hooks, so there is no unit test of it.
+- **14f was stale since the gesture port.** Its "slow study through the door" was Shape atlas, now drawn in Rust in
+  about 2 s and not interruptible, so the step passed or failed by timing (a cancelled Rust draw that finished first
+  answered the second pick from the cache). It now turns on a measuring device after Shape atlas draws in Rust,
+  which sends it through the door (about 40 s in Python): the same assertions (pending at once, timer, Cancel back to
+  the drawing shown, picking again does not wait for the stale request) hold for what they were written for.
+
+One run in between failed step 8 (a click on an effect's "on" box lost) with 109 real pointer events in 21 s, i.e.
+someone's cursor over the uncovered window; the step passed in every other run. Not a code defect.
+
+**State:** check.py 37 of 37 three times in a row (runs 15 to 17, 223 to 225 s, load 4 to 6, reopens 0.3 to
+0.7 s) on `951ded7`'s tree; `native/document` cargo test 77 + 1 and door.py all PASS after the door fix.
