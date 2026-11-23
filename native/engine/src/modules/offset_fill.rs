@@ -141,8 +141,51 @@ impl EffectModule for OffsetFill {
         Self::try_apply(paths, p, ctx).expect("offset_fill")
     }
 
-    fn try_apply(paths: &[Path], p: &OffsetFillParams, _ctx: &EffectContext) -> Result<Vec<Path>, String> {
+    fn try_apply(paths: &[Path], p: &OffsetFillParams, ctx: &EffectContext) -> Result<Vec<Path>, String> {
         let mut out = Vec::new();
+        // Fast (rsperf): when the filled shapes cross each other a lot
+        // (`rpoly::crossing_heavy`), the even-odd region in one i_overlay
+        // overlay instead of the symmetric_difference fold, which goes
+        // quadratic there. Otherwise the fold is cheap and kept: i_overlay
+        // starts rings elsewhere, and ring simplification (so the rings and
+        // the medial tails' tips) depends on the start: up to 0.56 mm on
+        // `stone`, for no time saved. The erosions stay GEOS's (i_overlay's
+        // offset measured 3-40x slower than GEOS's buffer).
+        let many = crate::geom::rpoly::crossing_heavy(paths);
+        let lvl0 = if many && crate::geom::rpoly::rust_route(ctx.exactness, "offset_fill") {
+            for path in paths {
+                if !(path.filled && is_closed(&path.points)) || p.outline {
+                    out.push(path.clone());
+                }
+            }
+            let Some(region) = crate::geom::rpoly::even_odd_region(paths)? else { return Ok(out) };
+            let mut polys = Vec::with_capacity(region.len());
+            for s in &region {
+                let rings: Vec<Vec<Pt>> = s.iter().map(|c| crate::geom::rpoly::ring(c)).collect();
+                polys.push(Geom::polygon_with_holes(&rings[0], &rings[1..])?);
+            }
+            Some(polys)
+        } else {
+            None
+        };
+        let mut lvl = match lvl0 {
+            Some(l) => l,
+            None => match Self::exact_region(paths, p, &mut out)? {
+                Some(l) => l,
+                None => return Ok(out),
+            },
+        };
+        if lvl.is_empty() {
+            return Ok(out);
+        }
+        Self::levels(lvl.split_off(0), p, out)
+    }
+}
+
+impl OffsetFill {
+    /// The GEOS route's region: every filled closed path, `symmetric_difference`
+    /// folded in input order; its polygons (None when nothing is filled).
+    fn exact_region(paths: &[Path], p: &OffsetFillParams, out: &mut Vec<Path>) -> Result<Option<Vec<Geom>>, String> {
         let mut shapes: Vec<Geom> = Vec::new();
         for path in paths {
             let pts = &path.points;
@@ -162,17 +205,18 @@ impl EffectModule for OffsetFill {
             }
         }
         if shapes.is_empty() {
-            return Ok(out);
+            return Ok(None);
         }
         let mut it = shapes.into_iter();
         let mut region = it.next().unwrap();
         for g in it {
             region = region.symmetric_difference(&g)?;
         }
-        let mut lvl = polygons(&region);
-        if lvl.is_empty() {
-            return Ok(out);
-        }
+        Ok(Some(polygons(&region)))
+    }
+
+    /// Rings, level by level, from the region's polygons.
+    fn levels(mut lvl: Vec<Geom>, p: &OffsetFillParams, mut out: Vec<Path>) -> Result<Vec<Path>, String> {
         let region = poly::unary_union(&lvl)?;
         // O1 (both modes, identical): every level is an erosion of the same
         // region, independent of the others, so a batch of levels runs in

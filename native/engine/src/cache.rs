@@ -124,6 +124,7 @@ pub struct Stats {
     pub masks: Counts,
     pub unions: Counts,
     pub clips: Counts,
+    pub tweens: Counts,
     pub entries: usize,
     pub bytes: usize,
     pub evicted: u64,
@@ -136,6 +137,8 @@ pub enum Kind {
     Mask,
     Union,
     Clip,
+    /// a tween layer's materialised geometry (`tween::materialize_all_memo`)
+    Tween,
 }
 
 struct Entry<V> {
@@ -164,6 +167,7 @@ impl<V: Clone> Store<V> {
             Kind::Mask => &mut self.stats.masks,
             Kind::Union => &mut self.stats.unions,
             Kind::Clip => &mut self.stats.clips,
+            Kind::Tween => &mut self.stats.tweens,
         }
     }
 

@@ -547,7 +547,7 @@ fn resolve_cmd(args: &[String]) -> Result<(), String> {
         info["edit_identical_to_uncached"] = json!(identical);
         info["cache"] = json!({"entries": st.entries, "bytes": st.bytes, "evicted": st.evicted,
             "shaped": [st.shaped.hits, st.shaped.misses], "masks": [st.masks.hits, st.masks.misses],
-            "unions": [st.unions.hits, st.unions.misses], "clips": [st.clips.hits, st.clips.misses]});
+            "unions": [st.unions.hits, st.unions.misses], "clips": [st.clips.hits, st.clips.misses], "tweens": [st.tweens.hits, st.tweens.misses]});
     }
     println!("{info}");
     Ok(())

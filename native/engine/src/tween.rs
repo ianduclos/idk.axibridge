@@ -853,6 +853,76 @@ fn dependency_order<'a>(sc: &Scene<'a>) -> Vec<&'a Value> {
 /// empty, and the caller decides whether the resolve needed it.
 pub fn materialize_all(sc: &Scene, geo: &mut HashMap<String, Vec<Path>>, master_t: Option<f64>,
                        diameters: &HashMap<String, f64>) -> Vec<(String, String)> {
+    materialize_all_memo(sc, geo, master_t, diameters, None)
+}
+
+/// Every layer a tween's materialisation can read: its references (`a`, `b`,
+/// chain keys), and theirs when a reference is itself a tween, transitively.
+fn tween_closure(sc: &Scene, tj: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut todo: Vec<&Value> = vec![tj];
+    while let Some(lj) = todo.pop() {
+        for id in frame_refs(lj) {
+            if id.is_empty() || out.contains(&id) {
+                continue;
+            }
+            if let Some(j) = sc.layer_json(&id) {
+                if j["source"]["type"].as_str() == Some("tween") {
+                    todo.push(j);
+                }
+            }
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// The memo key of one tween's materialisation (rsperf): everything it reads.
+/// Its own layer JSON; every layer of its closure, JSON and current geometry;
+/// the groups and the scene-wide group-frames switch; the page; the times;
+/// the pen diameter; the asset store's version (generators read images).
+fn memo_key(sc: &Scene, tj: &Value, geo: &HashMap<String, Vec<Path>>, override_t: Option<f64>,
+            master_t: Option<f64>, d: f64) -> crate::cache::Key {
+    let mut h = crate::cache::Hasher128::new();
+    // a layer as JSON and as parsed (callers keep the two in step; the parse
+    // is what blending, frames and seeds read)
+    let layer = |h: &mut crate::cache::Hasher128, id: &str| {
+        h.str(id).str(&sc.layer_json(id).map(params::canonical_json).unwrap_or_default());
+        if let Some(l) = sc.layer(id) {
+            let t = &l.transform;
+            for v in [t.a, t.b, t.c, t.d, t.e, t.f] {
+                h.f64(v);
+            }
+            h.str(l.group_id.as_deref().unwrap_or("\0")).u64(l.effect_seed.map_or(u64::MAX, |v| v as u64));
+            compose::effects_key(h, &l.effects);
+        }
+    };
+    h.str("tween");
+    layer(&mut h, tj["id"].as_str().unwrap_or(""));
+    for id in tween_closure(sc, tj) {
+        layer(&mut h, &id);
+        h.key(geo.get(&id).map(|g| crate::cache::hash_paths(g)).unwrap_or(crate::cache::Key(0)));
+    }
+    h.str(&params::canonical_json(&sc.json["groups"])).u64(sc.needs_group_frames() as u64);
+    let page = sc.project.page;
+    h.f64(page.0).f64(page.1).f64(page.2).f64(page.3);
+    for t in [override_t, master_t] {
+        match t {
+            Some(v) => h.u64(1).f64(v),
+            None => h.u64(0),
+        };
+    }
+    h.f64(d).u64(crate::image::assets::store().version());
+    h.finish()
+}
+
+/// [`materialize_all`] with a memo: each tween whose inputs ([`memo_key`])
+/// are unchanged since a resolve through `memo` takes that resolve's
+/// geometry (the same bytes; anan's tween redid 78 ms per edit). Only
+/// successful materialisations are kept.
+pub fn materialize_all_memo(sc: &Scene, geo: &mut HashMap<String, Vec<Path>>, master_t: Option<f64>,
+                            diameters: &HashMap<String, f64>, mut memo: Option<&mut compose::Resolver>)
+                            -> Vec<(String, String)> {
     let clamped = master_t.map(|m| pyfloat::min(1.0, pyfloat::max(0.0, m)));
     let mut blocked = Vec::new();
     for tj in dependency_order(sc) {
@@ -866,8 +936,20 @@ pub fn materialize_all(sc: &Scene, geo: &mut HashMap<String, Vec<Path>>, master_
         };
         let d = diameters.get(layer.pen_id.as_deref().unwrap_or("")).copied()
             .unwrap_or(compose::DEFAULT_LINE_DIAMETER_MM);
+        let key = memo.as_ref().map(|_| memo_key(sc, tj, geo, override_t, clamped, d));
+        if let (Some(r), Some(k)) = (memo.as_deref_mut(), key) {
+            if let Some(p) = r.tween_get(k) {
+                geo.insert(id, p.as_ref().clone());
+                continue;
+            }
+        }
         let paths = match materialize_inner(sc, layer, tj, geo, override_t, clamped, d) {
-            Ok(p) => p,
+            Ok(p) => {
+                if let (Some(r), Some(k)) = (memo.as_deref_mut(), key) {
+                    r.tween_put(k, p.clone());
+                }
+                p
+            }
             Err(Fail::Py) => Vec::new(),
             Err(Fail::Unsupported(what)) => {
                 blocked.push((id.clone(), what));

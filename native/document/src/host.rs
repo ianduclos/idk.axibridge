@@ -29,7 +29,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use axibridge_engine::compose::{ResolveOptions, Resolver};
+use axibridge_engine::compose::{Cancel, ResolveOptions, Resolver, CANCELLED};
 use axibridge_engine::context::Exactness;
 use serde_json::{json, Value};
 
@@ -144,6 +144,10 @@ struct Job {
     /// The committed state last resolved fast and not yet exactly.
     exact_due: Option<(u64, State)>,
     busy: bool,
+    /// The revision of the Exact pass running now, if one is: a post of another revision
+    /// cancels it (its drawing would be thrown away as stale anyway), so it never delays
+    /// the next preview. The new state's own Exact pass follows once edits stop.
+    exact_running: Option<u64>,
 }
 
 pub struct Handle {
@@ -277,6 +281,11 @@ struct Shared {
     to_host: Mutex<Sender<Command>>,
     /// The master timeline's position (`Command::SetMasterT`).
     master_t: Mutex<Option<f64>>,
+    /// Stops the running Exact pass (`Job::exact_running`).
+    cancel: Cancel,
+    /// Tests only: an Exact pass first waits this long (stopping early when cancelled), so a
+    /// test can post during one.
+    slow_exact: Mutex<Option<Duration>>,
 }
 
 /// D6 (a): the saved drawing of the package last opened, the revision whose exact resolve
@@ -309,6 +318,8 @@ impl Handle {
             hold: Mutex::new(Hold::default()),
             to_host: Mutex::new(commands.clone()),
             master_t: Mutex::new(None),
+            cancel: Cancel::default(),
+            slow_exact: Mutex::new(None),
         });
         let wake = Arc::new(wake);
         // The resolver.
@@ -386,6 +397,9 @@ fn post(shared: &Shared, rev: u64, state: State, preview: bool) {
 fn post_job(shared: &Shared, next: Next) {
     let mut job = shared.job.lock().unwrap_or_else(PoisonError::into_inner);
     shared.wanted.store(next.rev, Ordering::SeqCst);
+    if job.exact_running.is_some_and(|r| r != next.rev) {
+        shared.cancel.set(true);
+    }
     job.next = Some(next);
     job.posted = Some(Instant::now());
     job.exact_due = None;
@@ -984,7 +998,7 @@ fn keep_last(shared: &Shared, drawing: Drawing, waits: &[String]) -> Drawing {
 }
 
 fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() + Send + Sync>) {
-    let mut resolver = match Resolver::new(ResolveOptions::fast()) {
+    let mut resolver = match Resolver::new(ResolveOptions { cancel: Some(shared.cancel.clone()), ..ResolveOptions::fast() }) {
         Ok(r) => r,
         Err(error) => {
             let _ = report.send(Event::Failed { error, tag: 0 });
@@ -995,8 +1009,9 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
         let (next, exact) = {
             let mut job = shared.job.lock().unwrap_or_else(PoisonError::into_inner);
             job.busy = false;
+            job.exact_running = None;
             shared.ready.notify_all();
-            loop {
+            let picked = loop {
                 if let Some(next) = job.next.take() {
                     if !next.preview && !next.exact_first {
                         job.exact_due = Some((next.rev, next.state.clone()));
@@ -1017,16 +1032,33 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
                     }
                 }
                 job = shared.ready.wait(job).unwrap_or_else(PoisonError::into_inner);
-            }
+            };
+            // under the same lock a post takes: a post from here on sees this pass running
+            job.busy = true;
+            job.exact_running = picked.1.then_some(picked.0.rev);
+            shared.cancel.set(false);
+            picked
         };
         let Next { rev, state, preview, unheld, .. } = next;
-        shared.job.lock().unwrap_or_else(PoisonError::into_inner).busy = true;
         resolver.opts.exactness = if exact { Exactness::Exact } else { Exactness::Fast };
         let (pens, unreadable) = shared.context.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let start = Instant::now();
         let at = |shared: &Shared| crate::timeline::effective(&state, *shared.master_t.lock().unwrap_or_else(PoisonError::into_inner));
         let t = at(&shared);
-        let result = resolve(&state, &pens, &unreadable, &mut resolver, t);
+        let slow = if exact { *shared.slow_exact.lock().unwrap_or_else(PoisonError::into_inner) } else { None };
+        if let Some(d) = slow {
+            let until = Instant::now() + d;
+            while Instant::now() < until && !shared.cancel.is_set() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        let result = if exact && shared.cancel.is_set() { Err(CANCELLED.to_string()) }
+                     else { resolve(&state, &pens, &unreadable, &mut resolver, t) };
+        // Cancelled (a newer revision was posted meanwhile): nothing to show; the newer state's
+        // own passes follow, its Exact one once edits stop.
+        if matches!(&result, Err(e) if e == CANCELLED) {
+            continue;
+        }
         // A newer state was posted meanwhile, or the timeline moved: this drawing is stale, nobody sees it.
         if shared.wanted.load(Ordering::SeqCst) != rev || at(&shared) != t {
             continue;
@@ -1114,5 +1146,61 @@ pub fn describe(e: &Event) -> Value {
         Event::Uploaded { name, .. } => json!({"event": "uploaded", "name": name}),
         Event::Failed { error, .. } => json!({"event": "failed", "error": error}),
         Event::File { what, info, .. } => json!({"event": "file", "what": what, "info": info}),
+    }
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+
+    fn doc() -> Document {
+        let pen = |id: &str| json!({ "id": id, "name": id, "color": "#000000", "line_diameter_mm": 0.5 });
+        let state = State::from_python_json(&json!({ "name": "t", "layers": [{ "id": "L0", "name": "a", "source": { "type": "svg" } }] })).unwrap();
+        let mut doc = Document::new(state);
+        doc.pens = vec![crate::model::complete_pen(&pen("red")).unwrap(), crate::model::complete_pen(&pen("blue")).unwrap()];
+        doc
+    }
+
+    /// An edit while an Exact pass runs cancels it: the edit's preview does not wait for it,
+    /// the old revision's exact drawing never lands, and the new revision's does, once edits
+    /// stop, as the drawing a plot takes (`exact_current`).
+    #[test]
+    fn an_edit_cancels_the_running_exact_pass_and_the_new_exact_still_lands() {
+        let mut handle = Handle::start(doc(), || {});
+        let slow = Duration::from_millis(3000);
+        *handle.shared.slow_exact.lock().unwrap() = Some(slow);
+        handle.apply(json!({ "op": "assign_pen", "ids": ["L0"], "pen_id": "red" }));
+        // wait until the Exact pass of that revision runs
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let first = loop {
+            assert!(Instant::now() < deadline, "no exact pass started");
+            if let Some(r) = handle.shared.job.lock().unwrap().exact_running {
+                break r;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let posted = Instant::now();
+        handle.apply(json!({ "op": "assign_pen", "ids": ["L0"], "pen_id": "blue" }));
+        let mut fast_after = None;
+        let mut exact_revs = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline && exact_revs.iter().all(|&r| r == first) {
+            for e in handle.poll() {
+                if let Event::Resolved { rev, exact, preview: false, .. } = e {
+                    if exact {
+                        exact_revs.push(rev);
+                    } else if rev != first && fast_after.is_none() {
+                        fast_after = Some(posted.elapsed());
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let fast_after = fast_after.expect("the new revision's preview");
+        assert!(fast_after < slow / 2, "the preview waited for the old exact pass: {fast_after:?}");
+        assert!(!exact_revs.contains(&first), "the cancelled revision's exact drawing landed");
+        let p = handle.published();
+        assert_eq!(exact_revs.last().copied(), Some(p.rev), "the newest revision's exact drawing");
+        assert!(p.exact_current().is_some());
     }
 }

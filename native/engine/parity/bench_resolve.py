@@ -26,7 +26,9 @@ EDITS = {
     "teste": [("mid-stack", "29a197c1:0:tremor", [4.5, 4.55, 4.7, 4.8, 4.9]),
               ("occluder", "a75637b9:0:width", [5.1, 5.2, 5.3, 5.4, 5.5])],
     "anan": [("mid-stack", "9c87cc60:1:tremor", [2.7, 2.75, 2.8, 2.85, 2.9]),
-             ("occluder", "08476c55:1:amplitude", [2.6, 2.65, 2.7, 2.75, 2.8])],
+             ("occluder", "08476c55:1:amplitude", [2.6, 2.65, 2.7, 2.75, 2.8]),
+             # a tween's endpoint: the tween memo must miss (rsperf)
+             ("tween endpoint", "d8f235c1:0:amplitude", [2.0, 2.05, 2.1, 2.15, 2.2])],
     "stone": [("only layer", "191f5b98:1:amplitude", [2.5, 2.55, 2.6, 2.65, 2.7])],
     "mudra1": [("bottom layer", "224c141d:0:tremor", [1.25, 1.3, 1.35, 1.4, 1.45]),
                ("occluder", "17d2a105:0:width", [3.1, 3.2, 3.3, 3.4, 3.5])],

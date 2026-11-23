@@ -370,7 +370,42 @@ enum MaskItem {
 /// as a tree of `unary_union`s (M3).
 pub fn build_mask_with(shaped: &[Path], line_diameter_mm: f64, margin_mm: f64, ex: Exactness)
                        -> Result<Option<Geom>, String> {
+    let geoms = mask_pieces(shaped, line_diameter_mm, ex)?;
+    if geoms.is_empty() {
+        return Ok(None);
+    }
+    let prof = crate::geom::rpoly::prof_on();
+    let t0 = std::time::Instant::now();
+    let mut mask = if ex.is_fast() { tree_union(&geoms)? } else { poly::unary_union(&geoms)? };
+    if prof {
+        eprintln!("prof     build_mask union {:8.1} ms", t0.elapsed().as_secs_f64() * 1e3);
+    }
+    if margin_mm != 0.0 {
+        mask = mask.buffer(margin_mm, &Buffer::METHOD)?;
+    }
+    Ok(if mask.is_empty() { None } else { Some(mask) })
+}
+
+/// Fast (rsperf, `rpoly::rust_route`): the occluder mask as its pieces (the
+/// fill mask, then every stroke band, each a valid polygon), never unioned:
+/// a [`FastMask::new_any`]. With a margin the union is built as before (a
+/// negative margin is not a per-piece buffer).
+pub fn build_mask_lazy(shaped: &[Path], line_diameter_mm: f64, margin_mm: f64) -> Result<Option<FastMask>, String> {
+    if margin_mm != 0.0 {
+        return Ok(build_mask_with(shaped, line_diameter_mm, margin_mm, Exactness::Fast)?.map(|g| FastMask::from_geom(&g)));
+    }
+    let geoms = mask_pieces(shaped, line_diameter_mm, Exactness::Fast)?;
+    let shapes: Shapes = geoms.iter().flat_map(|g| fast::shapes_of(g)).collect();
+    Ok(if shapes.is_empty() { None } else { Some(FastMask::new_any(shapes)) })
+}
+
+/// The pieces [`build_mask_with`] unions: the fill mask (if any) first, then
+/// the stroke bands, in Python's order.
+fn mask_pieces(shaped: &[Path], line_diameter_mm: f64, ex: Exactness) -> Result<Vec<Geom>, String> {
     let half = pyfloat::max(line_diameter_mm, 0.01) / 2.0;
+    let prof = crate::geom::rpoly::prof_on();
+    let t0 = std::time::Instant::now();
+    let lap = |what: &str| if prof { eprintln!("prof     build_mask {what:>8} {:8.1} ms", t0.elapsed().as_secs_f64() * 1e3) };
     // `.buffer(d)` METHOD calls: quad_segs=16 (not shapely.buffer's 8)
     let dflt = Buffer::METHOD;
     let items: Vec<Result<MaskItem, String>> = shaped.par_iter().with_min_len(4).map(|p| {
@@ -389,6 +424,7 @@ pub fn build_mask_with(shaped: &[Path], line_diameter_mm: f64, margin_mm: f64, e
             Ok(MaskItem::Skip)
         }
     }).collect();
+    lap("items");
     let mut fill_polys: Vec<Geom> = Vec::new();
     let mut stroke_geoms: Vec<Geom> = Vec::new();
     for it in items {
@@ -424,6 +460,7 @@ pub fn build_mask_with(shaped: &[Path], line_diameter_mm: f64, margin_mm: f64, e
             Ok(depth)
         }).collect();
         drop(ro);
+        lap("depths");
         let mut fill_mask: Option<Geom> = None;
         if ex.is_fast() {
             let mut k = 0;
@@ -461,15 +498,9 @@ pub fn build_mask_with(shaped: &[Path], line_diameter_mm: f64, margin_mm: f64, e
             }
         }
     }
+    lap("fills");
     geoms.extend(stroke_geoms);
-    if geoms.is_empty() {
-        return Ok(None);
-    }
-    let mut mask = if ex.is_fast() { tree_union(&geoms)? } else { poly::unary_union(&geoms)? };
-    if margin_mm != 0.0 {
-        mask = mask.buffer(margin_mm, &dflt)?;
-    }
-    Ok(if mask.is_empty() { None } else { Some(mask) })
+    Ok(geoms)
 }
 
 /// Fast: `unary_union` as a tree (chunks in parallel, then their union).
@@ -667,18 +698,25 @@ pub struct FastMask {
     pub shapes: Shapes,
     boxes: Vec<(f64, f64, f64, f64)>,
     edge: std::sync::OnceLock<EdgeMask>,
+    /// the shapes may overlap each other: the mask is their union, never
+    /// computed ([`EdgeMask::new_any`])
+    any: bool,
 }
 
 impl FastMask {
     pub fn new(shapes: Shapes) -> FastMask {
         let boxes = shapes.iter().map(|s| bbox_of(&s[0])).collect();
-        FastMask { shapes, boxes, edge: std::sync::OnceLock::new() }
+        FastMask { shapes, boxes, edge: std::sync::OnceLock::new(), any: false }
+    }
+    /// shapes that may overlap: the mask is their union ([`EdgeMask::new_any`])
+    pub fn new_any(shapes: Shapes) -> FastMask {
+        FastMask { any: true, ..FastMask::new(shapes) }
     }
     pub fn from_geom(g: &Geom) -> FastMask {
         FastMask::new(fast::shapes_of(g))
     }
     pub fn edges(&self) -> &EdgeMask {
-        self.edge.get_or_init(|| EdgeMask::new(&self.shapes, 0.5))
+        self.edge.get_or_init(|| if self.any { EdgeMask::new_any(&self.shapes, 0.5) } else { EdgeMask::new(&self.shapes, 0.5) })
     }
     pub fn coords(&self) -> usize {
         fast::ring_count(&self.shapes)
@@ -687,6 +725,16 @@ impl FastMask {
     fn geos_near(&self, b: (f64, f64, f64, f64)) -> Result<Option<Geom>, String> {
         let near: Vec<Vec<Vec<Pt>>> = self.shapes.iter().zip(&self.boxes).filter(|(_, sb)| boxes_meet(b, **sb))
             .map(|(s, _)| s.clone()).collect();
+        if self.any && near.len() > 1 {
+            // overlapping pieces: a MultiPolygon of them would be invalid
+            let mut gs = Vec::with_capacity(near.len());
+            for s in &near {
+                if let Some(g) = fast::to_geom(std::slice::from_ref(s))? {
+                    gs.push(g);
+                }
+            }
+            return Ok(Some(poly::unary_union(&gs)?));
+        }
         fast::to_geom(&near)
     }
 }
@@ -920,11 +968,39 @@ pub struct ResolveOptions {
     /// themselves (drawn twice, faithful to the source) instead of
     /// dissolving them as GEOS does (the default).
     pub keep_retraces: bool,
+    /// Set by another thread to stop a running resolve: it returns
+    /// `Err(CANCELLED)` at the next check (between phases, layers, channel
+    /// merges and receiver clips; a GEOS call already running finishes
+    /// first). Nothing half-made is cached. The document host cancels an
+    /// Exact pass whose revision is no longer wanted (rsperf).
+    pub cancel: Option<Cancel>,
+}
+
+/// What a cancelled resolve returns as its error.
+pub const CANCELLED: &str = "resolve cancelled";
+
+/// A flag to stop a running resolve ([`ResolveOptions::cancel`]).
+#[derive(Clone, Debug, Default)]
+pub struct Cancel(pub Arc<std::sync::atomic::AtomicBool>);
+
+impl Cancel {
+    pub fn set(&self, on: bool) {
+        self.0.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub fn is_set(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl PartialEq for Cancel {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl Default for ResolveOptions {
     fn default() -> Self {
-        ResolveOptions { foreign: None, exactness: Exactness::Exact, threads: 0, keep_retraces: false }
+        ResolveOptions { foreign: None, exactness: Exactness::Exact, threads: 0, keep_retraces: false, cancel: None }
     }
 }
 
@@ -939,6 +1015,9 @@ impl ResolveOptions {
 pub(crate) enum Mask {
     Exact(Arc<Frozen>),
     Fast(Arc<FastMask>),
+    /// Fast (rsperf): the union of these masks, never computed; a clip runs
+    /// through each in turn (line minus A, minus B = line minus A | B)
+    Lazy(Arc<Vec<Arc<FastMask>>>),
 }
 
 impl Mask {
@@ -946,6 +1025,8 @@ impl Mask {
         match self {
             Mask::Exact(g) => 64 + 32 * fast::ring_count(&fast::shapes_of(g.get())),
             Mask::Fast(m) => 64 + 16 * m.coords(),
+            // the masks are shared with their occluders' cache entries
+            Mask::Lazy(l) => 64 + 16 * l.len(),
         }
     }
 }
@@ -1011,6 +1092,20 @@ impl Resolver {
         run_in(&self.pool, || resolve_inner(project, source, diameters, sources_given, &opts, Some(store)))
     }
 
+    /// A tween's memoised geometry (`tween::materialize_all_memo`).
+    pub fn tween_get(&mut self, key: Key) -> Option<Arc<Vec<Path>>> {
+        match self.store.get(Kind::Tween, key) {
+            Some(CacheVal::Paths(h)) => Some(h.paths),
+            _ => None,
+        }
+    }
+
+    pub fn tween_put(&mut self, key: Key, paths: Vec<Path>) {
+        let v = CacheVal::Paths(Hashed { paths: Arc::new(paths), key: Key(0) });
+        let b = cache_bytes(&v);
+        self.store.put(Kind::Tween, key, v, b);
+    }
+
     pub fn stats(&self) -> Stats {
         self.store.stats
     }
@@ -1061,7 +1156,7 @@ pub fn resolve_project_with(project: &Project, source: &HashMap<String, Vec<Path
     run_in(&pool, || resolve_inner(project, source, diameters, sources_given, opts, None))
 }
 
-fn effects_key(h: &mut Hasher128, steps: &[EffectStep]) {
+pub(crate) fn effects_key(h: &mut Hasher128, steps: &[EffectStep]) {
     h.u64(steps.len() as u64);
     for s in steps {
         // a canonical (key-sorted) text of the params: serde_json's map order
@@ -1088,6 +1183,15 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
         }
     };
     let ex = opts.exactness;
+    let stop = || opts.cancel.as_ref().is_some_and(|c| c.is_set());
+    if stop() {
+        return Err(CANCELLED.into());
+    }
+    // Fast occlusion without polygon unions (rsperf; AXENGINE_GEOS=1 restores the unions)
+    let lazy = crate::geom::rpoly::rust_route(ex, "occlusion");
+    let prof = crate::geom::rpoly::prof_on();
+    let t_start = std::time::Instant::now();
+    let lap = |what: &str| if prof { eprintln!("prof {what:>10} {:8.1} ms", t_start.elapsed().as_secs_f64() * 1e3) };
     let placed = project.placed()?;
     let page = project.page;
     let no_source: Vec<Path> = Vec::new();
@@ -1142,6 +1246,9 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
         if hit.is_some() {
             return None;
         }
+        if stop() {
+            return Some(Err(CANCELLED.to_string()));
+        }
         let (l, (tf, _)) = (&project.layers[i], &placed[i]);
         let src = source.get(&l.id).unwrap_or(&no_source);
         Some(apply_effect_stack_with(transform_paths(src, tf), &l.effects, &ctx_for(l, tf), foreign))
@@ -1175,11 +1282,15 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
     };
     let cached = cache.is_some();
 
+    lap("shaped");
     // 1.5 regions, bottom -> top (not cached, as in Python: their output is a
     // fresh list each resolve; the occlusion cache still hits on its content)
     for (r_idx, (region, (tf, vis))) in project.layers.iter().zip(&placed).enumerate() {
         if !(*vis && region.region) {
             continue;
+        }
+        if stop() {
+            return Err(CANCELLED.into());
         }
         let src = source.get(&region.id).unwrap_or(&no_source);
         let Some(mut mask) = build_mask_with(&transform_paths(src, tf), diameter(region), 0.0, ex)? else { continue };
@@ -1250,6 +1361,10 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
         }
     }
 
+    lap("regions");
+    if stop() {
+        return Err(CANCELLED.into());
+    }
     // 2. occlusion, top -> bottom, per channel. A mask depends only on its
     // occluder's shaped geometry and a clip only on its receiver's shaped
     // geometry and the channels above it, so the work runs in three phases:
@@ -1280,14 +1395,26 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
             return None;
         }
         let l = &project.layers[i];
-        Some(build_mask_with(&shaped[l.id.as_str()].paths, diameter(l), l.occlusion_margin_mm, ex).map(|b| {
-            b.map(|g| if ex.is_fast() { Mask::Fast(Arc::new(FastMask::from_geom(&g))) }
-                      else { Mask::Exact(Arc::new(Frozen::new(g))) })
-        }))
+        let t0 = std::time::Instant::now();
+        let r = if lazy {
+            build_mask_lazy(&shaped[l.id.as_str()].paths, diameter(l), l.occlusion_margin_mm)
+                .map(|b| b.map(|m| Mask::Lazy(Arc::new(vec![Arc::new(m)]))))
+        } else {
+            build_mask_with(&shaped[l.id.as_str()].paths, diameter(l), l.occlusion_margin_mm, ex).map(|b| {
+                b.map(|g| if ex.is_fast() { Mask::Fast(Arc::new(FastMask::from_geom(&g))) }
+                          else { Mask::Exact(Arc::new(Frozen::new(g))) })
+            })
+        };
+        if prof {
+            eprintln!("prof   mask {} {} paths {:.1} ms", &l.id[..8.min(l.id.len())], shaped[l.id.as_str()].paths.len(),
+                      t0.elapsed().as_secs_f64() * 1e3);
+        }
+        Some(r)
     }).collect();
     // consumed in layer order below, so the first error is the top-most one
     let mut built: Vec<Option<Result<Option<Mask>, String>>> = built;
 
+    lap("masks");
     // (b) channels, top -> bottom; each receiver records what it listens to
     struct Recv {
         layer: usize,
@@ -1298,6 +1425,9 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
     let mut groups: Vec<(String, Channel)> = Vec::new();
     let mut occ_k = 0usize;
     for &i in &order {
+        if stop() {
+            return Err(CANCELLED.into());
+        }
         let l = &project.layers[i];
         if l.region {
             continue;
@@ -1375,6 +1505,7 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
         }
     }
 
+    lap("channels");
     // (c) each receiver: the union it listens to (Python: unary_union(parts),
     // also of one part; Fast skips that one, U3), then its clip
     let rkeys: Vec<(Key, Key)> = receivers.iter().map(|r| {
@@ -1405,6 +1536,9 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
             if hit.is_some() {
                 return None;
             }
+            if stop() {
+                return Some(Err(CANCELLED.to_string()));
+            }
             Some((|| {
                 let (applicable, made) = match uhit {
                     Some(m) => (m.clone(), None),
@@ -1418,10 +1552,18 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
                 let out = match &applicable {
                     Mask::Exact(g) => clip_paths_shared(&s.paths, g.get())?,
                     Mask::Fast(m) => clip_fast(&s.paths, m, opts.keep_retraces, false)?.0,
+                    Mask::Lazy(list) => {
+                        let mut cur = clip_fast(&s.paths, &list[0], opts.keep_retraces, false)?.0;
+                        for m in &list[1..] {
+                            cur = clip_fast(&cur, m, opts.keep_retraces, false)?.0;
+                        }
+                        cur
+                    }
                 };
                 Ok((made, out))
             })())
         }).collect();
+    lap("clips");
     let mut clipped_of: HashMap<usize, Arc<Vec<Path>>> = HashMap::new();
     for (k, (r, d)) in receivers.iter().zip(done).enumerate() {
         let out = match d {
@@ -1462,6 +1604,7 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
         };
         resolved.push((l.id.clone(), paths));
     }
+    lap("assembled");
     Ok(Resolve::Done(resolved))
 }
 
@@ -1472,6 +1615,20 @@ fn merge(parts: &[&Mask]) -> Result<Mask, String> {
         Mask::Exact(_) => {
             let gs: Vec<&Geom> = parts.iter().map(|m| match m { Mask::Exact(g) => g.get(), _ => unreachable!() }).collect();
             Ok(Mask::Exact(Arc::new(Frozen::new(poly::unary_union(gs)?))))
+        }
+        Mask::Lazy(_) => {
+            // the lists end to end, each mask once (a receiver may hear one
+            // occluder on two channels)
+            let mut all: Vec<Arc<FastMask>> = Vec::new();
+            for m in parts {
+                let Mask::Lazy(l) = m else { unreachable!() };
+                for f in l.iter() {
+                    if !all.iter().any(|g| Arc::ptr_eq(g, f)) {
+                        all.push(f.clone());
+                    }
+                }
+            }
+            Ok(Mask::Lazy(Arc::new(all)))
         }
         Mask::Fast(_) => {
             let mut acc: Shapes = Vec::new();
@@ -1508,6 +1665,32 @@ mod tests {
     fn resolver_can_move_between_threads() {
         fn send<T: Send>() {}
         send::<Resolver>();
+    }
+
+    #[test]
+    fn occlusion_fast_lazy_and_cancel() {
+        // two occluders stacked over one receiver: the lazy Fast masks clip
+        // it as the union does; a set cancel flag stops the resolve
+        let pj: Value = serde_json::from_str(r#"{"layers": [
+            {"id": "bot", "source": {"type": "svg"}},
+            {"id": "mid", "source": {"type": "svg"}, "occluder": true},
+            {"id": "top", "source": {"type": "svg"}, "occluder": true}], "groups": []}"#).unwrap();
+        let p = Project::from_json(&pj).unwrap();
+        let mut src = HashMap::new();
+        src.insert("bot".to_string(), vec![Path::open(vec![(0.0, 5.0), (20.0, 5.0)])]);
+        let sq = |x0: f64, x1: f64| vec![(x0, 0.0), (x1, 0.0), (x1, 10.0), (x0, 10.0), (x0, 0.0)];
+        src.insert("mid".to_string(), vec![Path::new(sq(4.0, 8.0), true)]);
+        src.insert("top".to_string(), vec![Path::new(sq(6.0, 12.0), true)]);
+        let fast = ResolveOptions::fast();
+        let Resolve::Done(r) = resolve_project_with(&p, &src, &HashMap::new(), false, &fast).unwrap() else { panic!() };
+        let bot = &r.iter().find(|(id, _)| id == "bot").unwrap().1;
+        let len: f64 = bot.iter().map(|q| q.length()).sum();
+        assert_eq!(bot.len(), 2);
+        assert!((len - 12.0).abs() < 1e-9, "{len}");
+        let c = Cancel::default();
+        c.set(true);
+        let opts = ResolveOptions { cancel: Some(c), ..ResolveOptions::default() };
+        assert_eq!(resolve_project_with(&p, &src, &HashMap::new(), false, &opts).err().as_deref(), Some(CANCELLED));
     }
 
     #[test]
