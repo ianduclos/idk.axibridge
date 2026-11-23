@@ -261,6 +261,9 @@ fn collinear_overlap(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
 /// The line clipper (L7): a polygonal mask's edges in a uniform grid.
 pub struct EdgeMask {
     edges: Vec<[f64; 4]>,
+    /// per edge, the polygon it belongs to, when the polygons may overlap
+    /// ([`EdgeMask::new_any`]: inside = inside any of them); empty otherwise
+    owner: Vec<u32>,
     cell: f64,
     x0: f64,
     y0: f64,
@@ -290,12 +293,31 @@ pub struct Piece {
 impl EdgeMask {
     /// `cell`: grid pitch in mm (0.5 measured best on the owner's masks).
     pub fn new(shapes: &[Vec<Vec<Pt>>], cell: f64) -> EdgeMask {
+        Self::build(shapes, cell, false)
+    }
+
+    /// The union of polygons that may overlap one another, never computed:
+    /// each polygon keeps its own even-odd parity and a point is inside when
+    /// it is inside any of them (rsperf: the Fast occlusion masks, so no
+    /// polygon union is ever run). Clipping by it gives the lines clipping by
+    /// the union would: a line only changes state where it enters or leaves
+    /// the union; crossings of edges that lie inside another polygon fall
+    /// between two inside pieces.
+    pub fn new_any(shapes: &[Vec<Vec<Pt>>], cell: f64) -> EdgeMask {
+        Self::build(shapes, cell, true)
+    }
+
+    fn build(shapes: &[Vec<Vec<Pt>>], cell: f64, any: bool) -> EdgeMask {
         let mut edges = Vec::new();
-        for poly in shapes {
+        let mut owner = Vec::new();
+        for (i, poly) in shapes.iter().enumerate() {
             for r in poly {
                 for w in r.windows(2) {
                     if w[0] != w[1] {
                         edges.push([w[0].0, w[0].1, w[1].0, w[1].1]);
+                        if any {
+                            owner.push(i as u32);
+                        }
                     }
                 }
             }
@@ -317,7 +339,7 @@ impl EdgeMask {
         }
         let nx = ((hx - lx) / cell) as i64 + 1;
         let ny = ((hy - ly) / cell) as i64 + 1;
-        let mut m = EdgeMask { edges, cell, x0: lx, y0: ly, nx, ny, start: vec![0; (nx * ny + 1) as usize], ids: vec![],
+        let mut m = EdgeMask { edges, owner, cell, x0: lx, y0: ly, nx, ny, start: vec![0; (nx * ny + 1) as usize], ids: vec![],
                                rstart: vec![0; ny as usize + 1], rids: vec![], bbox: (lx, ly, hx, hy) };
         for pass in 0..2 {
             let mut fill = m.start.clone();
@@ -382,6 +404,32 @@ impl EdgeMask {
             return false;
         }
         let row = self.cell_of(p.0, p.1).1 as usize;
+        if !self.owner.is_empty() {
+            // per polygon parity: inside when any polygon's count is odd
+            let mut hit: Vec<u32> = Vec::new();
+            for &k in &self.rids[self.rstart[row] as usize..self.rstart[row + 1] as usize] {
+                let e = self.edges[k as usize];
+                if (e[1] > p.1) != (e[3] > p.1) {
+                    let x = e[0] + (p.1 - e[1]) * (e[2] - e[0]) / (e[3] - e[1]);
+                    if x > p.0 {
+                        hit.push(self.owner[k as usize]);
+                    }
+                }
+            }
+            hit.sort_unstable();
+            let mut i = 0;
+            while i < hit.len() {
+                let mut j = i + 1;
+                while j < hit.len() && hit[j] == hit[i] {
+                    j += 1;
+                }
+                if (j - i) % 2 == 1 {
+                    return true;
+                }
+                i = j;
+            }
+            return false;
+        }
         let mut c = false;
         for &k in &self.rids[self.rstart[row] as usize..self.rstart[row + 1] as usize] {
             let e = self.edges[k as usize];
@@ -574,6 +622,20 @@ mod tests {
         assert_eq!(m.split(&[(0.0, 20.0), (10.0, 20.0)], &mut s).err(), Some(false));
         assert_eq!(m.split(&[(4.5, 2.0), (5.5, 2.0)], &mut s).err(), Some(true));
         assert!(m.covers((4.0, 3.0), &mut s));
+    }
+
+    #[test]
+    fn any_mask_is_the_union() {
+        // two overlapping squares: even-odd over all edges would call the
+        // overlap outside; `new_any` calls it inside, as their union does
+        let m = EdgeMask::new_any(&[square(0.0, 0.0, 6.0, 10.0), square(4.0, 0.0, 10.0, 10.0)], 0.5);
+        let mut s = m.scratch();
+        assert!(m.covers((5.0, 5.0), &mut s));
+        let p = m.split(&[(-2.0, 5.0), (12.0, 5.0)], &mut s).ok().unwrap();
+        let outside: Vec<&Piece> = p.iter().filter(|x| !x.inside).collect();
+        assert_eq!(outside.len(), 2);
+        assert_eq!(outside[0].pts, vec![(-2.0, 5.0), (0.0, 5.0)]);
+        assert_eq!(outside[1].pts, vec![(10.0, 5.0), (12.0, 5.0)]);
     }
 
     #[test]

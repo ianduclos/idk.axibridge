@@ -7,6 +7,7 @@
 
 pub mod fast;
 pub mod poly;
+pub mod rpoly;
 
 pub type Pt = (f64, f64);
 

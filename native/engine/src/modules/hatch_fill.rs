@@ -14,7 +14,7 @@
 
 use crate::context::EffectContext;
 use crate::geom::poly::{Geom, GeomLike, GeomOps, Buffer, LINESTRING, POLYGON};
-use crate::geom::{is_closed, Path, Pt};
+use crate::geom::{is_closed, rpoly, Path, Pt};
 use crate::params::{ge_le, FromParams, Params};
 use crate::pyfloat;
 use crate::registry::EffectModule;
@@ -87,6 +87,148 @@ fn hatch(poly: &impl GeomOps, spacing: f64, angle_deg: f64, min_length: f64) -> 
     for seg in segments {
         let back = Geom::line_string(&seg)?.rotate_deg(angle_deg, cx, cy)?;
         out.push(back.coords());
+    }
+    Ok(out)
+}
+
+/// [`hatch`] through the pure-Rust scanline (Fast, `rpoly::rust_route`), on a
+/// polygon given as its closed rings (shell first): the same rotation about
+/// the centroid, bounds and rows; each row's inside intervals come from one
+/// edge-bucketed sweep instead of a GEOS `intersection` per row. A row
+/// through a vertex (where GEOS's boundary rule decides) asks GEOS, as Exact.
+fn hatch_fast(rings: &[Vec<Pt>], (cx, cy): Pt, spacing: f64, angle_deg: f64, min_length: f64)
+              -> Result<Vec<Vec<Pt>>, String> {
+    let fwd = rpoly::rotation(-angle_deg, cx, cy);
+    let rings: Vec<Vec<Pt>> = rings.iter().map(|r| r.iter().map(|&q| rpoly::apply(&fwd, q)).collect()).collect();
+    let (mut minx, mut miny, mut maxx, mut maxy) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for &(x, y) in &rings[0] {
+        minx = minx.min(x);
+        miny = miny.min(y);
+        maxx = maxx.max(x);
+        maxy = maxy.max(y);
+    }
+    let keep = pyfloat::max(min_length, 1e-9);
+    let ys = rpoly::row_ys(miny, maxy, spacing);
+    let rows = rpoly::scan_rows(&rings, &ys);
+    let mut flat: Option<Geom> = None;
+    let back = rpoly::rotation(angle_deg, cx, cy);
+    let mut out = Vec::new();
+    for (k, (row, &y)) in rows.into_iter().zip(&ys).enumerate() {
+        let flip = k % 2 == 1;
+        let mut segs: Vec<Vec<Pt>> = match row {
+            Some(iv) => iv.into_iter().filter(|(a, b)| b - a > keep).map(|(a, b)| vec![(a, y), (b, y)]).collect(),
+            None => {
+                if flat.is_none() {
+                    flat = Some(Geom::polygon_with_holes(&rings[0], &rings[1..])?);
+                }
+                let scan = Geom::line_string(&[(minx - 1.0, y), (maxx + 1.0, y)])?;
+                let clipped = flat.as_ref().unwrap().intersection(&scan)?;
+                let mut row: Vec<(f64, Vec<Pt>)> = Vec::new();
+                for g in clipped.parts() {
+                    if g.type_id() == LINESTRING && g.length() > keep {
+                        row.push((g.bounds().0, g.coords()));
+                    }
+                }
+                row.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                row.into_iter().map(|(_, c)| c).collect()
+            }
+        };
+        if flip {
+            segs.reverse();
+        }
+        for mut seg in segs {
+            if flip {
+                seg.reverse();
+            }
+            out.push(seg.into_iter().map(|q| rpoly::apply(&back, q)).collect());
+        }
+    }
+    Ok(out)
+}
+
+/// The module in Fast mode: when the shapes cross each other a lot
+/// (`rpoly::crossing_heavy`), the even-odd region in one i_overlay overlay
+/// (`rpoly::even_odd_region`) instead of the symmetric_difference fold; then
+/// as the GEOS route (the inset is GEOS's `buffer(-inset)`, the centroid
+/// GEOS's), each polygon hatched by the scanline, polygons in parallel.
+fn apply_fast(paths: &[Path], p: &HatchFillParams) -> Result<Vec<Path>, String> {
+    let mut out: Vec<Path> = Vec::new();
+    for path in paths {
+        if !(path.filled && is_closed(&path.points)) || p.outline {
+            out.push(path.clone());
+        }
+    }
+    let region = if rpoly::crossing_heavy(paths) {
+        let Some(region) = rpoly::even_odd_region(paths)? else { return Ok(out) };
+        region
+    } else {
+        // few crossings: the GEOS fold is cheap, and its region (vertex for
+        // vertex) keeps connect_strokes' greedy joins Python's
+        let mut shapes: Vec<Geom> = Vec::new();
+        for path in paths {
+            if path.filled && is_closed(&path.points) {
+                let mut poly = Geom::polygon(&path.points)?;
+                if !poly.is_valid()? {
+                    poly = poly.buffer(0.0, &Buffer::METHOD)?;
+                }
+                if !poly.is_empty() {
+                    shapes.push(poly);
+                }
+            }
+        }
+        let mut it = shapes.into_iter();
+        let Some(mut region) = it.next() else { return Ok(out) };
+        for poly in it {
+            region = region.symmetric_difference(&poly)?;
+        }
+        return hatch_region(region, p, out);
+    };
+    // oriented as GEOS's overlay gives them (shell clockwise, holes counter-
+    // clockwise, y up): connect_strokes walks the boundary rings
+    let rings: Vec<Vec<Vec<Pt>>> = region.iter().map(|s| s.iter().enumerate().map(|(i, c)| {
+        let mut c = c.clone();
+        if (rpoly::signed_area(&c) > 0.0) == (i == 0) {
+            c.reverse();
+        }
+        rpoly::ring(&c)
+    }).collect()).collect();
+    let Some(region) = crate::geom::fast::to_geom(&rings)? else { return Ok(out) };
+    hatch_region(region, p, out)
+}
+
+/// Fast, from the even-odd region on: inset (GEOS), then every polygon
+/// hatched by the scanline, polygons in parallel.
+fn hatch_region(mut region: Geom, p: &HatchFillParams, mut out: Vec<Path>) -> Result<Vec<Path>, String> {
+    use crate::geom::poly::ReadOnly;
+    use rayon::prelude::*;
+    if p.inset > 0.0 {
+        region = region.buffer(-p.inset, &Buffer::METHOD)?;
+    }
+    let mut angles = vec![p.angle_deg];
+    if p.cross {
+        angles.push((p.angle_deg + 90.0) % 180.0);
+    }
+    let polys: Vec<ReadOnly> = if region.is_empty() { Vec::new() } else {
+        region.parts().into_iter().filter(|g| g.type_id() == POLYGON && !g.is_empty()).map(|g| g.read_only()).collect()
+    };
+    let each: Vec<Result<Vec<Vec<Pt>>, String>> = polys.par_iter().map(|ro| {
+        let sub = ro.get();
+        let mut rings = vec![sub.exterior().coords()];
+        rings.extend(sub.interiors().iter().map(|r| r.coords()));
+        let c = sub.centroid()?.coords();
+        let c = c.first().copied().unwrap_or((f64::NAN, f64::NAN));
+        let mut all = Vec::new();
+        for &a in &angles {
+            let mut lines = hatch_fast(&rings, c, p.spacing, a, p.min_stroke)?;
+            if p.connect_strokes {
+                lines = join_where_possible(&sub, lines, p.spacing)?;
+            }
+            all.extend(lines.into_iter().filter(|l| l.len() >= 2));
+        }
+        Ok(all)
+    }).collect();
+    for e in each {
+        out.extend(e?.into_iter().map(|l| Path::new(l, false)));
     }
     Ok(out)
 }
@@ -267,7 +409,10 @@ impl EffectModule for HatchFill {
         Self::try_apply(paths, p, ctx).expect("hatch_fill")
     }
 
-    fn try_apply(paths: &[Path], p: &HatchFillParams, _ctx: &EffectContext) -> Result<Vec<Path>, String> {
+    fn try_apply(paths: &[Path], p: &HatchFillParams, ctx: &EffectContext) -> Result<Vec<Path>, String> {
+        if rpoly::rust_route(ctx.exactness, "hatch_fill") {
+            return apply_fast(paths, p);
+        }
         let mut out: Vec<Path> = Vec::new();
         let mut shapes: Vec<Geom> = Vec::new();
         for path in paths {

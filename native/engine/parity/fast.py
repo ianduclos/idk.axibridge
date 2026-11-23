@@ -9,7 +9,7 @@ structural difference (a piece with no counterpart within 0.05 mm, or a
 filled region gained or lost) fails, whatever the distance.
 
 Cases (Python is the reference every time):
-  * modules with a Fast route (`invert`): every parity case (grid, edge set,
+  * modules with a Fast route (FAST_MODULES): every parity case (grid, edge set,
     captured real inputs) with the context's exactness = "fast";
   * the 40 synthetic compositor projects of `--compose` (`compose fast`);
   * every real project that resolves from its folder (`resolve --fast`).
@@ -31,6 +31,8 @@ import subprocess
 import sys
 
 TOL = 0.05
+#: modules with a Fast route of their own (rsperf added hatch_fill, offset_fill)
+FAST_MODULES = ("invert", "hatch_fill", "offset_fill")
 BORDER = 0.01
 SCR = common.SCRATCH / "fast"
 PICS = common.SCRATCH / "fast-pictures"
@@ -127,7 +129,7 @@ def module_cases(verbose):
     import parity
     from axibridge.registry import get_effect
     out = []
-    for mid in ("invert",):
+    for mid in FAST_MODULES:
         inst = get_effect(mid)
         grid = cases.params_grid(inst.Params, mid)
         for inp in cases.effect_inputs(mid, real=True):
