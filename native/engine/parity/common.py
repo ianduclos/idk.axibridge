@@ -26,6 +26,11 @@ BIN = ENGINE / "target" / ("app" if APP_BUILD else "release") / "axengine"
 _cfg = tempfile.mkdtemp(prefix="axb-engine-parity-cfg-")
 os.environ["AXIBRIDGE_CONFIG_DIR"] = _cfg
 os.environ["AXIBRIDGE_NO_AUTOCONNECT"] = "1"
+#: Gesture Studies draw in the fast mode by default (src/gesture/gfast.rs, RESULTS-gspeed.md); the
+#: parity harnesses check the exact path, bit for bit, so every engine they start runs exact. A script
+#: that wants the fast mode sets AXENGINE_GFAST=1 in its own subprocess's environment
+#: (gspeed_sheets.py, gspeed_check.py, gspeed_profile.py --fast).
+os.environ["AXENGINE_GFAST"] = "0"
 sys.path.insert(0, str(REPO))
 
 #: scratch dir for binary I/O, project copies and captured inputs (outside the

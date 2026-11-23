@@ -3,7 +3,7 @@
     .venv/bin/python native/engine/parity/gspeed_sheets.py [--seeds 8] [--only TEXT] [--reuse]
 
 Builds `target/release/gspeed`, writes the cases (`gspeed_cases.py`), draws every case twice in
-separate processes, the exact path and `AXENGINE_GFAST=1`, timing each case once (memos warm from
+separate processes, the exact path (`AXENGINE_GFAST=0`) and the fast mode (`=1`, the default), timing each case once (memos warm from
 seed 1 only, as `gspeed.rs` explains), then per study:
 
 - time: median wall and CPU, exact and fast;
@@ -41,10 +41,7 @@ PX_MM = 2.5
 
 
 def run(mode: str, cases_path, out_bin):
-    env = dict(os.environ)
-    env.pop("AXENGINE_GFAST", None)
-    if mode == "fast":
-        env["AXENGINE_GFAST"] = "1"
+    env = {**os.environ, "AXENGINE_GFAST": "1" if mode == "fast" else "0"}
     proc = subprocess.run([str(BIN), str(cases_path), str(out_bin)], env=env, check=True, capture_output=True, text=True)
     return [json.loads(x) for x in proc.stdout.splitlines()]
 
@@ -142,7 +139,7 @@ def main(argv) -> int:
     # how much it changed: the median 95th-percentile point distance, then the stroke count change
     studies.sort(key=lambda s: (s["d_p95"], abs(s["strokes_rel"]), abs(s["ink_rel"])), reverse=True)
     (OUT / "index.json").write_text(json.dumps(studies, indent=1))
-    lines = ["# Gesture Studies, exact against fast (`AXENGINE_GFAST=1`)", "",
+    lines = ["# Gesture Studies, exact (`AXENGINE_GFAST=0`) against fast (the default)", "",
              f"Each sheet: {n_seeds} seeds (7000 + 101 i), one row each, the exact drawing left and the fast one "
              "right; a green corner means bit-identical, a red one not. Ordered by how much the fast drawing moved "
              "(the median over seeds of the 95th percentile of the point distance, then the stroke count change). "

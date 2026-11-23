@@ -9,7 +9,7 @@
 //! `gesture-run`'s format (u8 status, then u64 length + document for a drawing), from the last run
 //! of each case. stdout: one JSON line per case: label, status, wall and CPU ms (min over the runs;
 //! CPU is the whole process's, so a parallel fast mode shows both what it costs and how long one
-//! waits). The mode is the environment's: `AXENGINE_GFAST=1` is the fast mode.
+//! waits). The mode is the environment's: the fast mode unless `AXENGINE_GFAST=0`.
 
 use std::io::Write;
 

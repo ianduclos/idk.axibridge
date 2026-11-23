@@ -1,13 +1,13 @@
 """Where Gesture Studies' Rust time goes: macOS `sample` on `gspeed --loop`, one case per study.
 
-    .venv/bin/python native/engine/parity/gspeed_profile.py CASES_JSON OUT_JSON [--secs 8] [--only TEXT]
+    .venv/bin/python native/engine/parity/gspeed_profile.py CASES_JSON OUT_JSON [--secs 8] [--only TEXT] [--fast]
 
 For each study: draw its timed cases in turn under `target/release/gspeed --loop`, attach
 `/usr/bin/sample` for `--secs` seconds, parse the call tree, and keep per study
 - self samples per leaf symbol, grouped into buckets (`BUCKETS`: GEOS, the k-NN query, malloc,
   ...), idle rayon / pthread waits removed;
 - inclusive samples per engine function (a function counted once per stack, outermost).
-The environment passes through, so `AXENGINE_GFAST=1` profiles the fast mode.
+Exact by default (`common` pins `AXENGINE_GFAST=0`); `--fast` profiles the fast mode.
 """
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ BUCKETS = [
     ("sorting", r"sort"),
     ("rayon plumbing", r"rayon"),
 ]
+FAST = "--fast" in sys.argv
 ENGINE_FN = re.compile(r"axibridge_engine(\d+\w+)")
 
 
@@ -114,7 +115,8 @@ def bucket(sym: str) -> str:
 
 def profile(cases_path: str, label: str, secs: float) -> dict:
     study = label.split(" seed")[0]
-    proc = subprocess.Popen([str(BIN), "--loop", cases_path, study, str(secs + 4)], stdout=subprocess.PIPE, text=True)
+    env = {**os.environ, "AXENGINE_GFAST": "1" if FAST else "0"}
+    proc = subprocess.Popen([str(BIN), "--loop", cases_path, study, str(secs + 4)], stdout=subprocess.PIPE, text=True, env=env)
     time.sleep(1.5)
     out = common.SCRATCH / "gspeed-sample.txt"
     subprocess.run(["/usr/bin/sample", str(proc.pid), str(int(secs)), "-mayDie", "-file", str(out)],

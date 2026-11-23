@@ -6,6 +6,13 @@ Accelerate and GEOS step for step and draws Python's drawings bit for bit. This 
 its time goes (step 1), what a fast mode behind `AXENGINE_GFAST=1` changes (step 2), and shows the
 result per study, exact against fast (step 3).
 
+**Decision (2026-11-23): the fast mode is the default.** Ian looked at the sheets and said yes.
+Gesture Studies now draw fast unless `AXENGINE_GFAST=0` is set, which restores the exact path, bit for
+bit. The parity harnesses pin the exact path (`parity/common.py` sets `AXENGINE_GFAST=0` before any
+engine starts), so `parity/gesture.py` and `parity.py` keep checking Python's bits; the crate's unit
+tests default to exact as well. `parity/gspeed_check.py` checks the fast mode against the exact one and
+fails when a study drifts beyond what the approved sheets showed (see "Guarding the drift" at the end).
+
 Machine: this Mac, shared and busy (load 10 to 16 on 12 cores during every run), so absolute times
 carry noise of tens of percent; every comparison below was run back to back.
 
@@ -89,8 +96,11 @@ ms. The slow third is slow for one of three reasons, each a numpy-faithful choic
 
 ## Step 2: the fast mode
 
-**The switch.** `AXENGINE_GFAST=1` in the environment, read once (`gesture::gfast::on()`;
-`gfast::set` overrides it for a harness or a test). Off by default. Every fast variant lives in a new
+**The switch.** The fast mode unless `AXENGINE_GFAST=0` is in the environment, read once
+(`gesture::gfast::on()`; `gfast::set` overrides it for a harness, a test or an app; unit tests default
+to exact). (Until Ian's decision the default was the other way round, `AXENGINE_GFAST=1` to opt in;
+every measurement above and below was made by setting the variable explicitly, so it holds either way.)
+Every fast variant lives in a new
 file (`src/gesture/gfast.rs`, `src/gesture/clothoid_fast.rs`) and is chosen by one `if gfast::on()`
 line, or one call through a `gfast` wrapper that makes the exact call when the switch is off, at the
 top of the exact function it replaces. With the switch off nothing new runs and the exact path is
@@ -312,11 +322,28 @@ Against Python, the fast mode is now 7x (two_voices) to 23x (shape_atlas) on the
 5. **No app wiring, and none needed from this branch.** On this branch the app's bench still draws
    Gesture Studies through the Python door (`native/app/src/bench.rs`: `door::generate("gesture_studies",
    ...)`), so neither the exact port nor the fast mode reaches the app until the app calls
-   `gesture::generate` (UI work in native/app, not touched here). When it does, the fast mode needs no
-   registration: it is an environment variable the engine reads, `AXENGINE_GFAST=1` in the app's
-   environment (or `gesture::gfast::set(true)` from the app). Nothing outside `native/engine` was edited.
+   `gesture::generate` (UI work in native/app, not touched here). When it does, it gets the fast mode
+   with no registration; `AXENGINE_GFAST=0` in its environment (or `gesture::gfast::set(false)`) gives
+   it the exact path. Nothing outside `native/engine` was edited.
 6. **Output-identical speedups that would also help the exact path** (they are in the fast mode only,
    to leave the exact path untouched): the parallel clothoid prefetch (#1 above, identical output by
    construction), the parallel per-piece buffers and per-hole lanes (#6, #7, the same calls), and the
    heap k-nearest query with cKDTree's tie rule. Moving #1 into the exact path would take shape_atlas
    from 18 s to about 5 s with Python's bits.
+
+## Guarding the drift
+
+`.venv/bin/python native/engine/parity/gspeed_check.py [-v] [--seeds N] [--only TEXT]` (about 8 minutes;
+shape_atlas exact is most of it) draws the sheets' cases in both modes and fails when:
+
+1. a case draws in one mode and raises or is not ported in the other;
+2. a case's 95th-percentile point distance passes 0.13 mm (approved sheets: largest 0.121 mm);
+3. a study's median of it passes 0.12 mm (approved: largest 0.114 mm, danced_chain);
+4. a study's median ink length change passes 0.5 % (approved: 0.26 %) or its median stroke count change
+   8 % (approved: 3.6 %);
+5. one of the 13 studies the fast mode leaves exact (the line engine and measure family) is not
+   bit-identical. shape_atlas and ledger_straight are not on that list: their knot search rounds
+   differently and may flip a knot, which the distance limits still bound.
+
+A change meant to widen the drift needs new sheets (`gspeed_sheets.py`), Ian's look, and the limits
+moved in `gspeed_check.py` with the reason.

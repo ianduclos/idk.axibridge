@@ -1,10 +1,14 @@
-//! The fast mode of Gesture Studies (`AXENGINE_GFAST=1`, off by default; RESULTS-gspeed.md).
+//! The fast mode of Gesture Studies, the default since Ian's ruling of 2026-11-23 (RESULTS-gspeed.md);
+//! `AXENGINE_GFAST=0` restores the exact path.
 //!
 //! The exact path reproduces numpy, scipy, Accelerate and GEOS step for step, so its drawings are
 //! Python's bit for bit. The fast mode drops that where it costs most and keeps what a drawing is:
 //! the same study, controls and random streams, so a seed gives a sibling of the exact drawing,
 //! moved by the last bits of a distance or a vertex of an arc, and wherever such a bit decides a
-//! branch, by a different branch taken.
+//! branch, by a different branch taken. `parity/gspeed_check.py` fails when a study drifts further
+//! from the exact path than the contact sheets Ian approved (95th-percentile point distance about
+//! 0.11 mm). The parity harnesses pin the exact path (`parity/common.py` sets `AXENGINE_GFAST=0`), and
+//! so do the crate's unit tests.
 //!
 //! Each fast variant lives here (or in another `*fast*` file) and is chosen by one `if on()` line at
 //! the top of the exact function it replaces; with the switch off nothing here runs. Within the fast
@@ -21,13 +25,17 @@ use crate::geom::Pt;
 
 static MODE: AtomicU8 = AtomicU8::new(0); // 0 unread, 1 off, 2 on
 
-/// Is the fast mode on? `AXENGINE_GFAST=1` (read once); [`set`] overrides it.
+/// Is the fast mode on? Yes unless `AXENGINE_GFAST=0` (read once; any other value, or none, is
+/// fast). Unit tests default to the exact path. [`set`] overrides both.
 pub fn on() -> bool {
     match MODE.load(Ordering::Relaxed) {
         1 => false,
         2 => true,
         _ => {
-            let v = std::env::var("AXENGINE_GFAST").is_ok_and(|v| v == "1");
+            let v = match std::env::var("AXENGINE_GFAST") {
+                Ok(v) => v != "0",
+                Err(_) => !cfg!(test),
+            };
             MODE.store(if v { 2 } else { 1 }, Ordering::Relaxed);
             v
         }
