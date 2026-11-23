@@ -32,6 +32,8 @@ use crate::model::{
 mod door_layer;
 #[path = "door_synthesis.rs"]
 mod door_synthesis;
+#[path = "door_mosca.rs"]
+mod door_mosca;
 pub use door_layer::made_with_python;
 
 // The Fill tool: a found face frozen as a styled pen layer (`add_fill_layer`).

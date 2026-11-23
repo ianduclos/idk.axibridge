@@ -81,6 +81,9 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
         }
         "keep_gesture_study_group" => doc.keep_gesture_study_group(&op.get("params").and_then(Value::as_object).cloned().ok_or("`params`: an object")?),
         "keep_synthesis_group" => doc.keep_synthesis_group(&op.get("params").and_then(Value::as_object).cloned().ok_or("`params`: an object")?, op.get("replace").and_then(Value::as_str)),
+        "add_generator_layer" if op.get("assets").is_some_and(Value::is_object) && op.get("module").and_then(Value::as_str) == Some("mosca") => {
+            doc.add_mosca_layer(&op.get("params").and_then(Value::as_object).cloned().unwrap_or_default(), op.get("assets").and_then(Value::as_object))
+        }
         "add_generator_layer" => doc.add_generator_layer(s(&op, "module")?, &op.get("params").and_then(Value::as_object).cloned().unwrap_or_default()),
         "delete_layers" => doc.delete_layers(&strings(&op, "ids")?, op.get("cascade").and_then(Value::as_bool).unwrap_or(true)),
         "delete_targets" => doc.delete_targets(&targets(&op)?),

@@ -236,6 +236,12 @@ def py_apply(s, op):
     if name == "regenerate":
         return s.regenerate_layer(op["id"], op.get("params"), coalesce=op.get("coalesce", False))
     if name == "add_generator_layer":
+        if op.get("assets") and op["module"] == "mosca":
+            # The Mosca bench prepared the recording: in Python its bytes sit in the process's cache until a keep
+            # stores them (the document receives the bench's copy as a file).
+            from axibridge import mosca
+            for asset, path in op["assets"].items():
+                mosca._cache_put(asset, open(path, "rb").read())
         return s.add_generated_layer(op["module"], op.get("params") or {})
     if name == "delete_layers":
         return s.delete_layers(op["ids"], cascade=op.get("cascade", True))

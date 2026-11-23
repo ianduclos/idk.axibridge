@@ -10,7 +10,7 @@ no port, takes no lock and touches no project. It is stateless apart from those 
 Framing (little endian): every request and every reply is `u64 length` + that many bytes.
 
     request: str command | str header JSON | payload
-    reply:   u8 status (0 ok, 1 error) | str header JSON | payload
+    reply:   u8 status (0 ok, 1 error, 2 progress) | str header JSON | payload
     str:     u32 byte length + UTF-8
 
 The payload of `generate` and `apply` is a request in the parity harness's binary format
@@ -42,9 +42,20 @@ Commands:
   (`catalogue`, `start`, `compose`, `recompose`, `lock`, `unlock`, `hold`, `validate`); nothing is saved.
 - The door is stateless: it never writes a machine-level store (`_stateless`).
   `generate` without `keep` also answers the source's preview report (`styles`, `extra`; a time-axis process adds
-  `extra.process`: the step's turn, telemetry and metadata).
+  `extra.process`: the step's turn, telemetry and metadata, and `trace`, each numeric telemetry value from the first step
+  to this one).
 - `placement_frame`: header `{module, params}`: the source's declared frame (`set_view` turns a
   layer placed by its frame through it).
+
+- `mosca`: header `{op, ...}`: the Mosca recording bench's reads, as `/api/mosca/*` answers them (`recordings`,
+  `prepare {id}`, `info {recording}`), and `bytes {recording}`: a prepared recording's compact NPZ as the payload, for
+  the document to store beside a kept layer as `Session.add_generated_layer` stores it. Nothing is written: the
+  mosca-draw folder is only read, and a prepared recording lives in this process's cache.
+
+Progress (additive): a request whose header carries `"progress": true` may be answered by any number of progress
+frames before its reply, each `u8 2 | str header JSON {frac, msg} | no payload`: `registry.report_progress` as the
+web app's bench status bar receives it (`X-Axb-Task`, docs/MODULES.md "Bench status bar"), throttled the same way. A
+request without it gets no frames, so a client that does not know them is unaffected.
 
 `assets` is `{name: path}`; changed files are loaded into this process's store, names no longer
 listed are dropped. The worker exits when stdin closes (its parent went away, however) and
@@ -282,7 +293,11 @@ class Door:
                 turn = min(int(getattr(pp, src.time_axis)), len(run.steps) - 1)
                 if turn >= 0:
                     meta = run.metadata[turn] if run.metadata else {}
-                    header.setdefault("extra", {})["process"] = {**meta, "turn": turn, "telemetry": run.telemetry[turn]}
+                    # `trace`: every numeric telemetry value from the first step to this one (the run is already
+                    # made), so the bench charts the essential variables over time, not only the steps it visited.
+                    keys = [k for k, v in run.telemetry[turn].items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                    trace = {k: [float(t.get(k)) if isinstance(t.get(k), (int, float)) else None for t in run.telemetry[:turn + 1]] for k in keys}
+                    header.setdefault("extra", {})["process"] = {**meta, "turn": turn, "telemetry": run.telemetry[turn], "trace": trace}
         if keep and h.get("placement", True):
             s = Session()
             s.project.view = "portrait" if h.get("view") == "portrait" else "landscape"
@@ -398,6 +413,24 @@ class Door:
         doc = PathDocument(layers=[Layer(id=i + 1, name=x.id, paths=list(s.source_geometry[x.id])) for i, x in enumerate(layers)])
         return header, encode_doc(doc)
 
+    def mosca(self, h: dict) -> tuple[dict, bytes]:
+        """The Mosca recording bench's reads (`mosca_api`): `recordings`, `prepare {id}`, `info {recording}`, and
+        `bytes {recording}` (the prepared recording's compact NPZ as the payload). The mosca-draw folder is only read;
+        a prepared recording stays in this process's cache, as it does in the web app's."""
+        from . import mosca as M
+        self.use_assets(h.get("assets"))
+        op = h.get("op")
+        if op == "recordings":
+            return {"recordings": M.list_recordings()}, b""
+        if op == "prepare":
+            return M.prepare_recording(str(h["id"])), b""
+        if op == "info":
+            return M.recording_info(str(h["recording"])), b""
+        if op == "bytes":
+            data = M.recording_bytes(str(h["recording"]))
+            return {"recording": h["recording"], "size": len(data)}, data
+        raise ValueError(f"unknown mosca op: {op!r}")
+
     def placement_frame(self, h: dict) -> dict:
         from .registry import get_source
         frame = get_source(h["module"]).placement_frame(h.get("params") or {})
@@ -494,21 +527,11 @@ def serve(inp, out) -> None:
             payload = body[r.pos:]
             if door is None:
                 door = Door()
-            if command in ("generate", "apply"):
-                reply, data = getattr(door, command)(header, payload)
-            elif command == "keep_group":
-                reply, data = door.keep_group(header)
-            elif command == "keep_synthesis":
-                reply, data = door.keep_synthesis(header)
-            elif command == "synthesis":
-                reply, data = door.synthesis(header), b""
-            elif command in ("hello", "catalog", "complete_effect", "placement_frame"):
-                reply, data = getattr(door, command)(header), b""
-            elif command == "quit":
+            if command == "quit":
                 _send(out, 0, {"bye": True}, b"")
                 return
-            else:
-                raise ValueError(f"unknown door command: {command!r}")
+            with _progress_frames(out, bool(header.get("progress"))):
+                reply, data = _dispatch(door, command, header, payload)
             _send(out, 0, reply, data)
         except Exception as e:  # one request failed; the worker goes on
             msg = (e.args[0] if isinstance(e, KeyError) and e.args else str(e)) or type(e).__name__
@@ -518,10 +541,69 @@ def serve(inp, out) -> None:
             _send(out, 1, {"error": msg, "type": type(e).__name__}, b"")
 
 
+def _dispatch(door: "Door", command: str, header: dict, payload: bytes) -> tuple[dict, bytes]:
+    if command in ("generate", "apply"):
+        return getattr(door, command)(header, payload)
+    if command == "keep_group":
+        return door.keep_group(header)
+    if command == "keep_synthesis":
+        return door.keep_synthesis(header)
+    if command == "mosca":
+        return door.mosca(header)
+    if command == "synthesis":
+        return door.synthesis(header), b""
+    if command in ("hello", "catalog", "complete_effect", "placement_frame"):
+        return getattr(door, command)(header), b""
+    raise ValueError(f"unknown door command: {command!r}")
+
+
+#: One frame at a time on stdout: a progress frame from a module's own thread never splits another frame.
+_OUT = threading.Lock()
+
+
+class _progress_frames:
+    """`registry.report_progress` inside a request as progress frames (status 2) on `out`, when the request asked
+    for them; throttled as the web app's sink (`events.progress_sink`): a frame when the message changes, the fraction
+    moves by 2 %, or 0.1 s has passed. Nothing is sent once the request has answered."""
+
+    def __init__(self, out, on: bool):
+        self.out, self.on, self.open = out, on, False
+        self.last = {"t": 0.0, "frac": -1.0, "msg": ""}
+
+    def sink(self, frac, msg: str = "") -> None:
+        if not self.open:
+            return
+        now = time.monotonic()
+        moved = (frac or 0.0) - self.last["frac"] if frac is not None else 0.0
+        if msg == self.last["msg"] and now - self.last["t"] < 0.1 and moved < 0.02:
+            return
+        self.last.update(t=now, frac=-1.0 if frac is None else frac, msg=msg)
+        value = None if frac is None else round(min(max(float(frac), 0.0), 1.0), 3)
+        try:
+            _send(self.out, 2, {"frac": value, "msg": str(msg or "")}, b"")
+        except (OSError, ValueError):
+            self.open = False
+
+    def __enter__(self):
+        if self.on:
+            from .registry import progress_scope
+            self.open = True
+            self.scope = progress_scope(self.sink)
+            self.scope.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        if self.on:
+            self.open = False
+            self.scope.__exit__(*exc)
+        return False
+
+
 def _send(out, status: int, header: dict, payload: bytes) -> None:
     body = bytes([status]) + _str(json.dumps(header)) + payload
-    out.write(struct.pack("<Q", len(body)) + body)
-    out.flush()
+    with _OUT:
+        out.write(struct.pack("<Q", len(body)) + body)
+        out.flush()
 
 
 def main() -> None:

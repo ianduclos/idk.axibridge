@@ -56,6 +56,33 @@ struct Door {
     running: Mutex<Option<(ThreadId, u32)>>,
     /// The running request was interrupted on purpose: its broken pipe is no failure.
     interrupted: AtomicBool,
+    /// The last progress frame of the request each thread has on the wire ([`progress`]).
+    progress: Mutex<Vec<(ThreadId, Progress)>>,
+}
+
+/// A progress frame: what Python's `report_progress` said last of the request on the wire (`frac` none: a stage whose
+/// share of the whole is unknown), and when it came.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    pub frac: Option<f64>,
+    pub msg: String,
+    pub at: Instant,
+}
+
+/// The last progress frame of the request `thread` has on the wire now, if Python has reported any (the web app's
+/// bench status bar reads the same reports through `X-Axb-Task`). None once that request has answered.
+pub fn progress(thread: ThreadId) -> Option<Progress> {
+    let d = door();
+    let all = d.progress.lock().unwrap_or_else(PoisonError::into_inner);
+    all.iter().find(|(t, _)| *t == thread).map(|(_, p)| p.clone())
+}
+
+fn set_progress(thread: ThreadId, value: Option<Progress>) {
+    let mut all = door().progress.lock().unwrap_or_else(PoisonError::into_inner);
+    all.retain(|(t, _)| *t != thread);
+    if let Some(p) = value {
+        all.push((thread, p));
+    }
 }
 
 fn door() -> &'static Door {
@@ -66,6 +93,7 @@ fn door() -> &'static Door {
         io: Mutex::new(None),
         running: Mutex::new(None),
         interrupted: AtomicBool::new(false),
+        progress: Mutex::new(Vec::new()),
     })
 }
 
@@ -223,19 +251,32 @@ fn exchange(io: &mut Option<Io>, command: &str, header: &Value, payload: &[u8]) 
     let Some(pipe) = io.as_mut() else { return Err("the Python door is not running".into()) };
     let d = door();
     d.interrupted.store(false, Ordering::SeqCst);
-    *d.running.lock().unwrap_or_else(PoisonError::into_inner) = Some((std::thread::current().id(), pipe.child.id()));
+    let me = std::thread::current().id();
+    *d.running.lock().unwrap_or_else(PoisonError::into_inner) = Some((me, pipe.child.id()));
+    set_progress(me, None);
+    // Every request asks for progress frames (status 2), interleaved before its reply; they land in [`progress`].
+    let mut header = header.clone();
+    if let Some(o) = header.as_object_mut() {
+        o.insert("progress".into(), Value::Bool(true));
+    }
     let mut body = Vec::with_capacity(payload.len() + 64);
     put_str(&mut body, command);
     put_str(&mut body, &header.to_string());
     body.extend_from_slice(payload);
     let sent = pipe.stdin.write_all(&(body.len() as u64).to_le_bytes()).and_then(|_| pipe.stdin.write_all(&body)).and_then(|_| pipe.stdin.flush());
     let reply = sent.and_then(|_| {
-        let mut n = [0u8; 8];
-        pipe.stdout.read_exact(&mut n)?;
-        let mut buf = vec![0u8; u64::from_le_bytes(n) as usize];
-        pipe.stdout.read_exact(&mut buf)?;
-        Ok(buf)
+        loop {
+            let mut n = [0u8; 8];
+            pipe.stdout.read_exact(&mut n)?;
+            let mut buf = vec![0u8; u64::from_le_bytes(n) as usize];
+            pipe.stdout.read_exact(&mut buf)?;
+            match progress_frame(&buf) {
+                Some(p) => set_progress(me, Some(p)),
+                None => return Ok(buf),
+            }
+        }
     });
+    set_progress(me, None);
     *d.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
     let buf = match reply {
         Ok(buf) => buf,
@@ -265,6 +306,16 @@ fn exchange(io: &mut Option<Io>, command: &str, header: &Value, payload: &[u8]) 
         return Err(head.get("error").and_then(Value::as_str).unwrap_or("the Python door refused the request").to_string());
     }
     Ok((head, rest))
+}
+
+/// A reply body that is a progress frame (status 2: `{frac, msg}`), read as one.
+fn progress_frame(buf: &[u8]) -> Option<Progress> {
+    if buf.first() != Some(&2) || buf.len() < 5 {
+        return None;
+    }
+    let n = u32::from_le_bytes(buf[1..5].try_into().ok()?) as usize;
+    let head: Value = serde_json::from_slice(buf.get(5..5 + n)?).ok()?;
+    Some(Progress { frac: head.get("frac").and_then(Value::as_f64), msg: head.get("msg").and_then(Value::as_str).unwrap_or("").to_owned(), at: Instant::now() })
 }
 
 /// A request, starting the worker first when it is off or died (waiting for it when another
@@ -407,6 +458,32 @@ pub fn synthesis(op: &str, body: &Value) -> Result<Value, String> {
     Ok(head)
 }
 
+/// `mosca {op, ...}`: the Mosca recording bench's reads (`recordings`, `prepare {id}`, `info {recording}`), answered as
+/// `/api/mosca/*` answers them. `assets` (name -> file) lets the worker read a recording it has not prepared itself.
+pub fn mosca(op: &str, args: &Value, assets: Option<&serde_json::Map<String, Value>>) -> Result<Value, String> {
+    let mut header = args.clone();
+    if !header.is_object() {
+        header = json!({});
+    }
+    header["op"] = json!(op);
+    if let Some(a) = assets {
+        header["assets"] = Value::Object(a.clone());
+    }
+    let (head, _) = call("mosca", &header, &[], START_WAIT)?;
+    Ok(head)
+}
+
+/// `mosca {op: "bytes", recording}`: a recording the worker has prepared (or holds as an asset), as its compact NPZ
+/// bytes: what a kept Mosca layer stores beside it.
+pub fn mosca_bytes(recording: &str, assets: Option<&serde_json::Map<String, Value>>) -> Result<Vec<u8>, String> {
+    let mut header = json!({"op": "bytes", "recording": recording});
+    if let Some(a) = assets {
+        header["assets"] = Value::Object(a.clone());
+    }
+    let (_, rest) = call("mosca", &header, &[], START_WAIT)?;
+    Ok(rest)
+}
+
 fn kept_group(command: &str, params: &Value, view: &str, assets: Option<&serde_json::Map<String, Value>>) -> Result<KeptGroup, String> {
     let mut header = json!({"params": params, "view": view});
     if let Some(a) = assets {
@@ -514,6 +591,36 @@ mod tests {
         assert!(!out.is_empty());
         stop();
         assert_eq!(status(), Status::Off);
+    }
+
+    /// A request that Python reports progress for (the Magnetic field traces its field) shows its frames in
+    /// `progress` while it runs, from its own thread only, and none once it has answered. Skipped without `.venv`.
+    #[test]
+    fn progress_frames_reach_the_caller() {
+        let _turn = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        if !repo().join(".venv/bin/python").is_file() || disabled() {
+            eprintln!("no .venv: skipped");
+            return;
+        }
+        std::env::set_var("AXIBRIDGE_CONFIG_DIR", std::env::temp_dir().join(format!("axdoc-door-progress-{}", std::process::id())));
+        let _ = generate("magnetic_field", &json!({"seed": 2}), &GenOptions::default());
+        let worker = std::thread::spawn(|| generate("magnetic_field", &json!({"seed": 31}), &GenOptions::default()).map(|_| ()));
+        let id = worker.thread().id();
+        let mut seen: Vec<Progress> = Vec::new();
+        while !worker.is_finished() {
+            if let Some(p) = progress(id) {
+                if seen.last() != Some(&p) {
+                    seen.push(p);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        worker.join().unwrap().expect("the field draws");
+        assert!(!seen.is_empty(), "no progress frame reached the caller");
+        assert!(seen.iter().any(|p| !p.msg.is_empty()), "frames without a message: {seen:?}");
+        assert!(progress(std::thread::current().id()).is_none(), "another thread's progress leaked");
+        assert!(progress(id).is_none(), "progress kept after the reply");
+        stop();
     }
 
     /// `interrupt` stops a long request of the thread named, at once, and only that thread's: the request answers
