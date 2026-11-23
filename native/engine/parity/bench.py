@@ -41,6 +41,8 @@ BENCH: dict[str, list[tuple[str, dict | None, str | None]]] = {
                        ("synthetic 200k, arc engine", {"engine": "arc"}, "syn200k")],
     "bitmap": [("synthetic 200k, lines", {}, "syn200k"), ("synthetic 200k, blocks", {"style": "blocks"}, "syn200k"),
                ("synthetic 200k, blocks, cell 0.5", {"style": "blocks", "cell": 0.5}, "syn200k")],
+    "hand": [("synthetic 200k, defaults", {}, "syn200k"),
+             ("synthetic 200k, wander, stray 8", {"wander": True, "stray_mm": 8.0}, "syn200k")],
     "multipass": [("synthetic 200k, count 4", {"count": 4}, "syn200k")],
     "perspective": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],
     "smoothen": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],
@@ -152,6 +154,9 @@ def time_python(kind, inst, params, paths, ctx, runs):
     best = float("inf")
     for _ in range(runs):
         trajectory.clear_cache()  # a ProcessModule would otherwise time its cached trajectory
+        if inst.id == "hand":  # its stroke memo would time a cache hit (the port has no memo)
+            from axibridge.effects._hand.engine import clear_heading_cache
+            clear_heading_cache()
         t0 = time.perf_counter()
         call()
         best = min(best, time.perf_counter() - t0)

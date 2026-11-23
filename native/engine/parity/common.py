@@ -34,6 +34,10 @@ os.environ["AXENGINE_RSFM"] = "0"
 #: the variable per run). An explicit AXENGINE_OFFSET in the caller's
 #: environment wins.
 os.environ.setdefault("AXENGINE_OFFSET", "geos")
+#: rsfx2: `hand` is bit-identical and stays in these harnesses; `eigen_fill` is not (its own
+#: eigensolver, RESULTS-rsfx2.md), so "exact" leaves it to Python here. rsfx2.py measures it,
+#: setting "1" itself.
+os.environ["AXENGINE_RSFX2"] = "exact"
 
 _cfg = tempfile.mkdtemp(prefix="axb-engine-parity-cfg-")
 os.environ["AXIBRIDGE_CONFIG_DIR"] = _cfg
