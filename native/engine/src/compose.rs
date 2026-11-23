@@ -1092,6 +1092,20 @@ impl Resolver {
         run_in(&self.pool, || resolve_inner(project, source, diameters, sources_given, &opts, Some(store)))
     }
 
+    /// A tween's memoised geometry (`tween::materialize_all_memo`).
+    pub fn tween_get(&mut self, key: Key) -> Option<Arc<Vec<Path>>> {
+        match self.store.get(Kind::Tween, key) {
+            Some(CacheVal::Paths(h)) => Some(h.paths),
+            _ => None,
+        }
+    }
+
+    pub fn tween_put(&mut self, key: Key, paths: Vec<Path>) {
+        let v = CacheVal::Paths(Hashed { paths: Arc::new(paths), key: Key(0) });
+        let b = cache_bytes(&v);
+        self.store.put(Kind::Tween, key, v, b);
+    }
+
     pub fn stats(&self) -> Stats {
         self.store.stats
     }
@@ -1142,7 +1156,7 @@ pub fn resolve_project_with(project: &Project, source: &HashMap<String, Vec<Path
     run_in(&pool, || resolve_inner(project, source, diameters, sources_given, opts, None))
 }
 
-fn effects_key(h: &mut Hasher128, steps: &[EffectStep]) {
+pub(crate) fn effects_key(h: &mut Hasher128, steps: &[EffectStep]) {
     h.u64(steps.len() as u64);
     for s in steps {
         // a canonical (key-sorted) text of the params: serde_json's map order

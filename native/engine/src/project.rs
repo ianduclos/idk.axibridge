@@ -232,7 +232,7 @@ impl LoadedProject {
     }
 
     /// The resolve with tweens materialised at `master_t` (None = default).
-    fn resolve_master(&self, master_t: Option<f64>, r: Option<&mut compose::Resolver>) -> Result<Resolve, String> {
+    fn resolve_master(&self, master_t: Option<f64>, mut r: Option<&mut compose::Resolver>) -> Result<Resolve, String> {
         let needed = self.needed()?;
         let mut missing: Vec<String> = self.unreadable.iter().filter(|(id, _)| needed.contains(id))
             .map(|(id, _)| format!("svg:{id}")).collect();
@@ -247,10 +247,14 @@ impl LoadedProject {
             }
         }
         let sc = crate::tween::Scene { json: &self.json, project: &self.project };
-        for (id, what) in crate::tween::materialize_all(&sc, &mut geo, master_t, &self.diameters) {
+        let t0 = std::time::Instant::now();
+        for (id, what) in crate::tween::materialize_all_memo(&sc, &mut geo, master_t, &self.diameters, r.as_deref_mut()) {
             if needed.contains(&id) {
                 missing.push(what);
             }
+        }
+        if crate::geom::rpoly::prof_on() {
+            eprintln!("prof    tweens {:8.1} ms", t0.elapsed().as_secs_f64() * 1e3);
         }
         if !missing.is_empty() {
             missing.sort();
