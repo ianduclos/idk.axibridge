@@ -1,5 +1,14 @@
 # Synthesis's player in Rust: results (branch `native/rssyn`, 2026-11-23)
 
+**State (slice D1, 2026-11-23).** The measuring-device layer and the six general devices (`scale_ruler`,
+`density_isoline`, `heading_rose`, `arc_ticks`, `survey_marks`, `misfit_grid`; `src/gesture/devices.rs`) run in Rust,
+**bit-identical**: spec checking and normalising, every placement (over, under, margin on four sides, beside right /
+bottom with the frame growing panel by panel), the note per device (a refusal becomes its `error`), the Measure layer
+(colour, name, first when every device sits under), `show: measure`, the extra's `devices` / `measure_layer`. Full run:
+**398 identical, 47 raise in both, 1 not ported (`listen-devices`: its `mdoc_staff` and `meas_arcs` are process
+devices), 0 FAIL of 446** (Python 786 s, Rust 140 s; median 9x). A score naming any process device (`meas_*`,
+`mdoc_*`) answers "not ported" and keeps the Python door (slice D2).
+
 **State (slice C2, 2026-11-23).** The ccolour writer's own voices, `gmorph`, `morph_handover` and `passage`
 (`src/gesture/kitmorph.rs`), and `catch` with `legend` now run in Rust, **bit-identical**: every score the listen,
 arch and ccolour writers compose draws in Rust. Full run: **299 identical, 32 raise in both, 1 not ported (the
@@ -45,7 +54,10 @@ Code: `src/gesture/synth.rs` (the executor and the app side), `synrel.rs` (relat
 | `voices_passage.passage` (slice C2): character distances, the stream banks (morphed sections through `morph_tokens`), every section kind (hold, glide, jolt, split, many, recall), boundary search, rejected proposals, recall of old paper, the free opening | `kitmorph::passage` | yes, 9 of 9, 1 raises in both | none | 7x (3.4 to 10x) |
 | `catch` with `legend` (the round-13 map: every code in its fixed pen) | `synccolour::catch` | yes, 5 of 5 writer scores | none | 3 to 8x |
 | the ccolour writer's scores (all 17 seeds, with and without `catch`) and ccolour-4545 | all of the above | yes | none | 2 to 14x |
-| `voices_rivers` (river_loops, river_braid: no writer uses them), `relations_dig`, `relations_mdoc`, measuring devices, `complete_params` | not ported: "not ported", the door draws | | | |
+| the device layer (slice D1): `devices.check_specs` (ids, placement, sides, sizes, every param's type and bounds, closed choices, ink names, comma words, `drawn_by` a library hand), `apply_devices` (regions, the growing frame, seeds, under / over order), `devices.apply`'s notes, `layer_paths`' Measure group, `measure_colour`, `show: measure` | `devices::check_specs`, `devices::apply`, `synth::generate_inner` | yes; 14 refusals raise in both | none | |
+| `devices_measg1`: `scale_ruler` (both anchors, the too-long refusal), `density_isoline` (Pillow wide lines and caps, BOX by 8, `gaussian_filter` constant, `map_coordinates`, marching squares), `heading_rose` (wrap smoothing, `interp`) | `devices` | yes | none | 9x (density 10 to 18x) |
+| `devices_measg2`: `arc_ticks` (longest / all_over, clear-side search over ink capsules), `survey_marks` (corners, centroid, principal axis through `eigh`), `misfit_grid` (displacement, clearance, every sign of strength) | `devices` | yes | none | 9x (misfit_grid 10 to 13x) |
+| `voices_rivers` (river_loops, river_braid: no writer uses them), `relations_dig`, `relations_mdoc`, the process devices (`meas_*` and `mdoc_*`), `complete_params` | not ported: "not ported", the door draws | | | |
 
 ## Checks run (this Mac, shared and loaded)
 
@@ -64,9 +76,11 @@ Code: `src/gesture/synth.rs` (the executor and the app side), `synrel.rs` (relat
 | 7d | `--group ccolour` (after C2) | **92 of 92 identical**: every ccolour writer seed with and without catch, ccolour-4545 |
 | 7e | `parity/rssyn.py` (every group, after C2) | **299 identical, 32 raise in both, 1 not ported (listen-devices), 0 FAIL** of 332 |
 | 7f | `parity/gesture.py --quick` (after the shared `Grammar.draw` change) | rng 51 / 51, 13 identical, 1 raise in both, 1 not ported (expected), 0 FAIL |
-| 8 | `cargo test --lib synthesis_members` (native/document) | passes: a member draws in Rust, `show: all` and devices go to the door |
+| 7g | `parity/rssyn.py --group devices` (slice D1) | **99 identical, 15 raise in both, 0 FAIL** of 114: each general device at the bench's default spec on six sheets (lines, listen-15102, arch-15045, sealed-leaf_miner, a ccolour writer score) and all six together; each device at seven placements; 20 param forks (ruler by region / at the panel's edge / too long, density at the bounds of cell / sigma / levels, rose 8 to 180 bins with and without smoothing, ticks every 1 to 100 mm, the principal axis three ways, the grid pulling and pushing, strength 0, clearance 0); four beside / margin panels growing the frame in turn; `show: measure`, `show: layer`, every device under; 14 refusals. The principal axis missed by 1e-14 mm until `einsum("n,ni,nj->ij")` was read as an FMA fold (trap 15) |
+| 7h | `parity/rssyn.py` (every group, after D1) | **398 identical, 47 raise in both, 1 not ported (listen-devices), 0 FAIL** of 446 (Python 786 s, Rust 140 s; median 9x) |
+| 8 | `cargo test --lib synthesis_members` (native/document) | passes: a member draws in Rust, `show: all` and process devices go to the door, `show: measure` with `heading_rose` beside draws in Rust (one Measure layer, the frame 60 mm wider) |
 | 9 | `parity/rssyn_gfast.py --sheets` | 144 of 174 identical with the fast mode on, 30 sealed-study cases moved (see below), 16 sheets |
-| 10 | `cargo test --release --lib` (engine) | 115 passed, 0 failed, 1 ignored |
+| 10 | `cargo test --release --lib` (engine) | 115 passed, 0 failed, 1 ignored (again after D1) |
 | 10b | `parity/gesture.py --quick` (Gesture Studies, after the shared kit edits) | rng 51 / 51, 13 identical, 1 raise in both, 1 not ported (expected), 0 FAIL. The full `gesture.py` (about an hour) was not re-run: the kit edits act only while a score plays (`kit::SynthesisKit`), and the nprandom change gives the same values |
 | 11 | `cargo test --lib gesture` (native/document) | the new test passes; 2 failures there predate this branch: `unported_studies_go_to_the_door` still expects shape_atlas to go to the door (it draws in Rust since slice 5), and `builtin_studies_route` hit a debug-only u64 underflow in `nprandom::choice_noreplace`, fixed here (`j + size - pop`, same values; trap 6 in GESTURE-PORT.md) |
 
@@ -122,7 +136,29 @@ Synthesis drawing is Python's bit for bit.
 
 1. (done in C2: the ccolour writer's voices and `legend`.) The Synthesis-only river voices (`river_loops`,
    `river_braid`) are reached by no writer.
-2. Measuring devices (Gesture Studies slice 7, not ported anywhere) and the round-16 process documents (`mdoc_*`).
+2. The process measuring devices (`meas_*`) and the round-16 process documents (`mdoc_*`), slice D2: they read mark
+   meta Rust's `Meta` does not carry yet (GESTURE-PORT.md, Synthesis handoff, step 2). The general six are done (D1).
+   Gesture Studies' own device layer (a Measure layer per device, `measure_device` / `measure_role`) is not wired to
+   `devices::apply` yet and still goes to the door.
 3. `relations_dig`, `mdoc_outcomes`: no writer uses them.
 4. `complete_params` (Keep) and the executor's per-layer cache (Rust plays the whole score each time; fast enough).
 5. Contact sheets: none for the exact path (nothing differs). For the fast mode see above.
+
+## What native/app needs for the Synthesis bench (none of it made on this branch)
+
+1. **The preview in Rust** (`native/app/src/bench_engine.rs`, about ten lines): for `module == "synthesis"` call
+   `axibridge_document::gesture_route::synthesis_preview(params)` first; on `Ok(d)` build the `Drawing` from `d.doc`,
+   its `inks` from `d.styles` (the runs, expanded as the door branch already does) and `extra: Some(d.extra)`, engine
+   "rust"; on `Err` fall through to the door. Then the `show == "all"` door rule in `gesture_route::draw` can go
+   (native/document; left in place because the app does not read the Rust extra yet).
+2. **The device notes and the Measure layer from that extra**: `extra["devices"]` (one note per device:
+   `{"id", "inks", "seconds", "error"?}`), `extra["measure_layer"]` (the Measure layer's index, or null) and
+   `extra["synthesis"]["frame"]` (grown by beside panels) have the door's shape exactly; the Synthesis column and the
+   device rows should read them from whichever engine drew. `seconds` is Rust's own timing.
+3. **The device catalogue stays Python's** (labels, shown params, the empty / slow messages: `devices.catalogue()`
+   through the API). Rust has the specs (`data/syn_specs.json` "devices") but no catalogue call; if the bench must
+   list devices without the door, export the labels and messages too (one more field in `export_syn_specs.py`).
+4. **No per-device fallback**: a score whose devices include any process device (`meas_*`, `mdoc_*`) goes to the door
+   whole, so it plays at Python's speed. Nothing to do in the app; it only matters for timing until slice D2.
+5. **Still Python**: Keep / Replace group (`keep_synthesis`, `complete_params`, which pins the hands the ledgers name),
+   Lock, Hold, Recompose and Start (the writers).

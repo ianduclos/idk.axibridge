@@ -26,6 +26,8 @@ pub enum Mode {
     Nearest,
     Wrap,
     Reflect,
+    /// `mode="constant"`, `cval=0.0`
+    Constant,
 }
 
 /// `_gaussian_kernel1d(sigma, 0, radius)` reversed (what `correlate1d` receives) and the radius.
@@ -50,6 +52,7 @@ fn extend(line: &[f64], lw: usize, mode: Mode) -> Vec<f64> {
         match mode {
             Mode::Nearest => if i < 0 { line[0] } else { line[n as usize - 1] },
             Mode::Wrap => line[i.rem_euclid(n) as usize],
+            Mode::Constant => 0.0,
             Mode::Reflect => {
                 let mut j = i;
                 while j < 0 || j >= n {

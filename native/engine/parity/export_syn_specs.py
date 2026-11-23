@@ -11,7 +11,8 @@ Synthesis kit registers (the `place` modulator, the river voices, ...) and every
 a score exactly as `_synth.validate` does. `parity/rssyn.py` runs `--check` first.
 
 Layout: {"relations": [{"id", "phase", "params": [...]}], "modules": {"voice": [{"id", "params"}], ...},
-"shared_differs": [...]} where `shared_differs` lists modules both kits register whose params differ
+"devices": [{"id", "family", "place", "side"?, "size"?, "set"?, "params"}] (the bench's catalogue, in its
+order, over the frozen device registry), "device_inks": [...], "shared_differs": [...]} where `shared_differs` lists modules both kits register whose params differ
 (must stay empty: the engine reads those from kit_specs.json).
 """
 from __future__ import annotations
@@ -46,7 +47,16 @@ def specs() -> str:
                 continue
             mods.setdefault(kind, []).append(mine)
     rels = [{"id": r["id"], "phase": r["phase"], "params": _params(r["params"])} for r in _relations.relation_list()]
-    return json.dumps({"relations": rels, "modules": mods, "shared_differs": differs}, indent=1) + "\n"
+    from axibridge.sources._synthesis import devices as DV
+    reg = DV._gs._registry()
+    devs = [{"id": did, "family": reg[did].family, "place": c["place"],
+             **({"side": c["side"]} if "side" in c else {}), **({"size": c["size"]} if "size" in c else {}),
+             **({"set": c["params"]} if "params" in c else {}),
+             "params": _params([p.to_json() for p in reg[did].params])}
+            for did, c in DV._gs.CATALOGUE.items()]
+    flex = sorted(DV._gs._flexoki())
+    return json.dumps({"relations": rels, "modules": mods, "devices": devs, "device_inks": flex,
+                       "shared_differs": differs}, indent=1) + "\n"
 
 
 def main(argv) -> int:

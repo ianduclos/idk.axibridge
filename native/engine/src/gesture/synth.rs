@@ -50,6 +50,29 @@ const MAX_POINTS: usize = 150_000;
 const MAX_BYTES: usize = 4_000_000;
 const MAX_FRAME: f64 = 600.0;
 const INK_HEX: &str = "#100f0f";
+/// `engine.MEASURE` (the device inks' group id) and `synthesis.MEASURE_NAME`
+const MEASURE: &str = "measure";
+const MEASURE_NAME: &str = "Measure";
+
+/// `synthesis.measure_colour(styles)`: the ink most of the Measure layer's paths are drawn in (ties to
+/// black, then to the first seen).
+fn measure_colour(items: &[(Path, (String, f64))]) -> String {
+    let mut count: Vec<(String, usize)> = Vec::new();
+    for (_, (c, _)) in items {
+        match count.iter_mut().find(|(k, _)| k == c) {
+            Some(e) => e.1 += 1,
+            None => count.push((c.clone(), 1)),
+        }
+    }
+    let mut best: Option<&(String, usize)> = None;
+    for e in &count {
+        let key = (e.1, e.0 == INK_HEX);
+        if best.is_none_or(|b| key > (b.1, b.0 == INK_HEX)) {
+            best = Some(e);
+        }
+    }
+    best.map(|b| b.0.clone()).unwrap_or_else(|| INK_HEX.to_string())
+}
 /// `kit/FROZEN.json`: the research commit the Synthesis kit was frozen from, and its library snapshot.
 const FROZEN_FROM: &str = "6f96418";
 const LIBRARY_SNAPSHOT: &str = "982e5887bbc2";
@@ -1241,6 +1264,8 @@ pub struct Sheet {
     /// (score layer id, ink, its colour name or hex)
     pub inks: Vec<(String, Ink, String)>,
     pub log: Vec<Map<String, Value>>,
+    /// every layer's marks once the score had played, in layer order (`sheet.marks`, what devices read)
+    pub marks: Vec<M>,
 }
 
 /// `_own_pen_jobs(jobs, lib)`: marks with `own_pen` render with their own renderer and colour, after the
@@ -1374,7 +1399,8 @@ fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Sheet, String> {
             }
         }
     }
-    Ok(Sheet { frame: [w, h], inks, log: play.log })
+    let marks = layers.iter().flat_map(|l| play.ground.get(l["id"].as_str().unwrap()).iter().cloned()).collect();
+    Ok(Sheet { frame: [w, h], inks, log: play.log, marks })
 }
 
 fn kit_renderer_ported(id: &str) -> bool {
@@ -1594,11 +1620,10 @@ fn generate_inner(params: &Value, data: &Data) -> Result<Drawn, String> {
     };
     let pins = pins_of(p.get("pins"))?;
     check_bounds(&score)?;
-    if score.get("devices").is_some_and(truthy) {
-        return np("measuring devices");
-    }
     let lib = FrozenLibrary::open(data, Some(library.as_deref().unwrap_or(LIBRARY_SNAPSHOT)), &pins)?;
-    let rec = validate(&score, &lib)?;
+    let mut rec = validate(&score, &lib)?;
+    let specs = super::devices::check_specs(rec.get("devices").filter(|v| truthy(v)), &|| lib.ids("hand"))?;
+    rec.insert("devices".into(), Value::from(specs.iter().cloned().map(Value::Object).collect::<Vec<_>>()));
     check_bounds(&Value::Object(rec.clone()))?;
     let layers = rec["layers"].as_array().unwrap();
     if show == "layer" {
@@ -1611,8 +1636,11 @@ fn generate_inner(params: &Value, data: &Data) -> Result<Drawn, String> {
     } else if layer.is_some() {
         return Err("`layer` is for show=layer".into());
     }
-    if show == "measure" {
+    if show == "measure" && specs.is_empty() {
         return Err("only a score with measuring devices shows its Measure layer".into());
+    }
+    if let Some(why) = super::devices::unported(&specs) {
+        return np(why);
     }
     // every kit module the score names must be one Rust runs
     for l in layers {
@@ -1637,10 +1665,26 @@ fn generate_inner(params: &Value, data: &Data) -> Result<Drawn, String> {
     let t1 = std::time::Instant::now();
     let sheet = run(&rec, &lib)?;
     let t2 = std::time::Instant::now();
-    let (w, h) = (sheet.frame[0], sheet.frame[1]);
+    // the app's device layer (`devices.apply` over `apply_devices`) on the played sheet
+    let (mut all_inks, mut notes, mut frame) = (Vec::new(), None, sheet.frame);
+    if specs.is_empty() {
+        all_inks.extend(sheet.inks.iter().map(|(l, i, c)| (l.clone(), i.clone(), c.clone())));
+    } else {
+        let ds = super::devices::DevSheet { frame: sheet.frame, marks: &sheet.marks, inks: sheet.inks.iter().map(|(_, i, _)| i).collect(),
+                                            seed: rec["seed"].as_i64().unwrap() };
+        let ap = super::devices::apply(&ds, &specs)?;
+        let dev = |d: super::devices::DInk| (MEASURE.to_string(), Ink { points: d.points, closed: d.closed, filled: false, pen: d.pen, part: 0,
+                                                                        role: None, name: None }, "black".to_string());
+        all_inks.extend(ap.under.into_iter().map(dev));
+        all_inks.extend(sheet.inks.iter().map(|(l, i, c)| (l.clone(), i.clone(), c.clone())));
+        all_inks.extend(ap.over.into_iter().map(dev));
+        notes = Some(ap.notes);
+        frame = ap.frame;
+    }
+    let (w, h) = (frame[0], frame[1]);
     // layer_paths
     let mut by: HashMap<String, Vec<(Path, (String, f64))>> = HashMap::new();
-    for (lid, ink, colour) in &sheet.inks {
+    for (lid, ink, colour) in &all_inks {
         let Some(path) = ink_path(ink)? else { continue };
         let hex = if colour.starts_with('#') { colour.clone() } else { flexoki_hex(colour).unwrap_or(INK_HEX).to_string() };
         for q in clip_to_frame(path, w, h)? {
@@ -1653,17 +1697,34 @@ fn generate_inner(params: &Value, data: &Data) -> Result<Drawn, String> {
         if l["role"] == UNSEEN {
             continue;
         }
-        if let Some(items) = by.remove(id).filter(|v| !v.is_empty()) {
-            groups.push((l, items));
+        if let Some(items) = by.get(id).filter(|v| !v.is_empty()) {
+            groups.push((l, items.clone()));
+        }
+    }
+    let measure_spec = json!({"id": MEASURE, "label": "Measure", "pen": null, "role": "measure"});
+    if let Some(items) = by.remove(MEASURE).filter(|v| !v.is_empty()) {
+        if !specs.is_empty() && specs.iter().all(|d| d.get("place").and_then(Value::as_str) == Some("under")) {
+            groups.insert(0, (&measure_spec, items));
+        } else {
+            groups.push((&measure_spec, items));
         }
     }
     if show == "layer" {
-        groups.retain(|(l, _)| Some(l["id"].as_str().unwrap()) == layer.as_deref());
+        groups.retain(|(l, _)| l["role"] != "measure" && Some(l["id"].as_str().unwrap()) == layer.as_deref());
+    } else if show == "measure" {
+        groups.retain(|(l, _)| l["role"] == "measure");
     }
     let mut doc_layers = Vec::new();
     let mut styles: Vec<(String, f64)> = Vec::new();
     let mut index = Vec::new();
     for (k, (l, items)) in groups.into_iter().enumerate() {
+        if l["role"] == "measure" && l["pen"].is_null() {
+            let colour = measure_colour(&items);
+            index.push(json!({"id": MEASURE, "role": "measure", "pen": null, "paths": items.len()}));
+            styles.extend(items.iter().map(|(_, s)| s.clone()));
+            doc_layers.push(Layer::new(k as i64 + 1, MEASURE_NAME, &colour, items.into_iter().map(|(p, _)| p).collect()));
+            continue;
+        }
         let pen = l["pen"].as_str().unwrap();
         let colour = flexoki_hex(pen).ok_or_else(|| format!("Layer: the pen {pen:?} is not a Flexoki ink"))?;
         let name = l["label"].as_str().filter(|s| !s.is_empty()).unwrap_or(l["id"].as_str().unwrap());
@@ -1694,11 +1755,17 @@ fn generate_inner(params: &Value, data: &Data) -> Result<Drawn, String> {
     let s = syn.as_object_mut().unwrap();
     s.insert("seconds".into(), json!({"marks": pyfloat::round_ndigits((t2 - t1).as_secs_f64(), 3), "inks": 0.0}));
     s.insert("cache_hits".into(), Value::from(0));
-    s.insert("layers".into(), Value::from(index));
-    s.insert("devices".into(), Value::Null);
+    s.insert("layers".into(), Value::from(index.clone()));
+    s.insert("devices".into(), notes.clone().map(Value::from).unwrap_or(Value::Null));
     s.insert("frame".into(), json!([w, h]));
     let _ = t0;
-    Ok(Drawn { doc, styles: Value::from(runs), extra: json!({"synthesis": syn}), score: Value::Object(rec) })
+    let mut extra = json!({"synthesis": syn});
+    if let Some(n) = notes {
+        extra["devices"] = Value::from(n);
+        let at = index.iter().position(|x| x["id"] == MEASURE);
+        extra["measure_layer"] = at.map(Value::from).unwrap_or(Value::Null);
+    }
+    Ok(Drawn { doc, styles: Value::from(runs), extra, score: Value::Object(rec) })
 }
 
 // ---------------------------------------------------------------------------

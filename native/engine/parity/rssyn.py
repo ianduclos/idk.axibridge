@@ -4,7 +4,7 @@
     .venv/bin/python native/engine/parity/rssyn.py --quick      # a few cases
     .venv/bin/python native/engine/parity/rssyn.py -v           # one line per case
     .venv/bin/python native/engine/parity/rssyn.py --only TEXT  # the cases whose label contains TEXT
-    .venv/bin/python native/engine/parity/rssyn.py --group NAME # one group: fixtures, sealed, aware, score, pins, raise, listen, ccolour, writers
+    .venv/bin/python native/engine/parity/rssyn.py --group NAME # one group: fixtures, sealed, aware, score, pins, raise, listen, ccolour, morph, devices
     .venv/bin/python native/engine/parity/rssyn.py --gfast      # Gesture Studies' fast mode ON in the engine (the default the app runs)
 
 The Python side is what the bench and a kept layer run: `SynthesisSource().generate(SynthesisParams(**p))`
@@ -515,9 +515,93 @@ def morph_cases(quick: bool) -> list[tuple[str, dict]]:
     return out
 
 
+GENERAL_DEVICES = ["scale_ruler", "density_isoline", "heading_rose", "arc_ticks", "survey_marks", "misfit_grid"]
+
+
+def _with(score: dict, devices: list, label: str | None = None) -> dict:
+    out = copy.deepcopy(score)
+    out["devices"] = devices
+    if label:
+        out["label"] = label
+    return out
+
+
+def device_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice D: the general measuring devices (devices_measg1 / measg2) on finished sheets, every
+    placement, each param forked, Show: measure, refusals. Each drawn case must draw in Rust."""
+    from axibridge.sources._synthesis import devices as DV
+    rnd = random.Random(4100)
+    lines = {"version": 2, "frame": FRAME, "seed": 4101, "label": "device lines",
+             "layers": [lines_layer("A", wavy(rnd, 4)), lines_layer("B", wavy(rnd, 3), pen="blue")], "relations": []}
+    bases = [("lines", lines), ("listen-15102", fixture("listen-15102"))]
+    if not quick:
+        bases += [("arch-15045", fixture("arch-15045")), ("sealed-leaf_miner", fixture("sealed-leaf_miner"))]
+        bases += [(lb.replace("writer ", ""), p["score"]) for lb, p in writer_scores("ccolour", (2,))]
+    out = []
+    for bl, base in bases:
+        for did in GENERAL_DEVICES:
+            out.append((f"device {did} default on {bl} [draw]", {"score": _with(base, [DV._gs.default_spec(did) if
+                                                                                        did != "misfit_grid" else
+                                                                                        {"id": did, "place": "under"}])}))
+        if bl in ("lines", "listen-15102"):
+            out.append((f"device all six on {bl} [draw]", {"score": _with(base, [DV._gs.default_spec(d) for d in GENERAL_DEVICES])}))
+    base = lines
+    places = [{"place": "over"}, {"place": "under"}, {"place": "margin", "side": "top", "size": 18.0},
+              {"place": "margin", "side": "left", "size": 30.0}, {"place": "margin", "side": "right"},
+              {"place": "beside", "side": "right", "size": 80.0}, {"place": "beside", "side": "bottom", "size": 45.0}]
+    for did in GENERAL_DEVICES:
+        for pl in (places[:3] if quick else places):
+            tag = "/".join(str(v) for v in pl.values())
+            out.append((f"device {did} {tag} [draw]", {"score": _with(base, [{"id": did, **pl}])}))
+    forks = [("scale_ruler", {"anchor": "region", "label_h": 3.0, "place": "margin", "side": "bottom", "size": 12.0}),
+             ("scale_ruler", {"anchor": "drawing", "place": "margin", "side": "left", "size": 40.0, "pen": 0.3}),
+             ("scale_ruler", {"place": "beside", "side": "right", "size": 20.0}),
+             ("scale_ruler", {"anchor": "region", "place": "beside", "side": "bottom", "size": 240.0}),
+             ("density_isoline", {"cell": 1.0, "sigma": 0.5, "levels": 4, "min_length": 1.0}),
+             ("density_isoline", {"cell": 2.0, "sigma": 12.0, "levels": 2, "min_length": 100.0}),
+             ("density_isoline", {"sigma": 6.0, "place": "beside", "side": "bottom", "size": 60.0}),
+             ("heading_rose", {"bins": 8, "smooth": 4.0}), ("heading_rose", {"bins": 180, "smooth": 0.0}),
+             ("heading_rose", {"bins": 61, "smooth": 2.5, "place": "over"}),
+             ("arc_ticks", {"which": "all_over", "min_length": 50.0, "every": 5.0, "major_every": 3}),
+             ("arc_ticks", {"which": "all_over", "min_length": 0.0, "every": 1.0, "major_every": 1, "tick": 4.0,
+                            "offset": 5.0, "label_h": 0.8}),
+             ("arc_ticks", {"every": 100.0, "tick": 0.3, "offset": 0.2, "place": "beside", "side": "right", "size": 100.0}),
+             ("survey_marks", {"principal_axis": True}),
+             ("survey_marks", {"principal_axis": True, "dash": 8.0, "gap": 0.5, "cross": 6.0, "label_h": 4.0}),
+             ("survey_marks", {"principal_axis": True, "place": "margin", "side": "bottom", "size": 40.0}),
+             ("misfit_grid", {"pitch": 6.0, "blur": 2.0, "strength": -12.0, "clear": 6.0, "min_stub": 0.5}),
+             ("misfit_grid", {"pitch": 30.0, "blur": 30.0, "strength": 12.0, "clear": 0.0}),
+             ("misfit_grid", {"strength": 0.0, "place": "over"}),
+             ("misfit_grid", {"pitch": 20.0, "place": "beside", "side": "bottom", "size": 50.0}),
+             ]
+    for did, kw in (forks[::4] if quick else forks):
+        tag = " ".join(f"{k}={v}" for k, v in kw.items())
+        out.append((f"device {did} {tag} [draw]", {"score": _with(base, [{"id": did, **kw}])}))
+    two = [{"id": "heading_rose", "place": "beside", "side": "right", "size": 50.0},
+           {"id": "scale_ruler", "place": "margin", "side": "bottom"},
+           {"id": "density_isoline", "place": "beside", "side": "bottom", "size": 40.0},
+           {"id": "arc_ticks", "place": "beside", "side": "right", "size": 70.0}]
+    out.append(("device panels grow in turn [draw]", {"score": _with(base, two)}))
+    out.append(("device show measure [draw]", {"score": _with(base, two), "show": "measure"}))
+    out.append(("device show layer [draw]", {"score": _with(base, two), "show": "layer", "layer": "B"}))
+    out.append(("device under only first [draw]", {"score": _with(base, [{"id": "misfit_grid", "place": "under"},
+                                                                         {"id": "survey_marks", "place": "under"}])}))
+    out.append(("device ruler too long [draw]", {"score": _with(base, [{"id": "scale_ruler", "place": "margin",
+                                                                        "side": "left", "size": 10.0}])}))
+    out.append(("device show measure without devices", {"score": base, "show": "measure"}))
+    bad = [[{"id": "nope"}], [{"id": "heading_rose"}, {"id": "heading_rose"}], [{"id": "heading_rose", "place": "atop"}],
+           [{"id": "heading_rose", "place": "beside", "side": "top"}], [{"id": "heading_rose", "place": "margin", "size": 2.0}],
+           [{"id": "heading_rose", "bins": 2}], [{"id": "heading_rose", "bins": 8.5}], [{"id": "heading_rose", "colour": 1}],
+           [{"id": "survey_marks", "principal_axis": 1}], [{"id": "arc_ticks", "which": "some"}],
+           [{"id": "scale_ruler", "pen": "thick"}], [{"id": "scale_ruler"}] * 14, "heading_rose", [{"place": "over"}]]
+    for i, d in enumerate(bad[:4] if quick else bad):
+        out.append((f"device refused {i}", {"score": _with(base, d)}))
+    return out
+
+
 GROUPS = {"fixtures": fixture_cases, "aware": aware_cases, "score": score_cases, "pins": pin_cases,
           "sealed": sealed_cases, "raise": raise_cases, "listen": listen_cases, "ccolour": ccolour_cases,
-          "morph": morph_cases}
+          "morph": morph_cases, "devices": device_cases}
 
 
 def all_cases(quick: bool, group: str | None) -> list[tuple[str, dict]]:
@@ -536,8 +620,10 @@ def all_cases(quick: bool, group: str | None) -> list[tuple[str, dict]]:
 def python_run(params: dict):
     from axibridge.sources import synthesis as SY
     from axibridge.sources._synthesis import engine as EN
+    from axibridge.sources._synthesis import devices as DV
     EN.clear()
     SY.clear_slow_cache()
+    DV._gs._MEMO.clear()  # the app's per-device memo outlives EN.clear()
     t = time.perf_counter()
     try:
         p = SY.SynthesisParams(**params)
@@ -575,6 +661,9 @@ def compare_doc(doc, rust) -> str | None:
 def _strip(extra):
     e = copy.deepcopy(extra)
     e.get("synthesis", {}).pop("seconds", None)
+    for notes in (e.get("devices"), e.get("synthesis", {}).get("devices")):
+        for n in notes or []:
+            n.pop("seconds", None)
     return e
 
 

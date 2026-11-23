@@ -2381,5 +2381,1097 @@
    }
   ]
  },
+ "devices": [
+  {
+   "id": "meas_air",
+   "family": "process",
+   "place": "over",
+   "params": [
+    {
+     "name": "level",
+     "type": "choice",
+     "default": "line",
+     "choices": [
+      "ink",
+      "line",
+      "step"
+     ]
+    },
+    {
+     "name": "min_gap",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 50.0
+    },
+    {
+     "name": "ring",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 4.0
+    },
+    {
+     "name": "number_every",
+     "type": "int",
+     "default": 1,
+     "min": 0,
+     "max": 200
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.3,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.12,
+     "min": 0.05,
+     "max": 1.5
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "red"
+    }
+   ]
+  },
+  {
+   "id": "meas_ledger",
+   "family": "process",
+   "place": "beside",
+   "side": "right",
+   "size": 110.0,
+   "params": [
+    {
+     "name": "by",
+     "type": "choice",
+     "default": "step",
+     "choices": [
+      "step",
+      "line"
+     ]
+    },
+    {
+     "name": "max_rows",
+     "type": "int",
+     "default": 30,
+     "min": 3,
+     "max": 80
+    },
+    {
+     "name": "drawn_by",
+     "type": "str",
+     "default": "matisse"
+    },
+    {
+     "name": "straight",
+     "type": "choice",
+     "default": "frame+text",
+     "choices": [
+      "none",
+      "rules",
+      "text",
+      "rules+text",
+      "frame",
+      "frame+text"
+     ]
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "index",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.7,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.18,
+     "min": 0.05,
+     "max": 1.5
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "black"
+    },
+    {
+     "name": "bars",
+     "type": "str",
+     "default": "source"
+    }
+   ]
+  },
+  {
+   "id": "meas_arcs",
+   "family": "process",
+   "place": "beside",
+   "side": "bottom",
+   "size": 50.0,
+   "params": [
+    {
+     "name": "style",
+     "type": "choice",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "arcs",
+      "places"
+     ]
+    },
+    {
+     "name": "kinds",
+     "type": "str",
+     "default": ""
+    },
+    {
+     "name": "crown",
+     "type": "float",
+     "default": 0.9,
+     "min": 0.2,
+     "max": 1.0
+    },
+    {
+     "name": "ring",
+     "type": "float",
+     "default": 1.1,
+     "min": 0.2,
+     "max": 6.0
+    },
+    {
+     "name": "hug",
+     "type": "float",
+     "default": 1.4,
+     "min": 0.3,
+     "max": 8.0
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.05,
+     "max": 1.5
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "black"
+    }
+   ]
+  },
+  {
+   "id": "meas_inventory",
+   "family": "process",
+   "place": "beside",
+   "side": "right",
+   "size": 100.0,
+   "params": [
+    {
+     "name": "by",
+     "type": "choice",
+     "default": "step",
+     "choices": [
+      "step",
+      "line"
+     ]
+    },
+    {
+     "name": "name",
+     "type": "choice",
+     "default": "hand",
+     "choices": [
+      "hand",
+      "role",
+      "both"
+     ]
+    },
+    {
+     "name": "cols",
+     "type": "int",
+     "default": 0,
+     "min": 0,
+     "max": 40
+    },
+    {
+     "name": "scale",
+     "type": "float",
+     "default": 0.8,
+     "min": 0.3,
+     "max": 1.0
+    },
+    {
+     "name": "index",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "max_items",
+     "type": "int",
+     "default": 40,
+     "min": 2,
+     "max": 200
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.6,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.18,
+     "min": 0.05,
+     "max": 1.5
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "source"
+    }
+   ]
+  },
+  {
+   "id": "meas_stations",
+   "family": "process",
+   "place": "beside",
+   "side": "bottom",
+   "size": 40.0,
+   "params": [
+    {
+     "name": "clock",
+     "type": "choice",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "km",
+      "seconds"
+     ]
+    },
+    {
+     "name": "stations",
+     "type": "int",
+     "default": 28,
+     "min": 4,
+     "max": 300
+    },
+    {
+     "name": "label_every",
+     "type": "int",
+     "default": 4,
+     "min": 1,
+     "max": 60
+    },
+    {
+     "name": "tick",
+     "type": "float",
+     "default": 1.3,
+     "min": 0.2,
+     "max": 10.0
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "on_line",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.18,
+     "min": 0.05,
+     "max": 1.5
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "source"
+    }
+   ]
+  },
+  {
+   "id": "meas_turning",
+   "family": "process",
+   "place": "beside",
+   "side": "bottom",
+   "size": 65.0,
+   "params": [
+    {
+     "name": "min_len",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.5,
+     "max": 200.0
+    },
+    {
+     "name": "max_lines",
+     "type": "int",
+     "default": 120,
+     "min": 2,
+     "max": 600
+    },
+    {
+     "name": "name",
+     "type": "int",
+     "default": 6,
+     "min": 0,
+     "max": 40
+    },
+    {
+     "name": "exclude",
+     "type": "str",
+     "default": "chart"
+    },
+    {
+     "name": "x",
+     "type": "choice",
+     "default": "mm",
+     "choices": [
+      "mm",
+      "share"
+     ]
+    },
+    {
+     "name": "smooth",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 20.0
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.05,
+     "max": 1.5
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "source"
+    }
+   ]
+  },
+  {
+   "id": "meas_roll",
+   "family": "process",
+   "place": "beside",
+   "side": "bottom",
+   "size": 40.0,
+   "params": [
+    {
+     "name": "by",
+     "type": "choice",
+     "default": "line",
+     "choices": [
+      "line",
+      "step"
+     ]
+    },
+    {
+     "name": "lanes",
+     "type": "choice",
+     "default": "family",
+     "choices": [
+      "family",
+      "hand"
+     ]
+    },
+    {
+     "name": "shape",
+     "type": "choice",
+     "default": "stretched",
+     "choices": [
+      "stretched",
+      "whole"
+     ]
+    },
+    {
+     "name": "fill",
+     "type": "float",
+     "default": 0.78,
+     "min": 0.2,
+     "max": 1.0
+    },
+    {
+     "name": "gap",
+     "type": "float",
+     "default": 0.6,
+     "min": 0.0,
+     "max": 6.0
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.6,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "axis",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.18,
+     "min": 0.05,
+     "max": 1.5
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "source"
+    }
+   ]
+  },
+  {
+   "id": "scale_ruler",
+   "family": "general",
+   "place": "margin",
+   "side": "bottom",
+   "size": 22.0,
+   "params": [
+    {
+     "name": "anchor",
+     "type": "choice",
+     "default": "drawing",
+     "choices": [
+      "drawing",
+      "region"
+     ]
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.8,
+     "max": 3.5
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.2,
+     "min": 0.15,
+     "max": 0.3
+    }
+   ]
+  },
+  {
+   "id": "density_isoline",
+   "family": "general",
+   "place": "over",
+   "params": [
+    {
+     "name": "cell",
+     "type": "float",
+     "default": 1.5,
+     "min": 1.0,
+     "max": 2.0
+    },
+    {
+     "name": "sigma",
+     "type": "float",
+     "default": 3.0,
+     "min": 0.5,
+     "max": 12.0
+    },
+    {
+     "name": "levels",
+     "type": "int",
+     "default": 3,
+     "min": 2,
+     "max": 4
+    },
+    {
+     "name": "min_length",
+     "type": "float",
+     "default": 8.0,
+     "min": 1.0,
+     "max": 100.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.18,
+     "min": 0.15,
+     "max": 0.3
+    }
+   ]
+  },
+  {
+   "id": "heading_rose",
+   "family": "general",
+   "place": "beside",
+   "side": "right",
+   "size": 60.0,
+   "params": [
+    {
+     "name": "bins",
+     "type": "int",
+     "default": 36,
+     "min": 8,
+     "max": 180
+    },
+    {
+     "name": "smooth",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 4.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.2,
+     "min": 0.15,
+     "max": 0.3
+    }
+   ]
+  },
+  {
+   "id": "arc_ticks",
+   "family": "general",
+   "place": "over",
+   "params": [
+    {
+     "name": "which",
+     "type": "choice",
+     "default": "longest",
+     "choices": [
+      "longest",
+      "all_over"
+     ]
+    },
+    {
+     "name": "min_length",
+     "type": "float",
+     "default": 20.0,
+     "min": 0,
+     "max": 10000
+    },
+    {
+     "name": "every",
+     "type": "float",
+     "default": 12.0,
+     "min": 1,
+     "max": 100
+    },
+    {
+     "name": "major_every",
+     "type": "int",
+     "default": 5,
+     "min": 1,
+     "max": 20
+    },
+    {
+     "name": "tick",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.3,
+     "max": 4
+    },
+    {
+     "name": "offset",
+     "type": "float",
+     "default": 0.7,
+     "min": 0.2,
+     "max": 5
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.7,
+     "min": 0.8,
+     "max": 4
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.18,
+     "min": 0.15,
+     "max": 0.3
+    }
+   ]
+  },
+  {
+   "id": "survey_marks",
+   "family": "general",
+   "place": "over",
+   "params": [
+    {
+     "name": "cross",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.8,
+     "max": 6
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.6,
+     "min": 0.8,
+     "max": 4
+    },
+    {
+     "name": "principal_axis",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "name": "dash",
+     "type": "float",
+     "default": 3.0,
+     "min": 1,
+     "max": 8
+    },
+    {
+     "name": "gap",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.5,
+     "max": 8
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.18,
+     "min": 0.15,
+     "max": 0.3
+    }
+   ]
+  },
+  {
+   "id": "misfit_grid",
+   "family": "general",
+   "place": "under",
+   "set": {
+    "strength": 2.0
+   },
+   "params": [
+    {
+     "name": "pitch",
+     "type": "float",
+     "default": 12.0,
+     "min": 6,
+     "max": 60
+    },
+    {
+     "name": "blur",
+     "type": "float",
+     "default": 8.0,
+     "min": 2,
+     "max": 30
+    },
+    {
+     "name": "strength",
+     "type": "float",
+     "default": 4.0,
+     "min": -12,
+     "max": 12
+    },
+    {
+     "name": "clear",
+     "type": "float",
+     "default": 1.0,
+     "min": 0,
+     "max": 6
+    },
+    {
+     "name": "min_stub",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.5,
+     "max": 12
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.15,
+     "max": 0.3
+    }
+   ]
+  },
+  {
+   "id": "mdoc_staff",
+   "family": "process",
+   "place": "beside",
+   "side": "bottom",
+   "size": 50.0,
+   "params": [
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.4,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.16,
+     "min": 0.05,
+     "max": 1.0
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "black"
+    },
+    {
+     "name": "kinds",
+     "type": "bool",
+     "default": true
+    }
+   ]
+  },
+  {
+   "id": "mdoc_unheard",
+   "family": "process",
+   "place": "beside",
+   "side": "right",
+   "size": 110.0,
+   "params": [
+    {
+     "name": "drop",
+     "type": "str",
+     "default": ""
+    },
+    {
+     "name": "tol",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.02,
+     "max": 2.0
+    },
+    {
+     "name": "ring",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.4,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.05,
+     "max": 1.0
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "black"
+    },
+    {
+     "name": "changed_ink",
+     "type": "str",
+     "default": "auto"
+    }
+   ]
+  },
+  {
+   "id": "mdoc_provenance",
+   "family": "process",
+   "place": "beside",
+   "side": "right",
+   "size": 70.0,
+   "params": [
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.4,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.16,
+     "min": 0.05,
+     "max": 1.0
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "black"
+    },
+    {
+     "name": "mm",
+     "type": "bool",
+     "default": true
+    }
+   ]
+  },
+  {
+   "id": "mdoc_census",
+   "family": "process",
+   "place": "over",
+   "params": [
+    {
+     "name": "style",
+     "type": "choice",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "map",
+      "table"
+     ]
+    },
+    {
+     "name": "read",
+     "type": "choice",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "log",
+      "geometry"
+     ]
+    },
+    {
+     "name": "outcomes",
+     "type": "str",
+     "default": ""
+    },
+    {
+     "name": "ring",
+     "type": "float",
+     "default": 0.75,
+     "min": 0.2,
+     "max": 4.0
+    },
+    {
+     "name": "cell",
+     "type": "float",
+     "default": 3.2,
+     "min": 1.5,
+     "max": 10.0
+    },
+    {
+     "name": "max_rows",
+     "type": "int",
+     "default": 14,
+     "min": 1,
+     "max": 60
+    },
+    {
+     "name": "tally",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.05,
+     "max": 1.0
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "auto"
+    }
+   ]
+  },
+  {
+   "id": "mdoc_ledger",
+   "family": "process",
+   "place": "beside",
+   "side": "right",
+   "size": 110.0,
+   "params": [
+    {
+     "name": "max_rows",
+     "type": "int",
+     "default": 24,
+     "min": 3,
+     "max": 80
+    },
+    {
+     "name": "drawn_by",
+     "type": "str",
+     "default": "matisse"
+    },
+    {
+     "name": "straight",
+     "type": "choice",
+     "default": "frame+text",
+     "choices": [
+      "none",
+      "rules",
+      "text",
+      "rules+text",
+      "frame",
+      "frame+text"
+     ]
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 0.6,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.6,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.18,
+     "min": 0.05,
+     "max": 1.5
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "black"
+    },
+    {
+     "name": "dots",
+     "type": "str",
+     "default": "source"
+    }
+   ]
+  },
+  {
+   "id": "mdoc_sympathy",
+   "family": "process",
+   "place": "over",
+   "params": [
+    {
+     "name": "style",
+     "type": "choice",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "trace",
+      "specimens"
+     ]
+    },
+    {
+     "name": "hug",
+     "type": "float",
+     "default": 1.3,
+     "min": 0.3,
+     "max": 6.0
+    },
+    {
+     "name": "gain",
+     "type": "float",
+     "default": 3.0,
+     "min": 0.5,
+     "max": 20.0
+    },
+    {
+     "name": "ghost",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "name": "max_items",
+     "type": "int",
+     "default": 8,
+     "min": 1,
+     "max": 30
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 1.4,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.05,
+     "max": 1.0
+    },
+    {
+     "name": "ink",
+     "type": "str",
+     "default": "auto"
+    }
+   ]
+  }
+ ],
+ "device_inks": [
+  "black",
+  "blue",
+  "blue-400",
+  "cyan",
+  "cyan-400",
+  "green",
+  "green-400",
+  "magenta",
+  "magenta-400",
+  "orange",
+  "orange-400",
+  "purple",
+  "purple-400",
+  "red",
+  "red-400",
+  "yellow",
+  "yellow-400"
+ ],
  "shared_differs": []
 }

@@ -12,7 +12,7 @@
 //! - `gesture_studies`: the params as the source takes them (`{study, values, library?, pins?, ...}`).
 //! - `synthesis`: the source's params (`{score, show, layer, library, pins}`); a kept group's member (`show: layer`)
 //!   draws in Rust (`gesture::synth`, bit for bit, `native/engine/RESULTS-rssyn.md`); the bench's preview
-//!   (`show: all`) and anything the port does not cover (devices, later relations) go to the door.
+//!   (`show: all`) and anything the port does not cover (process devices, later relations) go to the door.
 //! - `hand_drift`: the standalone generator is the Hand Drift study's engine with its own params as the recipe
 //!   (Python's `HandDriftSource` and the study draw the same lines: `studies/hand_drift/study.json` says so, and the
 //!   parity check proves it). Its params become a one-control study whose recipe is the layer's params; hands and
@@ -134,7 +134,8 @@ pub fn draw(module: &str, params: &Value) -> Route {
 
 /// Synthesis drawn by the Rust engine (`gesture::synth`, `AXENGINE_RSSYN=0` turns it off): the document with the
 /// preview's style runs and extra (`SynthesisSource.preview_styles` / `preview_extra`, the bench's layer rows and played
-/// relations), or the reason to ask the door (measuring devices and the relations of a later slice are Python's).
+/// relations), or the reason to ask the door (the process measuring devices `meas_*` / `mdoc_*` and the relations of a
+/// later slice are Python's; the six general devices draw here).
 pub fn synthesis_preview(params: &Value) -> Result<gesture::synth::Drawn, String> {
     if !gesture::synth::enabled() {
         return Err("AXENGINE_RSSYN=0".into());
@@ -351,6 +352,16 @@ mod tests {
         let mut dev = score.clone();
         dev["devices"] = json!([{"id": "meas_arcs", "place": "beside"}]);
         assert!(matches!(draw("synthesis", &json!({"score": dev, "show": "layer", "layer": "A"})), Route::Door(_)));
+        // a general device (slice D) draws in Rust: the Measure layer alone, in the frame its panel grew
+        dev["devices"] = json!([{"id": "heading_rose", "place": "beside", "side": "right", "size": 60.0}]);
+        match draw("synthesis", &json!({"score": dev, "show": "measure"})) {
+            Route::Drawn(doc, _) => {
+                assert_eq!(doc.layers.len(), 1);
+                assert_eq!(doc.layers[0].name, "Measure");
+                assert_eq!(doc.width, d.doc.width.map(|w| w + 60.0));
+            }
+            Route::Door(why) => panic!("went to the door: {why}"),
+        }
     }
 
     #[test]
