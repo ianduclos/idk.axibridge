@@ -347,3 +347,13 @@ shape_atlas exact is most of it) draws the sheets' cases in both modes and fails
 
 A change meant to widen the drift needs new sheets (`gspeed_sheets.py`), Ian's look, and the limits
 moved in `gspeed_check.py` with the reason.
+
+## Checks run (after the default changed, 2026-11-23)
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py` (every slice, exact path pinned by `common.py`) | rng 51 / 51, linalg 600 / 600, tanh, eigh 1,500 / 1,500, det 30,000 / 30,000; **2,139 identical, 87 raise in both, 5 not ported (expected), 1 known divergent (slice 2's timing mass_width 30), 0 FAIL of 2,232**: `NO FAILURES`, as before this branch |
+| 2 | `parity.py --no-real` | `ALL BIT-IDENTICAL`, exit 0. Not run with real projects: that reads `~/AxidrawProjects`, which this helper was told not to touch; no registered module changed (the diff is `src/gesture/`, `src/bin/gspeed.rs` and `parity/`) |
+| 3 | `cargo test --release --lib` | 84 passed, 0 failed, 1 ignored |
+| 4 | `parity/gspeed_check.py -v` (fast against exact) | within the approved drift: 30 studies, 240 cases |
+| 5 | `gspeed` exact outputs, switch off, against the pre-branch binary's | byte-identical on all 240 cases (before the default changed; the exact code has not changed since) |
