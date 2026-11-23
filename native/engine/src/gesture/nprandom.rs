@@ -382,6 +382,65 @@ impl Rng {
         }
     }
 
+    /// `Generator.choice(pop, size, replace=False)` without `p` (shuffle on): Floyd's algorithm over
+    /// a linear-probing hash set, then `_shuffle_int(size, 1)`; for pop > 10,000 with size > pop / 50
+    /// a tail shuffle of `arange(pop)` instead. Both draw with `random_bounded_uint64(0, j)` (Lemire).
+    pub fn choice_noreplace(&mut self, pop: usize, size: usize) -> Result<Vec<usize>, String> {
+        if size > pop {
+            return Err("Cannot take a larger sample than population when replace is False".into());
+        }
+        let (pop, size) = (pop as u64, size as u64);
+        let mut idx: Vec<u64>;
+        if pop > 10_000 && size > pop / 50 {
+            let mut a: Vec<u64> = (0..pop).collect();
+            let first = (pop - size).max(1);
+            for i in (first..pop).rev() {
+                let j = self.bounded(i) as usize;
+                a.swap(i as usize, j);
+            }
+            idx = a[(pop - size) as usize..].to_vec();
+        } else {
+            idx = vec![0; size as usize];
+            let set_size = (1.2 * size as f64) as u64;
+            let mut mask = set_size;
+            for sh in [1, 2, 4, 8, 16, 32] {
+                mask |= mask >> sh;
+            }
+            let mut hash = vec![u64::MAX; (mask + 1) as usize];
+            for j in (pop - size)..pop {
+                let val = self.bounded(j);
+                let mut loc = val & mask;
+                while hash[loc as usize] != u64::MAX && hash[loc as usize] != val {
+                    loc = (loc + 1) & mask;
+                }
+                if hash[loc as usize] == u64::MAX {
+                    hash[loc as usize] = val;
+                    idx[(j - pop + size) as usize] = val;
+                } else {
+                    loc = j & mask;
+                    while hash[loc as usize] != u64::MAX {
+                        loc = (loc + 1) & mask;
+                    }
+                    hash[loc as usize] = j;
+                    idx[(j - pop + size) as usize] = j;
+                }
+            }
+            for i in (1..size).rev() {
+                let j = self.bounded(i) as usize;
+                idx.swap(i as usize, j);
+            }
+        }
+        Ok(idx.into_iter().map(|x| x as usize).collect())
+    }
+
+    /// `Generator.shuffle(list)` (and of a 1-D array): `random_interval(i)` from the end.
+    pub fn shuffle<T>(&mut self, v: &mut [T]) {
+        for i in (1..v.len()).rev() {
+            let j = self.interval(i as u64) as usize;
+            v.swap(i, j);
+        }
+    }
+
     /// `Generator.permutation(n)` (an int): `arange(n)` shuffled.
     pub fn permutation(&mut self, n: usize) -> Vec<usize> {
         let mut a: Vec<usize> = (0..n).collect();

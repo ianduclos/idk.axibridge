@@ -156,11 +156,13 @@ pub fn dance(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
     }
     let lines = keep.iter().map(|&j| (polys[j].clone(), None, None)).collect();
     let mut marks = fitted(lines, ctx.box_);
+    let voices = std::sync::Arc::new(vec![format!("dance:{trail}")]);
     for (m, &j) in marks.iter_mut().zip(&keep) {
         let [tt, vv, aa] = chans[j].clone();
         m.ch.insert("dance_t".into(), tt);
         m.ch.insert("dance_speed".into(), vv);
         m.ch.insert("dance_acc".into(), aa);
+        m.meta.voices = Some(voices.clone());
     }
     Ok(marks)
 }

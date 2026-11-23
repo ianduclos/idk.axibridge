@@ -15,15 +15,30 @@
 //! `parity.py` checks every registered module on its whole schema grid (GESTURE-PORT.md (f)).
 
 pub mod accel;
+pub mod clothoid;
 pub mod handdrift;
 pub mod kit;
+pub mod kdtree;
+pub mod kitaccrue;
+pub mod kitarch;
 pub mod kitchorus;
 pub mod kitcorpus;
+pub mod kitdrawn;
+pub mod kitfound;
+pub mod kithdist;
+pub mod kitlisten;
+pub mod kitmachine;
+pub mod kitmeasure;
 pub mod kitmods;
+pub mod kitnext;
 pub mod kitnib;
 pub mod kitpen;
+pub mod kitplay;
 pub mod kitpoly;
 pub mod kitpros;
+pub mod kitrevisit;
+pub mod kitrzoom;
+pub mod kitsampler;
 pub mod kitswell;
 pub mod library;
 pub mod npmath;
@@ -100,7 +115,7 @@ fn default_study(data: &Data) -> Result<Value, String> {
 /// `engine._simplify` + `engine._tagged`: kit inks as app paths, simplified at 0.01 mm (a result
 /// under 2 points keeps the original), closed rings closed exactly, `filled` only on a closed ring
 /// of at least 4 points; inks under 2 points dropped.
-fn tagged(inks: &[kit::Ink]) -> Result<Vec<(usize, crate::geom::Path)>, String> {
+fn tagged(inks: &[kit::Ink]) -> Result<Vec<(usize, Option<&'static str>, crate::geom::Path)>, String> {
     use crate::geom::poly::{Geom, GeomLike, GeomOps};
     let mut out = Vec::new();
     for ink in inks {
@@ -121,9 +136,9 @@ fn tagged(inks: &[kit::Ink]) -> Result<Vec<(usize, crate::geom::Path)>, String> 
             let n = pts.len();
             pts[n - 1] = pts[0];
             let filled = ink.filled && n >= 4;
-            out.push((ink.part, crate::geom::Path::new(pts, filled)));
+            out.push((ink.part, ink.role, crate::geom::Path::new(pts, filled)));
         } else {
-            out.push((ink.part, crate::geom::Path::open(a)));
+            out.push((ink.part, ink.role, crate::geom::Path::open(a)));
         }
     }
     Ok(out)
@@ -159,26 +174,46 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
         Some(s) => s.clone(),
         None => default_study(data)?,
     };
-    let st = study::parse_study(&study_v)?;
-    if st.engine == "sampler" {
-        return Ok(Outcome::NotPorted(format!("study engine {:?}", st.engine)));
-    }
-    if st.engine == "kit" {
-        if st.keep == "voices" && study_v.get("inks").is_some_and(|i| i.as_array().is_some_and(|a| !a.is_empty())) {
-            return Ok(Outcome::NotPorted("a voices study with its own inks".into()));
-        }
-        if let Some(why) = kit::unported(&st.recipe) {
-            return Ok(Outcome::NotPorted(why));
-        }
-    }
-    if st.has_modes {
-        return Ok(Outcome::NotPorted("a study with modes".into()));
-    }
-    let values = match p.get("values") {
+    let base = study::parse_study(&study_v)?;
+    let mut values = match p.get("values") {
         None => Map::new(),
         Some(Value::Object(m)) if m.len() <= 32 => m.clone(),
         Some(_) => return Err("values: an object of at most 32 entries".into()),
     };
+    // studies.active: the study as the chosen mode draws it (the first mode, or a mode without its
+    // own recipe, is the study itself), the switch's value dropped; check_study checks every mode
+    let mut variants = vec![base.clone()];
+    let mut st = base;
+    if st.has_modes {
+        let modes = &study_v["modes"];
+        let key = modes.get("key").and_then(Value::as_str).unwrap_or("mode");
+        let choices = modes["choices"].as_array().cloned().unwrap_or_default();
+        let ids: Vec<&str> = choices.iter().filter_map(|c| c["id"].as_str()).collect();
+        let chosen = values.get(key).cloned().unwrap_or_else(|| Value::from(ids.first().copied().unwrap_or("")));
+        let Some(m) = chosen.as_str().filter(|m| ids.contains(m)).map(str::to_string) else {
+            let label = modes.get("label").and_then(Value::as_str).unwrap_or("");
+            return Err(format!("{label} ({key}): {chosen} is not one of {ids:?}"));
+        };
+        values.remove(key);
+        for (i, c) in choices.iter().enumerate().skip(1) {
+            let mut v = study_v.as_object().unwrap().clone();
+            v.remove("modes");
+            if let Some(r) = c.get("recipe").filter(|r| !r.is_null()) {
+                v.insert("recipe".into(), r.clone());
+                v.insert("controls".into(), c.get("controls").cloned().unwrap_or(Value::Null));
+            }
+            let one = study::parse_study(&Value::Object(v))?;
+            if ids[i] == m {
+                st = one.clone();
+            }
+            variants.push(one);
+        }
+    }
+    if st.engine == "kit" {
+        if let Some(why) = kit::unported(&st.recipe) {
+            return Ok(Outcome::NotPorted(why));
+        }
+    }
     let library = match p.get("library") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if s.len() == 12 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) => Some(s.clone()),
@@ -223,8 +258,33 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
 
     // GestureStudiesParams._resolve, in its order
     let lib = library::FrozenLibrary::open(data, library.as_deref(), &pins)?;
-    study::check_study(&st, &lib)?;
+    for one in &variants {
+        study::check_study(one, &lib)?;
+    }
     let recipe = study::resolve(&st, &values, &lib)?;
+    // studies.run_recipe: a sampler study runs the kit recipe its seed samples (or, for a kept
+    // layer, the combination it stored when that was sampled from this very recipe)
+    let recipe = if st.engine == "sampler" {
+        let key = kitsampler::sample_key(&recipe);
+        let stored = p.get("sampled").filter(|s| s.get("of").and_then(Value::as_str) == Some(key.as_str()))
+            .and_then(|s| s.get("recipe")).filter(|r| r.is_object());
+        let run = match stored {
+            Some(r) => study::kit_recipe(r, &lib)?,
+            None => {
+                let fr = recipe["frame"].as_array().unwrap();
+                let out = kitsampler::sample(recipe["seed"].as_i64().unwrap(), &lib, [fr[0].as_f64().unwrap(), fr[1].as_f64().unwrap()],
+                                             recipe.get("clean") == Some(&Value::Bool(true))).map_err(|e| format!("sampler: {e}"))?;
+                study::kit_recipe(&out, &lib)?
+            }
+        };
+        if let Some(why) = kit::unported(&Value::Object(run.clone())) {
+            return Ok(Outcome::NotPorted(why));
+        }
+        run
+    } else {
+        recipe
+    };
+    let is_kit = st.engine != "hand_drift";
     if devices > 0 {
         return Ok(Outcome::NotPorted("measuring devices".into()));
     }
@@ -237,7 +297,16 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     if role.as_deref().is_some_and(|r| r != "drawing") && voice.is_some() {
         return Err("a measurement layer draws the measurement of every voice: it takes no voice".into());
     }
-    let voices = if st.keep == "voices" { voices_of(&recipe)? } else { Vec::new() };
+    // a voices study with its own `inks` (studies.voices_of): one voice per pen, and every ink is
+    // that voice by the pen it names (engine.render_voices_styled's tag)
+    let own_inks: Option<Vec<String>> = study_v.get("inks").and_then(Value::as_array).filter(|a| !a.is_empty())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect());
+    let own_inks = if st.keep == "voices" { own_inks } else { None };
+    let voices = match &own_inks {
+        Some(i) => i.clone(),
+        None if st.keep == "voices" => voices_of(&recipe)?,
+        None => Vec::new(),
+    };
     if let Some(v) = voice {
         if voices.is_empty() {
             return Err("only a voices study (the chorus) draws one voice per layer".into());
@@ -248,7 +317,7 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     }
 
     // GestureStudiesSource._generate (a study without voices or devices)
-    let (w, h) = if st.engine == "kit" {
+    let (w, h) = if is_kit {
         let fr = recipe["frame"].as_array().unwrap();
         (fr[0].as_f64().unwrap(), fr[1].as_f64().unwrap())
     } else {
@@ -261,12 +330,21 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
         tag.push_str(r);
     }
     let measurement = role.as_deref().is_some_and(|r| r != "drawing");
-    let paths = if st.engine == "kit" {
-        // engine.render_styled: the whole sheet is run and fitted, then one kind of ink kept. No
-        // ported kit module draws a measurement (`role_of` is None for every ink), so a
-        // measurement role keeps nothing and `drawing` keeps everything.
-        let inks = kit::run(&recipe, &lib)?;
-        let (parts, paths): (Vec<usize>, Vec<crate::geom::Path>) = tagged(&inks)?.into_iter().unzip();
+    let paths = if is_kit {
+        // engine.render_styled: the whole sheet is run and fitted, then one kind of ink kept
+        // (`_role_keeps`: no role keeps everything, `drawing` the inks `role_of` gives None)
+        let mut inks = kit::run(&recipe, &lib)?;
+        if let Some(own) = &own_inks {
+            for ink in inks.iter_mut() {
+                let name = ink.name.unwrap_or("black");
+                ink.part = own.iter().position(|n| n == name).ok_or_else(|| {
+                    format!("the drawing uses the pen {name:?}, which is not one of this study's inks {own:?}")
+                })?;
+            }
+        }
+        let tg = tagged(&inks)?;
+        let roles: Vec<Option<&'static str>> = tg.iter().map(|t| t.1).collect();
+        let (parts, paths): (Vec<usize>, Vec<crate::geom::Path>) = tg.into_iter().map(|t| (t.0, t.2)).unzip();
         let fitted = handdrift::fit_inside(paths, w, h);
         if !voices.is_empty() && !measurement {
             // engine.render_voices_styled: the sheet fitted whole, then one layer per voice sung
@@ -277,7 +355,7 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
                 }
                 let mine: Vec<crate::geom::Path> = parts.iter().zip(&fitted).filter(|(p, _)| **p == vi).map(|(_, q)| q.clone()).collect();
                 if !mine.is_empty() {
-                    layers.push(Layer::new(vi as i64 + 1, &format!("{} · {ink}", st.label), kitchorus::flexoki(ink), mine));
+                    layers.push(Layer::new(vi as i64 + 1, &format!("{} · {ink}", st.label), kitfound::flexoki(ink), mine));
                 }
             }
             if let Some(v) = voice {
@@ -285,7 +363,13 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
             }
             return Ok(Outcome::Drawn(PathDocument { layers, width: Some(w), height: Some(h), source: tag }));
         }
-        if measurement { Vec::new() } else { fitted }
+        if measurement && !voices.is_empty() {
+            // a voices study's measurement (render_voices_styled): no ported voices study measures
+            Vec::new()
+        } else {
+            let want = match role.as_deref() { None => None, Some("drawing") => Some(None), Some(r) => Some(Some(r)) };
+            fitted.into_iter().zip(&roles).filter(|(_, r)| want.is_none_or(|w| **r == w)).map(|(p, _)| p).collect()
+        }
     } else if measurement {
         Vec::new()
     } else {
@@ -300,6 +384,9 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     } else {
         st.label.clone()
     };
-    let layers = if paths.is_empty() { Vec::new() } else { vec![Layer::new(1, &name, INK, paths)] };
+    // a measurement layer takes `measure_colour(styles)`: the pen most of its inks name, and every
+    // ported measurement ink names none, so Flexoki's black as `flexoki()` spells it
+    let colour = if measurement { kitchorus::flexoki("black").to_string() } else { INK.to_string() };
+    let layers = if paths.is_empty() { Vec::new() } else { vec![Layer::new(1, &name, &colour, paths)] };
     Ok(Outcome::Drawn(PathDocument { layers, width: Some(w), height: Some(h), source: tag }))
 }

@@ -5,9 +5,11 @@
     .venv/bin/python native/engine/parity/gesture.py --rng      # numpy's random streams only
     .venv/bin/python native/engine/parity/gesture.py -v         # one line per case
     .venv/bin/python native/engine/parity/gesture.py --only TEXT # the cases whose label contains TEXT
+    .venv/bin/python native/engine/parity/gesture.py --sampler   # kit/sampler.sample's recipes, before drawing
     .venv/bin/python native/engine/parity/gesture.py --kit       # the kit studies only (slice 3 on)
     .venv/bin/python native/engine/parity/gesture.py --nib       # the nib / regime studies only (slice 4)
     .venv/bin/python native/engine/parity/gesture.py --pros      # the prosody family and voices (slice 4c)
+    .venv/bin/python native/engine/parity/gesture.py --measure   # the measure family (slice 5)
     .venv/bin/python native/engine/parity/gesture.py --pildraw   # Pillow's ImageDraw vs pildraw.rs, pixels
 
 The Python side is exactly what the bench and a kept layer run:
@@ -98,8 +100,13 @@ def rng_specs() -> list[dict]:
                     w[r.randrange(k)] = 0.0
                 tot = sum(w) or 1.0
                 ops.append(["choice", [x / tot for x in w] if sum(w) else [1.0 / k] * k])
-            elif c < 0.95:
+            elif c < 0.93:
                 ops.append(["permutation", r.randint(1, 9)])
+            elif c < 0.94:
+                pop = r.choice([1, 2, 5, 9, 26, 80, 300, 12000])
+                ops.append(["choice_nr", pop, r.randint(1, min(pop, 9))])
+            elif c < 0.95:
+                ops.append(["shuffle", r.randint(1, 30)])
             else:
                 ops.append(["raw"])
         specs.append({"seed": s, "words": _words(s), "ops": ops})
@@ -127,6 +134,16 @@ def python_stream(spec) -> tuple[tuple[int, int], list[float]]:
         elif k == "permutation":
             v = 0.0
             for x in g.permutation(op[1]):
+                v = v * 31.0 + float(x)
+        elif k == "choice_nr":
+            v = 0.0
+            for x in g.choice(op[1], op[2], replace=False):
+                v = v * 31.0 + float(x)
+        elif k == "shuffle":
+            lst = list(range(op[1]))
+            g.shuffle(lst)
+            v = 0.0
+            for x in lst:
                 v = v * 31.0 + float(x)
         else:
             v = float(g.bit_generator.random_raw())
@@ -221,7 +238,6 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
         add("leaf_miner frass wander", "leaf_miner", {"renderer.frass": "wander"})
         add("brood_gallery count 5", "brood_gallery", {"parts.0.voice.count": 5, "seed": 3})
         add("morphing_belt morph", "morphing_belt", {"parts.0.voice.gain_end": 2.6})
-        add("not ported: merged_shadow (measure)", builtin_study("merged_shadow"))
         return out
     for sid in studies:
         for seed in (0, 1, 7, 12345, 2_147_483_647):
@@ -350,10 +366,8 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
                                               lambda cs: cs + [{"path": "parts.0.voice.id", "label": "x", "type": "choice", "choices": ["hand"]}]))
     add("raises: belt read_box degenerate", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(read_box=[0, 0, 0, 10])))
     # not ported here: later slices; Rust must say so and never draw
-    for sid in ("merged_shadow", "sampler", "river_zoom", "shape_atlas", "numbered_atlas"):
-        add(f"not ported: {sid}", builtin_study(sid))
     add("not ported: leaf_miner with a device", "leaf_miner", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
-    return out + nib_cases(quick)
+    return out + nib_cases(quick) + measure_cases(quick) + machine_cases(quick) + slice6_cases(quick)
 
 
 def library_ids(kind: str) -> list[str]:
@@ -528,7 +542,11 @@ def nib_cases(quick: bool) -> list[tuple[str, dict]]:
     add("raises: annotated_page roles bad", arr("annotated_page", roles="body poem"))
     add("raises: annotated_page no body", arr("annotated_page", roles="gloss gloss"))
     add("raises: annotator out of range", arr("conversation", annotate="echo", annotator=5))
-    add("not ported: field preset radial", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(preset="radial")))
+    for preset in ("radial", "bands"):
+        add(f"fork: field preset {preset}", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(preset=preset)))
+        add(f"fork: field preset {preset} seed_offset 7 smooth 0", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(
+            preset=preset, seed_offset=7, smooth=0.0)))
+    add("not ported: field preset axis", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(preset="axis")))
     # raising
     add("raises: tempo unknown", "danced_chain", {"parts.0.modulators.0.tempo": "nope"})
     add("raises: amount 3", "danced_chain", {"parts.0.modulators.0.amount": 3.0})
@@ -691,6 +709,563 @@ def pros_cases(quick: bool) -> list[tuple[str, dict]]:
     add("pros: prosody after timing (tempo events)", fork("danced_chain", lambda r: r["parts"][0]["modulators"].append(
         {"id": "prosody", "rhythm": "event", "density": 2.0})))
     add("raises: prosody listen bad", nib(listen="corner,nope"))
+    return out
+
+
+#: slice 5: the measure family
+MEASURE_STUDIES = ("numbered_atlas", "margin_chart", "dance_atlas", "merged_shadow", "specimen_plate", "river_taxonomy",
+                   "dance_triptych", "rechain")
+
+
+def study_grid(sid: str, st: dict, add, rnd: random.Random, n_random: int = 8, seeds=(0, 1, 12345, 2_147_483_647)) -> None:
+    """A study's defaults-derived grid: seeds, every numeric control at its bounds and middle, every
+    choice, 6 sampled library values per library control, n_random random settings."""
+    from axibridge.sources._gesture_studies import studies as ST, frozen_library as FL
+    ctrls = ST.check_study(ST.Study(**st), FL.FrozenLibrary()).controls
+    keys = {c.get("key") or c["path"] for c in st["controls"]}
+    for seed in seeds:
+        if "seed" in keys:
+            add(f"{sid} seed {seed}", sid, {"seed": seed})
+    for c in st["controls"]:
+        k = c.get("key") or c["path"]
+        if c["type"] in ("int", "float") and k != "seed":
+            lo, hi = c["min"], c["max"]
+            mid = (lo + hi) / 2 if c["type"] == "float" else int((lo + hi) // 2)
+            for v in (lo, hi, mid):
+                add(f"{sid} {k} {v}", sid, {k: v})
+        elif c["type"] in ("choice", "toggles", "bool"):
+            chs = next(x for x in ctrls if x.key == k).choices if c["type"] != "bool" else [False, True]
+            for v in chs:
+                add(f"{sid} {k} {v}", sid, {k: v})
+        elif c["type"] in ("hand", "hands", "trail", "tempo"):
+            for i in range(6):
+                v = control_value(c, rnd)
+                add(f"{sid} {k} {v}", sid, {k: v, **({"seed": 43 + i} if "seed" in keys else {})})
+    for i in range(n_random):
+        v = {}
+        for c in st["controls"]:
+            k = c.get("key") or c["path"]
+            ch = next(x for x in ctrls if x.key == k).choices if c["type"] in ("choice", "toggles") else None
+            v[k] = control_value(c, rnd, ch)
+        add(f"{sid} random {i}", sid, v)
+
+
+def measure_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice 5: `measure_pair` (every chart and layout it runs, the index modes), `measure_wire`, the
+    measurement roles as layers."""
+    out: list[tuple[str, dict]] = []
+    studies = {sid: builtin_study(sid) for sid in MEASURE_STUDIES}
+
+    def add(label, st, values=None, **extra):
+        st = studies[st] if isinstance(st, str) else st
+        p = {"study": st, "values": values or {}}
+        p.update(extra)
+        out.append((label, p))
+
+    def fork(sid, edit, controls=None):
+        st = json.loads(json.dumps(studies[sid]))
+        st.update({"id": f"my_{sid}", "label": f"My {sid}", "version": 2, "parent": {"id": sid, "version": 1}})
+        edit(st["recipe"])
+        if controls is not None:
+            st["controls"] = controls(st["controls"])
+        return st
+
+    for sid in MEASURE_STUDIES:
+        add(f"{sid} defaults", sid)
+    if quick:
+        return out
+    rnd = random.Random(55)
+    for sid in MEASURE_STUDIES:
+        study_grid(sid, studies[sid], add, rnd)
+    for sid in MEASURE_STUDIES[:3]:
+        for role in ("drawing", "chart", "index"):
+            add(f"{sid} measure_role {role}", sid, measure_role=role)
+    mp = lambda sid, **kw: fork(sid, lambda r: r["parts"][0]["modulators"][0].update(**kw),
+                                lambda cs: [c for c in cs if "modulators" not in c["path"]])
+    for chart in ("kappa", "route", "atlas", "ledger"):
+        for layout in ("margin", "diptych", "under"):
+            add(f"fork: measure_pair {chart} {layout}", mp("margin_chart", chart=chart, layout=layout))
+    for by in ("even", "seams", "peaks"):
+        for n in (0, 1, 3, 40):
+            add(f"fork: measure_pair index {n} by {by}", mp("margin_chart", index=n, index_by=by))
+    for order in ("turning", "time", "hand", "length", "sign"):
+        add(f"fork: measure_pair atlas order {order}", mp("numbered_atlas", order=order))
+    add("fork: measure_pair atlas cells 4", mp("numbered_atlas", cells=4))
+    add("fork: measure_pair atlas cells 80", mp("numbered_atlas", cells=80))
+    add("fork: measure_pair kappa rows 12, label 8, index_h 6", mp("margin_chart", rows=12, label_h=8.0, index_h=6.0))
+    add("fork: measure_pair split 0.1", mp("margin_chart", split=0.1))
+    add("fork: measure_pair split 0.8 diptych", mp("margin_chart", split=0.8, layout="diptych"))
+    add("fork: measure_pair route on a dance", mp("dance_atlas", chart="route", index_by="seams"))
+    add("fork: measure_pair ledger on a dance", mp("dance_atlas", chart="ledger"))
+    add("fork: measure_pair kappa on a hand", fork("margin_chart", lambda r: r["parts"][0].update(
+        voice={"id": "hand", "hand": "shikasta", "length": 4.0, "joins": "smooth"}),
+        lambda cs: [c for c in cs if not c["path"].startswith("parts.0.voice")]))
+    add("fork: measure_wire pens 0.05 / 3", fork("margin_chart", lambda r: r["renderer"].update(pen=0.05, chart_pen=3.0)))
+    add("fork: measure_pair margin null (reach)", fork("margin_chart", lambda r: r.update(margin=None)))
+    add("fork: measure_pair then wire renderer", fork("margin_chart", lambda r: r.update(renderer={"id": "wire", "pen": 0.3})))
+    add("fork: measure_pair drawing role on wire", fork("margin_chart", lambda r: r.update(renderer={"id": "wire", "pen": 0.3})),
+        measure_role="chart")
+    add("fork: measure_pair phase diptych", mp("margin_chart", chart="phase", layout="diptych"))
+    add("fork: measure_pair phase under, peaks", mp("margin_chart", chart="phase", layout="under", index_by="peaks"))
+    ms = lambda **kw: mp("merged_shadow", **kw)
+    for law in ("kappa", "speed", "regime", "voice", "time"):
+        for side in ("left", "right", "turns", "outer"):
+            add(f"fork: measure_shadow {law} {side}", ms(law=law, side=side))
+    for shape in ("beads", "strip"):
+        for close in (0.0, 1.0, 4.0):
+            add(f"fork: measure_shadow {shape} close {close}", ms(shape=shape, close=close))
+    add("fork: measure_shadow merge none", ms(merge="none"))
+    add("fork: measure_shadow keep_drawing", ms(keep_drawing=True))
+    add("fork: measure_shadow gap 0 gain 0", ms(gap=0.0, gain=0.0))
+    add("fork: measure_shadow gap 30 gain 60", ms(gap=30.0, gain=60.0))
+    add("fork: measure_shadow margin null (reach)", fork("merged_shadow", lambda r: r.update(margin=None)))
+    dance = {"id": "dance", "trail": "mantis", "effectors": "all", "t0": 0.0, "seconds": 12.0, "cut": "phrase"}
+    for law in ("speed", "time"):
+        add(f"fork: measure_shadow {law} on a dance", fork("merged_shadow", lambda r, law=law: (
+            r["parts"][0].update(voice=dance), r["parts"][0]["modulators"][0].update(law=law)),
+            lambda cs: [c for c in cs if not c["path"].startswith("parts.0")]))
+    add("fork: measure_shadow after timing (regime)", fork("merged_shadow", lambda r: r["parts"][0]["modulators"].insert(
+        0, {"id": "timing", "tempo": "staccato"})))
+    add("merged_shadow measure_role shadow", "merged_shadow", measure_role="shadow")
+    add("merged_shadow measure_role drawing", "merged_shadow", measure_role="drawing")
+    mn = lambda sid, **kw: mp(sid, **kw)
+    for cut in ("turning", "inflection", "pause", "hand", "crossing", "loops", "approach"):
+        add(f"fork: measure_next cut {cut}", mn("specimen_plate", cut=cut))
+        add(f"fork: measure_next dance cut {cut}", mn("dance_triptych", cut=cut))
+    for plate in ("grid", "frieze", "exploded", "taxonomy"):
+        for tr in (False, True):
+            add(f"fork: measure_next plate {plate} trace {tr}", mn("specimen_plate", plate=plate, trace=tr))
+    for norm in ("chord", "axis", "size", "axis+size"):
+        add(f"fork: measure_next grid norm {norm}", mn("specimen_plate", plate="grid", norm=norm))
+    for hist in ("none", "length", "turning", "strip"):
+        for style in ("steps", "tally"):
+            add(f"fork: measure_next hist {hist} {style}", mn("specimen_plate", hist=hist, hist_style=style))
+    add("fork: measure_next tally on few specimens", mn("specimen_plate", hist="length", hist_style="tally", cells=8))
+    for page in ("diptych", "margin", "triptych"):
+        add(f"fork: measure_next page {page}", mn("specimen_plate", page=page))
+    for order in ("time", "turning", "length", "sign", "match", "reverse", "family", "shuffle"):
+        add(f"fork: measure_next triptych rechain {order}", mn("dance_triptych", rechain=order))
+        add(f"fork: measure_next_rechain order {order}", mn("rechain", order=order))
+    add("fork: measure_next triptych mirror, blend 4", mn("dance_triptych", mirror=True, blend=4.0))
+    add("fork: measure_next_rechain no rotate, mirror, blend 6", mn("rechain", rotate=False, mirror=True, blend=6.0))
+    for numbers in ("all", "drawing", "rechain", "none"):
+        add(f"fork: measure_next numbers {numbers}", mn("dance_triptych", numbers=numbers))
+    for sh in ("turns", "left"):
+        add(f"fork: measure_next shadow {sh}", mn("specimen_plate", shadow=sh, shadow_gain=8.0))
+    add("fork: measure_next avoid off", mn("specimen_plate", avoid=False))
+    add("fork: measure_next group hand", mn("specimen_plate", group="hand"))
+    add("fork: measure_next families 2 / 10", mn("specimen_plate", families=2))
+    add("fork: measure_next families 10, cells 120", mn("specimen_plate", families=10, cells=120))
+    add("fork: measure_next cells 2", mn("specimen_plate", cells=2))
+    add("fork: measure_next grain 0.002 / 0.08", mn("specimen_plate", grain=0.002))
+    add("fork: measure_next grain 0.08", mn("specimen_plate", grain=0.08))
+    add("fork: measure_next exploded cap 0, explode 3", mn("specimen_plate", plate="exploded", cap=0.0, explode=3.0))
+    add("fork: measure_next frieze degrees off, label 6", mn("specimen_plate", plate="frieze", degrees=False, label_h=6.0))
+    add("fork: measure_next_rechain on a dance", fork("rechain", lambda r: r["parts"][0].update(
+        voice={"id": "dance", "trail": "mantis", "effectors": "all", "t0": 0.0, "seconds": 12.0, "cut": "phrase"}),
+        lambda cs: [c for c in cs if not c["path"].startswith("parts.0.voice")]))
+    for sid in ("specimen_plate", "dance_triptych"):
+        for role in ("drawing", "chart", "index", "rechain"):
+            add(f"{sid} measure_role {role}", sid, measure_role=role)
+    add("raises: measure_pair chart bad", mp("margin_chart", chart="nope"))
+    add("raises: measure_pair cells 3", mp("numbered_atlas", cells=3))
+    return out
+
+
+#: slice 5, part 3: the machine grammars and annotate
+MACHINE_STUDIES = ("drawing_and_measure",)
+
+
+def machine_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice 5, part 3: `handover` (every grammar, every `at`, the options at their bounds) and `annotate` (every
+    chart x every layout), on drawing_and_measure's recipe."""
+    out: list[tuple[str, dict]] = []
+    studies = {sid: builtin_study(sid) for sid in MACHINE_STUDIES}
+
+    def add(label, st, values=None, **extra):
+        st = studies[st] if isinstance(st, str) else st
+        p = {"study": st, "values": values or {}}
+        p.update(extra)
+        out.append((label, p))
+
+    def fork(edit, voice=None):
+        st = json.loads(json.dumps(studies["drawing_and_measure"]))
+        st.update({"id": "my_dm", "label": "My dm", "version": 2, "parent": {"id": "drawing_and_measure", "version": 1}})
+        if voice is not None:
+            st["recipe"]["parts"][0]["voice"] = voice
+        edit(st["recipe"])
+        st["controls"] = [c for c in st["controls"] if c["path"] == "seed"]
+        return st
+
+    def ho(voice=None, **kw):
+        return fork(lambda r: r["parts"][0]["modulators"][0].update(**kw), voice)
+
+    def an(voice=None, **kw):
+        return fork(lambda r: r["parts"][0]["modulators"][1].update(**kw), voice)
+
+    for sid in MACHINE_STUDIES:
+        add(f"{sid} defaults", sid)
+    if quick:
+        return out
+    rnd = random.Random(56)
+    for sid in MACHINE_STUDIES:
+        study_grid(sid, studies[sid], add, rnd, n_random=12)
+    for role in ("drawing", "chart"):
+        add(f"drawing_and_measure measure_role {role}", "drawing_and_measure", measure_role=role)
+    G = ("compass", "ruler", "stair", "koch", "lsys", "codebook")
+    for g in G:
+        for seed in (0, 5, 77):
+            add(f"fork: handover {g} alone seed {seed}", ho(a=g, b="none", share=0.6), {"seed": seed})
+        for at in ("even", "random", "straight"):
+            add(f"fork: handover {g} at {at}", ho(a=g, b="none", at=at, share=0.5))
+        add(f"fork: handover {g} unit 0.3", ho(a=g, b="none", unit=0.3, share=0.4))
+        add(f"fork: handover {g} unit 40", ho(a=g, b="none", unit=40.0, share=0.9, stretch=400.0))
+        add(f"fork: handover {g} stretch 2", ho(a=g, b="none", stretch=2.0, share=0.95))
+    for i, (a, b) in enumerate([(a, b) for a in G for b in G if a != b]):
+        if i % 3 == 0:
+            add(f"fork: handover {a} + {b}", ho(a=a, b=b, share=0.7))
+    for k in (2, 3, 16):
+        add(f"fork: handover compass k {k}", ho(a="compass", b="codebook", k=k, share=0.6))
+    for ang in (5.0, 90.0, 175.0):
+        add(f"fork: handover lsys angle {ang}", ho(a="lsys", b="none", angle=ang, share=0.6))
+    for rules in ("", "L=,R=RRS", "S=LLLLLLLLL,L=SRS", "nonsense", "L=LSR ,  R = RRS,S=SL,X=L,S=Q"):
+        for depth in (0, 2, 4):
+            add(f"fork: handover lsys rules {rules!r} depth {depth}", ho(a="lsys", b="koch", rules=rules, depth=depth, share=0.6))
+    for ov in (0.0, 1.5):
+        add(f"fork: handover ruler overshoot {ov}", ho(a="ruler", b="none", overshoot=ov, share=0.8))
+    for share in (0.0, 0.05, 0.95):
+        add(f"fork: handover share {share}", ho(share=share))
+    add("fork: handover on a hand (no seams)", ho(voice={"id": "hand", "hand": "matisse", "length": 4.0}, share=0.5))
+    add("fork: handover on a dance", ho(voice={"id": "dance", "trail": "mantis", "effectors": "all", "t0": 0.0, "seconds": 20.0, "cut": "phrase"}, share=0.5, a="codebook"))
+    add("fork: handover codebook long line", ho(voice={"id": "drift", "hands": ["matisse", "lichtenberg"], "length": 12.0},
+                                                 a="codebook", b="koch", share=0.8, unit=1.0))
+    for chart in ("kappa", "route", "tempo", "phase", "atlas", "ledger"):
+        for layout in ("below", "right", "shadow"):
+            add(f"fork: annotate {chart} {layout}", an(chart=chart, layout=layout))
+    for rows in (1, 12):
+        add(f"fork: annotate rows {rows}", an(rows=rows))
+    for split in (0.1, 0.8):
+        add(f"fork: annotate split {split}", an(split=split, layout="below"))
+    add("fork: annotate shadow gap 0 gain 60", an(layout="shadow", gap=0.0, gain=60.0, chart="route"))
+    add("fork: annotate shadow gap 30 gain 0", an(layout="shadow", gap=30.0, gain=0.0))
+    add("fork: annotate label_h 8", an(label_h=8.0, chart="route"))
+    add("fork: annotate tempo after timing", fork(lambda r: r["parts"][0]["modulators"].insert(
+        0, {"id": "timing", "tempo": library_ids("tempo")[0]}) or r["parts"][0]["modulators"][2].update(chart="tempo")))
+    add("fork: annotate without handover", fork(lambda r: r["parts"][0]["modulators"].pop(0)))
+    add("fork: annotate twice", fork(lambda r: r["parts"][0]["modulators"].append(
+        {"id": "annotate", "chart": "route", "layout": "below"})))
+    add("fork: annotate wire pen 2", fork(lambda r: r["renderer"].update(pen=2.0)))
+    for hand, amount, keep in (("matisse", 1.5, 0.006), ("shikasta", 0.0, 0.2), ("lichtenberg", 3.0, 0.01)):
+        add(f"fork: annotate drawn_by {hand} amount {amount} keep {keep}", an(drawn_by=hand, amount=amount, keep=keep))
+    add("fork: annotate shadow drawn_by", an(drawn_by="matisse", layout="shadow"))
+    # ledger_straight: measure_pair drawn_by (grammar.restyle + the clothoid fit)
+    st = builtin_study("ledger_straight")
+    studies["ledger_straight"] = st
+    add("ledger_straight defaults", "ledger_straight")
+    study_grid("ledger_straight", st, add, rnd, n_random=6, seeds=(0, 12345))
+    mp = lambda **kw: dict(json.loads(json.dumps(st)), id="my_ls", label="My ls", version=2,
+                           parent={"id": "ledger_straight", "version": 1},
+                           recipe=dict(json.loads(json.dumps(st["recipe"])), parts=[dict(st["recipe"]["parts"][0], modulators=[
+                               dict(st["recipe"]["parts"][0]["modulators"][0], **kw)])]),
+                           controls=[c for c in st["controls"] if c["path"] == "seed"])
+    for chart in ("kappa", "route", "phase", "atlas"):
+        add(f"fork: ledger_straight chart {chart} drawn", mp(chart=chart))
+    for ks in ("rules", "rules+text", "frame"):
+        add(f"fork: ledger_straight straight {ks} share 0.3", mp(straight=ks, straight_share=0.3))
+    add("fork: ledger_straight keep 0.04", mp(keep=0.04))
+    add("fork: ledger_straight layout margin", mp(layout="margin"))
+    sp_st = builtin_study("specimen_plate")
+    for ks in ("rules+labels", "labels", "rules+labels+specimens", "none"):
+        st2 = json.loads(json.dumps(sp_st))
+        st2.update({"id": "my_sp", "label": "My sp", "version": 2, "parent": {"id": "specimen_plate", "version": 1}})
+        st2["recipe"]["parts"][0]["modulators"][0].update(drawn_by="shikasta", straight=ks)
+        st2["controls"] = [c for c in st2["controls"] if c["path"] == "seed"]
+        add(f"fork: specimen_plate drawn_by shikasta straight {ks}", st2)
+    # shape_atlas: the grid arranger, the diagram voice
+    sa = builtin_study("shape_atlas")
+    studies["shape_atlas"] = sa
+    add("shape_atlas defaults", "shape_atlas")
+    add("shape_atlas drawn by the machine", "shape_atlas", {"drawn_by": None})
+    study_grid("shape_atlas", sa, add, rnd, n_random=3, seeds=(1,))
+
+    def sa_fork(edit):
+        st2 = json.loads(json.dumps(sa))
+        st2.update({"id": "my_sa", "label": "My sa", "version": 2, "parent": {"id": "shape_atlas", "version": 1}})
+        edit(st2["recipe"])
+        st2["controls"] = [c for c in st2["controls"] if c["path"] == "seed"]
+        return st2
+    for cols, scale, gap in ((0, "common", 0.0), (1, "common", 10.0), (3, "cell", 0.0), (0, "cell", 40.0)):
+        add(f"fork: shape_atlas grid cols {cols} {scale} gap {gap}", sa_fork(lambda r: r["arranger"].update(cols=cols, scale=scale, gap=gap)))
+    for chart in ("kappa", "route", "tempo", "phase", "ledger"):
+        add(f"fork: shape_atlas diagram {chart} (machine)", sa_fork(lambda r: [p["voice"].update(chart=chart, drawn_by=None) for p in r["parts"]]))
+    add("fork: shape_atlas diagram with machines", sa_fork(lambda r: [p["voice"].update(machine_a="ruler", machine_b="koch", drawn_by=None, of_part=None) for p in r["parts"]]))
+    add("fork: shape_atlas aspect none", sa_fork(lambda r: [p["voice"].update(aspect=None, drawn_by=None) for p in r["parts"]]))
+    add("fork: shape_atlas grid of drift voices", sa_fork(lambda r: r.update(parts=[{"voice": {"id": "drift", "hands": ["matisse", "shikasta"]}}] * 3)))
+    return out
+
+
+#: slice 6: the remaining arrangers and voices
+SLICE6_STUDIES = ("river_zoom", "limb_signs", "limb_signs_levitation", "found_ground", "listen", "arch")
+
+
+def slice6_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice 6: river_zoom (every schedule, both courses, both headings, the window mode)."""
+    out: list[tuple[str, dict]] = []
+    studies = {sid: builtin_study(sid) for sid in SLICE6_STUDIES}
+
+    def add(label, st, values=None, **extra):
+        st = studies[st] if isinstance(st, str) else st
+        p = {"study": st, "values": values or {}}
+        p.update(extra)
+        out.append((label, p))
+
+    def fork(sid, edit):
+        st = json.loads(json.dumps(studies[sid]))
+        st.update({"id": f"my_{sid}", "label": f"My {sid}", "version": 2, "parent": {"id": sid, "version": 1}})
+        edit(st["recipe"])
+        st["controls"] = [c for c in st["controls"] if c["path"] == "seed"] or st["controls"]
+        return st
+
+    for sid in SLICE6_STUDIES:
+        add(f"{sid} defaults", sid)
+    if quick:
+        return out
+    rnd = random.Random(66)
+    for sid in SLICE6_STUDIES:
+        study_grid(sid, studies[sid], add, rnd)
+    rz = lambda **kw: fork("river_zoom", lambda r: r["parts"][0]["voice"].update(**kw))
+    for sch in ("push", "pulses", "drift", "dive", "steps", "ramp_in", "ramp_out", "swell", "breath"):
+        for course in ("free", "steer"):
+            add(f"fork: river_zoom {sch} {course}", rz(schedule=sch, course=course, recur=4, max_mm=3000.0))
+    for kw in ({"heading": "step"}, {"smooth_w": 4.0}, {"smooth_w": 12.0, "zoom": 80.0}, {"angle": 75.0, "course": "steer"},
+               {"turn_mm": 10.0, "course": "steer", "valley_w": 20.0}, {"valley_w": 400.0, "course": "steer"},
+               {"far_mm_per_km": 3.0, "max_mm": 100.0}, {"zoom": 1.0}, {"start": 0.95, "river": 0.02}, {"pace": 1.0},
+               {"recur": 1, "schedule": "steps"}, {"recur": 8, "schedule": "pulses"}):
+        add(f"fork: river_zoom {kw}", rz(**kw))
+    for kw in ({}, {"frames": 2}, {"frames": 12, "zoom": 64.0}, {"pan": 1.0}, {"pan": -1.0, "angle": -120.0}, {"span_w": 100.0},
+               {"span_w": 8000.0, "start": 0.5}):
+        add(f"fork: river_zoom window {kw}", rz(mode="window", **kw))
+    add("fork: river_zoom in a grid", fork("river_zoom", lambda r: r.update(arranger={"id": "grid", "cols": 0}, parts=r["parts"] * 2)))
+    ls = lambda sid="limb_signs", **kw: fork(sid, lambda r: r["parts"][0]["voice"].update(**kw))
+    for kw in ({"with_": "others"}, {"with_": "none"}, {"layout": "rows", "with_": "others"}, {"layout": "rows", "row_gap": 2.0},
+               {"draw": "stops"}, {"close": "carry"}, {"size": "true", "scale": 2.0}, {"limbs": "all"}, {"ramp": 0.0},
+               {"max_glyphs": 12, "still": 0.8}, {"spread": 0.0}, {"t0": 30.0, "seconds": 5.0}, {"merge_s": 0.0, "min_hold_s": 0.05},
+               {"pad_s": 0.0, "max_fig_s": 0.2}, {"slow_mass": 0.0, "r_glyph": 2.0}, {"nib_deg": -60.0, "nib_mm": 3.0}):
+        add(f"fork: limb_signs {kw}", ls(**kw))
+    for style in ("a", "b", "c", "e", "b++c+e"):
+        add(f"fork: limb_signs nib {style}", fork("limb_signs", lambda r: r["renderer"].update(style=style)))
+    add("fork: limb_signs inks red,black", fork("limb_signs", lambda r: r["renderer"].update(inks="red, black")))
+    add("limb_signs voice 1", "limb_signs", voice=1)
+    add("raises: limb_signs a pen the study lacks", fork("limb_signs", lambda r: r["renderer"].update(inks="black,blue")))
+    add("not ported: limb_signs pick turning", ls(pick="turning"))
+    fg = lambda **kw: fork("found_ground", lambda r: r["arranger"].update(**kw))
+    for kw in ({"roles": "found,found,made"}, {"roles": "found,found,made", "grow_flip": False},
+               {"roles": "found,found,made", "grow_reach": 1.0}, {"roles": "found,found,made", "grow_reach": 300.0, "ride_gap": 0.0},
+               {"roles": "found,made,late"}, {"roles": "made,found,late", "cover_cuts": "made"}, {"roles": "found,made,made"},
+               {"found": 0}, {"found": 0, "late": 0}, {"late": 0}, {"found": 3, "late": 0},
+               {"cover_boxes": []}, {"cover_boxes": [], "cover_shape": "sheet", "cover_mode": "tint"},
+               {"cover_boxes": [], "cover_shape": "cut", "covers": 3, "cover_w": [0.2], "cover_aspect": []},
+               {"cover_boxes": [], "covers": 1, "roles": "found,found,made", "cover_tilt": 40.0},
+               {"ride_gap": 0.0}, {"cover_edge": "drawn"}, {"late_borrow": "none"}, {"late_borrow": "edges"},
+               {"cover_cuts": "found"}, {"cover_cuts": "made"}, {"late_grow": True}, {"late_grow": True, "grow_flip": False},
+               {"max_rides": 0}, {"max_rides": 60, "capture": 30.0, "align": 0.0, "late_capture": 30.0},
+               {"crop": 0.6}, {"crop": 2.5}, {"step": 1.0}, {"step": 0.2}, {"min_stub": 0.0}, {"min_stub": 50.0},
+               {"found_boxes": []}, {"found_boxes": [0.5, 0.5, 0.9, 0.9, 30.0]}, {"made_box": [0.5, 0.5, 0.5, 0.5], "roles": "found,found,made"},
+               {"late_box": []}, {"ramp": 0.0}, {"ramp": 20.0}, {"return_mm": 1.0}, {"ride_sd": 0.0}, {"ride_sd": 1.5},
+               {"max_offset": 1.0}, {"min_ride": 0.5}, {"min_ride": 100.0},
+               {"cover_boxes": [0.5, 0.5, 0.3, 0.3, 0.0, 0.0, 0.0, 0.5, 0.3, 0.2, 0.2, 45.0, 1.0, 1.0, 0.4, 0.7, 0.3, 0.2, -20.0, 2.0, 0.0,
+                                0.6, 0.8, 0.2, 0.1, 5.0, 3.0, 1.0]},
+               {"cover_use": "all-tint", "cover_cuts": "all"}):
+        add(f"fork: found_ground {kw}", fg(**kw))
+    for kw in ({"tint_ink": "red-400", "made_ink": "blue-400", "roles": "found,found,made"},
+               {"found_ink": "purple-400", "cover_boxes": [0.5, 0.5, 0.8, 0.8, 3.0, 5.0, 1.0]}):
+        st = fg(**kw)
+        st["inks"] = st["inks"] + ["red-400", "blue-400", "purple-400"]
+        add(f"fork: found_ground {kw} (inks added)", st)
+    add("raises: found_ground a pen the study lacks", fg(found_ink="purple-400"))
+    add("fork: found_ground plate triptych", fork("found_ground", lambda r: r["parts"][0]["modulators"][0].update(page="triptych")))
+    add("fork: found_ground river angle 60 start 0.5", fork("found_ground", lambda r: r["parts"][1]["voice"].update(angle=60.0, start=0.5, span_w=1000)))
+    add("raises: found_ground roles found,late", fg(roles="found,late"))
+    add("raises: found_ground an unknown ink", fg(late_ink="teal"))
+    li = lambda **kw: fork("listen", lambda r: r["arranger"].update(**kw))
+    for rel in ("imitate,exaggerate,translate,refuse", "echo,calm,nest,bind", "imitate,translate,echo", "exaggerate,refuse,bind",
+                "imitate", "exaggerate", "translate", "refuse", "echo", "calm", "nest", "bind", "refuse,nest", "calm,echo", ""):
+        for seed in (15102, 7, 2024):
+            add(f"fork: listen relations {rel or 'none'} seed {seed}", fork("listen", lambda r: (r["arranger"].update(relations=rel), r.update(seed=seed))))
+    for kw in ({"mask_p": 1.0, "river_p": 1.0}, {"mask_p": 1.0, "river_p": 0.0, "pens": 2}, {"mask_p": 1.0, "pens": 1},
+               {"density": 0.2}, {"density": 0.8}, {"density": 0.8, "mask_p": 1.0}, {"pens": 3, "river_p": 1.0}, {"pens": 4},
+               {"relations": " imitate , refuse ,nope"}):
+        for seed in (15102, 3, 99, 123456):
+            add(f"fork: listen {kw} seed {seed}", fork("listen", lambda r: (r["arranger"].update(**kw), r.update(seed=seed))))
+    for frame in ((300.0, 218.0), (120.0, 300.0), (300.0, 80.0), (60.0, 60.0)):
+        for seed in (15102, 5):
+            add(f"fork: listen frame {frame} seed {seed}", fork("listen", lambda r: r.update(frame=list(frame), seed=seed)))
+    add("fork: listen three hands", fork("listen", lambda r: r.update(parts=r["parts"][:3])))
+    add("fork: listen no hands given (the pool)", fork("listen", lambda r: r.update(parts=[{"voice": {"id": "drift", "hands": ["matisse", "shikasta"]}}])))
+    add("listen voice 2", "listen", voice=2)
+    def single(voice, renderer=None):
+        return fork("listen", lambda r: r.update(arranger={"id": "single"}, parts=[{"voice": voice}],
+                                                 renderer=renderer or {"id": "wire", "pen": 0.3}))
+    for g in ("compass", "ruler", "stair", "koch", "lsys", "codebook"):
+        for hand, seed in (("matisse", 1), ("hokusai", 7), ("river_bend", 15002)):
+            st = single({"id": "machine", "grammar": g, "hand": hand, "length": 3.0})
+            st["recipe"]["seed"] = seed
+            add(f"fork: machine voice {g} {hand} seed {seed}", st)
+    for kw in ({}, {"hand": "meander69", "length": 5.0}, {"habit": "leaky", "route": "centre"}, {"K": 3, "recall": 0.0},
+               {"exhaust": 1, "press_hold": 5.0, "press_on": 0.1}, {"c_rate": 0.0, "keep": 0.5}, {"route": "centre", "pull": 0.0}):
+        for seed in (3966, 11):
+            st = single({"id": "accrue_walk", "hand": "river_belt", **kw})
+            st["recipe"]["seed"] = seed
+            add(f"fork: accrue_walk {kw} seed {seed}", st)
+    river = {"id": "oehlen_found_river", "tile": "SB19", "rank": 0, "start": 0.3, "span_w": 1300, "angle": 0.0, "stems": "grwl_far_sb19"}
+    hands = ["dance_thrusting", "river_bend", "hokusai", "mime_mantis", "fly_fru", "trail_miner"]
+    def fp(found_parts, n_hands, seed, **arr):
+        parts = [{"voice": v} for v in found_parts] + [{"voice": {"id": "hand", "hand": hands[k % 6], "length": 2.5, "joins": "smooth"}}
+                                                       for k in range(n_hands)]
+        a = {"id": "found_play", "found": len(found_parts), "lines": n_hands, **arr}
+        return fork("found_ground", lambda r: r.update(arranger=a, parts=parts, seed=seed))
+    machine = {"id": "machine", "grammar": "stair", "hand": "matisse", "length": 3.0}
+    for seed in (1, 7, 15002, 99):
+        add(f"fork: found_play river + 3 hands seed {seed}", fp([river], 3, seed))
+        add(f"fork: found_play river + machine + 5 hands seed {seed}", fp([river, machine], 5, seed, found_boxes=[0.45, 0.5, 0.8, 0.3, 4.0, 0.5, 0.6, 0.5, 0.3, -10.0],
+                                                                            made_boxes=[0.5, 0.5, 0.4, 0.4, 0.3, 0.4, 0.3, 0.3], cover_after=2, answers=3))
+    for kw in ({"rules": "R1,R2,R3"}, {"rules": "R4,R5", "cover_after": 0}, {"breaks": False}, {"catches": 0}, {"answers": 0},
+               {"answer_p": 1.0, "call_reach": 300.0}, {"answer_p": 0.0}, {"cover_after": -1}, {"cover_after": 5, "made_share": 0.0},
+               {"cover_edge": "none", "cover_after": 1}, {"ride": 60.0, "catches": 12, "immune_mm": 0.0}, {"capture": 20.0, "align": 0.2},
+               {"motif_len": 150.0, "lead": 0.0}, {"sigma": 0.0, "motif_scale": 4.0}, {"hand_amp": 30.0, "hand_scale": 1.5, "full_hand": 200.0},
+               {"step": 0.6}, {"listen_k": 2.0, "straight_k": 1.0}):
+        add(f"fork: found_play {kw}", fp([river], 4, 15002, **kw))
+    add("fork: found_play hands only", fp([], 4, 3))
+    add("fork: found_play machine only", fp([machine], 3, 3))
+    add("fork: machine voice source_part 3", single({"id": "machine", "grammar": "stair", "hand": "meander69", "source_part": 3, "unit": 0.08}))
+    ar = lambda seed=None, frame=None, **kw: fork("arch", lambda r: (r["arranger"].update(**kw), seed is not None and r.update(seed=seed),
+                                                                   frame is not None and r.update(frame=list(frame))))
+    for fams in ("danced", "swell", "flicker", "passer", "danced,swell", "flicker,passer", "danced,passer", "swell,flicker", ""):
+        for seed in (15002, 21):
+            add(f"fork: arch families {fams or 'none'} seed {seed}", ar(seed, families=fams))
+    for kw in ({"acts": ""}, {"acts": "container"}, {"acts": "counter"}, {"duet": 1.0}, {"duet": 1.0, "pens": 1}, {"density": 0.0},
+               {"density": 1.0}, {"pens": 5, "mode": "pair"}, {"pens": 2, "mode": "lines"}, {"pens": 4, "mode": "registers"}):
+        for seed in (15002, 15010, 7):
+            add(f"fork: arch {kw} seed {seed}", ar(seed, **kw))
+    for frame in ((300.0, 125.0), (205.0, 205.0), (160.0, 215.0), (250.0, 175.0)):
+        for seed in (15002, 3):
+            add(f"fork: arch frame {frame} seed {seed}", ar(seed, frame))
+    for seed in range(100, 124):
+        add(f"fork: arch seed {seed}", ar(seed))
+    add("raises: arch unknown family", ar(families="danced,nope"))
+    # river_zoom's second mode (line_source: relay): the hdist_zoom voice and the lcorp_ink renderer
+    R = {"line_source": "relay"}
+    relay = next(m for m in studies["river_zoom"]["modes"]["choices"] if m["id"] == "relay")
+    add("river_zoom relay defaults", "river_zoom", dict(R))
+    for seed in (0, 1, 12345, 2_147_483_647):
+        add(f"river_zoom relay seed {seed}", "river_zoom", {**R, "seed": seed})
+    for c in relay["controls"]:
+        k = c["path"]
+        if c["type"] in ("int", "float") and k != "seed":
+            lo, hi = c["min"], c["max"]
+            for v in (lo, hi, (lo + hi) / 2):
+                add(f"river_zoom relay {k} {v}", "river_zoom", {**R, k: v})
+        elif c["type"] == "hands":
+            for i in range(6):
+                v = control_value(c, rnd)
+                add(f"river_zoom relay {k} {v}", "river_zoom", {**R, k: v, "seed": 43 + i})
+    for i in range(8):
+        add(f"river_zoom relay random {i}", "river_zoom", {**R, **{c["path"]: control_value(c, rnd) for c in relay["controls"]}})
+
+    def rl(voice=None, renderer=None):
+        st = json.loads(json.dumps(studies["river_zoom"]))
+        st.update({"id": "my_river_zoom", "label": "My river_zoom", "version": 2, "parent": {"id": "river_zoom", "version": 1}})
+        r = next(m for m in st["modes"]["choices"] if m["id"] == "relay")["recipe"]
+        r["parts"][0]["voice"].update(voice or {})
+        r["renderer"].update(renderer or {})
+        return st
+    for kw in ({"calib": "ladder"}, {"calib": "ladder", "valley": 0.0}, {"calib": "ladder", "valley": 40.0, "fine_mm": 3.0, "top_mm": 120.0},
+               {"calib": "ladder", "far_min_mm": 5.0, "far_max_mm": 4.0}, {"zoom": 8.0}, {"far_turn_mm": 6.0}, {"reveal": 0.4},
+               {"reveal": 0.0, "res_mm": 2.0}, {"pace": 0.0}, {"pace": 1.0}, {"angle": 45.0}, {"drawn_mm": 600.0}, {"drawn_mm": 6000.0},
+               {"valley_R": 0.0}, {"valley_R": 8.0}, {"hands": ["matisse"]}, {"hands": ["hokusai", "matisse", "shikasta", "river_bend", "fly_fru", "trail_borer"]},
+               {"zoom_max": 64.0, "peak_fine_mm": 40.0}, {"res_mm": 0.1}):
+        add(f"fork: river_zoom relay {kw}", rl(kw), R)
+    for kw in ({"source": "hand"}, {"source": "hand", "hand": "matisse", "schedule": "pulses", "recur": 4}, {"source": "hand", "schedule": "breath"},
+               {"source": "hand", "span": 0.0}, {"source": "hand", "fill": 0.0}, {"source": "hand", "valley_R": 0.0}, {"source": "hand", "span": 1.0},
+               {"source": "hand", "calib": "ladder"}, {"source": "hand", "calib": "ladder", "span": 1.0, "fill": 0.5}, {"source": "hand", "drawn_mm": 300.0}):
+        add(f"fork: river_zoom relay {kw}", rl(kw), R)
+    for kw in ({"by": "none"}, {"by": "part"}, {"min_run": 0.0}, {"min_run": 50.0}, {"inks": "red"}, {"inks": " , "}, {"pen": 1.5}):
+        add(f"fork: river_zoom relay ink {kw}", rl(renderer=kw), R)
+    add("raises: river_zoom relay an unknown hand", "river_zoom", {**R, "parts.0.voice.hands": ["nope"]})
+    add("raises: river_zoom an unknown line source", "river_zoom", {"line_source": "lake"})
+    add("raises: river_zoom rank 3 (not frozen)", rz(rank=3))
+    add("raises: river_zoom tile SB18 (not frozen)", rz(tile="SB18"))
+    return out + sampler_cases()
+
+
+# seeds whose combination reaches each module the sampler adds (poly_scatter, coil, field bands /
+# radial, restate, a handover, a machine wire, an annotation with and without drawn_by)
+SAMPLER_SEEDS = sorted(set(range(24)) | {28, 40, 46, 47, 55, 69, 75, 111, 126, 135, 140, 146, 167})
+
+
+def sampler_cases() -> list[tuple[str, dict]]:
+    """The Sampler study: seeds as drawn and clean, its grid, frames, kept layers (`sampled`)."""
+    out: list[tuple[str, dict]] = []
+    st = builtin_study("sampler")
+
+    def add(label, study, values=None, **extra):
+        p = {"study": study, "values": values or {}}
+        p.update(extra)
+        out.append((label, p))
+
+    def fork(edit):
+        s = json.loads(json.dumps(st))
+        s.update({"id": "my_sampler", "label": "My sampler", "version": 3, "parent": {"id": "sampler", "version": 2}})
+        edit(s["recipe"])
+        return s
+    add("sampler defaults", st)
+    for seed in SAMPLER_SEEDS:
+        add(f"sampler seed {seed}", st, {"seed": seed})
+    for seed in SAMPLER_SEEDS[::2]:
+        add(f"sampler seed {seed} clean", st, {"seed": seed, "clean": True})
+    for seed in (2_147_483_647, 1 << 30, 99_999):
+        add(f"sampler seed {seed}", st, {"seed": seed})
+    for fr in ([100.0, 300.0], [400.0, 218.0], [60.0, 60.0]):
+        add(f"sampler frame {fr}", fork(lambda r: r.update(frame=fr)), {"seed": 30})
+    add("raises: sampler a recipe without clean (the clean control finds no path)", fork(lambda r: r.pop("clean")), {"seed": 19})
+    from axibridge.sources._gesture_studies import frozen_library as FL, studies as ST
+    from axibridge.sources._gesture_studies.kit import sampler
+    lib = FL.FrozenLibrary()
+    kept = sampler.sample(7, library=lib)
+    key = ST.sample_key({"frame": [267.0, 180.0], "seed": 12, "clean": False})
+    add("sampler kept layer (seed 12 keeps seed 7's combination)", st, {"seed": 12}, sampled={"of": key, "recipe": kept})
+    add("sampler kept layer, another seed (sampled afresh)", st, {"seed": 13}, sampled={"of": key, "recipe": kept})
+    add("sampler kept layer, clean asked (sampled afresh)", st, {"seed": 12, "clean": True}, sampled={"of": key, "recipe": kept})
+    add("raises: sampler kept recipe out of range", st, {"seed": 12},
+        sampled={"of": key, "recipe": {**kept, "frame": [500.0, 100.0]}})
+    add("raises: sampler recipe extra key", fork(lambda r: r.update(margin=3.0)))
+    add("raises: sampler clean not a bool", fork(lambda r: r.update(clean=1)))
+    add("raises: sampler frame out of range", fork(lambda r: r.update(frame=[10.0, 100.0])))
+    add("raises: sampler seed a float", fork(lambda r: r.update(seed=3.0)))
+    add("raises: sampler seed out of range", st, {"seed": -1})
+
+    # the modules the sampler brought in, on other studies' recipes
+    def kfork(sid, edit):
+        s = json.loads(json.dumps(builtin_study(sid)))
+        s.update({"id": f"my_{sid}", "label": f"My {sid}", "version": 2, "parent": {"id": sid, "version": 1}})
+        edit(s["recipe"])
+        s["controls"] = [c for c in s["controls"] if c["path"] == "seed"] or s["controls"]
+        return s
+    coil = {"id": "coil", "pen": 0.4, "thr": 0.15, "rings": 5, "gamma": 1.0, "spacing": 0.6, "jitter": 0.25, "shape": "spiral"}
+    for kw in ({}, {"shape": "rings"}, {"jitter": 0.0}, {"rings": 1}, {"rings": 14, "gamma": 2.5, "spacing": 1.5}, {"thr": 0.6},
+               {"thr": 0.0, "shape": "rings", "jitter": 2.0}, {"spacing": 0.1, "pen": 0.1}):
+        for seed in (7601, 3):
+            add(f"fork: coil {kw} seed {seed}", kfork("bold_swell", lambda r: r.update(renderer={**coil, **kw}, seed=seed)))
+    add("fork: coil on a nib study (r / 2)", kfork("two_voices", lambda r: r["parts"][0].update(renderer=coil)))
+    sc = {"id": "poly_scatter", "counts": [1, 5, 12], "sizes": [0.8, 0.3, 0.13], "mode": "cut", "bleed": 0.2, "pull": "free", "gap": 3.0,
+          "overlap": 0.15, "rotate": "none", "annotate": "none", "annotator": -1, "n_annot": 4, "annot_amp": 2.2}
+    for kw in ({}, {"mode": "restate"}, {"pull": "edges"}, {"rotate": "quarter"}, {"rotate": "voice"}, {"bleed": 1.0}, {"bleed": 0.0, "gap": 0.0},
+               {"counts": [2, 3]}, {"counts": [1], "sizes": [0.5]}, {"counts": [3, 7, 20], "sizes": [0.4, 0.2, 0.06], "overlap": 0.0},
+               {"annotate": "underline", "annotator": 2}, {"annotate": "mixed", "n_annot": 9}, {"annotate": "echo", "annotator": 0},
+               {"counts": [1, 2, 3], "sizes": [1.2, 1.2, 1.2]}):
+        for seed in (7300, 11):
+            add(f"fork: poly_scatter {kw} seed {seed}", kfork("three_voices", lambda r: r.update(arranger={**sc, **kw}, seed=seed)))
+    add("raises: poly_scatter annotator 5 of 3", kfork("three_voices", lambda r: r.update(arranger={**sc, "annotate": "point", "annotator": 5})))
     return out
 
 
@@ -869,8 +1444,9 @@ def compare(doc, rust) -> str | None:
 
 
 def run_cases(quick: bool, verbose: bool, only: str | None = None, kit_only: bool = False) -> bool:
-    cs = (pros_cases(quick) if kit_only == "pros" else kit_cases(quick) if kit_only else nib_cases(quick)
-          if kit_only is None else cases(quick))
+    cs = (pros_cases(quick) if kit_only == "pros" else measure_cases(quick) if kit_only == "measure"
+          else machine_cases(quick) if kit_only == "machine" else slice6_cases(quick) if kit_only == "slice6"
+          else kit_cases(quick) if kit_only else nib_cases(quick) if kit_only is None else cases(quick))
     if only:
         cs = [c for c in cs if only in c[0]]
     path_in = common.SCRATCH / "gesture-cases.json"
@@ -1068,6 +1644,308 @@ def check_linalg(verbose: bool) -> bool:
     return bad == 0
 
 
+def check_eigh(verbose: bool) -> bool:
+    """`np.cov(q.T)` and `np.linalg.eigh(np.cov(q.T) + 1e-12 * np.eye(2))` against accel.rs (dsyrk, dsyevd), bit
+    for bit, on point clouds shaped like specimens (4 to 3000 points, elongated, rotated, offset, near-degenerate)."""
+    rnd = np.random.default_rng(11)
+    buf, want = bytearray(), []
+    for i in range(1500):
+        n = int(rnd.integers(4, 60 if i % 2 else 3000))
+        q = rnd.normal(size=(n, 2)) * rnd.uniform(1e-3, 50, size=2)
+        if i % 5 == 0:
+            q[:, 1] = q[:, 0] * rnd.uniform(-3, 3) + rnd.normal(size=n) * 1e-9
+        a = rnd.uniform(0, 6.3)
+        q = q @ np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]]) + rnd.uniform(-200, 200, size=2)
+        q = q - q.mean(axis=0) if i % 3 else q
+        c = np.cov(q.T)
+        w, V = np.linalg.eigh(c + 1e-12 * np.eye(2))
+        buf += struct.pack("<Q", n) + np.ascontiguousarray(q, dtype="<f8").tobytes()
+        want.append(np.concatenate([c.ravel(), w, V.ravel(), np.linalg.eigvalsh(c)]))
+    path_in = common.SCRATCH / "gesture-eigh.in"
+    path_out = common.SCRATCH / "gesture-eigh.out"
+    path_in.write_bytes(bytes(buf))
+    subprocess.run([str(BIN), "--eigh", str(path_in), str(path_out)], check=True)
+    got = np.frombuffer(path_out.read_bytes(), dtype="<f8").reshape(-1, 12)
+    bad = sum(1 for g, w_ in zip(got, want) if g.tobytes() != w_.tobytes())
+    print(f"eigh: {len(want) - bad} of {len(want)} identical (np.cov via dsyrk, eigh via dsyevd, eigvalsh via dsyevd('N'))")
+    return bad == 0
+
+
+def check_det(verbose: bool) -> bool:
+    """`np.linalg.det` and `np.linalg.solve` of 2 x 2s (g_ruler's corner intersections: `np.column_stack([d1,
+    -d2])` of unit directions, plus random and near-singular matrices) against accel.rs (dgetrf, dgesv)."""
+    rnd = np.random.default_rng(12)
+    rows, want = [], []
+    for i in range(30000):
+        if i % 3 == 0:
+            a1, a2 = rnd.uniform(0, 6.3, 2)
+            if i % 9 == 0:
+                a2 = a1 + rnd.normal() * 1e-7
+            M = np.column_stack([[math.cos(a1), math.sin(a1)], [-math.cos(a2), -math.sin(a2)]])
+        else:
+            M = rnd.normal(size=(2, 2)) * rnd.uniform(1e-4, 100)
+            if i % 7 == 0:
+                M[1] = M[0] * rnd.uniform(-2, 2)
+        b = rnd.normal(size=2) * rnd.uniform(0.01, 300)
+        d = np.linalg.det(M)
+        try:
+            x = np.linalg.solve(M, b)
+        except np.linalg.LinAlgError:
+            x = np.array([math.nan, math.nan])
+        rows.append(np.concatenate([M.ravel(), b]))
+        want.append(np.concatenate([[d], x]))
+    path_in = common.SCRATCH / "gesture-det.in"
+    path_out = common.SCRATCH / "gesture-det.out"
+    path_in.write_bytes(np.ascontiguousarray(rows, dtype="<f8").tobytes())
+    subprocess.run([str(BIN), "--det", str(path_in), str(path_out)], check=True)
+    got = np.frombuffer(path_out.read_bytes(), dtype="<f8").reshape(-1, 3)
+    bad = sum(1 for g, w_ in zip(got, want) if g.tobytes() != np.asarray(w_, "<f8").tobytes())
+    print(f"det: {len(want) - bad} of {len(want)} identical (det via dgetrf + slogdet, solve via dgesv)")
+    return bad == 0
+
+
+def fit_lines(n_cases: int = 6) -> list[dict]:
+    """The polylines `grammar.restyle` fits when ledger_straight's chart is hand-drawn (captured from real
+    runs at a few seeds and hands), plus random wobbly strokes."""
+    from axibridge.sources._gesture_studies.kit._research import grammar as gm
+    from axibridge.sources.gesture_studies import GestureStudiesSource, GestureStudiesParams
+    got = []
+    orig = gm.restyle
+
+    def spy(points, g, rng, **kw):
+        got.append({"points": np.asarray(points, float).tolist(), "coarse": kw.get("coarse_frac", 0.04),
+                    "step": kw.get("step", 0.5)})
+        return orig(points, g, rng, **kw)
+    gm.restyle = spy
+    try:
+        st = builtin_study("ledger_straight")
+        for i in range(n_cases):
+            vals = {"seed": 100 + i, "parts.0.modulators.0.drawn_by": ["matisse", "shikasta", "lichtenberg"][i % 3]}
+            GestureStudiesSource().generate(GestureStudiesParams(study=st, values=vals))
+    finally:
+        gm.restyle = orig
+    rnd = np.random.default_rng(13)
+    for i in range(60):
+        n = int(rnd.integers(20, 800))
+        th = np.cumsum(rnd.normal(size=n) * rnd.uniform(0.0, 0.3)) + np.where(rnd.random(n) < 0.01, rnd.normal(size=n) * 2, 0)
+        p = np.cumsum(np.column_stack([np.cos(th), np.sin(th)]), axis=0) * rnd.uniform(0.5, 3)
+        got.append({"points": p.tolist(), "coarse": float(rnd.choice([0.006, 0.02, 0.04, 0.2])), "step": 1.0})
+    return got
+
+
+def python_fit(c: dict) -> list[np.ndarray]:
+    from axibridge.sources._gesture_studies.kit._research import clothoid as cl, curvature as cv, grammar as gm
+    pts = np.asarray(c["points"], float)
+    L = float(np.sum(np.linalg.norm(np.diff(pts, axis=0), axis=1)))
+    sc = max(c["coarse"] * L, 1e-6)
+    f = cl.fit_stroke(pts, sigma=sc)
+    kinds = {"line": 0.0, "arc": 1.0, "clothoid": 2.0}
+    v = [f.rms_position_error, f.length, f.step, *f.corners, *f.corner_angles]
+    for g in f.segments:
+        v += [kinds[g.kind], g.s0, g.s1, g.k0, g.k1]
+    rec = cl.reconstruct(f, step=c["step"])
+    step = c["step"]
+    rin = cv.resample(pts, step)
+    ok = (all(abs(a) <= np.pi for a in f.corner_angles) and np.isfinite(f.rms_position_error) and f.rms_position_error <= sc)
+    if ok:
+        base = cl.reconstruct(f, step=step)
+        n = min(len(base), len(rin))
+        u_b = np.linspace(0, len(base) - 1, n).astype(int)
+        u_i = np.linspace(0, len(rin) - 1, n).astype(int)
+        base = gm._kabsch(base[u_b], rin[u_i])(base)
+    else:
+        base = cv.smooth(rin, sc, step)
+    base = cv.resample(base, step)
+    return [np.asarray(v, float), np.asarray(rec, float).ravel(), np.asarray(base, float).ravel()]
+
+
+def check_fit(verbose: bool) -> bool:
+    """`clothoid.fit_stroke` (open strokes, default thresholds), `reconstruct` and restyle's base path against
+    clothoid.rs, bit for bit, on the lines ledger_straight's hands redraw and random strokes."""
+    cs = fit_lines()
+    path_in = common.SCRATCH / "gesture-fit.json"
+    path_out = common.SCRATCH / "gesture-fit.bin"
+    path_in.write_text(json.dumps(cs))
+    t = time.perf_counter()
+    want = [python_fit(c) for c in cs]
+    t_py = time.perf_counter() - t
+    t = time.perf_counter()
+    subprocess.run([str(BIN), "--fit", str(path_in), str(path_out)], check=True)
+    t_rs = time.perf_counter() - t
+    buf = path_out.read_bytes()
+    pos, bad = 0, 0
+    for i, w in enumerate(want):
+        def take():
+            nonlocal pos
+            (n,) = struct.unpack_from("<Q", buf, pos)
+            pos += 8
+            v = np.frombuffer(buf[pos:pos + 8 * n], dtype="<f8")
+            pos += 8 * n
+            return v
+        got = [take()]
+        got.append(np.array([]) if len(got[0]) == 1 and math.isnan(got[0][0]) else take())
+        got.append(take())
+        miss = [k for k, (g, x) in enumerate(zip(got, w)) if g.tobytes() != x.tobytes()]
+        if miss:
+            bad += 1
+            if verbose or bad <= 5:
+                names = ["fit", "reconstruct", "base"]
+                k = miss[0]
+                g, x = got[k], w[k]
+                why = f"len {len(g)} vs {len(x)}" if len(g) != len(x) else f"max {float(np.max(np.abs(g - x))):.3g}"
+                print(f"  fit miss #{i} ({len(cs[i]['points'])} pts): {names[k]} {why}")
+    print(f"fit: {len(want) - bad} of {len(want)} identical (fit_stroke, reconstruct, restyle base); "
+          f"Python {t_py:.1f} s, Rust {t_rs:.1f} s")
+    return bad == 0
+
+
+def check_listen_facilities(verbose: bool) -> bool:
+    """listen's new numpy / scipy pieces against the wheels: the default `np.argsort` (introsort) on
+    tie-heavy score grids the size of `empty_spot`'s, `distance_transform_edt` and `binary_dilation(iterations=2)`
+    on ink rasters."""
+    from scipy.ndimage import binary_dilation, distance_transform_edt
+    rnd = np.random.default_rng(15)
+    buf_a, want_a, buf_e, want_e = bytearray(), [], bytearray(), []
+    for i in range(120):
+        ny, nx = int(rnd.integers(20, 120)), int(rnd.integers(20, 160))
+        occ = np.zeros((ny, nx), bool)
+        for _ in range(int(rnd.integers(1, 6))):
+            t = np.linspace(0, 1, 400)
+            x = (rnd.uniform(0, nx) + np.cumsum(rnd.normal(0, 1.5, 400))).astype(int).clip(0, nx - 1)
+            y = (rnd.uniform(0, ny) + np.cumsum(rnd.normal(0, 1.5, 400))).astype(int).clip(0, ny - 1)
+            occ[y, x] = True
+        if i % 7 == 0:
+            occ[:] = False
+            occ[int(rnd.integers(ny)), int(rnd.integers(nx))] = True
+        d = distance_transform_edt(~occ) * 2.0
+        buf_e += struct.pack("<QQ", ny, nx) + (~occ).astype(np.uint8).tobytes()
+        want_e.append((distance_transform_edt(~occ), binary_dilation(~occ, iterations=2)))
+        yy, xx = np.mgrid[0:ny, 0:nx]
+        cx, cy = (xx + 0.5) * 2.0, (yy + 0.5) * 2.0
+        edge = np.minimum.reduce([cx, cy, nx * 2.0 - cx, ny * 2.0 - cy])
+        sc = np.minimum(d, edge - 6.0)
+        if i % 3 == 0:
+            sc = np.where(np.hypot(cx - nx, cy - ny) < 30.0, -1.0, sc)
+        for v in (sc.ravel(), np.round(rnd.normal(size=int(rnd.integers(2, 3000))), 1)):
+            buf_a += struct.pack("<Q", len(v)) + v.astype("<f8").tobytes()
+            want_a.append(np.argsort(v))
+    ok = True
+    for flag, buf in (("--argsort", buf_a), ("--edt", buf_e)):
+        path_in, path_out = common.SCRATCH / f"gesture{flag[1:]}.in", common.SCRATCH / f"gesture{flag[1:]}.out"
+        path_in.write_bytes(bytes(buf))
+        subprocess.run([str(BIN), flag, str(path_in), str(path_out)], check=True)
+        got = path_out.read_bytes()
+        bad, pos = 0, 0
+        if flag == "--argsort":
+            for w_ in want_a:
+                g = np.frombuffer(got[pos:pos + 8 * len(w_)], dtype="<u8")
+                pos += 8 * len(w_)
+                bad += int(not np.array_equal(g, w_))
+            print(f"argsort: {len(want_a) - bad} of {len(want_a)} identical (np.argsort, introsort on tie-heavy grids)")
+        else:
+            for dw, mw in want_e:
+                n = dw.size
+                g = np.frombuffer(got[pos:pos + 8 * n], dtype="<f8").reshape(dw.shape)
+                pos += 8 * n
+                m = np.frombuffer(got[pos:pos + n], dtype=np.uint8).reshape(dw.shape).astype(bool)
+                pos += n
+                bad += int(g.tobytes() != dw.tobytes() or not np.array_equal(m, mw))
+            print(f"edt: {len(want_e) - bad} of {len(want_e)} identical (distance_transform_edt, binary_dilation iterations 2)")
+        ok = ok and bad == 0
+    return ok
+
+
+def check_kdtree(verbose: bool) -> bool:
+    """scipy's cKDTree build permutation (`tree.indices`) and single-point `query_ball_point` order against
+    kdtree.rs, on clouds with ties, duplicates, constant columns and line-like samples."""
+    from scipy.spatial import cKDTree
+    rnd = np.random.default_rng(16)
+    buf, want = bytearray(), []
+    for t in range(600):
+        n = int(rnd.integers(1, 3000))
+        x = rnd.normal(size=(n, 2)) * 30
+        kind = t % 6
+        if kind == 1: x = np.round(x * 2) / 2
+        if kind == 2: x = np.vstack([x, x[: n // 3]])
+        if kind == 3: x = np.round(x / 10)
+        if kind == 4: x = np.round(x / 40) * (rnd.random(size=x.shape) < 0.3)
+        if kind == 5: x = np.cumsum(rnd.normal(size=(n, 2)) * 0.4, axis=0)
+        if t % 4 == 1: x[:, 1] = 0.0
+        if t % 7 == 2: x = x[:, ::-1].copy()
+        tr = cKDTree(x)
+        qs = np.c_[x[rnd.integers(len(x), size=20)] + rnd.normal(size=(20, 2)), rnd.uniform(0.5, 30, 20)]
+        hits = [tr.query_ball_point(q[:2], q[2]) for q in qs]
+        buf += struct.pack("<Q", len(x)) + np.ascontiguousarray(x, "<f8").tobytes() + struct.pack("<Q", len(qs)) + qs.astype("<f8").tobytes()
+        want.append((tr.indices.copy(), hits))
+    path_in, path_out = common.SCRATCH / "gesture-kdtree.in", common.SCRATCH / "gesture-kdtree.out"
+    path_in.write_bytes(bytes(buf))
+    subprocess.run([str(BIN), "--kdtree", str(path_in), str(path_out)], check=True)
+    got = path_out.read_bytes()
+    pos, bad_i, bad_q, nq = 0, 0, 0, 0
+    for idx, hits in want:
+        g = np.frombuffer(got[pos:pos + 8 * len(idx)], dtype="<u8"); pos += 8 * len(idx)
+        bad_i += int(not np.array_equal(g, idx))
+        for h in hits:
+            k = struct.unpack("<Q", got[pos:pos + 8])[0]; pos += 8
+            g = np.frombuffer(got[pos:pos + 8 * k], dtype="<u8").tolist(); pos += 8 * k
+            nq += 1
+            bad_q += int(g != list(h))
+    print(f"kdtree: {len(want) - bad_i} of {len(want)} build permutations identical; {nq - bad_q} of {nq} "
+          "query_ball_point results in the same order")
+    return bad_i == 0 and bad_q == 0
+
+
+def sampler_specs() -> list[dict]:
+    """Seeds for `--sampler`: 0..199 as drawn and clean, big seeds, other frames."""
+    out = [{"seed": s, "frame": [267.0, 180.0], "clean": c} for s in range(200) for c in (False, True)]
+    out += [{"seed": s, "frame": [267.0, 180.0], "clean": c} for s in (2_147_483_647, 1 << 30, 99_999, 12_345_678) for c in (False, True)]
+    out += [{"seed": s, "frame": fr, "clean": False} for s in (3, 19, 30) for fr in ([100.0, 300.0], [20.0, 20.0], [400.0, 218.0])]
+    return out
+
+
+def check_sampler(verbose: bool) -> bool:
+    """`kit/sampler.sample` against `kitsampler::sample`, recipe for recipe (before anything is drawn)."""
+    from axibridge.sources._gesture_studies import frozen_library as FL
+    from axibridge.sources._gesture_studies.kit import sampler
+    specs = sampler_specs()
+    path_in, path_out = common.SCRATCH / "sampler-specs.json", common.SCRATCH / "sampler-out.jsonl"
+    path_in.write_text(json.dumps(specs))
+    subprocess.run([str(BIN), "--sample", str(path_in), str(path_out)], check=True)
+    rs = [json.loads(x) for x in path_out.read_text().splitlines()]
+    lib = FL.FrozenLibrary()
+    bad = 0
+    for sp, r in zip(specs, rs):
+        try:
+            py = sampler.sample(sp["seed"], library=lib, frame=tuple(sp["frame"]), clean=sp["clean"])
+        except Exception as e:  # noqa: BLE001
+            py = {"error": f"{type(e).__name__}: {e}"}
+        a, b = json.dumps(py, sort_keys=True), json.dumps(r, sort_keys=True)
+        if ("error" in py) != ("error" in r) or ("error" not in py and a != b):
+            bad += 1
+            if bad <= 5:
+                print(f"  sampler {sp}:\n    py {a[:600]}\n    rs {b[:600]}")
+    print(f"sampler: {len(specs) - bad} of {len(specs)} recipes identical")
+    return bad == 0
+
+
+def check_tanh(verbose: bool) -> bool:
+    """numpy's own SIMD `np.tanh` against `npmath::np_tanh`, bit for bit (normal draws at several
+    scales, uniforms to +-30, zeros, the 2^511 edge, infinities, NaN)."""
+    rnd = np.random.default_rng(1)
+    xs = np.concatenate([rnd.normal(size=100000) * s for s in (0.05, 0.5, 2, 8)]
+                        + [rnd.uniform(-30, 30, 50000),
+                           [0.0, -0.0, 1e-300, 20.0, 19.06, -19.06, 700.0, 2.0**511, -(2.0**511), 2.0**510, np.inf, -np.inf, np.nan]])
+    path_in = common.SCRATCH / "gesture-tanh.in"
+    path_out = common.SCRATCH / "gesture-tanh.out"
+    path_in.write_bytes(xs.astype("<f8").tobytes())
+    subprocess.run([str(BIN), "--tanh", str(path_in), str(path_out)], check=True)
+    got = np.frombuffer(path_out.read_bytes(), dtype="<f8")
+    want = np.tanh(xs)
+    bad = int(np.sum(got.view("<u8") != want.view("<u8")))
+    print(f"tanh: {len(xs) - bad} of {len(xs)} identical (np.tanh, numpy's own SIMD loop)")
+    return bad == 0
+
+
 def main(argv) -> int:
     import export_kit_specs
     if export_kit_specs.main(["--check"]):
@@ -1081,11 +1959,27 @@ def main(argv) -> int:
         return 0 if ok else 1
     if "--linalg" in argv:
         return 0 if check_linalg(verbose) else 1
-    ok = check_rng(verbose) and check_linalg(verbose)
+    if "--tanh" in argv:
+        return 0 if check_tanh(verbose) else 1
+    if "--eigh" in argv:
+        return 0 if check_eigh(verbose) else 1
+    if "--det" in argv:
+        return 0 if check_det(verbose) else 1
+    if "--fit" in argv:
+        return 0 if check_fit(verbose) else 1
+    if "--kdtree" in argv:
+        return 0 if check_kdtree(verbose) else 1
+    if "--sampler" in argv:
+        return 0 if check_sampler(verbose) else 1
+    if "--listenf" in argv:
+        return 0 if check_listen_facilities(verbose) else 1
+    ok = check_rng(verbose) and check_linalg(verbose) and check_tanh(verbose) and check_eigh(verbose) and check_det(verbose)
     n_known = 0
     if "--rng" not in argv:
         only = argv[argv.index("--only") + 1] if "--only" in argv else None
-        which = "pros" if "--pros" in argv else None if "--nib" in argv else "--kit" in argv
+        which = ("pros" if "--pros" in argv else "measure" if "--measure" in argv else "machine" if "--machine" in argv else "slice6" if "--slice6" in argv
+                 else None if "--nib" in argv
+                 else "--kit" in argv)
         ok_cases, n_known = run_cases("--quick" in argv, verbose, only, which)
         ok = ok_cases and ok
     if not ok:

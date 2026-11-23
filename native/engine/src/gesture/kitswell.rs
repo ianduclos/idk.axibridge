@@ -505,12 +505,12 @@ fn outside(ink: &Ink, g: &Geom) -> Result<Vec<Ink>, String> {
         poly::LINESTRING => if rest.is_empty() { vec![] } else { vec![rest.coords()] },
         _ => rest.parts().iter().filter(|q| q.type_id() == poly::LINESTRING && !q.is_empty()).map(|q| q.coords()).collect(),
     };
-    Ok(parts.into_iter().filter(|c| c.len() >= 2).map(|c| Ink { points: c, closed: false, filled: false, pen: ink.pen, part: 0 })
+    Ok(parts.into_iter().filter(|c| c.len() >= 2).map(|c| Ink { points: c, closed: false, filled: false, pen: ink.pen, part: 0, role: None, name: None })
         .collect())
 }
 
 fn ink(points: Vec<Pt>, pen: f64, closed: bool, filled: bool) -> Ink {
-    Ink { points, closed, filled, pen, part: 0 }
+    Ink { points, closed, filled, pen, part: 0, role: None, name: None }
 }
 
 // ---------------------------------------------------------------------------

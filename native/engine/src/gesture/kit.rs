@@ -33,10 +33,10 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 
 /// The modules this slice runs, by kind.
 const PORTED: &[(&str, &[&str])] = &[
-    ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus"]),
-    ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance"]),
-    ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody"]),
-    ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads"]),
+    ("arranger", &["single", "poly_scatter", "poly_converse", "poly_page", "dev_chorus", "grid", "oehlen_found", "listen", "found_play", "arch"]),
+    ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance", "diagram", "river_zoom", "revisit_glyph", "oehlen_found_river", "machine", "accrue_walk", "hdist_zoom"]),
+    ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody", "measure_pair", "measure_shadow", "measure_next", "measure_next_rechain", "handover", "annotate"]),
+    ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire", "revisit_nib", "oehlen_found_ink", "arch_ink", "lcorp_ink", "coil"]),
 ];
 
 // ---------------------------------------------------------------------------
@@ -430,12 +430,18 @@ pub fn unported(recipe: &Value) -> Option<String> {
     for p in parts {
         let Some(p) = p.as_object() else { continue };
         if let Some(id) = p.get("voice").and_then(id_of) {
+            if id == "revisit_glyph" && p["voice"].get("pick").and_then(Value::as_str) == Some("turning") {
+                return Some("kit voice revisit_glyph pick \"turning\"".into());
+            }
             named.push(("voice", id));
         }
         if let Some(Value::Array(ms)) = p.get("modulators") {
             for m in ms {
                 if let Some(id) = id_of(m) {
-                    if let Some(why) = m.as_object().and_then(|o| super::kitnib::unported_params(&id, o)) {
+                    if let Some(why) = m.as_object().and_then(|o| super::kitnib::unported_params(&id, o)
+                        .or_else(|| super::kitmeasure::unported_params(&id, o))
+                        .or_else(|| super::kitnext::unported_params(&id, o))
+                        .or_else(|| super::kitmachine::unported_params(&id, o))) {
                         return Some(why);
                     }
                     named.push(("modulator", id));
@@ -509,6 +515,38 @@ pub struct Mark {
     pub ch: std::collections::BTreeMap<String, Vec<f64>>,
     /// meta "prosody" (the `prosody` modulator's events and params, for `answer_mark`)
     pub prosody: Option<Arc<super::kitpros::ProsodyMeta>>,
+    /// the meta the measure family reads
+    pub meta: Meta,
+}
+
+/// Mark meta beyond the fields above: what `voices_machine_diagram.measure` and `engine.role_of` read.
+#[derive(Clone, Debug, Default)]
+pub struct Meta {
+    /// meta "voices" (the hands a voice line speaks, by its `voice` channel's index), None = absent
+    pub voices: Option<Arc<Vec<String>>>,
+    /// meta "machines" (the machine grammars a handover spoke)
+    pub machines: Vec<String>,
+    /// meta "measure_role" (measure_pairs / measure_next marks)
+    pub mrole: Option<&'static str>,
+    /// the role meta "voice_id" names (`measure:<role>`, or "annotate" -> chart), for `role_of`
+    pub vrole: Option<&'static str>,
+    /// meta "plate_role" (measure_next's chart lines: specimen / trace / rule / label / hist)
+    pub plate_role: Option<&'static str>,
+    /// meta "of_role" (oehlen_found: found / made / late / edge)
+    pub of_role: Option<&'static str>,
+    /// meta "ink" (a Flexoki pen name) and "pen" (mm), as oehlen_found writes them
+    pub ink: Option<&'static str>,
+    pub pen: Option<f64>,
+    /// meta "text" (found_play: a found piece short enough to be lettering) and "line" (its made line)
+    pub text: bool,
+    pub line: Option<usize>,
+    /// arch / ccolour: meta "register", "obj", "draw" (wire / nib / swell), "nib_style", "voice_ink", "swell"
+    pub register: Option<&'static str>,
+    pub obj: Option<(&'static str, String)>,
+    pub draw: Option<&'static str>,
+    pub nib_style: Option<&'static str>,
+    pub voice_ink: Option<&'static str>,
+    pub swell: Option<Arc<Map<String, Value>>>,
 }
 
 /// `core.DEFAULT_CHANNELS`.
@@ -524,7 +562,7 @@ pub fn default_channel(name: &str) -> Option<f64> {
 
 impl Mark {
     pub fn new(points: Vec<Pt>) -> Mark {
-        Mark { points, age: None, role: None, part: 0, fit: None, ch: Default::default(), prosody: None }
+        Mark { points, age: None, role: None, part: 0, fit: None, ch: Default::default(), prosody: None, meta: Meta::default() }
     }
 
     /// `Mark.transformed(scale, offset)`: points * scale + offset, a recorded fit composed.
@@ -569,6 +607,10 @@ pub struct Ink {
     pub filled: bool,
     pub pen: f64,
     pub part: usize,
+    /// `engine.role_of(ink)`: the measurement this ink draws (None = the drawing)
+    pub role: Option<&'static str>,
+    /// `engine.ink_name(ink)`: the Flexoki pen the ink names (meta "ink"), None = black
+    pub name: Option<&'static str>,
 }
 
 /// What a stage knows (`core.Ctx`).
@@ -635,7 +677,7 @@ pub fn fitted(lines: Vec<(Vec<Pt>, Option<Vec<f64>>, Option<&'static str>)>, b: 
     let refs: Vec<&[Pt]> = lines.iter().map(|(p, _, _)| p.as_slice()).filter(|p| !p.is_empty()).collect();
     let (s, off) = fit(&refs, b);
     lines.into_iter().map(|(p, age, role)| Mark { points: place(&p, s, off), age, role, part: 0, fit: Some((s, off)),
-                                                 ch: Default::default(), prosody: None })
+                                                 ch: Default::default(), prosody: None, meta: Meta::default() })
         .collect()
 }
 
@@ -649,9 +691,13 @@ fn obj(v: &Value) -> &Map<String, Value> {
 
 /// `Module.reach_mm(params)` for the ported modules (0 for a module without a reach).
 fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
+    if let Some(r) = super::kitmeasure::reach(kind, p) {
+        return r;
+    }
     let f = |k: &str| p[k].as_f64().unwrap();
     match (kind, p["id"].as_str().unwrap()) {
-        ("renderer", "wire") | ("renderer", "nib") => 0.5 * f("pen"),
+        ("renderer", "wire") | ("renderer", "nib") | ("renderer", "revisit_nib") | ("renderer", "lcorp_ink") => 0.5 * f("pen"),
+        ("renderer", "oehlen_found_ink") | ("renderer", "arch_ink") => 0.5,
         ("modulator", "constant") => {
             let o = |k: &str| p[k].as_f64().filter(|&v| v != 0.0);
             let w = o("W").unwrap_or(0.0);
@@ -663,9 +709,11 @@ fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
         }
         ("modulator", "own_tempo") => if f("amount") > 0.0 { 0.5 * 1.25 * f("mass_width") + 0.4 } else { 0.0 },
         ("modulator", "prosody") => super::kitpros::reach(p),
+        ("modulator", "annotate") => super::kitmachine::annotate_reach(p),
         ("modulator", "field") => if f("amount") > 0.0 { 0.5 * 1.25 * 9.0 + 0.4 } else { 0.0 },
         ("renderer", "swell") => super::kitswell::swell_reach(p),
         ("renderer", "swell_dots") => super::kitswell::dots_reach(p),
+        ("renderer", "coil") => p["rings"].as_i64().unwrap() as f64 * f("spacing") * (1.0 + f("jitter")) + 0.5 * f("pen"),
         ("renderer", "restate") => {
             0.5 * f("pen") + 3.0 * (f("drift") + f("wobble")) + if p["bound"].as_str() != Some("none") { f("bound_gap") + 1.0 } else { 0.0 }
         }
@@ -727,6 +775,108 @@ impl<'a> Part<'a> {
     }
 }
 
+/// `core.native_bbox(marks)`: (lo, hi, scale) in native units, or None.
+fn native_bbox(marks: &[Mark]) -> Option<(Pt, Pt, f64)> {
+    if marks.is_empty() || marks.iter().any(|m| m.fit.is_none()) {
+        return None;
+    }
+    let s0 = marks[0].fit.unwrap().0;
+    let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
+    for m in marks {
+        let (s, o) = m.fit.unwrap();
+        for &(x, y) in &m.points {
+            let (a, b) = ((x - o.0) / s, (y - o.1) / s);
+            lo = (lo.0.min(a), lo.1.min(b));
+            hi = (hi.0.max(a), hi.1.max(b));
+        }
+    }
+    Some((lo, hi, s0))
+}
+
+/// `core.refit(marks, box, scale=)`.
+fn refit_at(marks: &[Mark], b: [f64; 4], scale: Option<f64>) -> Result<Vec<Mark>, String> {
+    if marks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
+    for m in marks {
+        for &(x, y) in &m.points {
+            lo = (lo.0.min(x), lo.1.min(y));
+            hi = (hi.0.max(x), hi.1.max(y));
+        }
+    }
+    let [x0, y0, w, h] = b;
+    let (bw, bh) = (hi.0 - lo.0, hi.1 - lo.1);
+    let k = match scale {
+        Some(s) => s / native_bbox(marks).ok_or("refit at a native scale needs meta['fit'] on every mark")?.2,
+        None => pyfloat::min(w / pyfloat::max(bw, 1e-9), h / pyfloat::max(bh, 1e-9)),
+    };
+    let c = (x0 + 0.5 * w, y0 + 0.5 * h);
+    let off = (c.0 - (lo.0 + hi.0) / 2.0 * k, c.1 - (lo.1 + hi.1) / 2.0 * k);
+    Ok(marks.iter().map(|m| m.transformed(k, off)).collect())
+}
+
+/// `arrangers_base.grid`: one part per cell.
+fn grid(ctx: &Ctx, parts: &[Part], arr: &Map<String, Value>) -> Result<Vec<Mark>, String> {
+    let [x0, y0, ww, hh] = ctx.box_;
+    let grown: Vec<Vec<Mark>> = parts.iter().map(|p| p.voice(ctx.box_)).collect::<Result<_, _>>()?;
+    let n = parts.len();
+    let nb: Vec<Option<(Pt, Pt, f64)>> = grown.iter().map(|m| native_bbox(m)).collect();
+    let natives = nb.iter().all(Option::is_some);
+    let boxes: Vec<(f64, f64)> = if natives {
+        nb.iter().map(|b| { let (lo, hi, _) = b.unwrap(); (hi.0 - lo.0, hi.1 - lo.1) }).collect()
+    } else {
+        grown.iter().map(|m| {
+            if m.is_empty() {
+                return (1.0, 1.0);
+            }
+            let pts = m.iter().flat_map(|k| k.points.iter());
+            let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
+            for &(x, y) in pts {
+                lo = (lo.0.min(x), lo.1.min(y));
+                hi = (hi.0.max(x), hi.1.max(y));
+            }
+            (hi.0 - lo.0, hi.1 - lo.1)
+        }).collect()
+    };
+    let scale_of = |cw: f64, ch: f64| boxes.iter().map(|&(bw, bh)| pyfloat::min(cw / pyfloat::max(bw, 1e-9), ch / pyfloat::max(bh, 1e-9)))
+        .fold(f64::INFINITY, |a, b| if b < a { b } else { a });
+    let mut cols = arr["cols"].as_i64().unwrap() as usize;
+    let (rows, s) = if cols == 0 {
+        let mut best: Option<(usize, usize, f64)> = None;
+        for c in 1..=n {
+            let r = n.div_ceil(c);
+            let s = scale_of(ww / c as f64, hh / r as f64);
+            if best.is_none_or(|b| s > b.2 + 1e-12) {
+                best = Some((c, r, s));
+            }
+        }
+        let b = best.ok_or("grid needs a part")?;
+        cols = b.0;
+        (b.1, b.2)
+    } else {
+        let r = n.div_ceil(cols);
+        (r, scale_of(ww / cols as f64, hh / r as f64))
+    };
+    let (cw, ch) = (ww / cols as f64, hh / rows as f64);
+    let gap = arr["gap"].as_f64().unwrap();
+    let common = arr["scale"].as_str() == Some("common");
+    let mut out = Vec::new();
+    for (i, (p, marks)) in parts.iter().zip(grown).enumerate() {
+        let (r, c) = (i / cols, i % cols);
+        let cell = [x0 + c as f64 * cw + gap / 2.0, y0 + r as f64 * ch + gap / 2.0, pyfloat::max(cw - gap, 1e-3), pyfloat::max(ch - gap, 1e-3)];
+        let placed = if common && natives && gap == 0.0 {
+            refit_at(&marks, cell, Some(s))?
+        } else if common && natives {
+            refit_at(&marks, cell, Some(scale_of(cw - gap, ch - gap)))?
+        } else {
+            refit_at(&marks, cell, None)?
+        };
+        out.extend(p.modulate(placed, cell)?);
+    }
+    Ok(out)
+}
+
 /// `core.run(recipe, library=lib)` on a validated recipe: the sheet's inks, in renderer order.
 pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, String> {
     let frame = rec["frame"].as_array().unwrap();
@@ -767,8 +917,14 @@ pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, St
             out
         }
         "poly_converse" => super::kitpoly::poly_converse(&actx, &parts, arr)?,
+        "poly_scatter" => super::kitpoly::poly_scatter(&actx, &parts, arr)?,
         "poly_page" => super::kitpoly::poly_page(&actx, &parts, arr)?,
         "dev_chorus" => super::kitchorus::dev_chorus(&actx, &parts, arr)?,
+        "grid" => grid(&actx, &parts, arr)?,
+        "oehlen_found" => super::kitfound::oehlen_found(&actx, &parts, arr)?,
+        "listen" => super::kitlisten::listen(&actx, &parts, arr)?,
+        "found_play" => super::kitplay::found_play(&actx, &parts, arr)?.0,
+        "arch" => super::kitarch::arch(&actx, &parts, arr)?,
         other => return Err(format!("kit arranger {other:?} is not ported")),
     };
     let mut inks = Vec::new();

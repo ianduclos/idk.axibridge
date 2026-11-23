@@ -37,7 +37,7 @@ fn sin(x: f64) -> f64 {
 }
 
 fn ink(points: Vec<Pt>, pen: f64, closed: bool, filled: bool) -> Ink {
-    Ink { points, closed, filled, pen, part: 0 }
+    Ink { points, closed, filled, pen, part: 0, role: None, name: None }
 }
 
 // ---------------------------------------------------------------------------
@@ -245,6 +245,102 @@ pub fn restate(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec
                     }
                 }
             }
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// coil
+// ---------------------------------------------------------------------------
+
+/// `_ring_start(ring, near)`: a closed ring re-started at its vertex nearest `near` (first minimum).
+fn ring_start(ring: &[Pt], near: Pt) -> Vec<Pt> {
+    let body = &ring[..ring.len() - 1];
+    let mut k = 0;
+    let mut best = f64::INFINITY;
+    for (i, q) in body.iter().enumerate() {
+        let (dx, dy) = (q.0 - near.0, q.1 - near.1);
+        let d = (dx * dx + dy * dy).sqrt();
+        if d < best || (i == 0 && d.is_nan()) {
+            best = d;
+            k = i;
+        }
+    }
+    let mut out: Vec<Pt> = body[k..].iter().chain(&body[..k]).copied().collect();
+    out.push(out[0]);
+    out
+}
+
+/// `coil_rings(seg, k, spacing, jitter, rng)`: the stretch's offset rings, 0.3 mm apart, wobbled, closed.
+fn coil_rings(seg: &[Pt], k: i64, spacing: f64, jitter: f64, rng: &mut Rng) -> Result<Vec<Vec<Pt>>, String> {
+    let ls = Geom::line_string(seg)?;
+    let mut rings = Vec::new();
+    for j in 1..=k {
+        let g = largest(ls.buffer(j as f64 * spacing, &buf(16))?);
+        let r = g.exterior().coords();
+        if r.len() < 4 {
+            continue;
+        }
+        let sl = arcl(&r);
+        let last = sl[sl.len() - 1];
+        let n = ((last / 0.3) as i64).max(8) as usize;
+        let ss = linspace(0.0, last, n + 1);
+        let xs: Vec<f64> = r.iter().map(|p| p.0).collect();
+        let ys: Vec<f64> = r.iter().map(|p| p.1).collect();
+        let mut r: Vec<Pt> = interp(&ss, &sl, &xs).into_iter().zip(interp(&ss, &sl, &ys)).collect();
+        if jitter > 0.0 {
+            let mut w = wobble_of(&ss, jitter * spacing, rng);
+            let d = w[w.len() - 1] - w[0];
+            let lin = linspace(0.0, 1.0, w.len());
+            for (wv, l) in w.iter_mut().zip(&lin) {
+                *wv -= l * d;
+            }
+            let nr = normals(&r);
+            r = r.iter().zip(&nr).zip(&w).map(|((p, q), &wv)| (p.0 + q.0 * wv, p.1 + q.1 * wv)).collect();
+        }
+        let n = r.len();
+        r[n - 1] = r[0];
+        rings.push(r);
+    }
+    Ok(rings)
+}
+
+/// The renderer `coil`: the line, and rings (or one spiral) offset out from its emphasised stretches.
+pub fn coil(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<Ink>, String> {
+    let (pen, thr, rings, gamma) = (f(r, "pen"), f(r, "thr"), r["rings"].as_i64().unwrap(), f(r, "gamma"));
+    let (spacing, jitter, shape) = (f(r, "spacing"), f(r, "jitter"), s(r, "shape"));
+    let mk = |points: Vec<Pt>, closed: bool, filled: bool, m: &Mark| Ink { points, closed, filled, pen, part: 0, role: m.meta.vrole, name: None };
+    let mut out = Vec::new();
+    for (mi, m) in marks.iter().enumerate() {
+        if m.points.len() < 2 {
+            continue;
+        }
+        out.push(mk(m.points.clone(), false, false, m));
+        let e = emphasis_of(m);
+        for (ri, (i0, i1, peak)) in runs_min(&e, thr, 2).into_iter().enumerate() {
+            let seg = &m.points[i0..=i1];
+            let k = pyfloat::round(rings as f64 * pyfloat::pow(peak, gamma)).max(1);
+            let mut rng = ctx.rng(&[Tag::Str("coil"), Tag::Int(mi as u64), Tag::Int(ri as u64)]);
+            let rs = coil_rings(seg, k, spacing, jitter, &mut rng)?;
+            if rs.is_empty() {
+                continue;
+            }
+            if shape == "rings" {
+                let nr = rs.len();
+                for (j, ring) in rs.into_iter().enumerate() {
+                    out.push(mk(ring, true, j == nr - 1, m));
+                }
+                continue;
+            }
+            let mut path: Vec<Pt> = Vec::new();
+            let mut cur = seg[seg.len() - 1];
+            for ring in &rs {
+                let q = ring_start(ring, cur);
+                cur = q[q.len() - 1];
+                path.extend(q);
+            }
+            out.push(mk(path, false, false, m));
         }
     }
     Ok(out)

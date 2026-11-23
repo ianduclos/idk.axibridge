@@ -13,6 +13,11 @@
 //! * `map_coordinates(order=1, mode="nearest")`: floor and fraction of the unclamped coordinate,
 //!   indices clamped to the edge, `(v * wy) * wx` summed in C order (row, then column), unfused.
 //! * `binary_dilation` / `binary_erosion` with a disc: exact boolean maths, outside = 0.
+//! * `binary_dilation(m, iterations=k)` with the default structure (the 3 x 3 cross): k cross
+//!   dilations, outside = 0.
+//! * `distance_transform_edt(m)` (no sampling, no indices): scipy takes the nearest zero's offset
+//!   from its feature transform and returns `sqrt(float(dy) ** 2 + float(dx) ** 2)`, an integer
+//!   sum, so any exact EDT gives its bits (here Felzenszwalb-Huttenlocher on exact integers).
 
 use super::npmath;
 
@@ -187,4 +192,101 @@ extern "C" {
 #[inline(never)]
 fn libm_exp(x: f64) -> f64 {
     unsafe { c_exp(x) }
+}
+
+/// `binary_dilation(m, iterations=k)` with scipy's default structure (the 3 x 3 cross), border 0.
+pub fn binary_dilation_cross(m: &[bool], h: usize, w: usize, iterations: usize) -> Vec<bool> {
+    const CROSS: [(i64, i64); 5] = [(-1, 0), (0, -1), (0, 0), (0, 1), (1, 0)];
+    let mut out = m.to_vec();
+    for _ in 0..iterations {
+        out = binary_dilation(&out, h, w, &CROSS);
+    }
+    out
+}
+
+/// One squared-distance pass of Felzenszwalb-Huttenlocher over f (exact i64; `INF` = no site).
+fn edt_1d(f: &[i64], out: &mut [i64]) {
+    const INF: i64 = i64::MAX / 4;
+    let n = f.len();
+    let mut v = vec![0usize; n];
+    let mut z = vec![0f64; n + 1];
+    let mut k: usize = 0;
+    let mut any = false;
+    for q in 0..n {
+        if f[q] >= INF {
+            continue;
+        }
+        if !any {
+            v[0] = q;
+            z[0] = f64::NEG_INFINITY;
+            z[1] = f64::INFINITY;
+            k = 0;
+            any = true;
+            continue;
+        }
+        loop {
+            let p = v[k];
+            // intersection of the parabolas at p and q (exact rational compare via f64 of i64 is
+            // exact here: values stay far below 2^53)
+            let s = ((f[q] + (q * q) as i64) - (f[p] + (p * p) as i64)) as f64 / (2 * (q as i64 - p as i64)) as f64;
+            if s <= z[k] {
+                if k == 0 {
+                    v[0] = q;
+                    z[0] = f64::NEG_INFINITY;
+                    z[1] = f64::INFINITY;
+                    break;
+                }
+                k -= 1;
+                continue;
+            }
+            k += 1;
+            v[k] = q;
+            z[k] = s;
+            z[k + 1] = f64::INFINITY;
+            break;
+        }
+    }
+    if !any {
+        for o in out.iter_mut() {
+            *o = INF;
+        }
+        return;
+    }
+    let mut j = 0;
+    for (q, o) in out.iter_mut().enumerate() {
+        while z[j + 1] < q as f64 {
+            j += 1;
+        }
+        let d = q as i64 - v[j] as i64;
+        *o = d * d + f[v[j]];
+    }
+}
+
+/// `distance_transform_edt(m)` of a C-order (h, w) mask: the distance from each true pixel to
+/// the nearest false one (0 on false pixels). A mask with no false pixel is not supported (scipy
+/// returns its uninitialised feature transform there): callers never pass one.
+pub fn distance_transform_edt(m: &[bool], h: usize, w: usize) -> Vec<f64> {
+    const INF: i64 = i64::MAX / 4;
+    let mut g = vec![INF; h * w];
+    // columns
+    let mut col = vec![0i64; h];
+    let mut res = vec![0i64; h];
+    for x in 0..w {
+        for y in 0..h {
+            col[y] = if m[y * w + x] { INF } else { 0 };
+        }
+        edt_1d(&col, &mut res);
+        for y in 0..h {
+            g[y * w + x] = res[y];
+        }
+    }
+    let mut out = vec![0.0; h * w];
+    let mut row = vec![0i64; w];
+    for y in 0..h {
+        edt_1d(&g[y * w..(y + 1) * w], &mut row);
+        for x in 0..w {
+            out[y * w + x] = (row[x] as f64).sqrt();
+        }
+    }
+    out
 }

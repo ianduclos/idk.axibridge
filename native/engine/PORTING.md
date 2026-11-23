@@ -67,6 +67,8 @@ native/engine/geos/fetch.sh                                   # once per machine
 .venv/bin/python native/engine/parity/gesture.py --kit      # the kit studies alone; --only TEXT filters labels
 .venv/bin/python native/engine/parity/gesture.py --nib      # the nib / regime studies alone (slice 4)
 .venv/bin/python native/engine/parity/gesture.py --linalg   # numpy's svd / matvec / dot vs src/gesture/accel.rs (Accelerate), bit for bit
+.venv/bin/python native/engine/parity/gesture.py --eigh     # np.cov (dsyrk) + eigh (dsyevd) vs accel.rs; --tanh: numpy's own tanh
+.venv/bin/python native/engine/parity/gesture.py --measure  # the measure family (slice 5)
 .venv/bin/python native/engine/parity/gesture.py --pildraw  # Pillow's ImageDraw vs src/gesture/pildraw.rs, pixel for pixel (--both: also the unfused form)
 .venv/bin/python native/engine/parity/export_kit_specs.py [--check]  # data/kit_specs.json from the frozen kit's kit.describe()
 .venv/bin/python native/engine/parity/gesture_sheets.py NAME VALUES_JSON  # Python vs Rust contact sheet + 50-seed statistics
@@ -111,7 +113,7 @@ the copy is incomplete or the original changed; files are copied with fresh time
 | `src/svg.rs` | the project folder's SVG reader (`svg_io.doc_from_svg` on what the engine writes: snapshot SVGs, line-only uploads) |
 | `src/project.rs` | a project folder: `project_io.load_project` (normalised `project.json`, snapshot geometry, pens, assets) and `Session.resolved()` |
 | `src/tween.rs` | tween layers (`tween.materialize`, `Session._materialize_tweens`) |
-| `src/gesture/` | Gesture Studies, slice by slice (`GESTURE-PORT.md`): `nprandom` (numpy's `default_rng`: SeedSequence, PCG64, `random`/`uniform`/`integers`/`choice`/`normal`/`permutation`), `npmath` (numpy's pairwise sum, `interp`, introselect `argpartition`, `linspace`), `npz` (`.npz` / `.json.gz` read in place), `library` (the frozen library and hands), `study` (a study's controls resolved), `handdrift` (the Hand Drift engine), `regime` / `penrender` / `prosody` (its regimes and nib styles), `scipy` (`gaussian_filter1d` / `gaussian_filter`, `map_coordinates` order 1, binary morphology), `kit` (the gesture kit's core: param specs from `data/kit_specs.json`, `validate`, seeds, `run`, Mark channels), `kitmods` (its ported voices and renderers), `kitnib` (Mark `remap`, the seed modulators, the `nib` renderer), `kitpen` (the kit's penrender: nib styles, `chain`), `kitpoly` (the polyphonic arrangers `poly_converse` / `poly_page` and annotation), `kitcorpus` (the `dance` voice and `own_tempo`), `kitpros` (the `prosody` modulator, `answer_mark`, `find_peaks`, numpy's default `argsort`, float `arange`), `kitswell` (the `swell` and `swell_dots` renderers, line-built fills), `kitchorus` (the `dev_chorus` arranger, `restate`, `dev_beads`), `accel` (numpy's BLAS / LAPACK calls made on Accelerate, as numpy makes them) and `pildraw` (Pillow's `ImageDraw` lines, ellipses and pie slices on an `L` image, from `Draw.c`). Not in the registry yet (GESTURE-PORT.md (f)) |
+| `src/gesture/` | Gesture Studies, slice by slice (`GESTURE-PORT.md`): `nprandom` (numpy's `default_rng`: SeedSequence, PCG64, `random`/`uniform`/`integers`/`choice`/`normal`/`permutation`), `npmath` (numpy's pairwise sum, `interp`, introselect `argpartition`, `linspace`), `npz` (`.npz` / `.json.gz` read in place), `library` (the frozen library and hands), `study` (a study's controls resolved), `handdrift` (the Hand Drift engine), `regime` / `penrender` / `prosody` (its regimes and nib styles), `scipy` (`gaussian_filter1d` / `gaussian_filter`, `map_coordinates` order 1, binary morphology), `kit` (the gesture kit's core: param specs from `data/kit_specs.json`, `validate`, seeds, `run`, Mark channels), `kitmods` (its ported voices and renderers), `kitnib` (Mark `remap`, the seed modulators, the `nib` renderer), `kitpen` (the kit's penrender: nib styles, `chain`), `kitpoly` (the polyphonic arrangers `poly_converse` / `poly_page` and annotation), `kitcorpus` (the `dance` voice and `own_tempo`), `kitpros` (the `prosody` modulator, `answer_mark`, `find_peaks`, numpy's default `argsort`, float `arange`), `kitswell` (the `swell` and `swell_dots` renderers, line-built fills), `kitchorus` (the `dev_chorus` arranger, `restate`, `coil`, `dev_beads`), `kithdist` (river_zoom's relay: the `hdist_zoom` voice, `lcorp_ink`), `kitsampler` (the Sampler study's recipe sampler), `accel` (numpy's BLAS / LAPACK calls made on Accelerate, as numpy makes them) and `pildraw` (Pillow's `ImageDraw` lines, ellipses and pie slices on an `L` image, from `Draw.c`). Not in the registry yet (GESTURE-PORT.md (f)) |
 | `src/sha256.rs` | SHA-256 for `compose._layer_seed` |
 | `build.rs`, `geos/fetch.sh` | fetch (checksum-verified) and build GEOS 3.13.1 statically, cached in `target/geos/` |
 | `src/io.rs`, `src/bin/axengine.rs` | binary request format and the CLI the harness drives |
@@ -831,6 +833,63 @@ numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in
     order): `hash((i, j))` is 3.8+'s xxHash `tuplehash` over `long_hash` lanes (mod 2**61 - 1,
     sign kept, -1 -> -2), then `setobject.c`'s probing as in rule 30
     (`modules::bitmap::PyTupleSet`, checked against CPython's own `list(set)` order).
+43. **`np.tanh` is numpy's own SIMD loop, and its table can be read out of the wheel.** `_DOUBLE_tanh`
+    indexes a 16 x 18 table by the exponent and first mantissa bit of |x| (from 0.125 on), takes
+    `y = |x| - b` and a degree-16 fused Horner polynomial, 1.0 from 2^511 on, the sign or-ed back
+    (`gesture::npmath::np_tanh`, 0 of 450,013 differ, `parity/gesture.py --tanh`). `math.tanh` is libm.
+44. **`np.cov(q.T)` is a `cblas_dsyrk`**, not a dgemm: `dot(X, X.T.conj())` of a real X is the same
+    buffer transposed, so numpy calls `dsyrk(RowMajor, Upper, Trans, 2, N, ...)` and copies the upper
+    triangle down; the means are axis-1 left folds of the F-ordered copy. `eigh` is `dsyevd('V', 'L')`
+    with the queried workspace (`gesture::accel::cov2` / `eigh2`, 1,500 of 1,500, `--eigh`).
+45. **scipy's Ward linkage**: `pdist` is a plain left fold of `|a - b|^2` per pair, `nn_chain`'s
+    Lance-Williams update is FMA-contracted as `sqrt(fma(-(C dxy), dxy, fma(A dxi, dxi, (B dyi) dyi)))`
+    (the plain form and the other two contractions miss ~90 % of linkages), then a mergesort on the
+    distance and the union-find relabel (0 of 300 Z matrices differ). `fcluster(Z, k, "maxclust")` with
+    k >= n numbers the points 1..n in order; otherwise it undoes the last k - 1 merges and numbers the
+    clusters in the tree's depth-first order (0 of 6,400; `gesture::kitnext`).
+46. **Rule 37 holds for any 2 x 2 right operand**, transposed views and 2 x 2 @ 2 x 2 included (0 of
+    6,000): `kitnext::matmul_n22`.
+47. **`np.linalg.det` is `sign * exp(sum(log|u_ii|))` from `dgetrf`**, numpy's slogdet route, not
+    the product of the LU diagonal (12,195 of 20,000 random 2 x 2s differ from `u00 * u11`; 0 from
+    the slogdet form). `np.linalg.solve` of a 2 x 2 and a vector is `dgesv` (`accel::det2`,
+    `solve2`; `parity/gesture.py --det`, 30,000 of 30,000).
+48. **`Generator.choice(n, k, replace=False)` without `p`** is Floyd's algorithm over a linear-probing
+    hash set (`random_bounded_uint64(0, j)`, Lemire), then `_shuffle_int` with the same bounded
+    draws; `Generator.shuffle` of a list uses `random_interval` (masked rejection) like
+    `permutation` (`nprandom::choice_noreplace`, `shuffle`; both in `--rng`).
+49. **scipy's `erfc` is Cephes' with FMA-contracted `polevl` / `p1evl`** (60,801 of 60,801;
+    `clothoid::erfc`). `np.exp` and `x ** 3` of float64 arrays are libm.
+50. **`np.einsum("ij,ij->j", H, H)`**: 2+ columns, a fused fold down the rows from 0; one column, numpy's
+    NEON output-stride-0 kernel (2 lanes, blocks of 8 accumulated last pair first, then lane 0 + lane 1).
+    `A.T @ A` of one buffer is `dsyrk` (upper copied down), `A.T @ y` a row-major `dgemv`
+    (`accel::gram`, `matvec_t`; `clothoid::einsum_colsq`).
+51. **Never call `f64::cos` and `f64::sin` on the same argument**: LLVM may merge them into
+    `__sincos_stret` (rule 2); use `pyfloat::cos` / `sin`. `integrate_kappa` missed 22 of 1,002 fits by it.
+52. **`np.percentile` of a float32 array stays float32** (`q / float32(100)`, `(n - 1) * q`, the lerp):
+    `npmath::percentile_f32`. A numpy float64 scalar `** 2` is libm `pow`, as Python's.
+53. **`np.einsum("ij,ij->i")` of 2 columns is `a0 * b0 + a1 * b1`, unfused** (0 of 200,000 rows differ;
+    rule 50 is the `->j` form). shapely's binary predicates use only a prepared FIRST argument, so
+    `intersects(segs, prepared_boundary)` is the plain predicate; `intersects_xy(g, x, y)` is a
+    prepared intersects of a point (`kitfound::intersects_xy`).
+54. **`distance_transform_edt(m)` is exact**: scipy returns `sqrt(dy^2 + dx^2)` of the nearest zero's
+    integer offset, so any exact EDT gives its bits (`scipy::distance_transform_edt`, 120 of 120,
+    `parity/gesture.py --listenf`); `binary_dilation(m, iterations=k)` is the 3 x 3 cross k times.
+    `np.searchsorted` can return `len(a)`: a Python slice past the end clips, a Rust one panics.
+55. **Accelerate's `ddot` groups its sum by the pointers' alignment**, so a port must call it on the same
+    offsets numpy does. `np.convolve(x, k, "same")` (`_pyarray_correlate`): the end windows are `ddot`
+    with the kernel pointer starting `n_left - i` into the kernel on the left; the full windows are
+    `small_correlate`, a fused left fold from 0, for kernels up to 11 taps, `ddot` past that (900 of 900
+    end windows, 600 of 600 full ones; `gesture::kitarch::convolve_const_same`).
+56. **cKDTree's single-point `query_ball_point` is `tree.indices` filtered by distance** (its traversal is
+    in order), and the build is reproducible: libc++ `nth_element` at `(end - start) / 2` with a plain
+    `<`, scipy's `< split` Hoare partition, `nextafter(split, +inf)` when nothing is below the median, then
+    sliding midpoint (`gesture::kdtree`, 600 of 600 permutations, 12,000 of 12,000 queries, `--kdtree`).
+57. **LLVM rewrites `pow` with a constant base**: `pow(10.0, y)` becomes `exp10(y)` and `pow(2.0, y)`
+    `exp2(y)`, which are not libm's `pow` (river_zoom relay's `np.geomspace` level missed by one ulp, then
+    every point of the line by 1e-14). `pyfloat::pow` now passes the base through `black_box` as well as the
+    exponent; a bare `.log10()` / `.ln()` of a literal can be folded at compile time the same way.
+    `np.geomspace(a, b, n)` is `10 ** linspace(log10 a, log10 b, n)` (libm `pow` and `log10`) with both ends
+    set back to `a` and `b` (3,000 of 3,000; `gesture::kithdist::geomspace`).
 
 **Fast mode only** (`Exactness::Fast`):
 
