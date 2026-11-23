@@ -488,3 +488,20 @@ pub fn linspace_open(start: f64, stop: f64, num: usize) -> Vec<f64> {
     let step = (stop - start) / num as f64;
     (0..num).map(|i| i as f64 * step + start).collect()
 }
+
+/// `np.percentile(a, q)` (linear) of a float32 array, given as its exact f64 values: numpy keeps the
+/// data's dtype, so `q / float32(100)`, the virtual index `(n - 1) * q`, gamma and the lerp
+/// (`a + (b - a) * g`, or `b - (b - a) * (1 - g)` from g = 0.5) are all float32 (3,000 of 3,000).
+pub fn percentile_f32(a: &[f64], q: f64) -> f64 {
+    let mut s: Vec<f32> = a.iter().map(|&x| x as f32).collect();
+    s.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
+    let n = s.len();
+    let qq = (q as f32) / 100.0f32;
+    let vi = ((n - 1) as f32) * qq;
+    let lo = (vi.floor() as usize).min(n - 1);
+    let hi = (lo + 1).min(n - 1);
+    let g = vi - lo as f32;
+    let (pa, pb) = (s[lo], s[hi]);
+    let d = pb - pa;
+    (if g >= 0.5 { pb - d * (1.0 - g) } else { pa + d * g }) as f64
+}

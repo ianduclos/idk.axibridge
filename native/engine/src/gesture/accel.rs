@@ -23,6 +23,9 @@ mod ffi {
         #[link_name = "cblas_dgemv$NEWLAPACK$ILP64"]
         pub fn cblas_dgemv(order: i32, trans: i32, m: Int, n: Int, alpha: f64, a: *const f64, lda: Int,
                            x: *const f64, incx: Int, beta: f64, y: *mut f64, incy: Int);
+        #[link_name = "cblas_dgemm$NEWLAPACK$ILP64"]
+        pub fn cblas_dgemm(order: i32, ta: i32, tb: i32, m: Int, n: Int, k: Int, alpha: f64, a: *const f64, lda: Int,
+                           b: *const f64, ldb: Int, beta: f64, c: *mut f64, ldc: Int);
         #[link_name = "cblas_dsyrk$NEWLAPACK$ILP64"]
         pub fn cblas_dsyrk(order: i32, uplo: i32, trans: i32, n: Int, k: Int, alpha: f64, a: *const f64, lda: Int,
                            beta: f64, c: *mut f64, ldc: Int);
@@ -297,5 +300,158 @@ pub fn solve2(a: [f64; 4], b: [f64; 2]) -> Result<[f64; 2], String> {
             return Err("Singular matrix".into());
         }
         Ok([(b[0] * a[3] - a[1] * b[1]) / d, (a[0] * b[1] - a[2] * b[0]) / d])
+    }
+}
+
+/// `A.T @ A` of a C-contiguous (n, k) matrix: numpy's matmul sees one buffer and its transpose and
+/// calls `cblas_dsyrk(RowMajor, Upper, Trans, k, n, 1, A, k, 0, C, k)`, then copies the upper
+/// triangle down. Row-major k x k.
+pub fn gram(a: &[f64], n: usize, k: usize) -> Vec<f64> {
+    assert_eq!(a.len(), n * k);
+    let mut c = vec![0.0; k * k];
+    #[cfg(target_os = "macos")]
+    // SAFETY: a is n rows of k, c is k x k
+    unsafe {
+        ffi::cblas_dsyrk(101, 121, ffi::TRANS, k as i64, n as i64, 1.0, a.as_ptr(), k as i64, 0.0, c.as_mut_ptr(), k as i64);
+    }
+    #[cfg(not(target_os = "macos"))]
+    for i in 0..k {
+        for j in i..k {
+            c[i * k + j] = (0..n).fold(0.0, |s, r| s + a[r * k + i] * a[r * k + j]);
+        }
+    }
+    for i in 0..k {
+        for j in i + 1..k {
+            c[j * k + i] = c[i * k + j];
+        }
+    }
+    c
+}
+
+/// `A.T @ x` for a C-contiguous (n, k) matrix: numpy's matrix-vector case on the transposed view,
+/// `cblas_dgemv(RowMajor, Trans, n, k, 1, A, k, x, 1, 0, y, 1)`.
+pub fn matvec_t(a: &[f64], n: usize, k: usize, x: &[f64]) -> Vec<f64> {
+    assert_eq!(a.len(), n * k);
+    assert_eq!(x.len(), n);
+    let mut y = vec![0.0; k];
+    #[cfg(target_os = "macos")]
+    // SAFETY: a is n rows of k, x n, y k
+    unsafe {
+        ffi::cblas_dgemv(101, ffi::TRANS, n as i64, k as i64, 1.0, a.as_ptr(), k as i64, x.as_ptr(), 1, 0.0, y.as_mut_ptr(), 1);
+    }
+    #[cfg(not(target_os = "macos"))]
+    for j in 0..k {
+        y[j] = (0..n).fold(0.0, |s, r| s + a[r * k + j] * x[r]);
+    }
+    y
+}
+
+/// `A.T @ B` for two C-contiguous (n, 2) matrices (different buffers): numpy's `cblas_dgemm(RowMajor,
+/// Trans, NoTrans, 2, 2, n, 1, A, 2, B, 2, 0, C, 2)`. Row-major 2 x 2.
+pub fn gemm_tn2(a: &[f64], b: &[f64]) -> [f64; 4] {
+    assert_eq!(a.len(), b.len());
+    let n = a.len() / 2;
+    let mut c = [0.0; 4];
+    #[cfg(target_os = "macos")]
+    // SAFETY: a and b are n rows of 2, c is 2 x 2
+    unsafe {
+        ffi::cblas_dgemm(101, ffi::TRANS, 111, 2, 2, n as i64, 1.0, a.as_ptr(), 2, b.as_ptr(), 2, 0.0, c.as_mut_ptr(), 2);
+    }
+    #[cfg(not(target_os = "macos"))]
+    for i in 0..2 {
+        for j in 0..2 {
+            c[i * 2 + j] = (0..n).fold(0.0, |s, r| s + a[r * 2 + i] * b[r * 2 + j]);
+        }
+    }
+    c
+}
+
+/// `np.linalg.svd(a)` of a row-major 2 x 2 (`full_matrices=True`: `dgesdd('A')`): (u, s, vt), row-major.
+pub fn svd2_full(a: [f64; 4]) -> Result<([f64; 4], [f64; 2], [f64; 4]), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut fa = [a[0], a[2], a[1], a[3]];
+        let (two, mut info) = (2i64, 0i64);
+        let (mut s, mut u, mut vt) = ([0.0; 2], [0.0; 4], [0.0; 4]);
+        let mut iwork = [0i64; 16];
+        let mut q = 0.0f64;
+        let jobz = b'A';
+        // SAFETY: a 2 x 2 in Fortran order; the first call only queries the workspace
+        unsafe {
+            ffi::dgesdd(&jobz, &two, &two, fa.as_mut_ptr(), &two, s.as_mut_ptr(), u.as_mut_ptr(), &two, vt.as_mut_ptr(),
+                        &two, &mut q, &-1, iwork.as_mut_ptr(), &mut info);
+        }
+        if info != 0 {
+            return Err(format!("SVD workspace query failed ({info})"));
+        }
+        let lwork = (q as i64).max(1);
+        let mut work = vec![0.0; lwork as usize];
+        unsafe {
+            ffi::dgesdd(&jobz, &two, &two, fa.as_mut_ptr(), &two, s.as_mut_ptr(), u.as_mut_ptr(), &two, vt.as_mut_ptr(),
+                        &two, work.as_mut_ptr(), &lwork, iwork.as_mut_ptr(), &mut info);
+        }
+        if info != 0 {
+            return Err("SVD did not converge".into());
+        }
+        // Fortran (column-major) out -> row-major
+        Ok(([u[0], u[2], u[1], u[3]], s, [vt[0], vt[2], vt[1], vt[3]]))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let (u, s, vt) = svd_thin(&a, 2, 2)?;
+        Ok(([u[0], u[1], u[2], u[3]], [s[0], s[1]], [vt[0], vt[1], vt[2], vt[3]]))
+    }
+}
+
+/// `np.linalg.solve(a, b)` of a row-major k x k and a k-vector (`solve1`: the matrix copied to
+/// Fortran order, `dgesv`, nrhs 1). Err when singular.
+pub fn solve_n(a: &[f64], k: usize, b: &[f64]) -> Result<Vec<f64>, String> {
+    assert_eq!(a.len(), k * k);
+    assert_eq!(b.len(), k);
+    #[cfg(target_os = "macos")]
+    {
+        let mut fa = vec![0.0; k * k];
+        for i in 0..k {
+            for j in 0..k {
+                fa[i + j * k] = a[i * k + j];
+            }
+        }
+        let mut fb = b.to_vec();
+        let mut ipiv = vec![0i64; k];
+        let (n, one, mut info) = (k as i64, 1i64, 0i64);
+        // SAFETY: a k x k in Fortran order, one right-hand side of k
+        unsafe { ffi::dgesv(&n, &one, fa.as_mut_ptr(), &n, ipiv.as_mut_ptr(), fb.as_mut_ptr(), &n, &mut info) };
+        if info != 0 {
+            return Err("Singular matrix".into());
+        }
+        Ok(fb)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Gaussian elimination with partial pivoting
+        let mut m = a.to_vec();
+        let mut x = b.to_vec();
+        for c in 0..k {
+            let p = (c..k).max_by(|&i, &j| m[i * k + c].abs().partial_cmp(&m[j * k + c].abs()).unwrap()).unwrap();
+            if m[p * k + c] == 0.0 {
+                return Err("Singular matrix".into());
+            }
+            for j in 0..k {
+                m.swap(c * k + j, p * k + j);
+            }
+            x.swap(c, p);
+            for r in c + 1..k {
+                let f = m[r * k + c] / m[c * k + c];
+                for j in c..k {
+                    m[r * k + j] -= f * m[c * k + j];
+                }
+                x[r] -= f * x[c];
+            }
+        }
+        for c in (0..k).rev() {
+            let s = (c + 1..k).fold(x[c], |s, j| s - m[c * k + j] * x[j]);
+            x[c] = s / m[c * k + c];
+        }
+        Ok(x)
     }
 }

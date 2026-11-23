@@ -15,10 +15,12 @@
 //! `parity.py` checks every registered module on its whole schema grid (GESTURE-PORT.md (f)).
 
 pub mod accel;
+pub mod clothoid;
 pub mod handdrift;
 pub mod kit;
 pub mod kitchorus;
 pub mod kitcorpus;
+pub mod kitdrawn;
 pub mod kitmachine;
 pub mod kitmeasure;
 pub mod kitmods;
@@ -27,6 +29,8 @@ pub mod kitnib;
 pub mod kitpen;
 pub mod kitpoly;
 pub mod kitpros;
+pub mod kitrevisit;
+pub mod kitrzoom;
 pub mod kitswell;
 pub mod library;
 pub mod npmath;
@@ -167,21 +171,31 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
         return Ok(Outcome::NotPorted(format!("study engine {:?}", st.engine)));
     }
     if st.engine == "kit" {
-        if st.keep == "voices" && study_v.get("inks").is_some_and(|i| i.as_array().is_some_and(|a| !a.is_empty())) {
-            return Ok(Outcome::NotPorted("a voices study with its own inks".into()));
-        }
         if let Some(why) = kit::unported(&st.recipe) {
             return Ok(Outcome::NotPorted(why));
         }
     }
-    if st.has_modes {
-        return Ok(Outcome::NotPorted("a study with modes".into()));
-    }
-    let values = match p.get("values") {
+    let mut values = match p.get("values") {
         None => Map::new(),
         Some(Value::Object(m)) if m.len() <= 32 => m.clone(),
         Some(_) => return Err("values: an object of at most 32 entries".into()),
     };
+    if st.has_modes {
+        // studies.active: the first mode is the study itself (the switch's value dropped); another
+        // mode draws its own recipe, which is not ported yet
+        let modes = &study_v["modes"];
+        let key = modes.get("key").and_then(Value::as_str).unwrap_or("mode");
+        let ids: Vec<&str> = modes["choices"].as_array().map(|a| a.iter().filter_map(|c| c["id"].as_str()).collect()).unwrap_or_default();
+        let chosen = values.get(key).cloned().unwrap_or_else(|| Value::from(ids.first().copied().unwrap_or("")));
+        let Some(m) = chosen.as_str().filter(|m| ids.contains(m)) else {
+            let label = modes.get("label").and_then(Value::as_str).unwrap_or("");
+            return Err(format!("{label} ({key}): {chosen} is not one of {ids:?}"));
+        };
+        if Some(m) != ids.first().copied() {
+            return Ok(Outcome::NotPorted(format!("study mode {m:?}")));
+        }
+        values.remove(key);
+    }
     let library = match p.get("library") {
         None | Some(Value::Null) => None,
         Some(Value::String(s)) if s.len() == 12 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) => Some(s.clone()),
@@ -240,7 +254,16 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     if role.as_deref().is_some_and(|r| r != "drawing") && voice.is_some() {
         return Err("a measurement layer draws the measurement of every voice: it takes no voice".into());
     }
-    let voices = if st.keep == "voices" { voices_of(&recipe)? } else { Vec::new() };
+    // a voices study with its own `inks` (studies.voices_of): one voice per pen, and every ink is
+    // that voice by the pen it names (engine.render_voices_styled's tag)
+    let own_inks: Option<Vec<String>> = study_v.get("inks").and_then(Value::as_array).filter(|a| !a.is_empty())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect());
+    let own_inks = if st.keep == "voices" { own_inks } else { None };
+    let voices = match &own_inks {
+        Some(i) => i.clone(),
+        None if st.keep == "voices" => voices_of(&recipe)?,
+        None => Vec::new(),
+    };
     if let Some(v) = voice {
         if voices.is_empty() {
             return Err("only a voices study (the chorus) draws one voice per layer".into());
@@ -267,7 +290,15 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     let paths = if st.engine == "kit" {
         // engine.render_styled: the whole sheet is run and fitted, then one kind of ink kept
         // (`_role_keeps`: no role keeps everything, `drawing` the inks `role_of` gives None)
-        let inks = kit::run(&recipe, &lib)?;
+        let mut inks = kit::run(&recipe, &lib)?;
+        if let Some(own) = &own_inks {
+            for ink in inks.iter_mut() {
+                let name = ink.name.unwrap_or("black");
+                ink.part = own.iter().position(|n| n == name).ok_or_else(|| {
+                    format!("the drawing uses the pen {name:?}, which is not one of this study's inks {own:?}")
+                })?;
+            }
+        }
         let tg = tagged(&inks)?;
         let roles: Vec<Option<&'static str>> = tg.iter().map(|t| t.1).collect();
         let (parts, paths): (Vec<usize>, Vec<crate::geom::Path>) = tg.into_iter().map(|t| (t.0, t.2)).unzip();

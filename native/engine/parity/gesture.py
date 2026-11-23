@@ -237,7 +237,6 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
         add("leaf_miner frass wander", "leaf_miner", {"renderer.frass": "wander"})
         add("brood_gallery count 5", "brood_gallery", {"parts.0.voice.count": 5, "seed": 3})
         add("morphing_belt morph", "morphing_belt", {"parts.0.voice.gain_end": 2.6})
-        add("not ported: shape_atlas (grid, diagram)", builtin_study("shape_atlas"))
         return out
     for sid in studies:
         for seed in (0, 1, 7, 12345, 2_147_483_647):
@@ -366,10 +365,10 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
                                               lambda cs: cs + [{"path": "parts.0.voice.id", "label": "x", "type": "choice", "choices": ["hand"]}]))
     add("raises: belt read_box degenerate", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(read_box=[0, 0, 0, 10])))
     # not ported here: later slices; Rust must say so and never draw
-    for sid in ("sampler", "river_zoom", "shape_atlas"):
+    for sid in ("sampler",):
         add(f"not ported: {sid}", builtin_study(sid))
     add("not ported: leaf_miner with a device", "leaf_miner", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
-    return out + nib_cases(quick) + measure_cases(quick) + machine_cases(quick)
+    return out + nib_cases(quick) + measure_cases(quick) + machine_cases(quick) + slice6_cases(quick)
 
 
 def library_ids(kind: str) -> list[str]:
@@ -953,7 +952,111 @@ def machine_cases(quick: bool) -> list[tuple[str, dict]]:
     add("fork: annotate twice", fork(lambda r: r["parts"][0]["modulators"].append(
         {"id": "annotate", "chart": "route", "layout": "below"})))
     add("fork: annotate wire pen 2", fork(lambda r: r["renderer"].update(pen=2.0)))
-    add("not ported: annotate drawn_by", an(drawn_by="matisse"))
+    for hand, amount, keep in (("matisse", 1.5, 0.006), ("shikasta", 0.0, 0.2), ("lichtenberg", 3.0, 0.01)):
+        add(f"fork: annotate drawn_by {hand} amount {amount} keep {keep}", an(drawn_by=hand, amount=amount, keep=keep))
+    add("fork: annotate shadow drawn_by", an(drawn_by="matisse", layout="shadow"))
+    # ledger_straight: measure_pair drawn_by (grammar.restyle + the clothoid fit)
+    st = builtin_study("ledger_straight")
+    studies["ledger_straight"] = st
+    add("ledger_straight defaults", "ledger_straight")
+    study_grid("ledger_straight", st, add, rnd, n_random=6, seeds=(0, 12345))
+    mp = lambda **kw: dict(json.loads(json.dumps(st)), id="my_ls", label="My ls", version=2,
+                           parent={"id": "ledger_straight", "version": 1},
+                           recipe=dict(json.loads(json.dumps(st["recipe"])), parts=[dict(st["recipe"]["parts"][0], modulators=[
+                               dict(st["recipe"]["parts"][0]["modulators"][0], **kw)])]),
+                           controls=[c for c in st["controls"] if c["path"] == "seed"])
+    for chart in ("kappa", "route", "phase", "atlas"):
+        add(f"fork: ledger_straight chart {chart} drawn", mp(chart=chart))
+    for ks in ("rules", "rules+text", "frame"):
+        add(f"fork: ledger_straight straight {ks} share 0.3", mp(straight=ks, straight_share=0.3))
+    add("fork: ledger_straight keep 0.04", mp(keep=0.04))
+    add("fork: ledger_straight layout margin", mp(layout="margin"))
+    sp_st = builtin_study("specimen_plate")
+    for ks in ("rules+labels", "labels", "rules+labels+specimens", "none"):
+        st2 = json.loads(json.dumps(sp_st))
+        st2.update({"id": "my_sp", "label": "My sp", "version": 2, "parent": {"id": "specimen_plate", "version": 1}})
+        st2["recipe"]["parts"][0]["modulators"][0].update(drawn_by="shikasta", straight=ks)
+        st2["controls"] = [c for c in st2["controls"] if c["path"] == "seed"]
+        add(f"fork: specimen_plate drawn_by shikasta straight {ks}", st2)
+    # shape_atlas: the grid arranger, the diagram voice
+    sa = builtin_study("shape_atlas")
+    studies["shape_atlas"] = sa
+    add("shape_atlas defaults", "shape_atlas")
+    add("shape_atlas drawn by the machine", "shape_atlas", {"drawn_by": None})
+    study_grid("shape_atlas", sa, add, rnd, n_random=3, seeds=(1,))
+
+    def sa_fork(edit):
+        st2 = json.loads(json.dumps(sa))
+        st2.update({"id": "my_sa", "label": "My sa", "version": 2, "parent": {"id": "shape_atlas", "version": 1}})
+        edit(st2["recipe"])
+        st2["controls"] = [c for c in st2["controls"] if c["path"] == "seed"]
+        return st2
+    for cols, scale, gap in ((0, "common", 0.0), (1, "common", 10.0), (3, "cell", 0.0), (0, "cell", 40.0)):
+        add(f"fork: shape_atlas grid cols {cols} {scale} gap {gap}", sa_fork(lambda r: r["arranger"].update(cols=cols, scale=scale, gap=gap)))
+    for chart in ("kappa", "route", "tempo", "phase", "ledger"):
+        add(f"fork: shape_atlas diagram {chart} (machine)", sa_fork(lambda r: [p["voice"].update(chart=chart, drawn_by=None) for p in r["parts"]]))
+    add("fork: shape_atlas diagram with machines", sa_fork(lambda r: [p["voice"].update(machine_a="ruler", machine_b="koch", drawn_by=None, of_part=None) for p in r["parts"]]))
+    add("fork: shape_atlas aspect none", sa_fork(lambda r: [p["voice"].update(aspect=None, drawn_by=None) for p in r["parts"]]))
+    add("fork: shape_atlas grid of drift voices", sa_fork(lambda r: r.update(parts=[{"voice": {"id": "drift", "hands": ["matisse", "shikasta"]}}] * 3)))
+    return out
+
+
+#: slice 6: the remaining arrangers and voices
+SLICE6_STUDIES = ("river_zoom", "limb_signs", "limb_signs_levitation")
+
+
+def slice6_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice 6: river_zoom (every schedule, both courses, both headings, the window mode)."""
+    out: list[tuple[str, dict]] = []
+    studies = {sid: builtin_study(sid) for sid in SLICE6_STUDIES}
+
+    def add(label, st, values=None, **extra):
+        st = studies[st] if isinstance(st, str) else st
+        p = {"study": st, "values": values or {}}
+        p.update(extra)
+        out.append((label, p))
+
+    def fork(sid, edit):
+        st = json.loads(json.dumps(studies[sid]))
+        st.update({"id": f"my_{sid}", "label": f"My {sid}", "version": 2, "parent": {"id": sid, "version": 1}})
+        edit(st["recipe"])
+        st["controls"] = [c for c in st["controls"] if c["path"] == "seed"] or st["controls"]
+        return st
+
+    for sid in SLICE6_STUDIES:
+        add(f"{sid} defaults", sid)
+    if quick:
+        return out
+    rnd = random.Random(66)
+    for sid in SLICE6_STUDIES:
+        study_grid(sid, studies[sid], add, rnd)
+    rz = lambda **kw: fork("river_zoom", lambda r: r["parts"][0]["voice"].update(**kw))
+    for sch in ("push", "pulses", "drift", "dive", "steps", "ramp_in", "ramp_out", "swell", "breath"):
+        for course in ("free", "steer"):
+            add(f"fork: river_zoom {sch} {course}", rz(schedule=sch, course=course, recur=4, max_mm=3000.0))
+    for kw in ({"heading": "step"}, {"smooth_w": 4.0}, {"smooth_w": 12.0, "zoom": 80.0}, {"angle": 75.0, "course": "steer"},
+               {"turn_mm": 10.0, "course": "steer", "valley_w": 20.0}, {"valley_w": 400.0, "course": "steer"},
+               {"far_mm_per_km": 3.0, "max_mm": 100.0}, {"zoom": 1.0}, {"start": 0.95, "river": 0.02}, {"pace": 1.0},
+               {"recur": 1, "schedule": "steps"}, {"recur": 8, "schedule": "pulses"}):
+        add(f"fork: river_zoom {kw}", rz(**kw))
+    for kw in ({}, {"frames": 2}, {"frames": 12, "zoom": 64.0}, {"pan": 1.0}, {"pan": -1.0, "angle": -120.0}, {"span_w": 100.0},
+               {"span_w": 8000.0, "start": 0.5}):
+        add(f"fork: river_zoom window {kw}", rz(mode="window", **kw))
+    add("fork: river_zoom in a grid", fork("river_zoom", lambda r: r.update(arranger={"id": "grid", "cols": 0}, parts=r["parts"] * 2)))
+    ls = lambda sid="limb_signs", **kw: fork(sid, lambda r: r["parts"][0]["voice"].update(**kw))
+    for kw in ({"with_": "others"}, {"with_": "none"}, {"layout": "rows", "with_": "others"}, {"layout": "rows", "row_gap": 2.0},
+               {"draw": "stops"}, {"close": "carry"}, {"size": "true", "scale": 2.0}, {"limbs": "all"}, {"ramp": 0.0},
+               {"max_glyphs": 12, "still": 0.8}, {"spread": 0.0}, {"t0": 30.0, "seconds": 5.0}, {"merge_s": 0.0, "min_hold_s": 0.05},
+               {"pad_s": 0.0, "max_fig_s": 0.2}, {"slow_mass": 0.0, "r_glyph": 2.0}, {"nib_deg": -60.0, "nib_mm": 3.0}):
+        add(f"fork: limb_signs {kw}", ls(**kw))
+    for style in ("a", "b", "c", "e", "b++c+e"):
+        add(f"fork: limb_signs nib {style}", fork("limb_signs", lambda r: r["renderer"].update(style=style)))
+    add("fork: limb_signs inks red,black", fork("limb_signs", lambda r: r["renderer"].update(inks="red, black")))
+    add("limb_signs voice 1", "limb_signs", voice=1)
+    add("raises: limb_signs a pen the study lacks", fork("limb_signs", lambda r: r["renderer"].update(inks="black,blue")))
+    add("not ported: limb_signs pick turning", ls(pick="turning"))
+    add("raises: river_zoom rank 3 (not frozen)", rz(rank=3))
+    add("raises: river_zoom tile SB18 (not frozen)", rz(tile="SB18"))
     return out
 
 
@@ -1133,7 +1236,7 @@ def compare(doc, rust) -> str | None:
 
 def run_cases(quick: bool, verbose: bool, only: str | None = None, kit_only: bool = False) -> bool:
     cs = (pros_cases(quick) if kit_only == "pros" else measure_cases(quick) if kit_only == "measure"
-          else machine_cases(quick) if kit_only == "machine"
+          else machine_cases(quick) if kit_only == "machine" else slice6_cases(quick) if kit_only == "slice6"
           else kit_cases(quick) if kit_only else nib_cases(quick) if kit_only is None else cases(quick))
     if only:
         cs = [c for c in cs if only in c[0]]
@@ -1392,6 +1495,101 @@ def check_det(verbose: bool) -> bool:
     return bad == 0
 
 
+def fit_lines(n_cases: int = 6) -> list[dict]:
+    """The polylines `grammar.restyle` fits when ledger_straight's chart is hand-drawn (captured from real
+    runs at a few seeds and hands), plus random wobbly strokes."""
+    from axibridge.sources._gesture_studies.kit._research import grammar as gm
+    from axibridge.sources.gesture_studies import GestureStudiesSource, GestureStudiesParams
+    got = []
+    orig = gm.restyle
+
+    def spy(points, g, rng, **kw):
+        got.append({"points": np.asarray(points, float).tolist(), "coarse": kw.get("coarse_frac", 0.04),
+                    "step": kw.get("step", 0.5)})
+        return orig(points, g, rng, **kw)
+    gm.restyle = spy
+    try:
+        st = builtin_study("ledger_straight")
+        for i in range(n_cases):
+            vals = {"seed": 100 + i, "parts.0.modulators.0.drawn_by": ["matisse", "shikasta", "lichtenberg"][i % 3]}
+            GestureStudiesSource().generate(GestureStudiesParams(study=st, values=vals))
+    finally:
+        gm.restyle = orig
+    rnd = np.random.default_rng(13)
+    for i in range(60):
+        n = int(rnd.integers(20, 800))
+        th = np.cumsum(rnd.normal(size=n) * rnd.uniform(0.0, 0.3)) + np.where(rnd.random(n) < 0.01, rnd.normal(size=n) * 2, 0)
+        p = np.cumsum(np.column_stack([np.cos(th), np.sin(th)]), axis=0) * rnd.uniform(0.5, 3)
+        got.append({"points": p.tolist(), "coarse": float(rnd.choice([0.006, 0.02, 0.04, 0.2])), "step": 1.0})
+    return got
+
+
+def python_fit(c: dict) -> list[np.ndarray]:
+    from axibridge.sources._gesture_studies.kit._research import clothoid as cl, curvature as cv, grammar as gm
+    pts = np.asarray(c["points"], float)
+    L = float(np.sum(np.linalg.norm(np.diff(pts, axis=0), axis=1)))
+    sc = max(c["coarse"] * L, 1e-6)
+    f = cl.fit_stroke(pts, sigma=sc)
+    kinds = {"line": 0.0, "arc": 1.0, "clothoid": 2.0}
+    v = [f.rms_position_error, f.length, f.step, *f.corners, *f.corner_angles]
+    for g in f.segments:
+        v += [kinds[g.kind], g.s0, g.s1, g.k0, g.k1]
+    rec = cl.reconstruct(f, step=c["step"])
+    step = c["step"]
+    rin = cv.resample(pts, step)
+    ok = (all(abs(a) <= np.pi for a in f.corner_angles) and np.isfinite(f.rms_position_error) and f.rms_position_error <= sc)
+    if ok:
+        base = cl.reconstruct(f, step=step)
+        n = min(len(base), len(rin))
+        u_b = np.linspace(0, len(base) - 1, n).astype(int)
+        u_i = np.linspace(0, len(rin) - 1, n).astype(int)
+        base = gm._kabsch(base[u_b], rin[u_i])(base)
+    else:
+        base = cv.smooth(rin, sc, step)
+    base = cv.resample(base, step)
+    return [np.asarray(v, float), np.asarray(rec, float).ravel(), np.asarray(base, float).ravel()]
+
+
+def check_fit(verbose: bool) -> bool:
+    """`clothoid.fit_stroke` (open strokes, default thresholds), `reconstruct` and restyle's base path against
+    clothoid.rs, bit for bit, on the lines ledger_straight's hands redraw and random strokes."""
+    cs = fit_lines()
+    path_in = common.SCRATCH / "gesture-fit.json"
+    path_out = common.SCRATCH / "gesture-fit.bin"
+    path_in.write_text(json.dumps(cs))
+    t = time.perf_counter()
+    want = [python_fit(c) for c in cs]
+    t_py = time.perf_counter() - t
+    t = time.perf_counter()
+    subprocess.run([str(BIN), "--fit", str(path_in), str(path_out)], check=True)
+    t_rs = time.perf_counter() - t
+    buf = path_out.read_bytes()
+    pos, bad = 0, 0
+    for i, w in enumerate(want):
+        def take():
+            nonlocal pos
+            (n,) = struct.unpack_from("<Q", buf, pos)
+            pos += 8
+            v = np.frombuffer(buf[pos:pos + 8 * n], dtype="<f8")
+            pos += 8 * n
+            return v
+        got = [take()]
+        got.append(np.array([]) if len(got[0]) == 1 and math.isnan(got[0][0]) else take())
+        got.append(take())
+        miss = [k for k, (g, x) in enumerate(zip(got, w)) if g.tobytes() != x.tobytes()]
+        if miss:
+            bad += 1
+            if verbose or bad <= 5:
+                names = ["fit", "reconstruct", "base"]
+                k = miss[0]
+                g, x = got[k], w[k]
+                why = f"len {len(g)} vs {len(x)}" if len(g) != len(x) else f"max {float(np.max(np.abs(g - x))):.3g}"
+                print(f"  fit miss #{i} ({len(cs[i]['points'])} pts): {names[k]} {why}")
+    print(f"fit: {len(want) - bad} of {len(want)} identical (fit_stroke, reconstruct, restyle base); "
+          f"Python {t_py:.1f} s, Rust {t_rs:.1f} s")
+    return bad == 0
+
+
 def check_tanh(verbose: bool) -> bool:
     """numpy's own SIMD `np.tanh` against `npmath::np_tanh`, bit for bit (normal draws at several
     scales, uniforms to +-30, zeros, the 2^511 edge, infinities, NaN)."""
@@ -1429,11 +1627,13 @@ def main(argv) -> int:
         return 0 if check_eigh(verbose) else 1
     if "--det" in argv:
         return 0 if check_det(verbose) else 1
+    if "--fit" in argv:
+        return 0 if check_fit(verbose) else 1
     ok = check_rng(verbose) and check_linalg(verbose) and check_tanh(verbose) and check_eigh(verbose) and check_det(verbose)
     n_known = 0
     if "--rng" not in argv:
         only = argv[argv.index("--only") + 1] if "--only" in argv else None
-        which = ("pros" if "--pros" in argv else "measure" if "--measure" in argv else "machine" if "--machine" in argv
+        which = ("pros" if "--pros" in argv else "measure" if "--measure" in argv else "machine" if "--machine" in argv else "slice6" if "--slice6" in argv
                  else None if "--nib" in argv
                  else "--kit" in argv)
         ok_cases, n_known = run_cases("--quick" in argv, verbose, only, which)

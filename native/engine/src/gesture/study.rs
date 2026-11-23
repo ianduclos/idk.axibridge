@@ -710,7 +710,8 @@ fn coerce(st: &Study, recipe: &Map<String, Value>, c: &Control, v: &Value, lib: 
         }
         _ => {
             let options = options_for(st, &c.ty, lib)?;
-            if c.allow_none && v.as_str().is_some() && v.as_str() == c.none_value.as_deref() {
+            // `v == c.none_value` (a null none_value matches a null value)
+            if c.allow_none && ((v.is_null() && c.none_value.is_none()) || (v.as_str().is_some() && v.as_str() == c.none_value.as_deref())) {
                 return Ok(v.clone());
             }
             match v.as_str() {

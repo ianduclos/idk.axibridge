@@ -129,6 +129,50 @@ fn main() {
         }
         return;
     }
+    if args.len() >= 4 && args[1] == "--fit" {
+        // [{points, sigma, step}] in; per case: status, then the fit's numbers, reconstruct and restyle's base
+        let specs: Value = serde_json::from_str(&std::fs::read_to_string(&args[2]).expect("specs")).expect("JSON");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        let put = |o: &mut dyn Write, v: &[f64]| {
+            o.write_all(&(v.len() as u64).to_le_bytes()).unwrap();
+            for x in v {
+                o.write_all(&x.to_le_bytes()).unwrap();
+            }
+        };
+        for s in specs.as_array().unwrap() {
+            let pts: Vec<(f64, f64)> = s["points"].as_array().unwrap().iter()
+                .map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect();
+            let step = s["step"].as_f64().unwrap();
+            let sigma = gesture::clothoid::restyle_sigma(&pts, s["coarse"].as_f64().unwrap());
+            match gesture::clothoid::fit_stroke(&pts, sigma) {
+                Err(e) => {
+                    eprintln!("fit error: {e}");
+                    put(&mut out, &[f64::NAN]);
+                }
+                Ok(f) => {
+                    let mut v = vec![f.rms_position_error, f.length, f.step];
+                    v.extend(&f.corners);
+                    v.extend(&f.corner_angles);
+                    for g in &f.segments {
+                        let k = ["line", "arc", "clothoid"].iter().position(|x| *x == g.kind).unwrap() as f64;
+                        v.extend([k, g.s0, g.s1, g.k0, g.k1]);
+                    }
+                    put(&mut out, &v);
+                    let r: Vec<f64> = gesture::clothoid::reconstruct(&f, (0.0, 0.0), 0.0, step).iter().flat_map(|p| [p.0, p.1]).collect();
+                    put(&mut out, &r);
+                }
+            }
+            let b: Vec<f64> = match gesture::clothoid::restyle_base(&pts, s["coarse"].as_f64().unwrap(), step) {
+                Ok(b) => b.iter().flat_map(|p| [p.0, p.1]).collect(),
+                Err(e) => {
+                    eprintln!("base error: {e}");
+                    vec![f64::NAN]
+                }
+            };
+            put(&mut out, &b);
+        }
+        return;
+    }
     if args.len() >= 4 && args[1] == "--det" {
         // raw little-endian f64 sextuples (a row-major 2 x 2, b) in; det, solve (NaN when singular) out
         let b = std::fs::read(&args[2]).expect("in");

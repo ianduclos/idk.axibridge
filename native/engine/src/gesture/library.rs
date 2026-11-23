@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 
+use crate::geom::Pt;
+
 use super::handdrift::{Grammar, Kind, Scale, Table};
 use super::npz::{read_json_cached, read_json_gz, read_npz, Array};
 
@@ -438,4 +440,42 @@ pub fn load_timing(data: &Data, lib: &FrozenLibrary, name: &str) -> Result<Arc<s
     };
     let t = Arc::new(t);
     Ok(timing_memo().lock().unwrap().entry(key).or_insert(t).clone())
+}
+
+/// A frozen `river_stems` entry (`arrangers_oehlen_found._load_river_stems`): the stem count per
+/// tile, and per (tile, rank) (GRWL segment, channel width in metres, points in metres).
+pub struct RiverStems {
+    pub n: HashMap<String, i64>,
+    pub stems: HashMap<(String, i64), (i64, f64, Vec<Pt>)>,
+}
+
+type StemMemo = Mutex<HashMap<String, Arc<RiverStems>>>;
+
+fn stem_memo() -> &'static StemMemo {
+    static M: OnceLock<StemMemo> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// `ctx.use("river_stems", id)`: through the policy gate, memoised per pinned hash.
+pub fn load_river_stems(lib: &FrozenLibrary, name: &str) -> Result<Arc<RiverStems>, String> {
+    let e = lib.entry("river_stems", name)?;
+    lib.check_generate(&e)?;
+    let key = format!("{}|{name}|{}", lib.root.display(), lib.hash_of("river_stems", name).unwrap_or_default());
+    if let Some(t) = stem_memo().lock().unwrap().get(&key) {
+        return Ok(t.clone());
+    }
+    let folder = lib.folder("river_stems", name);
+    let z = read_npz(&folder.join(e["files"]["stems"].as_str().ok_or("entry: files.stems")?))?;
+    let meta = &e["stems"];
+    let n = meta["n_stems"].as_object().ok_or("entry: stems.n_stems")?.iter()
+        .map(|(t, k)| (t.clone(), k.as_i64().unwrap_or(0))).collect();
+    let mut stems = HashMap::new();
+    for s in meta["frozen"].as_array().ok_or("entry: stems.frozen")? {
+        let a = z.get(s["array"].as_str().unwrap_or("")).ok_or("river_stems: a missing array")?;
+        let pts = a.data.chunks(2).map(|c| (c[0], c[1])).collect();
+        stems.insert((s["tile"].as_str().unwrap_or("").to_string(), s["rank"].as_i64().unwrap_or(0)),
+                     (s["segment"].as_i64().unwrap_or(0), s["channel_w_m"].as_f64().unwrap_or(0.0), pts));
+    }
+    let t = Arc::new(RiverStems { n, stems });
+    Ok(stem_memo().lock().unwrap().entry(key).or_insert(t).clone())
 }

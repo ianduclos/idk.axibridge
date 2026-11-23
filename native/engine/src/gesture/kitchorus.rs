@@ -37,7 +37,7 @@ fn sin(x: f64) -> f64 {
 }
 
 fn ink(points: Vec<Pt>, pen: f64, closed: bool, filled: bool) -> Ink {
-    Ink { points, closed, filled, pen, part: 0, role: None }
+    Ink { points, closed, filled, pen, part: 0, role: None, name: None }
 }
 
 // ---------------------------------------------------------------------------

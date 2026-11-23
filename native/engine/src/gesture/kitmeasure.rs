@@ -1013,9 +1013,6 @@ pub fn unported_params(id: &str, spec: &Map<String, Value>) -> Option<String> {
             if layout == "wrap" {
                 return Some("kit modulator measure_pair layout \"wrap\"".into());
             }
-            if spec.get("drawn_by").is_some_and(|v| !v.is_null()) {
-                return Some("kit modulator measure_pair drawn_by (grammar.restyle)".into());
-            }
             None
         }
         _ => None,
@@ -1071,9 +1068,7 @@ pub fn measure_pair(ctx: &Ctx, sp: &Map<String, Value>, marks: Vec<Mark>) -> Res
     };
     let idx = if ss.is_empty() { Vec::new() } else { index_on_drawing(&m, &ss, &labs, f(sp, "index_h"), 1.6) };
     let polys: Vec<Poly> = polys.into_iter().filter(|p| p.len() >= 2).collect();
-    if !sp["drawn_by"].is_null() {
-        return Err("measure_pair drawn_by is not ported".into());
-    }
+    let polys = super::kitdrawn::drawn_by(ctx, sp, polys, label_h, true)?;
     let mut out = drawing;
     out.extend(new_marks(polys, &tmpl, "chart", part));
     out.extend(new_marks(idx, &tmpl, "index", part));
@@ -1336,7 +1331,7 @@ pub fn measure_wire(r: &Map<String, Value>, marks: &[&Mark]) -> Vec<Ink> {
         let closed = n >= 4 && allclose9(m.points[0], m.points[n - 1]);
         // engine.role_of: meta measure_role when the app knows it, else the voice id's
         let known = ["chart", "index", "answer", "shadow", "rechain"].contains(&role);
-        Ink { points: m.points.clone(), closed, filled: false, pen: pw, part: 0, role: if known { m.meta.mrole } else { m.meta.vrole } }
+        Ink { points: m.points.clone(), closed, filled: false, pen: pw, part: 0, role: if known { m.meta.mrole } else { m.meta.vrole }, name: None }
     }).collect()
 }
 

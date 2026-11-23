@@ -262,7 +262,7 @@ pub fn nib(r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<Ink>, String> 
             }
             let closed = p.len() >= 4 && allclose9(p[0], p[p.len() - 1]);
             let filled = closed && outline.get_or_insert_with(|| kitpen::Outline::new(&parts.g, pen)).on_outline(&p);
-            out.push(Ink { points: p, closed, filled, pen, part: 0, role: m.meta.vrole });
+            out.push(Ink { points: p, closed, filled, pen, part: 0, role: m.meta.vrole, name: None });
         }
         kitpen::tick("closed / on_outline", t0);
         Ok(out)

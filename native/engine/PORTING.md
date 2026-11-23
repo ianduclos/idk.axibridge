@@ -828,6 +828,16 @@ numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in
     hash set (`random_bounded_uint64(0, j)`, Lemire), then `_shuffle_int` with the same bounded
     draws; `Generator.shuffle` of a list uses `random_interval` (masked rejection) like
     `permutation` (`nprandom::choice_noreplace`, `shuffle`; both in `--rng`).
+49. **scipy's `erfc` is Cephes' with FMA-contracted `polevl` / `p1evl`** (60,801 of 60,801;
+    `clothoid::erfc`). `np.exp` and `x ** 3` of float64 arrays are libm.
+50. **`np.einsum("ij,ij->j", H, H)`**: 2+ columns, a fused fold down the rows from 0; one column, numpy's
+    NEON output-stride-0 kernel (2 lanes, blocks of 8 accumulated last pair first, then lane 0 + lane 1).
+    `A.T @ A` of one buffer is `dsyrk` (upper copied down), `A.T @ y` a row-major `dgemv`
+    (`accel::gram`, `matvec_t`; `clothoid::einsum_colsq`).
+51. **Never call `f64::cos` and `f64::sin` on the same argument**: LLVM may merge them into
+    `__sincos_stret` (rule 2); use `pyfloat::cos` / `sin`. `integrate_kappa` missed 22 of 1,002 fits by it.
+52. **`np.percentile` of a float32 array stays float32** (`q / float32(100)`, `(n - 1) * q`, the lerp):
+    `npmath::percentile_f32`. A numpy float64 scalar `** 2` is libm `pow`, as Python's.
 
 **Fast mode only** (`Exactness::Fast`):
 

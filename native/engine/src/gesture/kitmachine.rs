@@ -195,7 +195,7 @@ fn g_compass(p: &[Pt], rng: &mut Rng, unit: f64, o: &Opts) -> Vec<Pt> {
     let off = rng.uniform(0.0, 2.0 * PI / k as f64);
     let dirs: Vec<f64> = (0..k).flat_map(|i| {
         let h = off + 2.0 * PI * i as f64 / k as f64;
-        [h.cos(), h.sin()]
+        [pyfloat::cos(h), pyfloat::sin(h)]
     }).collect();
     let d = unit / 10.0;
     let t = resample(p, d);
@@ -815,6 +815,7 @@ pub fn annotate(ctx: &Ctx, sp: &Map<String, Value>, marks: Vec<Mark>) -> Result<
         let polys = draw_chart(chart, &refs, cbox, rows, label_h);
         (drawing, polys)
     };
+    let polys = super::kitdrawn::drawn_by(ctx, sp, polys, label_h, false)?;
     let kind = if layout == "shadow" { format!("shadow:{chart}") } else { chart.to_string() };
     let part = marks[0].part;
     let mut out = drawing;
@@ -822,11 +823,45 @@ pub fn annotate(ctx: &Ctx, sp: &Map<String, Value>, marks: Vec<Mark>) -> Result<
     Ok(out)
 }
 
-/// A machine-family spec this file does not run.
-pub fn unported_params(id: &str, spec: &Map<String, Value>) -> Option<String> {
-    if id == "annotate" && spec.get("drawn_by").is_some_and(|v| !v.is_null()) {
-        return Some("kit modulator annotate drawn_by (grammar.restyle)".into());
+/// The `diagram` voice: the measurement of a drift line (optionally handed over to machines), drawn
+/// as a chart in the part's box (or an `aspect` box centred in it), optionally by a hand.
+pub fn diagram(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
+    let f = |k: &str| v[k].as_f64().unwrap();
+    let hands: Vec<&str> = v["hands"].as_array().unwrap().iter().map(|h| h.as_str().unwrap()).collect();
+    let gseed = match v.get("of_part").and_then(Value::as_i64) {
+        Some(o) => ctx.sheet_seed + o,
+        None => ctx.seed,
+    };
+    let gctx = Ctx { frame: ctx.frame, sheet_seed: ctx.sheet_seed, box_: ctx.box_, seed: gseed, stage: ctx.stage.clone(),
+                     module: ctx.module.clone(), lib: ctx.lib };
+    let mut m = super::kitmods::raw_drift(&gctx, &hands, f("length"), v["joins"].as_str() == Some("chain"))?;
+    let grammars: Vec<&str> = ["machine_a", "machine_b"].iter().map(|k| v[*k].as_str().unwrap()).filter(|g| *g != "none").collect();
+    if !grammars.is_empty() && f("share") > 0.0 {
+        let p = &m.points;
+        let diag = kitmeasure::ptp(p.iter().map(|q| q.0)).hypot(kitmeasure::ptp(p.iter().map(|q| q.1)));
+        let mut rng = ctx.rng(&[Tag::Str("handover")]);
+        let iv = choose_stretches(&m, &mut rng, f("share"), 0.06 * kitnib::length(&m.points), "seams");
+        let o = Opts { k: 5, angle: 72.0, rules: "L=LSR,R=RRS,S=SL".into(), depth: 2, overshoot: 0.25 };
+        m = hand_over(&m, &iv, &grammars, &mut rng, 0.02 * diag, &o)?;
     }
+    let mut bx = ctx.box_;
+    if let Some(aspect) = v.get("aspect").and_then(Value::as_f64) {
+        let [x0, y0, w, h] = bx;
+        let (w2, h2) = if w / h < aspect { (w, w / aspect) } else { (h * aspect, h) };
+        bx = [x0 + (w - w2) / 2.0, y0 + (h - h2) / 2.0, w2, h2];
+    }
+    let chart = v["chart"].as_str().unwrap();
+    let polys = draw_chart(chart, &[&m], bx, v["rows"].as_i64().unwrap(), f("label_h"));
+    let polys = super::kitdrawn::drawn_by(ctx, v, polys, f("label_h"), false)?;
+    let mut out = chart_marks(polys, &[], chart, 0);
+    for mk in &mut out {
+        mk.meta.vrole = None;
+    }
+    Ok(out)
+}
+
+/// A machine-family spec this file does not run.
+pub fn unported_params(_id: &str, _spec: &Map<String, Value>) -> Option<String> {
     None
 }
 

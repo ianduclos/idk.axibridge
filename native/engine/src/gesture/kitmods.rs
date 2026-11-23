@@ -176,6 +176,17 @@ fn drift_marks(ctx: &Ctx, dl: handdrift::DriftLine, tokens: bool, hands: &[&str]
     ms
 }
 
+/// `Mark(*grow(ctx, hands, length=, blend="mixture", joins=, plateau=0.12))`: the raw drift line in px
+/// (no fit), its voice channel and meta voices (the `diagram` voice's measured line).
+pub fn raw_drift(ctx: &Ctx, hands: &[&str], length: f64, chain: bool) -> Result<Mark, String> {
+    let dl = grow(ctx, hands, length, false, chain, 0.12)?;
+    let vc = voice_channel(&dl);
+    let mut m = Mark::new(dl.points);
+    m.ch.insert("voice".into(), vc);
+    m.meta.voices = Some(Arc::new(hands.iter().map(|h| h.to_string()).collect()));
+    Ok(m)
+}
+
 /// A registered voice's marks, fitted into `ctx.box_`.
 pub fn voice(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
     match s(v, "id") {
@@ -191,6 +202,9 @@ pub fn voice(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
         }
         "belt" => belt(ctx, v),
         "dance" => super::kitcorpus::dance(ctx, v),
+        "diagram" => super::kitmachine::diagram(ctx, v),
+        "river_zoom" => super::kitrzoom::river_zoom(ctx, v),
+        "revisit_glyph" => super::kitrevisit::revisit_glyph(ctx, v),
         "trail_brood" => trail_brood(ctx, v),
         other => Err(format!("kit voice {other:?} is not ported")),
     }
@@ -340,7 +354,7 @@ pub fn render(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<
         "wire" => {
             let pen = f(r, "pen");
             Ok(marks.iter().filter(|m| m.points.len() >= 2)
-                .map(|m| Ink { points: m.points.clone(), closed: false, filled: false, pen, part: 0, role: m.meta.vrole }).collect())
+                .map(|m| Ink { points: m.points.clone(), closed: false, filled: false, pen, part: 0, role: m.meta.vrole, name: None }).collect())
         }
         "trail_gallery" => trail_gallery(ctx, r, marks),
         "nib" => super::kitnib::nib(r, marks),
@@ -349,6 +363,7 @@ pub fn render(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<
         "restate" => super::kitchorus::restate(ctx, r, marks),
         "dev_beads" => super::kitchorus::dev_beads(ctx, r, marks),
         "measure_wire" => Ok(super::kitmeasure::measure_wire(r, marks)),
+        "revisit_nib" => super::kitrevisit::revisit_nib(r, marks),
         other => Err(format!("kit renderer {other:?} is not ported")),
     }
 }
@@ -458,7 +473,7 @@ pub fn solid(g: &Geom, pen: f64, pitch: f64) -> Result<Vec<(Vec<Pt>, bool, bool)
 fn trail_gallery(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<Ink>, String> {
     let (pen, w0, w1, grow, chamber, ramp) = (f(r, "pen"), f(r, "w0"), f(r, "w1"), f(r, "grow"), f(r, "chamber"), f(r, "ramp"));
     let (fill, solid_from, frass, mother_w, pitch) = (s(r, "fill"), f(r, "solid_from"), s(r, "frass"), f(r, "mother_w"), f(r, "pitch"));
-    let ink = |points: Vec<Pt>, closed: bool, filled: bool| Ink { points, closed, filled, pen, part: 0, role: None };
+    let ink = |points: Vec<Pt>, closed: bool, filled: bool| Ink { points, closed, filled, pen, part: 0, role: None, name: None };
     // each mark is inked on its own (its frass stream is tagged by its index): in parallel, in order
     let per: Vec<Result<Vec<Ink>, String>> = marks.par_iter().enumerate().map(|(mi, m)| {
     let mut out = Vec::new();

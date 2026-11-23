@@ -18,7 +18,7 @@ use crate::geom::Pt;
 use crate::pyfloat;
 
 use super::accel;
-use super::kit::{Ctx, Mark};
+use super::kit::{Ctx, Mark, Tag};
 use super::kitmeasure::{self as mp, Anchor, Measured, Poly, Specimen};
 use super::kitmods;
 use super::kitnib::{self, arclength};
@@ -1320,9 +1320,7 @@ fn chain_mark(mpl: &MPlus, ch: &Chain, tmpl: &[String], part: usize, measure: bo
 
 /// A measure_next spec this file does not run.
 pub fn unported_params(id: &str, spec: &Map<String, Value>) -> Option<String> {
-    if id == "measure_next" && spec.get("drawn_by").is_some_and(|v| !v.is_null()) {
-        return Some("kit modulator measure_next drawn_by (grammar.restyle)".into());
-    }
+    let _ = (id, spec);
     None
 }
 
@@ -1330,9 +1328,6 @@ pub fn unported_params(id: &str, spec: &Map<String, Value>) -> Option<String> {
 pub fn measure_next(ctx: &Ctx, sp_: &Map<String, Value>, marks: Vec<Mark>) -> Result<Vec<Mark>, String> {
     if live_of(&marks).is_empty() {
         return Ok(marks);
-    }
-    if !sp_["drawn_by"].is_null() {
-        return Err("measure_next drawn_by is not ported".into());
     }
     let tmpl = mp::template(&marks);
     let part = marks[0].part;
@@ -1423,6 +1418,25 @@ pub fn measure_next(ctx: &Ctx, sp_: &Map<String, Value>, marks: Vec<Mark>) -> Re
         } else {
             let vals: Vec<f64> = sp.iter().map(|t| if hist == "length" { t.length } else { pyfloat::degrees(t.turn) }).collect();
             pr.extend(plate_hist(&vals, &labels, hb, hist, s(sp_, "hist_style"), label_h));
+        }
+    }
+    // _hand_roles: the lines whose role is not kept straight, redrawn through the hand
+    if let Some(hand) = sp_["drawn_by"].as_str().filter(|h| !h.is_empty()) {
+        let ks: &[Role] = match s(sp_, "straight") {
+            "rules+labels" => &[Role::Rule, Role::Label],
+            "labels" => &[Role::Label],
+            "rules+labels+specimens" => &[Role::Rule, Role::Label, Role::Specimen],
+            _ => &[],
+        };
+        let idx: Vec<usize> = (0..pr.len()).filter(|&i| !ks.contains(&pr[i].1) && pr[i].0.len() >= 2).collect();
+        if !idx.is_empty() {
+            let g = ctx.use_hand(hand)?;
+            let mut rng = ctx.rng(&[Tag::Str("drawn_by"), Tag::Str(hand)]);
+            let red = super::kitdrawn::hand_drawn(idx.iter().map(|&i| pr[i].0.clone()).collect(), &g, &mut rng, f(sp_, "amount"),
+                                                  f(sp_, "keep"), None)?;
+            for (i, q) in idx.into_iter().zip(red) {
+                pr[i].0 = q;
+            }
         }
     }
     let mut out: Vec<Mark> = Vec::new();
