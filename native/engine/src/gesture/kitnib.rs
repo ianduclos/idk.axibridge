@@ -145,6 +145,7 @@ pub fn modulate(ctx: &Ctx, spec: &Map<String, Value>, marks: Vec<Mark>) -> Resul
         "measure_next_rechain" => super::kitnext::measure_next_rechain(ctx, spec, marks),
         "handover" => super::kitmachine::handover(ctx, spec, marks),
         "annotate" => super::kitmachine::annotate(ctx, spec, marks),
+        "place" if super::kit::synthesis_kit() => super::synth::place(ctx, spec, marks),
         other => Err(format!("kit modulator {other:?} is not ported")),
     }
 }

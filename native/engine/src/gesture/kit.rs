@@ -80,18 +80,7 @@ fn registry() -> &'static Registry {
         for (kind, mods) in v.as_object().expect("kit specs: an object") {
             let mut list = Vec::new();
             for m in mods.as_array().expect("kit specs: a list per kind") {
-                let params = m["params"].as_array().unwrap().iter().map(|p| PSpec {
-                    name: p["name"].as_str().unwrap().to_string(),
-                    ty: p["type"].as_str().unwrap().to_string(),
-                    default: p["default"].clone(),
-                    min: p.get("min").and_then(Value::as_f64),
-                    max: p.get("max").and_then(Value::as_f64),
-                    choices: p.get("choices").and_then(Value::as_array).cloned(),
-                    kind: p.get("kind").and_then(Value::as_str).map(str::to_string),
-                    min_len: p.get("min_len").and_then(Value::as_i64),
-                    max_len: p.get("max_len").and_then(Value::as_i64),
-                    optional: p.get("optional").and_then(Value::as_bool).unwrap_or(false),
-                }).collect();
+                let params = m["params"].as_array().unwrap().iter().map(parse_pspec).collect();
                 list.push(MSpec { kind: kind.clone(), id: m["id"].as_str().unwrap().to_string(), params });
             }
             by_kind.insert(kind.clone(), list);
@@ -100,15 +89,58 @@ fn registry() -> &'static Registry {
     })
 }
 
+/// One param spec from `kit.describe()`'s JSON (`data/kit_specs.json`, `data/syn_specs.json`).
+pub fn parse_pspec(p: &Value) -> PSpec {
+    PSpec {
+        name: p["name"].as_str().unwrap().to_string(),
+        ty: p["type"].as_str().unwrap().to_string(),
+        default: p["default"].clone(),
+        min: p.get("min").and_then(Value::as_f64),
+        max: p.get("max").and_then(Value::as_f64),
+        choices: p.get("choices").and_then(Value::as_array).cloned(),
+        kind: p.get("kind").and_then(Value::as_str).map(str::to_string),
+        min_len: p.get("min_len").and_then(Value::as_i64),
+        max_len: p.get("max_len").and_then(Value::as_i64),
+        optional: p.get("optional").and_then(Value::as_bool).unwrap_or(false),
+    }
+}
+
 /// `core.get(kind, id)`.
 pub fn module(kind: &str, id: &str) -> Result<&'static MSpec, String> {
     let r = registry();
     let list = r.by_kind.get(kind).ok_or_else(|| format!("unknown module kind {kind:?}"))?;
-    list.iter().find(|m| m.id == id).ok_or_else(|| {
-        let mut ids: Vec<&str> = list.iter().map(|m| m.id.as_str()).collect();
+    let syn = if synthesis_kit() { super::synth::kit_modules(kind) } else { &[] };
+    list.iter().chain(syn.iter()).find(|m| m.id == id).ok_or_else(|| {
+        let mut ids: Vec<&str> = list.iter().chain(syn.iter()).map(|m| m.id.as_str()).collect();
         ids.sort();
         format!("unknown {kind} {id:?}; registered: {ids:?}")
     })
+}
+
+thread_local! {
+    static SYN_KIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread is playing a Synthesis score: the Synthesis kit registers a few modules the
+/// Gesture Studies kit does not (`data/syn_specs.json`), and [`module`] finds them only then.
+pub fn synthesis_kit() -> bool {
+    SYN_KIT.with(|c| c.get())
+}
+
+/// While alive, [`module`] resolves ids as the Synthesis kit does (`synth.rs`).
+pub struct SynthesisKit(bool);
+
+impl SynthesisKit {
+    pub fn enter() -> SynthesisKit {
+        SynthesisKit(SYN_KIT.with(|c| c.replace(true)))
+    }
+}
+
+impl Drop for SynthesisKit {
+    fn drop(&mut self) {
+        let was = self.0;
+        SYN_KIT.with(|c| c.set(was));
+    }
 }
 
 impl MSpec {
@@ -254,7 +286,7 @@ impl PSpec {
 }
 
 /// `_module_spec(kind, spec, where, library)`.
-fn module_spec(kind: &str, spec: &Value, wh: &str, lib: &FrozenLibrary) -> Result<Value, String> {
+pub fn module_spec(kind: &str, spec: &Value, wh: &str, lib: &FrozenLibrary) -> Result<Value, String> {
     let owned;
     let spec = match spec {
         Value::String(s) => {
@@ -402,7 +434,8 @@ fn truthy(v: &Value) -> bool {
 /// a recipe whose shape is wrong passes here and is refused by [`validate`].
 pub fn unported(recipe: &Value) -> Option<String> {
     let r = recipe.as_object()?;
-    let ported = |kind: &str, id: &str| PORTED.iter().any(|(k, ids)| *k == kind && ids.contains(&id));
+    let ported = |kind: &str, id: &str| PORTED.iter().any(|(k, ids)| *k == kind && ids.contains(&id))
+        || (synthesis_kit() && super::synth::PORTED_MODULES.contains(&(kind, id)));
     let id_of = |v: &Value| -> Option<String> {
         match v {
             Value::String(s) => Some(s.clone()),
@@ -547,6 +580,9 @@ pub struct Meta {
     pub nib_style: Option<&'static str>,
     pub voice_ink: Option<&'static str>,
     pub swell: Option<Arc<Map<String, Value>>>,
+    /// a Synthesis score's meta on the mark (`_synth._tag`: layer, score_layer, part, of_role, colour,
+    /// pen_mm, mid, mid_s0, own_pen, and what relations write), as JSON; None outside a score
+    pub syn: Option<Arc<Map<String, Value>>>,
 }
 
 /// `core.DEFAULT_CHANNELS`.
@@ -879,6 +915,12 @@ fn grid(ctx: &Ctx, parts: &[Part], arr: &Map<String, Value>) -> Result<Vec<Mark>
 
 /// `core.run(recipe, library=lib)` on a validated recipe: the sheet's inks, in renderer order.
 pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, String> {
+    Ok(run_sheet(rec, lib)?.1)
+}
+
+/// `core.run(recipe, library=lib)` on a validated recipe: the sheet's marks (the arranger's, in its
+/// order) and inks (in renderer order).
+pub fn run_sheet(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<(Vec<Mark>, Vec<Ink>), String> {
     let frame = rec["frame"].as_array().unwrap();
     let (w, h) = (frame[0].as_f64().unwrap(), frame[1].as_f64().unwrap());
     let seed = rec["seed"].as_i64().unwrap();
@@ -934,7 +976,7 @@ pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, St
         let out = super::kitmods::render(&ctx, r, &mine)?;
         inks.extend(out.into_iter().map(|k| Ink { part: i, ..k }));
     }
-    Ok(inks)
+    Ok((marks, inks))
 }
 
 #[cfg(test)]

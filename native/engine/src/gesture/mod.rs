@@ -54,6 +54,8 @@ pub mod prosody;
 pub mod regime;
 pub mod scipy;
 pub mod study;
+pub mod synrel;
+pub mod synth;
 
 use serde_json::{Map, Value};
 

@@ -1,0 +1,479 @@
+"""Synthesis parity: the Rust player (`src/gesture/synth.rs`, `synrel*.rs`) against the Python bench.
+
+    .venv/bin/python native/engine/parity/rssyn.py              # every case
+    .venv/bin/python native/engine/parity/rssyn.py --quick      # a few cases
+    .venv/bin/python native/engine/parity/rssyn.py -v           # one line per case
+    .venv/bin/python native/engine/parity/rssyn.py --only TEXT  # the cases whose label contains TEXT
+    .venv/bin/python native/engine/parity/rssyn.py --group NAME # one group: fixtures, sealed, aware, score, pins, raise, listen, ccolour, writers
+    .venv/bin/python native/engine/parity/rssyn.py --gfast      # Gesture Studies' fast mode ON in the engine (the default the app runs)
+
+The Python side is what the bench and a kept layer run: `SynthesisSource().generate(SynthesisParams(**p))`
+with its `preview_styles` and `preview_extra`, every cache cleared first (the executor's per-layer cache
+changes `cache_hits`, never a line). The Rust side is `synth::generate` through `target/release/synth-run`,
+coordinates crossing as raw little-endian f64. A case passes when the document is identical (layers, ids,
+names, colours, frame, `source`, paths, `filled`, every coordinate as IEEE-754 bits), the style runs are
+equal, the extra is equal less its timing (`seconds`), and the normalised score Rust validated equals
+Python's. A case where Python raises must fail in Rust too; a case Rust answers "not ported" is counted
+and not compared (the door draws it), unless its label says it must draw.
+
+The harness pins `AXENGINE_GFAST=0` (`common.py`): bit-identity is the exact path's. `--gfast` runs the
+engine in the fast mode and reports per case whether it is still identical and, if not, how far it moved.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import random
+import struct
+import subprocess
+import sys
+import time
+
+import common  # noqa: F401  (AXIBRIDGE_CONFIG_DIR, sys.path; before any axibridge import)
+
+import numpy as np
+
+BIN = common.ENGINE / "target" / "release" / "synth-run"
+FIXTURES = common.REPO / "tests" / "fixtures" / "synthesis"
+FRAME = [250.0, 175.0]
+
+#: cases whose drawing parts from Python's for a recorded reason: reported KNOWN, not FAIL
+KNOWN_DIVERGENT: dict[str, str] = {}
+
+
+def build() -> None:
+    subprocess.run(["cargo", "build", "--release", "--bin", "synth-run"], cwd=common.ENGINE, check=True,
+                   env={**os.environ, "PATH": "/opt/homebrew/opt/rustup/bin:" + os.environ["PATH"]})
+
+
+# ---------------------------------------------------------------------------
+# cases
+# ---------------------------------------------------------------------------
+
+def fixture(name: str) -> dict:
+    return json.loads((FIXTURES / f"{name}.json").read_text())["score"]
+
+
+def sealed_score(study_id: str, seed: int | None) -> dict:
+    from axibridge.synthesis_api import _sealed_score
+    return _sealed_score(study_id, seed)
+
+
+def hand(h: str, **kw) -> dict:
+    return {"voice": {"id": "hand", "hand": h, **kw}}
+
+
+def lines_layer(lid, lines, **kw) -> dict:
+    return {"id": lid, "role": kw.pop("role", "line"), "pen": kw.pop("pen", "black"), "lines": lines, **kw}
+
+
+def wavy(rnd: random.Random, n=3, frame=FRAME) -> list:
+    W, H = frame
+    out = []
+    for _ in range(n):
+        x0, y0 = rnd.uniform(10, W - 10), rnd.uniform(10, H - 10)
+        a = rnd.uniform(0, 2 * np.pi)
+        pts = []
+        L = rnd.uniform(60, 220)
+        k = rnd.uniform(0.02, 0.12)
+        for i in range(int(L / 1.5)):
+            s = i * 1.5
+            a2 = a + 0.8 * np.sin(k * s + rnd.random())
+            x0 += 1.5 * np.cos(a2)
+            y0 += 1.5 * np.sin(a2)
+            pts.append([round(min(max(x0, 1), W - 1), 3), round(min(max(y0, 1), H - 1), 3)])
+        out.append(pts)
+    return out
+
+
+AWARE = ["crossing", "sympathy", "hesitate", "accompany", "make_room", "cross", "yield"]
+
+
+def aware_cases(quick: bool) -> list[tuple[str, dict]]:
+    out = []
+    rnd = random.Random(16)
+    hands = ["matisse", "hokusai", "trail_miner", "ingres", "river_bend", "shikasta", "lichtenberg"]
+    for i in range(3 if quick else 12):
+        h1, h2, h3 = rnd.sample(hands, 3)
+        kinds = rnd.sample(AWARE, rnd.randint(1, 4))
+        score = {"version": 2, "frame": FRAME, "seed": rnd.randrange(1, 99999), "label": f"aware {i}",
+                 "layers": [{"id": "A", "role": "speaker", "pen": rnd.choice(["black", "red", "blue"]), "part": hand(h1)},
+                            {"id": "B", "role": "listener", "pen": rnd.choice(["black", "orange", "cyan"]), "part": hand(h2)},
+                            lines_layer("C", wavy(rnd, rnd.randint(1, 4)), pen="green"),
+                            {"id": "D", "role": "line", "pen": "purple", "part": hand(h3)}],
+                 "relations": [{"id": f"R{j}", "kind": k, "src": "*", "dst": "*"} for j, k in enumerate(kinds)]}
+        out.append((f"aware random {i} {'+'.join(kinds)}", {"score": score}))
+    base = {"version": 2, "frame": FRAME, "seed": 4242, "label": "two lines",
+            "layers": [{"id": "A", "role": "speaker", "pen": "black", "part": hand("matisse")},
+                       {"id": "B", "role": "listener", "pen": "red", "part": hand("hokusai")}],
+            "relations": []}
+
+    def rel(label, kind, params=None, **kw):
+        s = copy.deepcopy(base)
+        s["relations"] = [{"id": "X", "kind": kind, "src": "A", "dst": "B", **({"params": params} if params else {}), **kw}]
+        out.append((label, {"score": s}))
+
+    for k in AWARE:
+        rel(f"aware {k} defaults", k)
+    for b in ("later", "dst", "src", "shorter"):
+        rel(f"sympathy bends {b}", "sympathy", {"bends": b, "gain": 2.0, "reach": 8.0})
+    rel("sympathy reach 20 sigma 10", "sympathy", {"reach": 20.0, "sigma": 10.0, "smooth": 3.0})
+    rel("crossing all gap_under", "crossing", {"weights": {"gap_under": 1.0}})
+    rel("crossing all gap_over", "crossing", {"weights": {"gap_over": 1.0}})
+    rel("crossing all stop", "crossing", {"weights": {"stop": 1.0}, "stop_max": 200.0, "min_left": 2.0})
+    rel("crossing all sympathy", "crossing", {"weights": {"sympathy": 1.0}, "lean": 4.0, "reach": 10.0})
+    rel("crossing streak 0.95 jitter 0.9", "crossing", {"streak": 0.95, "jitter": 0.9})
+    rel("crossing pen_from marks", "crossing", {"pen_from": "marks", "w_gap_over": 1.0})
+    rel("crossing tangle 0 min_dash 0", "crossing", {"tangle": 0.0, "min_dash": 0.0, "min_piece": 0.2})
+    rel("crossing min_sep 10", "crossing", {"min_sep": 10.0})
+    rel("crossing budget 3", "crossing", budget=3)
+    rel("crossing budget 0", "crossing", budget=0)
+    rel("crossing p 0.5", "crossing", p=0.5)
+    rel("crossing own seed", "crossing", seed=77)
+    rel("yield gap 3 pen 1", "yield", {"gap": 3.0, "pen": 1.0})
+    rel("cross min_sep 5", "cross", {"min_sep": 5.0})
+    rel("hesitate amp 1.5 wave 0.4", "hesitate", {"amp": 1.5, "wave": 0.4, "reach": 15.0})
+    rel("hesitate before 0 after 0", "hesitate", {"before": 0.0, "after": 0.0, "reach": 8.0})
+    rel("accompany reach 20 chance 1", "accompany", {"reach": 20.0, "chance": 1.0, "angle": 60.0, "hold": 80.0})
+    rel("make_room room 10 strength 1", "make_room", {"room": 10.0, "strength": 1.0, "clear": 0.5})
+    rel("make_room join 0", "make_room", {"room": 8.0, "join": 0.0})
+    # budget groups, filters, wildcards
+    s = copy.deepcopy(base)
+    s["layers"].append({"id": "C", "role": "found", "pen": "blue", "part": hand("trail_miner")})
+    s["layers"].append({"id": "U", "role": "unseen", "lines": wavy(random.Random(3), 2)})
+    s["layers"].append({"id": "E", "role": "made", "pen": "magenta", "part": hand("ingres")})
+    s["budget_groups"] = {"g": 4}
+    s["relations"] = [{"id": "R0", "kind": "crossing", "src": "*", "dst": "*", "budget_group": "g"},
+                      {"id": "R1", "kind": "crossing", "src": "*", "dst": "E", "budget_group": "g", "budget": 2},
+                      {"id": "R2", "kind": "sympathy", "src": "*", "dst": "*", "except": ["C"]},
+                      {"id": "R3", "kind": "hesitate", "src": "U", "dst": "*", "dst_roles": ["made", "listener"]},
+                      {"id": "R4", "kind": "make_room", "src": "*", "dst": "*", "src_not_roles": ["found"]},
+                      {"id": "R5", "kind": "accompany", "src": "A", "dst": "*", "p": 0.7}]
+    out.append(("score groups filters unseen", {"score": s}))
+    for show_layer in ("A", "E"):
+        out.append((f"score show layer {show_layer}", {"score": s, "show": "layer", "layer": show_layer}))
+    return out
+
+
+def score_cases(quick: bool) -> list[tuple[str, dict]]:
+    out = []
+    rnd = random.Random(5)
+    s = {"version": 2, "frame": [200.0, 150.0], "seed": 9, "margin": 12.0, "label": "regions",
+         "renderer": {"id": "wire", "pen": 0.6},
+         "base": {"lines": wavy(rnd, 2, (200.0, 150.0))},
+         "layers": [{"id": "A", "role": "speaker", "pen": "black", "region": [10, 10, 90, 60], "part": hand("matisse")},
+                    {"id": "B", "role": "listener", "pen": "red", "region": [100, 70, 90, 70], "seed": 1234,
+                     "part": {**hand("hokusai"), "renderer": {"id": "wire", "pen": 1.2}}},
+                    lines_layer("L", wavy(rnd, 2, (200.0, 150.0)), pen="blue", renderer={"id": "wire", "pen": 0.25})],
+         "relations": [{"id": "B1", "kind": "crossing", "src": "base", "dst": "*"},
+                       {"id": "B2", "kind": "sympathy", "src": "*", "dst": "L"}]}
+    out.append(("score base regions renderers", {"score": s}))
+    out.append(("score default (no params)", {}))
+    out.append(("score default score", {"score": {"version": 2, "frame": [250.0, 175.0], "seed": 16001, "label": "one line",
+                                                    "layers": [{"id": "L0", "role": "speaker", "pen": "black", "label": "matisse speaks",
+                                                                "part": {"voice": {"id": "hand", "hand": "matisse"}}}],
+                                                    "relations": []}}))
+    for sd in ([1, 77, 31337] if quick else [1, 77, 31337, 2**31 - 1, 0]):
+        out.append((f"score seed {sd}", {"score": {"version": 2, "seed": sd, "layers": [{"id": "A", "part": hand("ingres")},
+                                                                                      {"id": "B", "part": hand("matisse")}],
+                                                    "relations": [{"id": "X", "kind": "crossing"}]}}))
+    # nib, swell and other kit renderers on a layer
+    for r in ({"id": "nib"}, {"id": "nib", "style": "broad"}, {"id": "swell"}, {"id": "restate"}, {"id": "dev_beads"}):
+        out.append((f"score renderer {r['id']} {r.get('style', '')}", {"score": {
+            "version": 2, "seed": 3, "layers": [{"id": "A", "part": {**hand("matisse"), "renderer": r}},
+                                                {"id": "B", "pen": "red", "part": hand("hokusai")}],
+            "relations": [{"id": "X", "kind": "crossing", "src": "A", "dst": "B"}]}}))
+    # the place modulator (listen writer's speakers)
+    for i, pl in enumerate([{"id": "place"}, {"id": "place", "centre": [120, 80], "align": 30, "tilt": 12.5},
+                            {"id": "place", "turn_by": "absolute", "align": 90, "box": [20, 20, 120, 100], "margin": 3},
+                            {"id": "place", "longest": False, "step": 0.0, "margin": 40},
+                            {"id": "place", "step": 2.5, "centre": [10, 10]}]):
+        out.append((f"score place {i}", {"score": {
+            "version": 2, "seed": 11 + i, "layers": [{"id": "A", "part": {**hand("hokusai"), "modulators": [pl]}},
+                                                     {"id": "B", "pen": "blue", "part": {**hand("matisse"), "modulators": [pl]}}],
+            "relations": [{"id": "X", "kind": "crossing"}, {"id": "Y", "kind": "sympathy"}]}}))
+    return out
+
+
+def pin_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Scores with locked layers, made by Python's own `pin` (the bench's Lock)."""
+    from axibridge.sources._synthesis import engine as EN
+    from axibridge.sources._synthesis import frozen_library as FL
+    lib = FL.FrozenLibrary()
+    out = []
+    s = {"version": 2, "frame": FRAME, "seed": 515, "label": "pins",
+         "layers": [{"id": "A", "role": "speaker", "pen": "black", "part": hand("matisse")},
+                    {"id": "B", "role": "listener", "pen": "red", "part": hand("hokusai")},
+                    {"id": "C", "role": "line", "pen": "blue", "part": hand("trail_miner")}],
+         "relations": [{"id": "X", "kind": "crossing", "src": "*", "dst": "*"},
+                       {"id": "Y", "kind": "make_room", "src": "*", "dst": "*"}]}
+    for ids in (["A"], ["B"], ["A", "C"]):
+        pinned = EN.pin(s, ids, lib=lib)
+        out.append((f"pins {'+'.join(ids)}", {"score": pinned}))
+        ed = copy.deepcopy(pinned)
+        ed["seed"] = 516
+        out.append((f"pins {'+'.join(ids)} new seed", {"score": ed}))
+    return out
+
+
+def sealed_cases(quick: bool) -> list[tuple[str, dict]]:
+    from axibridge.sources._gesture_studies import studies as ST
+    out = []
+    slow = {"shape_atlas", "ledger_straight"}
+    for s in ST.builtin_studies():
+        if s.engine != "kit" or s.id in ("listen", "arch"):
+            continue
+        if quick and s.id not in ("leaf_miner", "morphing_belt", "bold_swell"):
+            continue
+        for seed in ([None] if (quick or s.id in slow) else [None, 7]):
+            out.append((f"sealed {s.id} seed {seed}", {"score": sealed_score(s.id, seed)}))
+    # a sealed layer beside a line, the line crossing it (its marks re-rendered by inner part)
+    sc = sealed_score("leaf_miner", None)
+    sc["layers"] = [{"id": "A", "role": "line", "pen": "red", "part": hand("matisse")}, *sc["layers"]]
+    W, H = sc["frame"]
+    sc["layers"][1]["region"] = [0.2 * W, 0.15 * H, 0.6 * W, 0.7 * H]
+    sc["margin"] = 5.0
+    sc["relations"] = [{"id": "X", "kind": "crossing", "src": "A", "dst": "S", "params": {"weights": {"gap_under": 1.0}}}]
+    out.append(("sealed leaf_miner cut by a line", {"score": sc}))
+    return out
+
+
+def fixture_cases(quick: bool) -> list[tuple[str, dict]]:
+    out = []
+    for f in sorted(FIXTURES.glob("*.json")):
+        out.append((f"fixture {f.stem}", {"score": json.loads(f.read_text())["score"]}))
+    return out
+
+
+def raise_cases(quick: bool) -> list[tuple[str, dict]]:
+    ok = {"version": 2, "seed": 1, "layers": [{"id": "A", "part": hand("matisse")}, {"id": "B", "part": hand("hokusai")}],
+          "relations": [{"id": "X", "kind": "crossing"}]}
+
+    def bad(label, edit, **params):
+        s = copy.deepcopy(ok)
+        edit(s)
+        return (f"raises {label}", {"score": s, **params})
+
+    return [
+        bad("unknown top key", lambda s: s.update(colour=1)),
+        bad("version 1", lambda s: s.update(version=1)),
+        bad("frame 5", lambda s: s.update(frame=[5, 100])),
+        bad("frame 700", lambda s: s.update(frame=[700, 100])),
+        bad("seed float", lambda s: s.update(seed=1.5)),
+        bad("seed negative", lambda s: s.update(seed=-1)),
+        bad("margin big", lambda s: s.update(margin=100)),
+        bad("no layers", lambda s: s.update(layers=[])),
+        bad("duplicate id", lambda s: s["layers"].append({"id": "A", "part": hand("ingres")})),
+        bad("id star", lambda s: s["layers"][0].update(id="*")),
+        bad("two kinds", lambda s: s["layers"][0].update(lines=[[[0, 0], [1, 1]]])),
+        bad("region outside", lambda s: s["layers"][0].update(region=[200, 100, 100, 100])),
+        bad("unknown voice", lambda s: s["layers"][0].update(part={"voice": {"id": "nope"}})),
+        bad("unknown hand", lambda s: s["layers"][0].update(part=hand("nobody"))),
+        bad("unknown relation", lambda s: s["relations"].append({"id": "Y", "kind": "nope"})),
+        bad("relation bad param", lambda s: s["relations"].append({"id": "Y", "kind": "crossing", "params": {"zz": 1}})),
+        bad("relation param bound", lambda s: s["relations"].append({"id": "Y", "kind": "crossing", "params": {"gap": 99}})),
+        bad("relation src missing", lambda s: s["relations"].append({"id": "Y", "kind": "crossing", "src": "Q"})),
+        bad("relation p 2", lambda s: s["relations"].append({"id": "Y", "kind": "crossing", "p": 2})),
+        bad("relation filter without star", lambda s: s["relations"].append({"id": "Y", "kind": "crossing", "src": "A", "dst": "B",
+                                                                               "except": ["A"]})),
+        bad("budget group missing", lambda s: s["relations"].append({"id": "Y", "kind": "crossing", "budget_group": "g"})),
+        bad("lines short", lambda s: s["layers"].append({"id": "L", "lines": [[[0, 0]]]})),
+        bad("layer without geometry", lambda s: s["layers"].append({"id": "E"})),
+        bad("show layer missing", lambda s: None, show="layer", layer="Q"),
+        bad("show layer without id", lambda s: None, show="layer"),
+        bad("layer without show", lambda s: None, layer="A"),
+        bad("show measure without devices", lambda s: None, show="measure"),
+        bad("pen not flexoki", lambda s: s["layers"][0].update(pen="pink")),
+        bad("extra param", lambda s: None, colour="red"),
+        bad("too many layers", lambda s: s.update(layers=[{"id": f"L{i}", "part": hand("matisse")} for i in range(25)])),
+    ]
+
+
+GROUPS = {"fixtures": fixture_cases, "aware": aware_cases, "score": score_cases, "pins": pin_cases,
+          "sealed": sealed_cases, "raise": raise_cases}
+
+
+def all_cases(quick: bool, group: str | None) -> list[tuple[str, dict]]:
+    out = []
+    for name, fn in GROUPS.items():
+        if group and name != group:
+            continue
+        out += fn(quick)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# running and comparing
+# ---------------------------------------------------------------------------
+
+def python_run(params: dict):
+    from axibridge.sources import synthesis as SY
+    from axibridge.sources._synthesis import engine as EN
+    EN.clear()
+    SY.clear_slow_cache()
+    t = time.perf_counter()
+    try:
+        p = SY.SynthesisParams(**params)
+        src = SY.SynthesisSource()
+        doc = src.generate(p)
+    except Exception as e:  # noqa: BLE001 — Python raising is a case result
+        return None, f"{type(e).__name__}: {str(e)[:200]}", time.perf_counter() - t
+    dt = time.perf_counter() - t
+    return (doc, src.preview_styles(doc), src.preview_extra(doc), p.score), None, dt
+
+
+def compare_doc(doc, rust) -> str | None:
+    layers, w, h, source = rust
+    if (doc.width, doc.height) != (w, h):
+        return f"frame {doc.width}x{doc.height} vs {w}x{h}"
+    if doc.source != source:
+        return f"source {doc.source!r} vs {source!r}"
+    if len(doc.layers) != len(layers):
+        return f"layers {len(doc.layers)} vs {len(layers)}"
+    for L, (lid, name, color, paths) in zip(doc.layers, layers):
+        if (L.id, L.name, L.color) != (lid, name, color):
+            return f"layer {(L.id, L.name, L.color)} vs {(lid, name, color)}"
+        if len(L.paths) != len(paths):
+            return f"layer {L.name}: paths {len(L.paths)} vs {len(paths)}"
+        for i, (p, (arr, filled)) in enumerate(zip(L.paths, paths)):
+            if p.filled != filled or len(p.points) != len(arr):
+                return f"layer {L.name} path {i}: filled/points {p.filled}/{len(p.points)} vs {filled}/{len(arr)}"
+            a = np.asarray(p.points, dtype="<f8")
+            if a.tobytes() != np.ascontiguousarray(arr).tobytes():
+                d = float(np.max(np.abs(a - arr)))
+                return f"layer {L.name} path {i}: coordinates differ (max {d:.3g} mm)"
+    return None
+
+
+def _strip(extra):
+    e = copy.deepcopy(extra)
+    e.get("synthesis", {}).pop("seconds", None)
+    return e
+
+
+def _jnorm(v):
+    return json.loads(json.dumps(v, default=float))
+
+
+def first_diff(a, b, path="") -> str:
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b), key=str):
+            if k not in a or k not in b:
+                return f"{path}/{k}: only in {'python' if k in a else 'rust'}"
+            d = first_diff(a[k], b[k], f"{path}/{k}")
+            if d:
+                return d
+        return ""
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            return f"{path}: length {len(a)} vs {len(b)}"
+        for i, (x, y) in enumerate(zip(a, b)):
+            d = first_diff(x, y, f"{path}[{i}]")
+            if d:
+                return d
+        return ""
+    return "" if a == b else f"{path}: {str(a)[:80]} vs {str(b)[:80]}"
+
+
+def compare(py, info, rust) -> str | None:
+    doc, styles, extra, score = py
+    why = compare_doc(doc, rust)
+    if why:
+        return why
+    if _jnorm(styles) != _jnorm(info["styles"]):
+        return "styles " + first_diff(_jnorm(styles), _jnorm(info["styles"]))
+    if _jnorm(_strip(extra)) != _jnorm(_strip(info["extra"])):
+        return "extra " + first_diff(_jnorm(_strip(extra)), _jnorm(_strip(info["extra"])))
+    if _jnorm(score) != _jnorm(info["score"]):
+        return "score " + first_diff(_jnorm(score), _jnorm(info["score"]))
+    return None
+
+
+def run(cases, verbose: bool, gfast: bool = False) -> bool:
+    path_in = common.SCRATCH / "rssyn-cases.json"
+    path_out = common.SCRATCH / "rssyn-out.bin"
+    path_in.write_text(json.dumps([p for _, p in cases]))
+    env = {**os.environ, "AXENGINE_GFAST": "1" if gfast else "0"}
+    proc = subprocess.run([str(BIN), str(path_in), str(path_out)], capture_output=True, text=True, env=env)
+    if proc.returncode != 0:
+        print(proc.stderr[-3000:])
+        raise SystemExit(f"synth-run exited {proc.returncode}")
+    lines = [json.loads(x) for x in proc.stdout.splitlines()]
+    buf = path_out.read_bytes()
+    pos = 0
+    n_ok = n_raise = n_np = 0
+    fails, known, timing = [], [], []
+    for (label, params), info in zip(cases, lines):
+        status = buf[pos]
+        pos += 1
+        rust = None
+        if status == 0:
+            (n,) = struct.unpack_from("<Q", buf, pos)
+            pos += 8
+            rust = common.decode_doc(buf[pos:pos + n])
+            pos += n
+        py, err, py_s = python_run(params)
+        if status == 1:
+            n_np += 1
+            if verbose:
+                print(f"  not ported  {label}: {info.get('why')}")
+            continue
+        if err is not None:
+            if status == 2:
+                n_raise += 1
+                if verbose:
+                    print(f"  raises in both  {label}: py {err[:80]} | rs {info.get('error', '')[:80]}")
+            else:
+                fails.append((label, f"Python raises ({err}), Rust draws"))
+            continue
+        if status == 2:
+            fails.append((label, f"Rust raises ({info.get('error')}), Python draws"))
+            continue
+        why = compare(py, info, rust)
+        if why and label in KNOWN_DIVERGENT:
+            known.append((label, why))
+            continue
+        if why:
+            fails.append((label, why))
+            if verbose:
+                print(f"  FAIL       {label}: {why}")
+            continue
+        n_ok += 1
+        pts = sum(len(p.points) for L in py[0].layers for p in L.paths)
+        timing.append((label, py_s * 1000, info["ms"], pts))
+        if verbose:
+            print(f"  identical  {label:48s} {pts:6d} pts  python {py_s * 1000:8.1f} ms  rust {info['ms']:8.2f} ms")
+    print(f"synthesis: {n_ok} identical, {n_raise} raise in both, {n_np} not ported, {len(known)} known divergent, "
+          f"{len(fails)} FAIL, of {len(cases)} cases")
+    for label, why in known:
+        print(f"  KNOWN {label}: {why} -- {KNOWN_DIVERGENT[label]}")
+    for label, why in fails:
+        print(f"  FAIL {label}: {why}")
+    if timing:
+        sp = sorted(p / r for _, p, r, _ in timing if r > 0)
+        print(f"time over the identical cases: Python {sum(t[1] for t in timing) / 1000:.2f} s, Rust "
+              f"{sum(t[2] for t in timing) / 1000:.3f} s (per case speedup median {sp[len(sp) // 2]:.0f}x, "
+              f"min {sp[0]:.1f}x, max {sp[-1]:.0f}x)")
+    return not fails
+
+
+def main(argv) -> int:
+    quick = "--quick" in argv
+    verbose = "-v" in argv
+    only = argv[argv.index("--only") + 1] if "--only" in argv else None
+    group = argv[argv.index("--group") + 1] if "--group" in argv else None
+    rc = subprocess.run([sys.executable, str(common.PARITY / "export_syn_specs.py"), "--check"]).returncode
+    if rc:
+        return rc
+    build()
+    cases = all_cases(quick, group)
+    if only:
+        cases = [c for c in cases if only in c[0]]
+    ok = run(cases, verbose, gfast="--gfast" in argv)
+    print("NO FAILURES" if ok else "FAILURES")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
