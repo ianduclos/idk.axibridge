@@ -13,6 +13,9 @@ use serde_json::Value;
 
 use crate::model::State;
 
+#[path = "door_clip.rs"]
+mod door_clip;
+
 /// One resolved drawing: per layer, in Python's dict order, its final geometry.
 #[derive(Clone)]
 pub struct Drawing {
@@ -34,9 +37,13 @@ pub fn resolve(
     resolver: &mut Resolver,
     master_t: Option<f64>,
 ) -> Result<Result<Drawing, Vec<String>>, String> {
-    let json = state.to_python_json();
+    let mut json = state.to_python_json();
+    let mut geometry: HashMap<String, Vec<Path>> = state.geometry.iter().map(|(k, g)| (k.clone(), g.paths.clone())).collect();
+    // Clip-follow layers of generators only Python has: through the door at this position (door_clip.rs).
+    if let Some(t) = master_t {
+        door_clip::overrides(&mut json, &mut geometry, t);
+    }
     let project = compose::Project::from_json(&json)?;
-    let geometry: HashMap<String, Vec<Path>> = state.geometry.iter().map(|(k, g)| (k.clone(), g.paths.clone())).collect();
     let loaded = LoadedProject {
         json,
         project,

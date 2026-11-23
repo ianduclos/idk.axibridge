@@ -69,6 +69,9 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
     if let Some(done) = crate::version_ops::apply(doc, name, &op) {
         return done;
     }
+    if let Some(done) = crate::ops::asset_ops::apply(doc, name, &op) {
+        return done;
+    }
     match name {
         "patch_layer" => doc.patch_layer(s(&op, "id")?, &obj(&op, "patch")?),
         "regenerate" => {

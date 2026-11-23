@@ -715,6 +715,7 @@ fn host_loop(doc: Document, inbox: Receiver<Command>, report: Sender<Event>, sha
         let event = match command {
             Command::Apply { op, tag } => {
                 let bound = crate::replay::bind(&host.doc, &op);
+                wait_idle_for(&shared, &bound);
                 let before_state = host.doc.state().clone();
                 let before = ids_of(&before_state);
                 match crate::replay::apply(&mut host.doc, &bound) {
@@ -738,6 +739,7 @@ fn host_loop(doc: Document, inbox: Receiver<Command>, report: Sender<Event>, sha
             }
             Command::Remote { op, reply } => {
                 let bound = crate::replay::bind(&host.doc, &op);
+                wait_idle_for(&shared, &bound);
                 let before_state = host.doc.state().clone();
                 let before = ids_of(&before_state);
                 match crate::replay::apply(&mut host.doc, &bound) {
@@ -937,6 +939,17 @@ fn candidate(doc: &Document, layer: &str, patch: &Value) -> Result<State, String
 
 /// D6 (a) on one resolved drawing: held layers keep their saved geometry (a drag's own layer
 /// excepted).
+/// An operation that changes the engine's process-wide asset store (`asset_ops::touches_store`) waits, as an upload
+/// does, for a running resolve to finish (risk H4).
+fn wait_idle_for(shared: &Shared, op: &Value) {
+    if crate::ops::asset_ops::touches_store(op) {
+        let mut job = shared.job.lock().unwrap_or_else(PoisonError::into_inner);
+        while job.busy {
+            job = shared.ready.wait(job).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
 fn apply_hold(hold: &Hold, drawing: Drawing, unheld: Option<&str>) -> Drawing {
     if hold.held.is_empty() {
         return drawing;

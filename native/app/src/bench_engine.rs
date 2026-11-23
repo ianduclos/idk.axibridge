@@ -50,7 +50,9 @@ pub fn generate(module: &str, params: &Value) -> Result<Drawing, String> {
         let place = placement(module, params, doc.width, doc.height);
         return Ok(finish(&paths, inks, place, None, None, doc.layers.len(), "rust"));
     }
-    let options = axibridge_document::door::GenOptions { keep: false, ..Default::default() };
+    // The images the params name go with the request (an image generator's try; `asset_ops::door_files`).
+    let assets = axibridge_document::ops::asset_ops::door_files(params).ok().filter(|a| !a.is_empty());
+    let options = axibridge_document::door::GenOptions { keep: false, assets, ..Default::default() };
     let g = axibridge_document::door::generate(module, params, &options)?;
     let paths: Vec<&axibridge_engine::Path> = g.doc.layers.iter().flat_map(|l| l.paths.iter()).collect();
     // The source's own runs of ink (Gesture Studies' styles), else each document layer's colour.

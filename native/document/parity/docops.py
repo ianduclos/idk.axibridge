@@ -77,7 +77,8 @@ def pin_python():
     import axibridge.session as session_mod
     pinned = _Pinned()
     uuid.uuid4 = pinned.uuid4
-    session_mod.random = types.SimpleNamespace(randint=pinned.randint)
+    # `Random` for `_misregister` (string-seeded, not pinned: the document reproduces it).
+    session_mod.random = types.SimpleNamespace(randint=pinned.randint, Random=_random.Random)
     return pinned
 
 
@@ -180,7 +181,54 @@ def build_fill() -> P:
     return _save(s, "fill")
 
 
+def build_images() -> P:
+    """Image assets for colour separation and clip-follow (native/app/RESULTS-images.md): a colourful still
+    `swatch.png` (48 x 32, every hue across, light to dark down) and a three-frame sequence `clip#` (JPEGs). One plain
+    layer so the project is not empty."""
+    if (SCR / "fixture-images" / "project.json").exists():
+        return SCR / "fixture-images"
+    import colorsys
+    import io as _io
+    from PIL import Image
+    s = _fresh_session()
+    img = Image.new("RGB", (48, 32))
+    for x in range(48):
+        for y in range(32):
+            r, g, b = colorsys.hls_to_rgb(x / 48, 0.15 + 0.7 * y / 31, 0.9)
+            img.putpixel((x, y), (round(r * 255), round(g * 255), round(b * 255)))
+    buf = _io.BytesIO()
+    img.save(buf, "PNG")
+    assets = {"swatch.png": buf.getvalue()}
+    for i in range(3):
+        f = Image.new("L", (40, 30))
+        for x in range(40):
+            for y in range(30):
+                f.putpixel((x, y), (x * 6 + y * 3 * (i + 1)) % 256)
+        b = _io.BytesIO()
+        f.save(b, "JPEG", quality=85)
+        assets[f"clip#{i:04d}.jpg"] = b.getvalue()
+    s.add_generated_layer("rectangle", {"width": 30, "height": 20})
+    from axibridge import project_io
+    out = SCR / "fixture-images"
+    s.project.name = "fixture-images"
+    out.mkdir(parents=True, exist_ok=True)
+    project_io.save_project(s.project, s.source_geometry, s.svg_files, out, assets=assets)
+    return out
+
+
+#: `compose.js` SEPARATION_MODES and TONE_BANDS, as the native Separate row offers them.
+SEPARATION_MODES = {
+    "cmyk": [["yellow", "y"], ["magenta", "m"], ["cyan", "c"], ["black", "k"]],
+    "cmy": [["yellow", "y"], ["magenta", "m"], ["cyan", "c"]],
+    "rgb": [["red", "r"], ["green", "g"], ["blue", "b"]],
+    "hsl": [["hue", "h"], ["saturation", "s"], ["lightness", "l"]],
+}
+TONE_BANDS = [["lights", {"tone_from": 0, "tone_to": 0.34}], ["mids", {"tone_from": 0.34, "tone_to": 0.67}], ["darks", {"tone_from": 0.67, "tone_to": 1}]]
+
+
 def fixture(name: str) -> P:
+    if name == "images":
+        return build_images()
     if name == "fill":
         return build_fill()
     if name == "family":
@@ -285,6 +333,13 @@ def py_apply(s, op):
         return s.reorder_chain_keyframes(op["id"], op["ids"])
     if name == "set_tween_params":
         return s.set_tween_params(op["id"], op["values"])
+    if name == "separate":
+        plates = op.get("plates")
+        if plates is None:
+            mode = op["mode"]
+            plates = ([{"name": n, "params": p} for n, p in TONE_BANDS] if mode == "tone"
+                      else [{"name": n, "params": {"channel": c}} for n, c in SEPARATION_MODES[mode]])
+        return s.add_separation_stack(op["module"], op.get("params") or {}, plates, op.get("misregistration_mm", 0.0), op.get("seed", 0))
     if name == "undo":
         if not s.undo():
             raise RuntimeError("nothing to undo")
@@ -656,6 +711,29 @@ SCRIPTS: dict[str, tuple[str, list]] = {
         {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
         {"op": "patch_layer", "id": "@-1", "patch": {"transform": MOVE}},
         {"op": "undo"},
+    ]),
+    # colour separation (native/app RESULTS-images.md): plates as one undo step, pens, a plate's own generator,
+    # misregistration (Python's string-seeded random), tone bands, refusals; then a clip-backed layer at master_t
+    "separate": ("images", [
+        {"op": "separate", "module": "halftone", "params": {"image": "swatch.png", "width": 120},
+         "plates": [{"name": "yellow", "params": {"channel": "y"}, "pen_id": "p-yellow"},
+                    {"name": "magenta", "params": {"channel": "m"}, "pen_id": "p-magenta"},
+                    {"name": "cyan", "params": {"channel": "c"}, "generator": "dots"},
+                    {"name": "black", "params": {"channel": "k", "black_generation": 0.6}}],
+         "misregistration_mm": 1.5, "seed": 3},
+        {"op": "separate", "module": "linescan", "params": {"image": "swatch.png", "seed": 11}, "mode": "tone"},
+        {"op": "separate", "module": "squiggle_lr", "params": {"image": "swatch.png"}, "mode": "rgb", "misregistration_mm": 0.4, "seed": 9999},
+        {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
+        {"op": "separate", "module": "rectangle", "params": {}, "mode": "cmy"},                       # no channel: refused
+        {"op": "separate", "module": "halftone", "params": {"image": "swatch.png"}, "plates": []},   # no plates: refused
+        {"op": "separate", "module": "halftone", "params": {"image": "swatch.png"}, "plates": [{"name": "x", "generator": "nope"}]},  # refused
+        {"op": "separate", "module": "halftone", "params": {"image": "swatch.png"}, "plates": [{"name": "blue", "params": {"channel": "b"}, "generator": "lineart_hatch"}]},
+        {"op": "add_generator_layer", "module": "linescan", "params": {"image": "clip#", "seed": 5}},
+        {"op": "noop", "master_t": 0.0}, {"op": "noop", "master_t": 0.5}, {"op": "noop", "master_t": 1.0},
+        {"op": "patch_layer", "id": "@-1", "patch": {"frame_offset": 0.25}, "master_t": 0.5},
+        # a clip-backed layer of a generator only Python has: through the door at each position (door_clip.rs)
+        {"op": "add_generator_layer", "module": "fast_marching_contours", "params": {"image": "clip#", "seed_x": 0.3}},
+        {"op": "noop", "master_t": 0.0}, {"op": "noop", "master_t": 1.0},
     ]),
     # the native Fill tool: faces found among the resolved lines, frozen as styled pen layers
     "fill-face": ("fill", [
