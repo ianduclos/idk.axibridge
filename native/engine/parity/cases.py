@@ -141,8 +141,12 @@ def effect_inputs(eid: str, real: bool = True) -> list[dict]:
         loop = [(100.0 + 25 * math.cos(a / 10), 140.0 + 25 * math.sin(a / 10)) for a in range(0, 70)]
         out.append({"label": "sharp turns / reversal / loop", "ctx": CTX_SYN,
                     "paths": [(zig, False), (hair, False), (loop, False), ([(5.0, 5.0), (5.4, 5.1)], False)]})
-    if eid in ("hatch_fill", "contract_expand", "offset_fill_v2"):
+    if eid in ("hatch_fill", "contract_expand", "offset_fill_v2", "bitmap"):
         out.append({"label": "nested / concave / invalid rings", "paths": nested_shapes(), "ctx": CTX_SYN})
+    if eid == "bitmap":
+        bed = [(2.0, 3.0), (295.0, 3.0), (295.0, 207.0), (2.0, 207.0), (2.0, 3.0)]
+        out.append({"label": "bed-sized filled rect (fill cap) + spiral shapes", "ctx": CTX_SYN,
+                    "paths": [(bed, True)] + spiral_shapes()})
     if eid == "offset_fill_v2":
         out.append({"label": "spiral shapes", "paths": spiral_shapes(), "ctx": CTX_SYN})
     if real:
@@ -252,6 +256,11 @@ def params_grid(Params, mid: str) -> list[tuple[str, dict]]:
 
 #: per-module settings added to the generic grid (combinations it does not reach)
 EXTRA_GRID: dict[str, list[tuple[str, dict]]] = {
+    "bitmap": [("blocks, cell 0.5", {"style": "blocks", "cell": 0.5}),
+               ("blocks, cell 25", {"style": "blocks", "cell": 25.0}),
+               ("blocks, cell 1.3, hollow", {"style": "blocks", "cell": 1.3, "solid": False}),
+               ("blocks, cell 3.7", {"style": "blocks", "cell": 3.7}),
+               ("lines, cell 0.5", {"cell": 0.5}), ("lines, cell 7.25", {"cell": 7.25})],
     "offset_fill_v2": [
         ("arc, spacing 4", {"engine": "arc", "spacing": 4.0}),
         ("arc, round joins, rings", {"engine": "arc", "join_style": "round", "spiral": False}),

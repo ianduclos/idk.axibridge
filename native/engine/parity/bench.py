@@ -39,6 +39,8 @@ BENCH: dict[str, list[tuple[str, dict | None, str | None]]] = {
     "offset_fill_v2": [("synthetic 200k, defaults (spiral)", {}, "syn200k"),
                        ("synthetic 200k, rings", {"spiral": False}, "syn200k"),
                        ("synthetic 200k, arc engine", {"engine": "arc"}, "syn200k")],
+    "bitmap": [("synthetic 200k, lines", {}, "syn200k"), ("synthetic 200k, blocks", {"style": "blocks"}, "syn200k"),
+               ("synthetic 200k, blocks, cell 0.5", {"style": "blocks", "cell": 0.5}, "syn200k")],
     "multipass": [("synthetic 200k, count 4", {"count": 4}, "syn200k")],
     "perspective": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],
     "smoothen": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],

@@ -5,6 +5,7 @@
 use crate::registry::{erase_effect, erase_source, DynEffect, DynSource};
 
 pub mod arcpoly;
+pub mod bitmap;
 pub mod brush;
 pub mod coherent_jitter;
 pub mod continue_strokes;
@@ -57,6 +58,7 @@ pub fn effects() -> Vec<DynEffect> {
         erase_effect::<ribbon::Ribbon>(),
         erase_effect::<contract_expand::ContractExpand>(),
         erase_effect::<offset_fill_v2::OffsetFillV2>(),
+        erase_effect::<bitmap::Bitmap>(),
     ]
 }
 
