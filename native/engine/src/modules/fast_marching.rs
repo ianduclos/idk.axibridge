@@ -5,7 +5,7 @@
 //! the same params with the same meaning, the same pipeline (luma, alpha over
 //! white, millimetre blur, tone LUT, speed, travel time, iso-lines, alpha clip,
 //! threading, min length), with the solver, blur and contour tracer written
-//! for speed. Registered only when `AXENGINE_RSFM=1` (`crate::fm::enabled`).
+//! for speed. Registered by default; `AXENGINE_RSFM=0` opts out (`crate::fm::enabled`).
 
 use crate::fm::{self, thread::thread_boundary, Queue};
 use crate::geom::{PathDocument, Pt};

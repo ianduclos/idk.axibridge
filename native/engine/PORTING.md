@@ -29,9 +29,12 @@ identical-output work run in parallel (paths, levels, layers; any thread count g
 bytes), and a `compose::Resolver` that keeps Python's caches across resolves. See "Two modes,
 parallelism and caching".
 
-Experiment, 2026-11-23 (`RESULTS-rsfm.md`): `fast_marching_topo` / `fast_marching_contours` in Rust
-WITHOUT bit-identity (`src/fm/`), ~15x the app's Python, drawings of the same character; registered
-only with `AXENGINE_RSFM=1`, so the counts above and `parity.py` are unchanged.
+Fast marching, 2026-11-23 (`RESULTS-rsfm.md`): `fast_marching_topo` / `fast_marching_contours` in
+Rust WITHOUT bit-identity (`src/fm/`), ~15x the app's Python, drawings Ian could not tell apart;
+**the default** (registered under the Python ids, so documents use it), `AXENGINE_RSFM=0` opts out
+to the Python door. The one deliberate exception to the bit-for-bit rule below: `parity/common.py`
+sets `AXENGINE_RSFM=0` for the bit-identical harnesses, so the counts above and `parity.py` are
+unchanged; `parity/rsfm.py` is their evidence (times, fields, stroke statistics, contact sheets).
 
 ## Commands
 

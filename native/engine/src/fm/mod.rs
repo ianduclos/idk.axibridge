@@ -22,8 +22,8 @@
 //! * [`clip_to_alpha`] the Python function, same rules.
 //! * [`thread::thread_boundary`] the boundary threading, same algorithm.
 //!
-//! Registered only behind `AXENGINE_RSFM=1` (see [`enabled`]): without it the
-//! engine does not claim either module id and the app keeps the Python door.
+//! Registered under the Python ids by default, so documents use it;
+//! `AXENGINE_RSFM=0` opts out (see [`enabled`]) and the app keeps the Python door.
 
 pub mod thread;
 
@@ -35,14 +35,16 @@ use rayon::prelude::*;
 
 use crate::geom::Pt;
 
-/// `AXENGINE_RSFM=1` (or `true` / `on`): register the Rust fast marching
-/// sources under the Python ids. Read once per process.
+/// Whether the Rust fast marching sources are registered under the Python
+/// ids: yes by default (Ian, 2026-11-23, after the contact sheets: "cant
+/// notice a difference"); `AXENGINE_RSFM=0` (or `false` / `off` / `no`) opts
+/// out, back to the Python door. Read once per process.
 pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         std::env::var("AXENGINE_RSFM")
-            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
-            .unwrap_or(false)
+            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+            .unwrap_or(true)
     })
 }
 
@@ -440,8 +442,12 @@ impl Grid<'_> {
         let first = self.point(c0, e0, level);
         let mut pts = vec![first];
         let (mut c, mut e, mut case, mut centre) = (c0, e0, case0, centre0);
+        let mut reverse = false;
         loop {
             let out = Self::partner(case, centre, e);
+            if c == c0 && e == e0 {
+                reverse = self.backwards(c0, e0, out, level);
+            }
             visited[c] |= (1 << e) | (1 << out);
             let Some(n) = self.across(c, out) else {
                 pts.push(self.point(c, out, level));
@@ -464,7 +470,33 @@ impl Grid<'_> {
             pts.push(self.point(c, out, level));
             (c, e, case, centre) = (n, ne, nc, ncent);
         }
+        if reverse {
+            pts.reverse();
+        }
         pts
+    }
+
+    /// contourpy's direction: walking the line, the higher values lie on the
+    /// side of `(-dy, dx)` (x right, y down). Python's lines all run that way;
+    /// matching it keeps the pen direction (and plot order) Python's. Judged on
+    /// the first segment from one corner alone on its side: the corner the two
+    /// edges share, or for a straight crossing the top-left corner.
+    fn backwards(&self, c: usize, e: u8, out: u8, level: f64) -> bool {
+        let (i, j) = (c % self.cw, c / self.cw);
+        let pair = (e.min(out), e.max(out));
+        let (cx, cy) = match pair {
+            (0, 1) => (i + 1, j),
+            (1, 2) => (i + 1, j + 1),
+            (2, 3) => (i, j + 1),
+            _ => (i, j), // (0, 3) shares top-left; (0, 2) and (1, 3) use it too
+        };
+        let a = self.point(c, e, level);
+        let b = self.point(c, out, level);
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let (vx, vy) = (cx as f64 - a.0, cy as f64 - a.1);
+        let s = dy * vx - dx * vy;
+        let above = self.z[cy * self.w + cx] > level;
+        (above && s > 0.0) || (!above && s < 0.0)
     }
 }
 
@@ -561,6 +593,30 @@ mod tests {
         assert_eq!(out[1].len(), 4); // four corner arcs
         for l in &out[1] {
             assert_ne!(l[0], l[l.len() - 1]);
+        }
+    }
+
+    /// contourpy's direction: higher values on the (-dy, dx) side of every segment.
+    #[test]
+    fn lines_run_contourpys_way() {
+        let (w, h) = (21, 21);
+        let z: Vec<f64> = (0..w * h)
+            .map(|i| (((i % w) as f64 - 10.3).powi(2) + ((i / w) as f64 - 9.7).powi(2)).sqrt())
+            .collect();
+        let at = |x: f64, y: f64| (((x - 10.3).powi(2) + (y - 9.7).powi(2)).sqrt());
+        for lv in iso_levels(&z, w, h, &[4.5, 12.5]) {
+            for l in lv {
+                for s in l.windows(2) {
+                    let (dx, dy) = (s[1].0 - s[0].0, s[1].1 - s[0].1);
+                    let n = (dx * dx + dy * dy).sqrt();
+                    if n < 1e-9 {
+                        continue;
+                    }
+                    let (mx, my) = ((s[0].0 + s[1].0) / 2.0, (s[0].1 + s[1].1) / 2.0);
+                    let (ox, oy) = (-dy / n * 0.3, dx / n * 0.3);
+                    assert!(at(mx + ox, my + oy) > at(mx - ox, my - oy));
+                }
+            }
         }
     }
 

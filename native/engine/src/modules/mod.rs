@@ -85,8 +85,8 @@ pub fn sources() -> Vec<DynSource> {
         erase_source::<brush::Brush>(),
         erase_source::<shape::Shape>(),
     ];
-    // The fast marching experiment: not bit-identical, so only behind the switch
-    // (crate::fm, RESULTS-rsfm.md). Without it the app keeps the Python door.
+    // Fast marching: not bit-identical (crate::fm, RESULTS-rsfm.md), registered by
+    // default; AXENGINE_RSFM=0 leaves both ids to the Python door.
     if crate::fm::enabled() {
         v.push(erase_source::<fast_marching::FastMarchingTopo>());
         v.push(erase_source::<fast_marching::FastMarchingContours>());

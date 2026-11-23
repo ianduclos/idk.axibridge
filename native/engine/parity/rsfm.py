@@ -8,8 +8,8 @@ NOT try to be bit-identical, measured against the Python reference.
 
 Python runs the modules as the app does (scikit-fmm when importable, the venv has it; the
 pure-Python heap solver is the tested reference and is timed and compared separately).
-Rust runs through `axengine run` with `AXENGINE_RSFM=1` (the switch that registers the Rust
-versions under the Python ids). Inputs are 8 procedural images made from seeds 0..7 (two
+Rust runs through `axengine run` with `AXENGINE_RSFM=1` (the default; `common.py` turns it off for
+the bit-identical harnesses, so it is set explicitly here). Inputs are 8 procedural images made from seeds 0..7 (two
 with soft alpha), written to the scratch dir; nothing from ~/AxidrawProjects is read.
 
 Writes `parity/sheets-rsfm/<module>-<set>.png` (rows of seed pairs: Python left, Rust right)
