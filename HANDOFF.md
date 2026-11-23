@@ -1,14 +1,14 @@
 ---
 project: idk.axibridge
-updated: 2026-11-22
+updated: 2026-11-23
 entries: 40
 ---
 
-### Native app: save, tools, benches, door and Plot built; Ian's hand tests pending — opened 2026-11-19, updated 2026-11-22, owner: ian
-- done: on `main` through `cfce69e`: the `.axibridge` document with recovery and versions (library), pen / draw / shape / knife, the Python door for generators and effects, Territory in Rust, the bench workspace, the plot handover routes and File > Plot…. Main session's last runs: `check.py` document mode 22 of 22, document tests 44, app tests 15, door and effects parity identical. Bundle built from main: `native/app/dist/AxiBridge Native.app`.
-- next: Ian tries it by hand and rules. Hand-test lists: `native/document/parity/RESULTS-stage2.md` (save, reopen, recovery), `native/app/PEN-RESULTS.md` (tools; two feel differences from the web pen), `native/BENCH-RESULTS.md` (door, benches, layout alternatives), `native/app/PLOT-RESULTS.md` (start on an isolated simulator; the order is written there). Then a fresh session takes what he finds.
-- blockers: none. Not verified anywhere: hardware (the Plot dialog and the moved plotting code have only met the simulator); the bundle's Finder document type; power loss; image-driven generators through the door. Known: opening the Plot dialog with nothing on port 2942 starts an engine that auto-connects the machine; a one-pen drawing plots with its pen's heights here and without them from the web app; Mosca cannot be added through the door; no Versions menu, no fill tool. Ian's ruling 2026-11-22: old projects need only open and lose nothing. Rust needs `PATH="/opt/homebrew/opt/rustup/bin:$PATH"`. Never port 2942 or `~/AxidrawProjects` in checks.
-- context: `native/BACKLOG.md` ("Next builds", "stage two" and later sections), `native/DOCUMENT.md` (sections K, L, G), `docs/reviews/plot-handoff-2026-11-22.md`, `ARCHITECTURE.md` ("Plotting path, and the native app's handoff").
+### Native app: two build waves merged; UI decisions made, not built — opened 2026-11-19, updated 2026-11-23, owner: ian
+- done: on `main` through `da042c9`: everything listed in STATUS.md's 23 November block. Main session's last runs: `check.py` document mode 33 of 33, document parity identical, door parity identical, MCP tests 136. Bundle rebuilt from that commit: `native/app/dist/AxiBridge Native.app`. Ian answered the UI review page; decisions are in `docs/design/2026-11-23-native-ui-ideas.md`.
+- next: build the UI decisions in the order at the foot of that note; finish and merge `native/gesture-port` (handoff: `native/engine/GESTURE-PORT.md`); Ian tries the bundle by hand.
+- blockers: none. Not verified anywhere: hardware (Plot has only met the simulator); power loss. Known: opening the Plot dialog with nothing on port 2942 starts an engine that auto-connects the machine (to change, Z11 in the note). Merged branches and worktrees under `~/worktrees/claude/` are not deleted and `main` is not pushed: both need Ian's word. Working method that held: a helper per area in its own worktree; the main session starts `git merge --no-ff --no-commit` in the main checkout and the helper resolves and proves it there, one merge at a time. Rust needs `PATH="/opt/homebrew/opt/rustup/bin:$PATH"`. Never port 2942 or `~/AxidrawProjects` in checks.
+- context: `native/app/RESULTS-*.md` (one report per area, with what was left out), `native/BACKLOG.md`, `native/DOCUMENT.md`, `docs/reviews/native-ui-2026-11-23/` (the review page's source), `docs/research/uunatek-3-a2-2026-11-23.md`.
 
 ### Native app: Ian's hands-on verdicts pending — opened 2026-11-20, owner: ian
 - done: list inspector, layer operations and file basics, canvas selection, GPU lines; each passes the scripted check. Bundle: `native/app/bundle.sh`, then `open "native/app/dist/AxiBridge Native.app"`.

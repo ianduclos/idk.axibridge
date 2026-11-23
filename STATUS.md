@@ -1,19 +1,56 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-11-22
+updated: 2026-11-23
 machine: mac+pi
-summary: The native Rust app now saves documents with versions inside, has pen, draw, shape and knife tools, a Plot dialog over the Python engine (simulator-tested only), a Python door for generators and effects Rust lacks, and a first bench workspace (Territory in Rust, Gesture Studies through the door); all of it passes the scripted check and none of it has been tried by Ian by hand.
+summary: The native Rust app now covers most of the web app's ground (documents, tools, pens, animation, sheets, library, gallery, images, benches for every generator, Gesture Studies drawn in Rust, Plot over the Python engine on the simulator); it passes a 33-step scripted check, Ian has hand-tested only an early build, and he has ruled on the window, bench, pen and plot design, which is not built yet.
 next:
-  - Ian — try the native build by hand (native/app/dist/AxiBridge Native.app): save and reopen, pen tools, a bench, then Plot on an isolated simulator first; the hand-test lists are in native/document/parity/RESULTS-stage2.md, native/app/PEN-RESULTS.md, native/BENCH-RESULTS.md and native/app/PLOT-RESULTS.md
-  - Ian — rule on the pen's feel (editing needs Cmd held; straight segments do not bend), the tool rail, the bench layout and the Plot dialog's choices
-  - Fresh session — whatever his hand tests turn up; then fill, a Versions menu, more benches, the plot arrangement of the window with Ian present
-  - First plot from the native app on real hardware is Ian's, with a small drawing; the web app's own plot now runs through axibridge/plotting.py and has not met paper since the move
-  - Older open items — test_fill_tool_ui quick_click_with_gap, region-step memo, Python reloop's unseeded random source, the selection/eraser/scissor spec
+  - Build the UI decisions in docs/design/2026-11-23-native-ui-ideas.md, in the order written at its foot (look and bench shell, window, pen and knife, plot workspace and dialogs, timeline last)
+  - Finish the Gesture Studies port (branch native/gesture-port, 27 of 31 studies in Rust; handoff in native/engine/GESTURE-PORT.md) and merge it
+  - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app); reports per area are native/app/RESULTS-*.md
+  - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run; the web app's plot path (axibridge/plotting.py) has not met paper since the move
+  - Ian — decide on the UUNA TEK 3.0 A2 (docs/research/uunatek-3-a2-2026-11-23.md); per-machine bed size is the large part and is not started
 handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**23 November, the native app towards a full app:** Ian: "i wanna continue
+implementing stuff", "and i want a full app". Built in two waves by Opus
+helpers in their own worktrees; each branch was merged into `main` only after
+the merged build passed the scripted check, with the helper finishing its own
+conflicts in the main checkout.
+
+- Wave one (merges `55cef60` to `bb6ffe3`): the pen library editor, Animate
+  with keyframe chains and a timeline, the Sheets workspace with tray and
+  exports, the module library with presets and the gallery, the Fill tool,
+  occlusion controls, a Versions dialog, opening from Finder, a bench for
+  every generator, Synthesis and Magnetic field.
+- Wave two (merges `b0bf2b0` to `da042c9`): images, frame sequences and colour
+  separation; subtract, sketch, brushes, real-size zoom; door progress in
+  every bench, Mosca, Second Reading; Gesture Studies and Hand Drift drawn in
+  Rust inside the app with the door as fallback; manual tweens, key dragging,
+  the Animation dialog with GIF, MP4 and SVG-frame exports.
+- Gesture Studies port (`native/gesture-port`): slices 1 to 4 are in `main`
+  (`2cb7ece`); the branch has gone on to 27 of 31 studies, bit-identical to
+  the Python kit by its parity script, one known tie-break divergence.
+- UI review page answered by Ian; decisions in
+  `docs/design/2026-11-23-native-ui-ideas.md`. Nothing of it is built except
+  the zoom field.
+- Research: the UUNA TEK 3.0 A2 looks compatible (GRBL-style G-code over
+  serial), `docs/research/uunatek-3-a2-2026-11-23.md`.
+
+Last runs on `main` at `da042c9`: `check.py` 33 of 33, document parity
+identical, door parity identical, MCP tests 136. Not done by the helpers:
+Linedraw bench, Mosca 2, Synthesis gaps and devices, tray relayout with A-B
+interpolation, Fill on a sheet preview, hiding the Layers footer's unused
+buttons. Known flakes: `check.py` step 14h can lose a typed field when window
+focus changes (retries added); step 14s once stored two checkpoints for a
+Hand Drift add (seen once, not explained); the web test
+`test_the_pass_queue_holds_for_a_pen_swap_then_continue_fires_the_next_pass`
+fails intermittently and it is not established whether that predates the
+plotting refactor. Branches and worktrees of both waves are merged and not
+deleted; about 110 commits on `main` are not pushed.
 
 **22 November, new capability in the native app:** Ian: "tbh idc if old
 projects are picture perfect. today is a new day", then asked for benches and
