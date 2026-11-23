@@ -369,7 +369,7 @@ class Run:
         # The upload button's file dialog answers with this file instead of showing a native panel.
         env = dict(os.environ, AXIBRIDGE_CONFIG_DIR=self.config, AXIBRIDGE_TRACE_POINTER="1", AXIBRIDGE_OPEN_FILE_ANSWER=os.path.join(self.images, IMAGES[2]),
                    AXIBRIDGE_SAVE_FILE_ANSWER=os.path.join(self.home, "exports-panel"),
-                   AXIBRIDGE_RECOVERY_SECONDS="2")
+                   AXIBRIDGE_RECOVERY_SECONDS="2", AXIBRIDGE_MOSCA_DIR=os.path.join(self.home, "mosca"))
         for name in ("AXIBRIDGE_CONTROL_PORT", "AXIBRIDGE_CONTROL_TOKEN", "AXIBRIDGE_CONTROL_TOKEN_FILE"):
             env.pop(name, None)
         # Appended: the document file step starts the app again, more than once.
@@ -3940,6 +3940,144 @@ def step_tools(run):
     return check_tools.step_tools(run, globals())
 
 
+MOSCA_FIXTURE = r"""
+import sys
+import numpy as np
+root = sys.argv[1]
+import os
+t = np.linspace(0, 6 * np.pi, 400)
+for exp, label, k in (("e1", "walk", 1.0), ("e1", "loops", 2.0), ("e2", "turns", 3.0)):
+    os.makedirs(os.path.join(root, "out", exp), exist_ok=True)
+    path = np.stack([60 + 50 * np.cos(k * t) + 4 * t, 70 + 40 * np.sin(1.5 * t)], axis=1)
+    pen = (np.arange(400) % 97) > 6
+    np.savez(os.path.join(root, "out", exp, label + ".npz"), path=path, pen_down=pen, dt=np.array(10.0))
+"""
+
+MOSCA_READY = re.compile(r"^e1 / walk · [\d.]+ % · [\d.]+ s · [\d.]+ m ink · \d+ ink paths · \d+ points$")
+
+
+def step_benches_more(run):
+    """The bench status line with Python's own stage progress (the Magnetic field reports its tracing through the
+    door's progress frames: the badge and the status bar show the stage and its share while it draws). Mosca: the
+    recordings of an isolated mosca-draw folder grouped by experiment, one chosen and prepared by Python, a sample
+    back, Play and Pause, Keep at the stopping point shown (one step) with the recording stored in the document as an
+    asset, reopened from the kept layer (its recording read from the document), undone. Second Reading: Continue
+    records a staged control at the next turn, Your turn takes a stroke drawn on the paper as a stroke event, an edit of
+    the past forks a branch, Try another branches, Keep keeps the branch shown with its events (one step), undone."""
+    before = len(run.engine.project()["layers"])
+    had = {l["id"] for l in run.engine.project()["layers"]}
+    made = lambda module: [l for l in bench_layers(run, module) if l["id"] not in had]  # noqa: E731
+    repo = os.path.abspath(os.path.join(os.path.dirname(APP), "..", "..", "..", ".."))
+    # -- stage progress: Python's report_progress reaches the bench while a slow study draws (Shape atlas, about 40 s:
+    # its kit reports each stage), in the badge and the status line; Cancel stops it.
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "gesture_studies"}})
+    run.settled(lambda s: BENCH_READY.match(s["status"]) and not (s.get("workbench") or {}).get("waiting"), "the Gesture Studies bench drawn", 120)
+    bench_select(run, "Study", "Shape atlas")
+    seen = run.settled(lambda s: (s.get("workbench") or {}).get("waiting") and (s["workbench"].get("progress") or {}).get("msg"),
+                       "a stage reported while Shape atlas draws", 60)["workbench"]["progress"]
+    state = run.settled(lambda s: s["workbench"]["waiting"] and s["workbench"].get("progress")
+                        and s["workbench"]["progress"]["line"] in s["status"] and any(t["text"] == s["workbench"]["progress"]["line"] for t in s["texts"]),
+                        "the stage in the status line and the badge", 30)
+    line = state["status"]
+    check("Cancel or Escape stops it" in line and re.match(r"^drawing Shape atlas… \d+ s · ", line), f"the status line while drawing: {line!r}")
+    run.shot("bench-progress-badge")
+    seen = state["workbench"]["progress"]
+    cancel = next(t for t in state["texts"] if t["text"] == "Cancel")
+    run.click(*centre(cancel))
+    run.settled(lambda s: not s["workbench"]["waiting"] and s["workbench"].get("progress") is None, "the drawing cancelled, its progress gone", 30)
+    bench_closed(run)
+    # -- Mosca: an isolated mosca-draw folder (the app was started with AXIBRIDGE_MOSCA_DIR inside the run's home)
+    folder = os.path.join(run.home, "mosca")
+    done = subprocess.run([os.path.join(repo, ".venv", "bin", "python"), "-c", MOSCA_FIXTURE, folder], cwd=repo, capture_output=True, text=True, timeout=120)
+    check(done.returncode == 0, f"the Mosca fixture: {done.stderr[-400:]}")
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"module": "mosca"}})
+    inst = run.settled(lambda s: ((s.get("workbench") or {}).get("instrument") or {}).get("records") == 3 and not s["workbench"]["instrument"]["task"],
+                       "the three recordings listed", 120)["workbench"]["instrument"]
+    check(inst["experiments"] == 2 and inst["meta"] is None and run.inspect()["status"] == "Choose a recording to begin", f"the Mosca bench at open: {inst}")
+    check(len(run.engine.project()["layers"]) == before, "opening the Mosca bench added a layer")
+    run.shot("bench-mosca-recordings")
+    bench_click(run, "e1")
+    bench_click(run, "walk")
+    s0 = run.settled(lambda s: MOSCA_READY.match(s["status"]) and not s["workbench"]["waiting"], "the walk recording drawn at 100 %", 120)["status"]
+    inst = workbench(run)["instrument"]
+    check(inst["progress"] == 1.0 and inst["meta"]["samples"] == 400 and inst["held"], f"the prepared recording: {inst}")
+    run.shot("bench-mosca-walk")
+    stage_button(run, "Sample −")
+    run.settled(lambda s: s["workbench"]["instrument"]["progress"] < 1.0 and MOSCA_READY.match(s["status"]) and not s["workbench"]["waiting"], "one sample back", 60)
+    stage_button(run, "Play")  # not at the end: plays on from here to the end
+    run.settled(lambda s: s["workbench"]["instrument"]["progress"] == 1.0 and not s["workbench"]["instrument"]["playing"], "played to the end", 60)
+    stage_button(run, "Play")  # from the end: starts again on a blank sheet
+    run.settled(lambda s: 0.04 < s["workbench"]["instrument"]["progress"] < 0.9, "playing from the start", 60)
+    stage_button(run, "Pause")
+    paused = run.settled(lambda s: not s["workbench"]["instrument"]["playing"] and not s["workbench"]["waiting"] and MOSCA_READY.match(s["status"]), "paused", 60)
+    stop_at = paused["workbench"]["instrument"]["progress"]
+    check(0.04 < stop_at < 1.0 and paused["workbench"]["tries"] == 1, f"Play and Pause: {paused['workbench']['instrument']} tries {paused['workbench']['tries']}")
+    run.shot("bench-mosca-paused")
+    rev = run.engine.rev()
+    bench_click(run, "Keep as layer")
+    wait("the kept Mosca layer", lambda: len(made("mosca")) == 1, timeout=60)
+    one_step(run, rev, "the Mosca keep")
+    kept = made("mosca")[0]
+    name = kept["source"]["params"]["recording"]
+    check(kept["source"]["params"]["progress"] == stop_at, f"kept at {kept['source']['params']['progress']}, shown {stop_at}")
+    # The recording is stored with the document (not an image: the pickers' asset list leaves it out): Save, then the
+    # package's description lists it among its assets.
+    package = (run.call("doc.file").get("file") or {}).get("path")
+    check(package and not run.call("doc.file")["file"].get("untitled"), "the document has no file to save into (14d saves it)")
+    run.call("doc.save")
+    with open(os.path.join(package, "document.json"), encoding="utf-8") as handle:
+        stored = json.load(handle).get("assets") or {}
+    check(name in stored, f"the recording {name} is not among the saved document's assets {list(stored)}")
+    bench_closed(run)
+    wait("the kept Mosca layer selected", lambda: run.inspect()["selected"] == [kept["id"]], timeout=10)
+    run.call("app.command", {"id": "axibridge.open_bench"})
+    re_ = run.settled(lambda s: ((s.get("workbench") or {}).get("instrument") or {}).get("meta") and MOSCA_READY.match(s["status"]) and not s["workbench"]["waiting"],
+                      "the kept layer reopened in the Mosca bench", 120)["workbench"]
+    check(re_["instrument"]["progress"] == stop_at and re_["instrument"]["meta"]["label"] == "walk", f"reopened: {re_['instrument']}")
+    run.shot("bench-mosca-reopened")
+    bench_closed(run)
+    rev = run.engine.rev()
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the Mosca keep undone", lambda: len(run.engine.project()["layers"]) == before)
+    one_step(run, rev, "the undo")
+    # -- Second Reading: interventions at a turn and branches
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"module": "second_reading"}})
+    sr_ready = lambda s, turn: ((s.get("workbench") or {}).get("instrument") or {}).get("turn") == turn and not s["workbench"]["waiting"] and " · seed " in s["status"]  # noqa: E731
+    run.settled(lambda s: sr_ready(s, 12), "Second Reading drawn at turn 12", 120)
+    run.shot("bench-second-reading-open")
+    bench_dial(run, "Reach", 60)
+    inst = run.settled(lambda s: s["workbench"]["instrument"]["staged"], "a staged control change")["workbench"]["instrument"]
+    check(inst["events"] == 0 and run.inspect()["workbench"]["tries"] == 1, f"a staged control drew or recorded: {inst}")
+    bench_click(run, "Continue")
+    inst = run.settled(lambda s: sr_ready(s, 13), "turn 13", 120)["workbench"]["instrument"]
+    check(inst["branches"][0]["events"] == [{"kind": "controls", "turn": 13}] and not inst["staged"], f"Continue: {inst}")
+    bench_click(run, "Your turn")
+    inst = run.settled(lambda s: s["workbench"]["instrument"]["armed"] and s["workbench"]["instrument"]["paper"], "the paper armed")["workbench"]["instrument"]
+    x0, y0, x1, y1 = inst["paper"]
+    run.drag(x0 + (x1 - x0) * 0.3, y0 + (y1 - y0) * 0.4, x0 + (x1 - x0) * 0.6, y0 + (y1 - y0) * 0.55, steps=14)
+    inst = run.settled(lambda s: sr_ready(s, 14), "the stroke drawn at turn 14", 120)["workbench"]["instrument"]
+    check({"kind": "stroke", "turn": 14} in inst["branches"][0]["events"] and inst["points"] >= 5 and len(inst["branches"]) == 1, f"the stroke: {inst}")
+    run.shot("bench-second-reading-stroke")
+    bench_click(run, "Try another")
+    inst = run.settled(lambda s: sr_ready(s, 15), "another continuation at turn 15", 120)["workbench"]["instrument"]
+    check(len(inst["branches"]) == 2 and {"kind": "branch", "turn": 15} in inst["branches"][1]["events"] and inst["branches"][0]["turn"] == 14, f"Try another: {inst}")
+    check(workbench(run)["tries"] == 2, f"Try another made no new try: {workbench(run)['tries']}")
+    run.shot("bench-second-reading-branch")
+    rev = run.engine.rev()
+    bench_click(run, "Keep as layer")
+    wait("the kept Second Reading", lambda: len(made("second_reading")) == 1, timeout=120)
+    one_step(run, rev, "the Second Reading keep")
+    kp = made("second_reading")[0]["source"]["params"]
+    check(kp["turns"] == 15 and [e["kind"] for e in kp["events"]] == ["controls", "stroke", "branch"], f"kept: turns {kp['turns']}, events {[(e['kind'], e['turn']) for e in kp['events']]}")
+    bench_closed(run)
+    rev = run.engine.rev()
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the Second Reading keep undone", lambda: len(run.engine.project()["layers"]) == before)
+    one_step(run, rev, "the undo")
+    return (f"progress `{seen['line']}`; Mosca: 3 recordings, kept at {stop_at:.3f} with its recording stored, reopened; "
+            f"Second Reading: controls at 13, a stroke at 14, a branch at 15, kept, undone")
+
+
 DOCUMENT_STEPS = {
     "14 file basics and live sync": [("14 document: agent edit, unkept", step_document_file),
                                      ("14b agents through the MCP native target", step_agent),
@@ -3951,7 +4089,8 @@ DOCUMENT_STEPS = {
                                      ("14h library and gallery: stars, presets, apply, save, preview, insert", step_library),
                                      ("14i animation: animate, scrub, keys, play, a group, save, un-animate", step_animation),
                                      ("14j tools: fill, occlusion, versions, pen modes, brushes, Finder", step_tools),
-                                     ("14k benches for every generator: generic, a time axis, Magnetic field, Synthesis", step_benches_every_generator)],
+                                     ("14k benches for every generator: generic, a time axis, Magnetic field, Synthesis", step_benches_every_generator),
+                                     ("14u benches: stage progress, Mosca recordings, Second Reading interventions", step_benches_more)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
                                 ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets)],

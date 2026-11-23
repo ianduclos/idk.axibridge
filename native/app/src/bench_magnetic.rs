@@ -29,6 +29,54 @@ pub struct Magnetic {
     drag: Option<(usize, [f64; 2])>,
     /// Each magnet's centre on screen as last drawn (points), for `ui.inspect`.
     pub on_screen: Vec<[f32; 2]>,
+    /// Scatter's own settings (the web bench's count and type; not part of the recipe): 0 is the default 4.
+    scatter_count: i64,
+    scatter_type: String,
+}
+
+/// `magnetic_arrangement.js` `scattered(p, count, type)`, line for line: `count` magnets at random over the frame from
+/// the field's seed (a linear congruential stream, so the same settings and seed repeat the distribution), locked
+/// magnets kept as they are; with presets stored, each magnet keeps its kind, polarity and canonical size.
+pub fn scattered(p: &Value, count: usize, kind: &str) -> Vec<Value> {
+    let mut state = (p.get("seed").and_then(Value::as_f64).unwrap_or(0.0) as i64 as u64 & 0xFFFF_FFFF) as u32;
+    let mut random = || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        state as f64 / 4_294_967_296.0
+    };
+    let fixed = has_presets(p);
+    let (w, h) = frame(p);
+    let previous = magnets(p);
+    let n = if fixed { previous.len() } else { count };
+    let (lo, hi) = (f(p, "scatter_strength_min"), f(p, "scatter_strength_max"));
+    (0..n)
+        .map(|i| {
+            let (x, y, rotation) = (w * random(), h * random(), random() * 360.0 - 180.0);
+            let flipped = random() > 0.5;
+            let strength = lo + random() * (hi - lo);
+            let before = previous.get(i);
+            if before.and_then(|m| m.get("locked")).and_then(Value::as_bool) == Some(true) {
+                return before.cloned().expect("a locked magnet");
+            }
+            let k = match kind {
+                "bars" => "bar",
+                "poles" => if i % 2 == 1 { "south" } else { "north" },
+                _ => ["bar", "north", "south"][i % 3],
+            };
+            let mut m = if fixed {
+                let mut m = before.cloned().unwrap_or_else(|| json!({}));
+                m["x"] = json!(x);
+                m["y"] = json!(y);
+                m["rotation"] = json!(rotation);
+                m["strength"] = json!(strength);
+                with_preset_size(&m, p, i)
+            } else {
+                json!({"kind": k, "x": x, "y": y, "rotation": rotation, "strength": strength, "flipped": flipped,
+                       "length": 48f64.min(w * 0.3), "thickness": 12.0, "locked": false})
+            };
+            fit(&mut m, p);
+            m
+        })
+        .collect()
 }
 
 fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
@@ -183,6 +231,61 @@ fn round2(v: f64) -> f64 {
 }
 
 impl Magnetic {
+    /// The Scatter section: how many magnets of which kinds, Scatter (from the field's seed), Reshuffle (the next
+    /// seed), Clear. Locked magnets stay; with corners stored the count and kinds are fixed (`scattered`).
+    fn scatter(&mut self, ui: &mut egui::Ui, recipe: &Value) -> Option<Value> {
+        let fixed = has_presets(recipe);
+        let ms = magnets(recipe);
+        if self.scatter_count == 0 {
+            self.scatter_count = 4;
+        }
+        if self.scatter_type.is_empty() {
+            self.scatter_type = "bars".into();
+        }
+        Text::new("Scatter magnets").shade(Shade::Muted).show(ui);
+        let types = vec![("bars".to_owned(), Label::from("Bars")), ("poles".to_owned(), Label::from("Poles")), ("both".to_owned(), Label::from("Both"))];
+        let rows = [
+            Param::new("count", Label::from("Count"), ParamKind::int(Some(1), Some(16), self.scatter_count)),
+            Param::new("type", Label::from("Type"), ParamKind::choice(types, None)),
+        ];
+        let mut fields = DialogFields::new();
+        fields.set("count", FieldValue::Int(self.scatter_count));
+        fields.set("type", FieldValue::Text(self.scatter_type.clone()));
+        if !fixed && ParamRows::new(Label::from("Scatter"), &rows, Bind::bound(&mut fields)).show(ui).changed {
+            if let Some(FieldValue::Int(n)) = fields.get("count") {
+                self.scatter_count = (*n).clamp(1, 16);
+            }
+            if let Some(FieldValue::Text(t)) = fields.get("type") {
+                self.scatter_type = t.clone();
+            }
+        }
+        let mut out = None;
+        ui.horizontal(|ui| {
+            for (label, reshuffle) in [("Scatter", false), ("Reshuffle", true)] {
+                if Button::new(label).id_salt(("bench-mag-scatter", reshuffle)).show(ui).clicked() {
+                    let mut r = recipe.clone();
+                    if reshuffle {
+                        r["seed"] = json!((f(recipe, "seed") as i64 + 1) % 2_147_483_648);
+                    }
+                    let last_locked = ms.iter().rposition(|m| m.get("locked").and_then(Value::as_bool) == Some(true)).map_or(0, |i| i + 1);
+                    self.scatter_count = self.scatter_count.max(last_locked as i64);
+                    r["magnets"] = Value::Array(scattered(&r, self.scatter_count as usize, &self.scatter_type));
+                    r["mix_active"] = json!(false);
+                    self.selected = Some(0);
+                    out = Some(r);
+                }
+            }
+            if Button::new("Clear").id_salt("bench-mag-clear").enabled(!fixed).show(ui).clicked() {
+                let mut r = recipe.clone();
+                r["magnets"] = json!([]);
+                self.selected = None;
+                out = Some(r);
+            }
+        });
+        Text::new("Scatter keeps locked magnets; with corners stored it also keeps each magnet's type and polarity. The same settings and seed repeat the distribution.").shade(Shade::Faint).show(ui);
+        out
+    }
+
     /// The magnets on the sheet and their handling. `paper` is the bed on screen. Returns the recipe a drag changed,
     /// and whether a magnet is being dragged.
     pub fn stage(&mut self, ui: &mut egui::Ui, paper: Rect, recipe: &Value) -> Option<Value> {
@@ -354,6 +457,10 @@ impl Magnetic {
                 }
             });
         }
+        ui.add_space(8.0);
+        if let Some(r) = self.scatter(ui, recipe) {
+            out = Some(r);
+        }
         let stored = ps.iter().filter(|c| c.is_some()).count();
         if complete(recipe) {
             let rows = vec![
@@ -393,6 +500,25 @@ impl Magnetic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scatter_repeats_from_its_seed_and_keeps_locked_magnets() {
+        let mut locked = json!({"kind": "north", "x": 10.0, "y": 10.0, "rotation": 0.0, "length": 48.0, "thickness": 12.0, "strength": 1.0, "flipped": false, "locked": true});
+        fit(&mut locked, &json!({}));
+        let p = json!({"seed": 7, "width": 240.0, "height": 170.0, "scatter_strength_min": 0.5, "scatter_strength_max": 2.0, "magnets": [locked.clone()]});
+        let a = scattered(&p, 5, "both");
+        assert_eq!(a, scattered(&p, 5, "both"), "the same seed repeats the distribution");
+        assert_eq!(a.len(), 5);
+        assert_eq!(a[0], locked, "a locked magnet stays");
+        assert_eq!(a.iter().map(|m| m["kind"].as_str().unwrap()).collect::<Vec<_>>()[1..], ["north", "south", "bar", "north"]);
+        for m in &a[1..] {
+            let s = m["strength"].as_f64().unwrap();
+            assert!((0.5..=2.0).contains(&s) && m["x"].as_f64().unwrap() <= 240.0);
+        }
+        let mut q = p.clone();
+        q["seed"] = json!(8);
+        assert_ne!(scattered(&q, 5, "both")[1], a[1], "another seed, another distribution");
+    }
 
     fn bar(x: f64, y: f64, rot: f64) -> Value {
         json!({"kind": "bar", "x": x, "y": y, "rotation": rot, "length": 48.0, "thickness": 12.0, "strength": 1.0, "flipped": false, "locked": false})
