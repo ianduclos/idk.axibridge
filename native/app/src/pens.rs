@@ -34,13 +34,13 @@ use crate::Scene;
 use axibridge_document::pens::{self as doc_pens, Change};
 use craft::color_ui::ui::{ColorPopover, PickedColor};
 use craft::theme::Srgba;
-use craft::ui::buttons::{Button, ToggleButton};
+use craft::ui::buttons::Button;
 use craft::ui::choice::Swatch;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::dialog::Dialog;
 use craft::ui::display::{Shade, Text};
 use craft::ui::layout_components::Row;
-use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, ParamRows};
+use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind};
 use craft::ui::runtime::env::Label;
 use craft::ui::runtime::focus::Initial;
 use craft::ui::sections::{DialogRole, FooterButton};
@@ -227,13 +227,14 @@ fn through_engine(base: &str, path: &Path, change: &Change) -> Result<String, St
 
 // -- the editor ------------------------------------------------------------------------------------------------------
 
-/// The Pens dialog's own state: the pen being edited and its fields.
+/// The Pens dialog's own state: the selected row, and the rows edited here that the library has not caught up with.
 pub struct Editor {
     open: bool,
     pub selected: Option<String>,
-    /// The selected pen as the fields were filled from it (or as last stored from them).
-    held: Option<Value>,
-    fields: DialogFields,
+    /// What an edited row shows until the library holds it: the pen as edited here, by id.
+    shown: std::collections::HashMap<String, Value>,
+    /// The edited rows not yet stored (a drag in progress is stored once the pointer is up).
+    unstored: std::collections::BTreeSet<String>,
     pub confirm_delete: bool,
 }
 
@@ -277,6 +278,7 @@ fn hex_of(typed: &str) -> Option<String> {
 }
 
 /// The colour row: the framework's colour well (a picker in a popover) and the hex field beside it.
+#[allow(dead_code)]
 fn color_row() -> Param {
     Param::custom("color", Label::from("Colour"), move |ui, fields, _| {
         let hex = fields.text("color").unwrap_or("#26241f").to_owned();
@@ -301,7 +303,8 @@ fn color_row() -> Param {
     })
 }
 
-/// Every field of `Pen` with the bounds `stores.py` gives it.
+/// Every field of `Pen` with the bounds `stores.py` gives it (the form the list's columns replace).
+#[allow(dead_code)]
 fn params() -> Vec<Param> {
     vec![
         crate::form::text_row("name", "Name", 1),
@@ -316,20 +319,24 @@ fn params() -> Vec<Param> {
 
 impl Editor {
     fn new(first: Option<&Value>) -> Editor {
-        let mut editor = Editor { open: true, selected: None, held: None, fields: DialogFields::new(), confirm_delete: false };
+        let mut editor = Editor { open: true, selected: None, shown: Default::default(), unstored: Default::default(), confirm_delete: false };
         editor.select(first);
         editor
     }
 
     fn select(&mut self, pen: Option<&Value>) {
         self.selected = pen.map(|p| doc_pens::id(p).to_owned());
-        self.held = pen.cloned();
-        self.fields = pen.map(fields_of).unwrap_or_default();
         self.confirm_delete = false;
+    }
+
+    /// The pen as its row shows it: the edit made here, else the library's.
+    fn row<'a>(&'a self, pen: &'a Value) -> &'a Value {
+        self.shown.get(doc_pens::id(pen)).unwrap_or(pen)
     }
 }
 
 /// A pen's line in the list: diameter, line width and its own heights when it has them.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn summary(pen: &Value) -> String {
     let f = |k: &str| pen.get(k).and_then(Value::as_f64);
     let mut text = format!("line {} mm · barrel {} mm", crate::layer_form::short(f("line_diameter_mm").unwrap_or(0.4), 2), crate::layer_form::short(f("barrel_diameter_mm").unwrap_or(10.0), 2));
@@ -380,12 +387,14 @@ impl Scene {
         if let Some(remote) = self.worker.remote() {
             remote.set_pens(self.library.pens.clone());
         }
-        // The editor follows a change made elsewhere to the pen it shows, unless its own edit is waiting.
+        // The list follows the library: a row stored here shows the library's pen again once it holds it (a change
+        // made elsewhere to a row whose own edit is stored wins too); a selected pen deleted elsewhere selects the first.
         if let Some(editor) = self.library.editor.as_mut() {
-            let now = editor.selected.as_deref().and_then(|id| self.library.pens.iter().find(|p| doc_pens::id(p) == id)).cloned();
-            let untouched = editor.held.as_ref().is_some_and(|held| pen_of(held, &editor.fields) == *held);
-            if now.as_ref() != editor.held.as_ref() && (untouched || now.is_none()) {
-                let first = now.or_else(|| self.library.pens.first().cloned());
+            let pens = &self.library.pens;
+            let unstored = &editor.unstored;
+            editor.shown.retain(|id, _| unstored.contains(id));
+            if editor.selected.as_deref().is_some_and(|id| !pens.iter().any(|p| doc_pens::id(p) == id)) {
+                let first = pens.first().cloned();
                 editor.select(first.as_ref());
             }
         }
@@ -420,7 +429,92 @@ impl Scene {
     }
 }
 
-/// Shows the Pens dialog while it is open.
+/// The list's columns: a heading and the width of its cells, in points.
+const COLUMNS: [(&str, f32); 8] = [("", 22.0), ("Name", 150.0), ("Colour", 118.0), ("Line mm", 64.0), ("Opacity", 64.0), ("Barrel mm", 70.0), ("Down %", 58.0), ("Up %", 58.0)];
+const ROW_H: f32 = 28.0;
+const GAP: f32 = 8.0;
+
+/// A cell of the list: at least `width` points wide, its content centred on the row's line. Its left edge, for the
+/// heading over it (a field takes the width it measures, which can be more than the cell asks).
+fn cell(ui: &mut Ui, width: f32, add: impl FnOnce(&mut Ui)) -> f32 {
+    ui.allocate_ui_with_layout(egui::vec2(width, ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(width);
+        add(ui);
+    })
+    .response
+    .rect
+    .left()
+}
+
+/// A number cell: `key` of `fields`, typed or scrubbed within `range`; an emptied optional cell is no value.
+fn number_cell(ui: &mut Ui, fields: &mut DialogFields, id: &str, key: &'static str, range: (f64, f64), step: f64, places: usize, optional: bool) {
+    let units = craft::ui::runtime::env::Env::of(ui).units();
+    let value = fields.number(key);
+    let field = craft::ui::text::NumberField::new(key, Bind::given(value))
+        .codec(craft::behavior::NumberCodec::new(units.reader(None), places))
+        .range(range.0..=range.1)
+        .step(step)
+        .id_salt(("pen-cell", key, id.to_owned()));
+    let edited = field.show(ui);
+    match edited.edit.value().cloned() {
+        Some(Some(v)) => fields.set(key, FieldValue::Number(v)),
+        Some(None) if optional => {
+            fields.remove(key);
+        }
+        _ => {}
+    }
+}
+
+/// One pen's row: its colour, then every parameter in its own column, each edited in place.
+fn pen_row(ui: &mut Ui, pen: &Value, fields: &mut DialogFields, selected: bool) -> (egui::Rect, Vec<f32>) {
+    let id = doc_pens::id(pen).to_owned();
+    // The selection band goes behind the row's widgets: its place is taken before them, filled after.
+    let band = ui.painter().add(egui::Shape::Noop);
+    let mut lefts = Vec::new();
+    let row = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        lefts.push(cell(ui, COLUMNS[0].1, |ui| {
+            Swatch::new("Pen colour", shown_color(&pen_of(pen, fields))).show(ui);
+        }));
+        lefts.push(cell(ui, COLUMNS[1].1, |ui| {
+            let name = fields.text("name").unwrap_or("").to_owned();
+            let shown = TextField::new("Name", Bind::given(name)).id_salt(("pen-name", id.as_str())).show(ui);
+            if let Some(typed) = shown.events.committed() {
+                fields.set("name", FieldValue::Text(typed.clone()));
+            }
+        }));
+        lefts.push(cell(ui, COLUMNS[2].1, |ui| {
+            let hex = fields.text("color").unwrap_or("#26241f").to_owned();
+            let picked = ui.push_id(("pen-well", id.as_str()), |ui| ColorPopover::new("Pen colour", Bind::given(PickedColor::rgb(crate::layer_form::hex(Some(&hex))))).show(ui)).inner;
+            if let Some(color) = picked.events.value() {
+                let to = color.color.to_hex();
+                if to != hex && to.len() == 7 {
+                    fields.set("color", FieldValue::Text(to));
+                }
+            }
+            let shown = TextField::new("Hex", Bind::given(hex.clone())).id_salt(("pen-hex", id.as_str())).show(ui);
+            if let Some(typed) = shown.events.committed()
+                && let Some(to) = hex_of(typed)
+            {
+                fields.set("color", FieldValue::Text(to));
+            }
+        }));
+        lefts.push(cell(ui, COLUMNS[3].1, |ui| number_cell(ui, fields, &id, "line_diameter_mm", (0.03, 10.0), 0.05, 2, false)));
+        lefts.push(cell(ui, COLUMNS[4].1, |ui| number_cell(ui, fields, &id, "opacity", (0.05, 1.0), 0.05, 2, false)));
+        lefts.push(cell(ui, COLUMNS[5].1, |ui| number_cell(ui, fields, &id, "barrel_diameter_mm", (1.0, 30.0), 0.5, 2, false)));
+        lefts.push(cell(ui, COLUMNS[6].1, |ui| number_cell(ui, fields, &id, "pen_pos_down", (0.0, 100.0), 1.0, 0, true)));
+        lefts.push(cell(ui, COLUMNS[7].1, |ui| number_cell(ui, fields, &id, "pen_pos_up", (0.0, 100.0), 1.0, 0, true)));
+    });
+    let rect = row.response.rect.expand2(egui::vec2(6.0, 2.0));
+    if selected {
+        let fill = ui.visuals().selection.bg_fill.gamma_multiply(0.45);
+        ui.painter().set(band, egui::epaint::RectShape::filled(rect, 3.0, fill));
+    }
+    (rect, lefts)
+}
+
+/// Shows the Pens dialog while it is open: the machine's pens as a list, one row per pen with its parameters in the
+/// row (Z1: "more like a list, kinda spreadsheety/databasey"), New, Duplicate and Delete under it.
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
     if std::mem::take(&mut scene.library.wanted) {
         scene.open_pens();
@@ -429,37 +523,46 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let ctx = ui.ctx().clone();
     let mut action: Option<&'static str> = None;
     let mut pick: Option<String> = None;
+    let mut edits: Vec<Value> = Vec::new();
     let mut open = editor.open;
     let library = &scene.library;
     let writing = library.writing;
+    let pressed = ctx.input(|i| if i.pointer.primary_pressed() { i.pointer.interact_pos() } else { None });
     let _ = Dialog::new("Pens")
         .opened(Bind::bound(&mut open))
         .close_on_enter(false)
         .initial_focus(Initial::Keep)
         .buttons([FooterButton::new("Close", DialogRole::Cancel)])
         .show(ui, |ui, _| {
-            Text::new(format!("Machine pen library ({} pens): {}", library.pens.len(), library.path.display())).shade(Shade::Muted).show(ui);
-            Text::new(format!("Saved through the engine on port {} while one answers, else to that file. Shared by every document and by the web app.", crate::engine::port()))
-                .shade(Shade::Muted)
-                .show(ui);
-            ui.add_space(6.0);
+            // The headings' line; each heading is painted over its column once the first row says where it is.
+            let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(1.0), 20.0), egui::Sense::hover());
+            let mut lefts: Option<Vec<f32>> = None;
+            ui.separator();
             if library.pens.is_empty() {
-                Text::new("No pens yet.").show(ui);
+                Text::new("No pens yet: New pen makes one.").shade(Shade::Muted).show(ui);
             }
             for pen in &library.pens {
                 let id = doc_pens::id(pen).to_owned();
-                let on = editor.selected.as_deref() == Some(id.as_str());
-                let _ = Row::new().show(ui, |ui, _| {
-                    Swatch::new("Pen colour", shown_color(pen)).show(ui);
-                    let name = pen.get("name").and_then(Value::as_str).unwrap_or("unnamed pen").to_owned();
-                    let toggled = ToggleButton::new(name, Bind::given(on)).id_salt(("pen", id.as_str())).show(ui);
-                    if toggled.value().is_some() {
-                        pick = Some(id.clone());
-                    }
-                    Text::new(summary(pen)).shade(Shade::Muted).show(ui);
-                });
+                let shown = editor.row(pen).clone();
+                let mut fields = fields_of(&shown);
+                let selected = editor.selected.as_deref() == Some(id.as_str());
+                let (rect, at) = pen_row(ui, &shown, &mut fields, selected);
+                lefts.get_or_insert(at);
+                if pressed.is_some_and(|at| rect.contains(at)) && !selected {
+                    pick = Some(id.clone());
+                }
+                let edited = pen_of(&shown, &fields);
+                if edited != shown {
+                    edits.push(edited);
+                }
             }
-            ui.add_space(6.0);
+            // Without a pen the headings stand at the cells' own widths.
+            let lefts = lefts.unwrap_or_else(|| COLUMNS.iter().scan(head.left(), |x, (_, w)| { let at = *x; *x += w + GAP; Some(at) }).collect());
+            let (font, colour) = (egui::FontId::proportional(12.0), ui.visuals().weak_text_color());
+            for ((title, _), x) in COLUMNS.iter().zip(lefts) {
+                ui.painter().text(egui::pos2(x + 2.0, head.center().y), egui::Align2::LEFT_CENTER, *title, font.clone(), colour);
+            }
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if Button::new("New pen").id_salt("pen-new").show(ui).clicked() {
                     action = Some("new");
@@ -475,26 +578,31 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             if editor.confirm_delete {
                 Text::new("Documents whose layers use this pen keep it in their own pens.").shade(Shade::Muted).show(ui);
             }
-            ui.add_space(6.0);
-            if editor.held.is_some() {
-                let params = params();
-                let _ = ParamRows::new(Label::from("pen"), &params, Bind::bound(&mut editor.fields)).show(ui);
-            }
             let line = match (writing, library.last.as_str()) {
                 (n, _) if n > 0 => "saving…".to_owned(),
                 (_, "") => String::new(),
-                (_, last) => last.to_owned(),
+                (_, last) if last.starts_with("not saved") => last.to_owned(),
+                _ => "saved".to_owned(),
             };
             if !line.is_empty() {
-                Text::new(line).shade(Shade::Muted).show(ui);
+                ui.add_space(4.0);
+                Text::new(line).shade(Shade::Faint).show(ui);
             }
         });
     editor.open = open;
     let wake = Scene::wake_fn(&ctx);
+    for pen in edits {
+        let id = doc_pens::id(&pen).to_owned();
+        editor.unstored.insert(id.clone());
+        editor.shown.insert(id.clone(), pen);
+        editor.selected = Some(id);
+        editor.confirm_delete = false;
+    }
     if let Some(id) = pick {
         let pen = scene.library.get(&id).cloned();
         editor.select(pen.as_ref());
     }
+    let held = editor.selected.as_deref().and_then(|id| scene.library.get(id)).map(|p| editor.row(p).clone());
     match action {
         Some("new") => {
             let pen = doc_pens::completed(&json!({ "id": axibridge_document::ops::random_id(), "name": "new pen" })).expect("a default pen");
@@ -502,8 +610,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             scene.library.write(Change::Upsert(pen), wake.clone());
         }
         Some("duplicate") => {
-            if let Some(held) = editor.held.clone() {
-                let mut pen = pen_of(&held, &editor.fields);
+            if let Some(mut pen) = held {
                 pen["id"] = json!(axibridge_document::ops::random_id());
                 pen["name"] = json!(format!("{} copy", pen["name"].as_str().unwrap_or("pen")));
                 editor.select(Some(&pen));
@@ -513,6 +620,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         Some("delete") if editor.confirm_delete => {
             if let Some(id) = editor.selected.clone() {
                 scene.library.write(Change::Delete(id.clone()), wake.clone());
+                editor.shown.remove(&id);
+                editor.unstored.remove(&id);
                 let next = scene.library.pens.iter().find(|p| doc_pens::id(p) != id).cloned();
                 editor.select(next.as_ref());
             }
@@ -522,23 +631,24 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     }
     // An edit is stored once the pointer is up: one write per gesture. Typed values reach the fields only when they
     // commit (Enter, Tab, a click away), so a field that keeps the focus after Enter does not hold the write back.
-    let idle = !ctx.input(|i| i.pointer.any_down());
-    if let Some(held) = editor.held.clone() {
-        let pen = pen_of(&held, &editor.fields);
-        if pen != held && idle {
+    if !ctx.input(|i| i.pointer.any_down()) {
+        for id in std::mem::take(&mut editor.unstored) {
+            let Some(pen) = editor.shown.get(&id).cloned() else { continue };
             match doc_pens::completed(&pen) {
                 Ok(pen) => {
-                    editor.held = Some(pen.clone());
-                    editor.confirm_delete = false;
-                    scene.library.write(Change::Upsert(pen), wake);
+                    editor.shown.insert(id, pen.clone());
+                    scene.library.write(Change::Upsert(pen), wake.clone());
                 }
                 Err(why) => {
-                    // Not stored; the fields go back to the pen as it is.
+                    // Not stored; the row goes back to the pen as the library has it.
                     scene.library.last = format!("not saved: {why}");
-                    editor.fields = fields_of(&held);
+                    editor.shown.remove(&id);
                 }
             }
         }
+        // A stored row shows the library again once it holds what was stored.
+        let pens = &scene.library.pens;
+        editor.shown.retain(|id, pen| pens.iter().find(|p| doc_pens::id(p) == id).is_none_or(|p| p != pen));
     }
     if editor.open {
         scene.library.editor = Some(editor);

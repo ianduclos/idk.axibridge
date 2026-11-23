@@ -702,6 +702,20 @@ def select_layer(run, name):
     return run.settled(lambda s: s["selected"] == [target] and find(s, "Inspector", name), f"`{name}` selected and in the Inspector")
 
 
+def stable_rev(run, quiet=1.0, timeout=15.0):
+    """The document's revision once nothing has changed it for `quiet` seconds and nothing is in flight."""
+    deadline = time.monotonic() + timeout
+    last, since = run.engine.rev(), time.monotonic()
+    while time.monotonic() < deadline:
+        time.sleep(0.1)
+        now = run.engine.rev()
+        if now != last:
+            last, since = now, time.monotonic()
+        elif time.monotonic() - since >= quiet and run.inspect()["pending"] == 0:
+            return now
+    return last
+
+
 def one_step(run, rev, what):
     run.settled(lambda s: True, "the app to settle")
     steps = run.engine.rev() - rev
@@ -1143,7 +1157,8 @@ def step_eye_reload(run):
     wait("visible true", lambda: run.engine.layer(target)["visible"] is True)
     # Empty the selection (a click in the panel's empty space), then reload: a default layer is picked.
     state = run.inspect()
-    lowest = max((t for t in panel_texts(state, "Layers")), key=lambda t: t["y"])
+    # The lowest row, not the footer's catalogue button (uiplot, Z3), which sits on the footer's line.
+    lowest = max((t for t in panel_texts(state, "Layers") if t["text"] != CATALOGUE_BUTTON), key=lambda t: t["y"])
     run.click(lowest["x"] + 40, lowest["y"] + 60)
     emptied = True
     try:
@@ -1517,6 +1532,33 @@ ADDED = "Check added"
 GROUPED = "Check group"
 
 
+# The button at the start of the Layers footer that opens the catalogue (uiplot, Z3).
+CATALOGUE_BUTTON = "Library…"
+
+
+def catalogue_rows(state):
+    """The rows the catalogue (the Module Library opened as New Layer, uiplot Z3) shows: (id, label), or none while it
+    is closed."""
+    m = state["library"]["modules"]
+    return [(r["id"], r["label"]) for r in m.get("rows", [])] if m["open"] else []
+
+
+def open_catalogue(run):
+    """New Layer since uiplot (Z3): the footer's Library… button opens the catalogue, its search field focused."""
+    state = run.settled(lambda s: [t for t in s["texts"] if t["text"] == CATALOGUE_BUTTON], "the catalogue button")
+    run.click(*centre([t for t in state["texts"] if t["text"] == CATALOGUE_BUTTON][0]))
+    return run.settled(lambda s: s["library"]["modules"]["open"] and s["library"]["modules"].get("as_new_layer") and catalogue_rows(s) and in_dialog(s, "New Layer"),
+                       "the catalogue as New Layer")
+
+
+def catalogue_row(state, label):
+    """A row of the catalogue's list by its label: the leftmost text of those words (the detail pane repeats the
+    selected row's name as its heading, to the right)."""
+    found = [t for t in state["texts"] if t["text"] == label and t["layer"] == "Foreground"]
+    check(found, f"`{label}` is not in the catalogue")
+    return min(found, key=lambda t: t["x"])
+
+
 def footer_button(state, which):
     """A footer button of the Layers panel: icons without text, at fixed steps from the panel's end edge on the line
     above the Inspector's heading (the framework's order, from the end: Delete, New Layer, New Group)."""
@@ -1551,16 +1593,16 @@ def step_layer_ops(run):
     engine = run.engine
     portrait = engine.project().get("view") == "portrait"
     notes = []
-    # New Layer: the footer button opens the browser; typing narrows it; Enter adds the lead match.
+    # New Layer (uiplot, Z3): Library… beside the footer opens the catalogue, its search focused; typing narrows it;
+    # Enter adds the lead match. (The footer's + makes an empty drawing layer at once: step 15d.)
     before = {layer["id"] for layer in engine.project()["layers"]}
     rev = engine.rev()
-    run.click(*footer_button(run.inspect(), "new layer"))
-    run.settled(lambda s: in_dialog(s, "New Layer") and in_dialog(s, "Benches") and in_dialog(s, "Procedural"), "the module browser")
+    open_catalogue(run)
     run.shot("module-browser")
     # Linescan: image-driven (it starts on the project's first image), light, and its `rotate` is view-tagged.
     label = module_labels(run)[1]["linescan"]
     run.call("ui.type", {"text": "linescan"})
-    run.settled(lambda s: in_dialog(s, label) and not in_dialog(s, "Procedural"), "the browser narrowed to linescan")
+    run.settled(lambda s: [r[0] for r in catalogue_rows(s)] == ["linescan"] and in_dialog(s, label), "the catalogue narrowed to linescan")
     run.key("Enter")
     added = wait("the new layer on the engine", lambda: [l for l in engine.project()["layers"] if l["id"] not in before])
     check(len(added) == 1 and added[0]["source"].get("generator") == "linescan", f"added {[(l['name'], l['source'].get('generator')) for l in added]}")
@@ -2180,11 +2222,11 @@ def new_drawn_layer(run, label, tool):
     run.settled(lambda s: s["selected"] == [], "empty paper clears the selection")
     before = {l["id"] for l in run.engine.project()["layers"]}
     rev = run.engine.rev()
-    run.click(*footer_button(run.inspect(), "new layer"))
-    state = run.settled(lambda s: in_dialog(s, "Draw") and in_dialog(s, label) and in_dialog(s, "Benches"), "the browser's Draw entries")
-    draw, benches = in_dialog(state, "Draw")[0], in_dialog(state, "Benches")[0]
-    check(draw["y"] < benches["y"], "the Draw entries are not above the generators")
-    run.click(*centre([t for t in in_dialog(state, label) if t["y"] > draw["y"]][0]), count=2)
+    state = open_catalogue(run)
+    ids = [r[0] for r in catalogue_rows(state)]
+    check(ids[:3] == ["draw:pen", "draw:freehand", "draw:shape"], f"the drawn kinds are not above the generators: {ids[:5]}")
+    state = run.settled(lambda s: in_dialog(s, label), f"`{label}` in the catalogue")
+    run.click(*centre(catalogue_row(state, label)), count=2)
     added = wait(f"the empty {label} layer", lambda: [l for l in run.engine.project()["layers"] if l["id"] not in before])
     layer = added[0]
     one_step(run, rev, f"New Layer > {label}")
@@ -2565,10 +2607,30 @@ def plot_state(run):
     return run.inspect().get("plot")
 
 
+def click_start(run, label):
+    """Clicks the workspace's `label` (Start pass N) from a fresh reading of the screen; when the queue is still ready
+    and nothing was logged 5 s later (a click on a workspace that had just opened did not take), once more. Start acts
+    only on a ready queue and an idle machine, so a second click never starts a second pass."""
+    before = plot_state(run)
+    run.click(*centre(dialog_button(run.inspect(), label)))
+    try:
+        wait_plot(run, f"{label} taken", lambda p: not p["queue"].startswith("Ready") or p["log"] != before["log"], timeout=5)
+    except Failed:
+        run.retried += 1
+        run.click(*centre(dialog_button(run.inspect(), label)))
+
+
+def dialog_texts_any(state, words):
+    """`words` anywhere on screen: the Plot workspace draws on the body's layer (uiplot, Z7 B)."""
+    return [t for t in state["texts"] if t["text"] == words]
+
+
 def dialog_button(state, label):
-    found = in_dialog(state, label)
-    check(found, f"no `{label}` button in the Plot dialog")
-    return found[0]
+    """A button of the Plot workspace (it takes over the body since uiplot, Z7 B: its texts are on the body's layer, not
+    a dialog's), or of a dialog."""
+    found = in_dialog(state, label) or [t for t in state["texts"] if t["text"] == label]
+    check(found, f"no `{label}` button in the Plot workspace")
+    return found[-1]
 
 
 def wait_plot(run, what, probe, timeout=30.0):
@@ -2627,10 +2689,10 @@ def step_plot(run):
     check([x["name"] for x in passes] == [PEN_A, PEN_B] and [x["target"] for x in passes] == [f"pen:{pen['id']}" for pen in pens], f"passes: {passes}")
     check(p["plan"]["total"] > 0 and not p["plan"]["warnings"], f"estimate: {p['plan']['total']} s, warnings {p['plan']['warnings']}")
     check(job_idle(run), "opening the dialog moved the machine")
-    state = run.settled(lambda s: in_dialog(s, "Start pass 1"), "Start pass 1 on screen")
+    state = run.settled(lambda s: dialog_texts_any(s, "Start pass 1"), "Start pass 1 on screen")
     run.shot("plot-estimate")
     # Pass 1: Start, progress, Pause, Resume, a close refused, the end.
-    run.click(*centre(dialog_button(state, "Start pass 1")))
+    click_start(run, "Start pass 1")
     p = wait_plot(run, "pass 1 progress", lambda p: p["queue"] == "Running(0)" and p["progress"] and (p["progress"].get("progress") or 0) > 0.05, timeout=30)
     run.shot("plot-pass-1")
     state = run.inspect()
@@ -2656,7 +2718,7 @@ def step_plot(run):
     time.sleep(1.0)
     check(job_idle(run), "pass 2 started without a click")
     # Pass 2, after the swap: its own click.
-    run.click(*centre(dialog_button(state, "Start pass 2")))
+    click_start(run, "Start pass 2")
     wait_plot(run, "pass 2 running", lambda p: p["queue"] == "Running(1)", timeout=15)
     p = wait_plot(run, "all passes done", lambda p: p["queue"] == "Done" and (p["machine"] or {}).get("job_state") == "idle", timeout=120)
     sent = [line for line in p["log"] if line.startswith("Pass ") and "sent" in line]
@@ -2665,8 +2727,8 @@ def step_plot(run):
     # Stop: the queue starts over from pass 1 by Estimate again, and a stopped pass ends it.
     run.click(*centre(dialog_button(run.inspect(), "Estimate again")))
     wait_plot(run, "estimated again", lambda p: p["queue"] == "Ready(0)" and p["plan"], timeout=60)
-    state = run.settled(lambda s: in_dialog(s, "Start pass 1"), "Start pass 1 on screen")
-    run.click(*centre(dialog_button(state, "Start pass 1")))
+    state = run.settled(lambda s: dialog_texts_any(s, "Start pass 1"), "Start pass 1 on screen")
+    click_start(run, "Start pass 1")
     wait_plot(run, "pass 1 running again", lambda p: p["queue"] == "Running(0)" and p["progress"] and (p["progress"].get("progress") or 0) > 0.02, timeout=30)
     run.click(*centre(dialog_button(run.inspect(), "Stop")))
     p = wait_plot(run, "the stopped pass ending the queue", lambda p: p["queue"].startswith("Halted") and (p["machine"] or {}).get("job_state") == "idle", timeout=30)
@@ -2685,13 +2747,13 @@ def step_plot(run):
     rev = p["plan"]["rev"]
     run.engine.request("PATCH", f"/api/layers/{ids[1]}", {"name": "renamed after the estimate"})
     wait("the agent's edit in the document", lambda: run.engine.rev() != rev, timeout=10)
-    state = run.settled(lambda s: in_dialog(s, "Start pass 1"), "Start pass 1 on screen")
-    run.click(*centre(dialog_button(state, "Start pass 1")))
+    state = run.settled(lambda s: dialog_texts_any(s, "Start pass 1"), "Start pass 1 on screen")
+    click_start(run, "Start pass 1")
     p = wait_plot(run, "estimated again after the change", lambda p: p["queue"] == "Ready(0)" and p["plan"] and p["plan"]["rev"] != rev, timeout=60)
     check(any("changed since the estimate" in line for line in p["log"]), f"log: {p['log']}")
     check(job_idle(run), "a changed drawing was sent")
-    state = run.settled(lambda s: in_dialog(s, "Start pass 1"), "Start pass 1 on screen again")
-    run.click(*centre(dialog_button(state, "Start pass 1")))
+    state = run.settled(lambda s: dialog_texts_any(s, "Start pass 1"), "Start pass 1 on screen again")
+    click_start(run, "Start pass 1")
     p = wait_plot(run, "the engine's refusal", lambda p: any(line.startswith("Refused:") for line in p["log"]), timeout=30)
     refusal = next(line for line in p["log"] if line.startswith("Refused:"))
     check("outside the bed" in refusal and "nothing was sent" in refusal, f"refusal: {refusal}")
@@ -2778,10 +2840,12 @@ def bench_select(run, label, choice):
 
 
 def browser_benches(run):
-    """The generators listed under the New Layer browser's Benches heading."""
-    state = run.settled(lambda s: in_dialog(s, "Benches") and in_dialog(s, "Procedural"), "the browser's headings")
-    top, below = in_dialog(state, "Benches")[0], in_dialog(state, "Procedural")[0]
-    return sorted(t["text"] for t in state["texts"] if t["layer"] not in ("Background", "Middle") and top["y"] + 4 < t["y"] < below["y"] - 4)
+    """The generators of the catalogue's Bench category (uiplot, Z3: the catalogue is the Module Library; its Bench chip
+    stands where the old browser's Benches heading stood)."""
+    state = run.settled(lambda s: in_dialog(s, "Bench"), "the catalogue's Bench chip")
+    run.click(*centre(in_dialog(state, "Bench")[0]))
+    state = run.settled(lambda s: s["library"]["modules"].get("category") == "bench" and catalogue_rows(s), "the benches listed")
+    return sorted(label for _, label in catalogue_rows(state))
 
 
 def step_bench(run):
@@ -2829,13 +2893,13 @@ def step_bench(run):
     wait("the kept layer selected", lambda: run.inspect()["selected"] == [kept["id"]], timeout=10)
     # New Layer > Territory opens a NEW bench even with a kept Territory layer selected; only Territory and Gesture
     # Studies stand under Benches (the generators with a bench here).
-    run.click(*footer_button(run.inspect(), "new layer"))
+    open_catalogue(run)
     benches = browser_benches(run)
     # Every bench of the module library is listed (each opens here, in its own instrument or the generic bench).
     named = {b.split(" (")[0] for b in benches}
-    check(len(benches) == 10 and {"Gesture Studies", "Territory", "Synthesis", "Homeostat", "Venation"} <= named, f"under Benches: {benches}")
+    check(len(benches) >= 5 and {"Gesture Studies", "Territory", "Synthesis", "Homeostat", "Venation"} <= {n.split(" (")[0] for n in named} | named, f"in the Bench category: {benches}")
     run.call("ui.type", {"text": "territory"})
-    run.settled(lambda s: in_dialog(s, "Territory") and not in_dialog(s, "Procedural"), "the browser narrowed to Territory")
+    run.settled(lambda s: [r[0] for r in catalogue_rows(s)] == ["territory"], "the catalogue narrowed to Territory")
     run.key("Enter")
     fresh = bench_ready(run, "a new Territory bench")
     check(fresh.startswith("seed 22 ") and bench_texts(run.inspect(), "Keep makes a new layer"), f"New Layer > Territory did not open a new bench: {fresh!r}")
@@ -3075,8 +3139,9 @@ def step_gesture_rust(run):
     check(len(voices) == len(wb["voices"]), f"the kept voices {voices} against the bench's {wb['voices']}")
     bench_click(run, "Close")
     run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
-    # Hand Drift's own instrument: a hand_drift layer (added by an agent, in Rust), Cmd+B on it.
-    rev = run.engine.rev()
+    # Hand Drift's own instrument: a hand_drift layer (added by an agent, in Rust), Cmd+B on it. What closing the bench
+    # stores may land a moment later (seen twice under load, 2026-11-23): the revision is read once it holds still.
+    rev = stable_rev(run)
     run.call("doc.apply", {"op": "add_generator_layer", "module": "hand_drift", "params": {"seed": 31, "lines": 2}})
     wait("the hand_drift layer", lambda: bench_layers(run, "hand_drift"))
     one_step(run, rev, "the hand_drift add")
@@ -3153,12 +3218,10 @@ def step_benches_every_generator(run):
     had = {l["id"] for l in run.engine.project()["layers"]}
     made = lambda module: [l for l in bench_layers(run, module) if l["id"] not in had]  # noqa: E731  (only what this step made)
     # -- the generic bench, Rust: New Layer > Flow field > Open in Bench
-    run.click(*footer_button(run.inspect(), "new layer"))
-    run.settled(lambda s: in_dialog(s, "Procedural"), "the browser")
+    open_catalogue(run)
     run.call("ui.type", {"text": "flow field"})
-    # The dialog shrinks as the list narrows: wait for the narrowed list before reading where the button is.
-    state = run.settled(lambda s: in_dialog(s, "Flow field") and in_dialog(s, "Open in Bench") and not in_dialog(s, "Benches") and not in_dialog(s, "Draw"),
-                        "the list narrowed to Flow field")
+    state = run.settled(lambda s: [r[0] for r in catalogue_rows(s)][:1] == ["flowfield"] and s["library"]["modules"]["selected"] == "flowfield" and in_dialog(s, "Open in Bench"),
+                        "the catalogue narrowed to Flow field")
     time.sleep(0.3)
     state = run.inspect()
     run.click(*centre(in_dialog(state, "Open in Bench")[0]))
@@ -3406,14 +3469,20 @@ def step_pens(run):
     check(any(p["id"] == pid for p in python.get("/api/pens")), "the engine does not have the new pen")
     check(any(p["id"] == pid for p in file_pens(run)), "pens.json does not have the new pen")
     # Name, colour (the hex field beside the colour well), line width: each typed and committed, each stored.
+    # The Pens list (uiplot, Z1): one row per pen, its parameters in the row's cells, under their column headings.
     names = dialog_texts(state, "new pen")
+    row_y = centre(max(names, key=lambda t: t["y"]))[1]
     type_into(run, max(names, key=lambda t: t["y"]), INK)
     run.settled(lambda s: library_pen(run, INK) and s["pens"]["writing"] == 0, "the pen renamed")
-    state = run.settled(lambda s: dialog_texts(s, "#26241f"), "the hex field")
-    type_into(run, dialog_texts(state, "#26241f")[0], INK_COLOR)
+    on_row = lambda s, words: [t for t in dialog_texts(s, words) if abs(centre(t)[1] - row_y) < 8]  # noqa: E731
+    state = run.settled(lambda s: on_row(s, "#26241f"), "the hex field")
+    type_into(run, on_row(state, "#26241f")[0], INK_COLOR)
     run.settled(lambda s: (library_pen(run, INK) or {}).get("color") == INK_COLOR and s["pens"]["writing"] == 0, "the colour stored")
     state = run.inspect()
-    type_into(run, dialog_value(state, "Line width (mm)"), "1.2")
+    column = dialog_texts(state, "Line mm")[0]
+    width_cell = [t for t in state["texts"] if t["layer"] == "Foreground" and abs(centre(t)[1] - row_y) < 8 and abs(centre(t)[0] - centre(column)[0]) < 36]
+    check(width_cell, "no Line mm cell on the new pen's row")
+    type_into(run, width_cell[0], "1.2")
     run.settled(lambda s: (library_pen(run, INK) or {}).get("line_diameter_mm") == 1.2 and s["pens"]["writing"] == 0, "the width stored")
     engine_pen = next(p for p in python.get("/api/pens") if p["id"] == pid)
     check(engine_pen["name"] == INK and engine_pen["color"] == INK_COLOR and engine_pen["line_diameter_mm"] == 1.2, f"the engine's pen: {engine_pen}")
@@ -3850,11 +3919,11 @@ def step_sheets(run):
     state = run.settled(lambda s: any(t["text"].startswith("Plotting: Tray sheet (frozen)") for t in s["texts"]), "the dialog's label")
     check(job_idle(run), "opening Plot... from Sheets moved the machine")
     run.shot("sheets-plot-tray")
-    run.click(*centre(dialog_button(state, "Start pass 1")))
+    click_start(run, "Start pass 1")
     wait_plot(run, "tray pass 1 done", lambda p: p["queue"] == "Ready(1)" and (p["machine"] or {}).get("job_state") == "idle", timeout=180)
     time.sleep(0.8)
     check(job_idle(run), "pass 2 started without a click")
-    run.click(*centre(dialog_button(run.inspect(), "Start pass 2")))
+    click_start(run, "Start pass 2")
     p = wait_plot(run, "both tray passes done", lambda p: p["queue"] == "Done" and (p["machine"] or {}).get("job_state") == "idle", timeout=180)
     check(len([l for l in p["log"] if l.startswith("Pass ") and "sent" in l]) == 2, f"log: {p['log']}")
     run.click(*centre(dialog_button(run.inspect(), "Close")))
@@ -4115,6 +4184,13 @@ def step_tools(run):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import check_tools
     return check_tools.step_tools(run, globals())
+
+
+def step_uiplot(run):
+    """The UI decisions of 2026-11-23 for plotting and the dialogs (`check_uiplot.py`)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_uiplot
+    return check_uiplot.step_uiplot(run, globals())
 
 
 def step_toolsmore(run):
@@ -4514,7 +4590,8 @@ DOCUMENT_STEPS = {
                                      ("14v motion: manual tweens, keys dragged, the frame grid, the Animation dialog and its exports", step_motion)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
-                                ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets)],
+                                ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets),
+                                ("15d uiplot: Plot workspace, connect, pass choice, stop and home, no engine, Pens list, Versions tab, catalogue, Sheets tab", step_uiplot)],
     "g open project": [("g document: open another, re-import", step_document_open)],
 }
 

@@ -76,8 +76,29 @@ sys.argv = ['axibridge'] + sys.argv[1:]
 runpy.run_module('axibridge', run_name='__main__', alter_sys=True)
 ";
 
-/// Attaches to the server on `port`, or starts one and waits until it answers. Returns its URL.
+/// Attaches to the server on `port`, or starts one and waits until it answers. Returns its URL. A server started
+/// here connects an AxiDraw it finds on USB by itself, as AxiBridge.app's does (engine mode).
 pub fn start(port: u16) -> Result<String, String> {
+    start_with(port, true)
+}
+
+/// The Plot workspace's Start the engine (Z11 B): as [`start`], but a server started here does not connect anything
+/// by itself (`AXIBRIDGE_NO_AUTOCONNECT=1`): connecting is a second, visible step on the plot surface.
+pub fn start_quiet(port: u16) -> Result<String, String> {
+    start_with(port, false)
+}
+
+/// The pinned interpreter running the guarded server on `port`; without `autoconnect` it connects nothing by itself.
+fn command(python: &std::path::Path, repo: &std::path::Path, port: u16, autoconnect: bool) -> Command {
+    let mut command = Command::new(python);
+    if !autoconnect {
+        command.env("AXIBRIDGE_NO_AUTOCONNECT", "1");
+    }
+    command.args(["-c", GUARD, "--host", "127.0.0.1", "--port", &port.to_string()]).current_dir(repo);
+    command
+}
+
+fn start_with(port: u16, autoconnect: bool) -> Result<String, String> {
     let base = format!("http://127.0.0.1:{port}");
     if probe(&base, Duration::from_secs(1)).is_some() {
         return Ok(base);
@@ -87,9 +108,7 @@ pub fn start(port: u16) -> Result<String, String> {
     if !python.exists() {
         return Err(format!("pinned interpreter not found: {}", python.display()));
     }
-    let child = Command::new(&python)
-        .args(["-c", GUARD, "--host", "127.0.0.1", "--port", &port.to_string()])
-        .current_dir(&repo)
+    let child = command(&python, &repo, port, autoconnect)
         // The write end stays in the `Child` this process keeps until it stops the server, or dies.
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -263,4 +282,20 @@ pub fn stop() {
     }
     let _ = child.kill();
     let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::command;
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    /// Z11 B: the Plot workspace's Start the engine starts one that connects nothing by itself; engine mode's start
+    /// keeps AxiBridge.app's auto-connect.
+    #[test]
+    fn a_quiet_start_turns_the_autoconnect_off() {
+        let no = |autoconnect| command(Path::new("python"), Path::new("."), 1, autoconnect).get_envs().any(|(k, v)| k == OsStr::new("AXIBRIDGE_NO_AUTOCONNECT") && v == Some(OsStr::new("1")));
+        assert!(no(false));
+        assert!(!no(true));
+    }
 }

@@ -75,6 +75,9 @@ type Strokes = Arc<Vec<Vec<P2>>>;
 #[path = "bench_presets.rs"]
 mod presets;
 
+/// Whether a generator is a bench (the web's bench category, and every instrument of this app's own). The old New
+/// Layer browser listed these under Benches; the catalogue (`library.rs`) lists the Module Library's Bench category.
+#[allow(dead_code)]
 pub fn listed_as_bench(module: &str) -> bool {
     Kind::of(module).is_some()
         || axibridge_document::catalog::SourceInfo::get(module)

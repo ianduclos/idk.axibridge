@@ -300,22 +300,19 @@ def step_toolsmore(run, g):
     run.call("library.change", {"change": "preference", "kind": "source", "module": "polygon", "starred": True})
     run.call("library.change", {"change": "preference", "kind": "effect", "module": "hatch_fill", "starred": True})
     run.settled(lambda s: True, "the app to settle")
-    run.click(*g["footer_button"](run.inspect(), "new layer"))
-    state = run.settled(lambda s: in_dialog(s, "Starred") and in_dialog(s, "Polygon / star"), "New Layer lists the starred generator")
-    check(not in_dialog(state, other), f"New Layer lists the unstarred {other} while Starred is on")
+    # New Layer is the catalogue since uiplot (Z3): it opens on Starred while anything is starred, and its Show
+    # select lists every generator again.
+    labels = lambda s: [label for _, label in g["catalogue_rows"](s)]  # noqa: E731
+    state = g["open_catalogue"](run)
+    state = run.settled(lambda s: s["library"]["modules"]["filter"] == "Starred" and "Polygon / star" in labels(s), "New Layer lists the starred generator")
+    check(other not in labels(state), f"New Layer lists the unstarred {other} while Starred is on")
     run.shot("tm-new-layer-starred")
-    # The dialog settles its size as it opens: the switch is pressed where it is now, again if a press missed it.
-    for _ in range(3):
-        run.click(*centre(in_dialog(run.settled(lambda s: in_dialog(s, "All"), "the All switch"), "All")[0]))
-        try:
-            state = run.settled(lambda s: in_dialog(s, other), "All lists every generator", timeout=4)
-            break
-        except g["Failed"]:
-            continue
-    else:
-        check(False, "All never listed every generator")
-    run.click(*centre(in_dialog(state, "Cancel")[0]))
-    run.settled(lambda s: not in_dialog(s, "Starred"), "New Layer closed")
+    face = min(in_dialog(state, "Starred"), key=lambda t: t["y"])
+    g["pick_from_select"](run, face, "All")
+    state = run.settled(lambda s: other in labels(s), "All lists every generator")
+    close = [t for t in state["texts"] if t["text"] == "Close" and t["layer"] not in ("Background", "Middle")]
+    run.click(*centre(close[-1]))
+    run.settled(lambda s: not s["library"]["modules"]["open"], "New Layer closed")
     state = select("TM drawing", drawing)
     # Add effect sits after the stack: scrolled into view first.
     run.settled(lambda s: True, "the inspector built")

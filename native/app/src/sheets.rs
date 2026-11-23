@@ -1,11 +1,11 @@
-//! Sheets (File > Sheets…, document mode): a workspace that takes over the window, as a bench does
-//! (a first placement; Ian's window pick puts trays in the plot workspace, the side panel or a window
-//! of their own, never a bottom zone). The stage shows ONE thing and says which in its label: the
-//! live grid sheet (a page of the flip-book laid out from the document's master timeline), or a
-//! frozen tray sheet. Plot… from here (or File > Plot… while it is open) plots exactly that, pass by
-//! pass: the label is the contract (CLAUDE.md "Plot plots what the canvas shows").
+//! Sheets (document mode): a tab beside Layers (Z5, "more panel tab for me i feel"; File > Sheets… brings it to the
+//! front). While the tab is in front the canvas shows ONE sheet and says which in its label: the live grid sheet (a
+//! page of the flip-book laid out from the document's master timeline), or a frozen tray sheet. Plot… from the tab
+//! (or File > Plot… while it is in front) plots exactly that, pass by pass: the label is the contract (CLAUDE.md "Plot
+//! plots what the canvas shows"). With the tab behind, the canvas shows the drawing and Plot plots it.
 //!
-//! The column: the grid (1, 2, 4 or 16 frames a page, or any cols x rows), frames and their time
+//! The tab, in groups with one main action (Plot…): the layout (1, 2, 4 or 16 frames a page, or any cols x rows),
+//! the grid (1, 2, 4 or 16 frames a page, or any cols x rows), frames and their time
 //! range, margin, crop (timeline or full), crosshair marks, the page stepper and the page's passes;
 //! Capture to tray, Plot…, the exports; then the tray: every capture group with its sheets (click to
 //! show one), and per group Rename, Duplicate, Re-bake, Move up / down, Delete, Insert as layers and
@@ -22,12 +22,11 @@ use axibridge_document::host::Remote;
 use axibridge_document::sheets::{self, Crop, Frame, Pass, Spec};
 use axibridge_document::staging;
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Props as _, Show as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::form::SliderFieldLayout;
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, ParamRows};
 use craft::ui::runtime::env::Label;
-use craft::ui::sections::Section;
 use craft::ui::text::TextField;
 use craft::ui::value_drag::SliderScale;
 use egui::{Color32, Pos2, Rect, Stroke, Ui, vec2};
@@ -38,7 +37,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const PAPER: Color32 = Color32::from_rgb(0xFF, 0xFC, 0xF0);
-const COLUMN: f32 = 340.0;
 
 /// What the stage shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -86,8 +84,6 @@ pub struct Workspace {
     error: Option<String>,
     /// A tray operation on its way (word, started) and its answer.
     pending: Option<(String, Instant, Receiver<Result<Value, String>>)>,
-    tray_open: bool,
-    grid_open: bool,
     rename: Option<(String, String)>,
     said: String,
     /// A tray group's title being dragged to a new place (its index).
@@ -106,10 +102,10 @@ pub struct Sheets {
 
 impl Sheets {
     /// What `ui.inspect`'s `sheets` reports: the workspace while open, the export running and the last one.
-    pub fn report(&self) -> Value {
+    pub fn report(&self, front: bool) -> Value {
         json!({
-            "open": self.ws.is_some(),
-            "workspace": self.ws.as_ref().map(|w| w.report()),
+            "open": front && self.ws.is_some(),
+            "workspace": self.ws.as_ref().filter(|_| front).map(|w| w.report()),
             "exporting": self.out.busy().map(|(what, s)| json!({"what": what, "elapsed": s})),
             "last_export": self.out.last,
         })
@@ -159,7 +155,7 @@ impl Workspace {
     fn new() -> Workspace {
         let spec = Spec::default();
         let (rows, fields) = params(&spec);
-        Workspace { spec, page: 0, view: View::Live, rows, fields, shown: None, job: None, error: None, pending: None, tray_open: true, grid_open: true, rename: None, said: String::new(), drag_group: None }
+        Workspace { spec, page: 0, view: View::Live, rows, fields, shown: None, job: None, error: None, pending: None, rename: None, said: String::new(), drag_group: None }
     }
 
     fn set_spec(&mut self, spec: Spec) {
@@ -343,8 +339,9 @@ impl Scene {
         }
         if self.sheets.ws.is_none() {
             self.sheets.ws = Some(Box::new(Workspace::new()));
-            self.status = "Sheets: the stage shows one sheet; Plot… plots it".into();
         }
+        self.tab_wanted = Some(crate::Panel::Sheets);
+        self.status = "Sheets: the canvas shows one sheet; Plot… plots it".into();
     }
 
     /// File > Export…: asks where, then writes (`output.rs`).
@@ -359,6 +356,9 @@ impl Scene {
 
     /// Plot… while the Sheets workspace is open plots what its stage shows; None when it is closed.
     pub fn sheet_plot_source(&self) -> Option<Result<crate::plotting::Shown, String>> {
+        if !self.sheets_front {
+            return None;
+        }
         let ws = self.sheets.ws.as_ref()?;
         let remote = self.worker.remote()?;
         Some(ws.plot_source(&remote, &self.library.pens).ok_or_else(|| "the sheet is still being laid out (or could not be): Plot… waits for the page shown".to_string()))
@@ -417,7 +417,8 @@ fn fit(r: Rect, a: f32) -> Rect {
     Rect::from_center_size(r.center(), vec2(w, h))
 }
 
-/// Every frame: the exports' panels and jobs; Plot… asked for while the workspace is open.
+/// Every frame: the exports' panels and jobs; File > Sheets… and File > Export asked for; while the Sheets tab is in
+/// front, the sheet it shows laid out and the tray operation's answer.
 pub fn tick(ui: &mut Ui, scene: &mut Scene) {
     let remote = scene.worker.remote();
     if let Some(say) = scene.sheets.out.tick(ui.ctx(), remote) {
@@ -429,18 +430,19 @@ pub fn tick(ui: &mut Ui, scene: &mut Scene) {
     if let Some(kind) = scene.sheets.export_wanted.take() {
         scene.export(ui.ctx(), kind);
     }
-}
-
-/// The workspace, over the whole body.
-pub fn show(ui: &mut Ui, scene: &mut Scene) {
-    let Some(remote) = scene.worker.remote() else {
-        scene.sheets.ws = None;
+    if scene.sheets_front && scene.sheets.ws.is_none() && scene.is_document() {
+        scene.sheets.ws = Some(Box::new(Workspace::new()));
+    }
+    if !scene.sheets_front {
+        // A layout under way stops when the tab goes behind; the page is laid out again when it comes back.
+        if let Some(ws) = scene.sheets.ws.as_mut() {
+            ws.cancel();
+        }
         return;
-    };
+    }
+    let Some(remote) = scene.worker.remote() else { return };
     let pens = scene.library.pens.clone();
     let ctx = ui.ctx().clone();
-    // Escape belongs to the Plot dialog while it is open over the workspace.
-    let dialog_open = scene.plot_dialog.is_some();
     let Some(ws) = scene.sheets.ws.as_mut() else { return };
     // Frames, From and To are the frame grid the timeline bar and the Animation dialog share (timeline::Grid).
     let g = crate::timeline::grid(&ctx);
@@ -478,15 +480,27 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     if ws.job.is_some() {
         ctx.request_repaint_after(Duration::from_millis(120));
     }
+    if let Some(s) = said {
+        scene.status = s;
+    }
+}
+
+/// Whether the page shown is the one the column asks for (else it is the previous one, faded, while it is laid out).
+fn current(ws: &Workspace) -> bool {
+    ws.shown.as_ref().is_some_and(|s| s.view == ws.view && (ws.view != View::Live || (s.spec == ws.spec && s.page == ws.page)))
+}
+
+/// The canvas while the Sheets tab is in front: the label, the paper, the page; while a page is laid out, the badge
+/// with its Cancel.
+pub fn stage(ui: &mut Ui, scene: &mut Scene) {
+    let Some(remote) = scene.worker.remote() else { return };
+    let pens = scene.library.pens.clone();
+    let Some(ws) = scene.sheets.ws.as_mut() else { return };
     let p = remote.published();
     let portrait = p.state.view() == "portrait";
-    let full = ui.max_rect();
-    ui.painter().rect_filled(full, 0.0, ui.visuals().extreme_bg_color);
-    let stage = Rect::from_min_max(full.min, egui::pos2(full.max.x - COLUMN, full.max.y));
-    let side = Rect::from_min_max(egui::pos2(full.max.x - COLUMN, full.min.y), full.max);
-    ui.painter().rect_filled(side, 0.0, ui.visuals().panel_fill);
-    // ---- the stage: the label, the paper, the page
+    let stage = ui.max_rect();
     let painter = ui.painter_at(stage);
+    painter.rect_filled(stage, 0.0, ui.visuals().extreme_bg_color);
     let label = if ws.view == View::Live { ws.label() } else { format!("Tray sheet (frozen) · {}", ws.said) };
     painter.text(stage.left_top() + vec2(24.0, 14.0), egui::Align2::LEFT_TOP, format!("Showing: {label}"), egui::FontId::proportional(14.0), ui.visuals().strong_text_color());
     let room = Rect::from_min_max(stage.min + vec2(24.0, 44.0), stage.max - vec2(24.0, 24.0));
@@ -508,9 +522,9 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             painter.line_segment([to_screen(paper, portrait, (gx, y)), to_screen(paper, portrait, (gx + gw, y))], faint);
         }
     }
-    let current = ws.shown.as_ref().is_some_and(|s| s.view == ws.view && (ws.view != View::Live || (s.spec == ws.spec && s.page == ws.page)));
+    let now = current(ws);
     if let Some(s) = &ws.shown {
-        paint(&painter, paper, portrait, &p.state, &pens, &s.passes, if current { 1.0 } else { 0.4 });
+        paint(&painter, paper, portrait, &p.state, &pens, &s.passes, if now { 1.0 } else { 0.4 });
     }
     let mut cancel = false;
     if let Some(job) = &ws.job {
@@ -530,238 +544,262 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     } else if let Some(e) = &ws.error {
         painter.text(paper.center(), egui::Align2::CENTER_CENTER, e, egui::FontId::proportional(14.0), Color32::from_rgb(0xAF, 0x30, 0x29));
     }
-    let escape = !dialog_open && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
     if cancel || (escape && ws.job.is_some()) {
         ws.cancel();
-        said = Some("layout cancelled".into());
+        scene.status = "layout cancelled".into();
     }
-    // ---- the column
-    let mut close = escape && !cancel && ws.job.is_none();
+}
+
+/// A group's heading in the column.
+fn group(ui: &mut Ui, title: &str) {
+    ui.add_space(10.0);
+    ui.label(egui::RichText::new(title).strong());
+    ui.add_space(2.0);
+}
+
+/// The Sheets tab beside Layers (Z5): what is shown and its one main action, Plot…; then the layout, the tray and
+/// the exports, each in its own group.
+pub fn column(ui: &mut Ui, scene: &mut Scene) {
+    use craft::theme::Variant as ButtonVariant;
+    let Some(remote) = scene.worker.remote() else {
+        Text::new("Sheets are for documents; in engine mode the web app's Plot tab has them.").shade(Shade::Muted).show(ui);
+        return;
+    };
+    let pens = scene.library.pens.clone();
+    let ctx = ui.ctx().clone();
+    let Some(ws) = scene.sheets.ws.as_mut() else {
+        Text::new("Laying out…").shade(Shade::Muted).show(ui);
+        return;
+    };
+    let p = remote.published();
+    let now = current(ws);
+    let mut close = false;
     let mut plot = false;
     let mut export: Option<Kind> = None;
     let mut op: Option<(&'static str, Value)> = None;
-    let mut ui_side = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(vec2(12.0, 10.0))));
-    egui::ScrollArea::vertical().id_salt("sheets-column").show(&mut ui_side, |ui| {
-        ui.label(egui::RichText::new("Sheets").strong().size(16.0));
-        Text::new("A flip-book laid out on the paper, and the tray of frozen sheets. Plot… plots the sheet shown.").shade(Shade::Faint).show(ui);
+    egui::ScrollArea::vertical().id_salt("sheets-column").show(ui, |ui| {
+        ui.add_space(4.0);
+        // ---- what is shown, and the main action: Plot plots it
+        let live = ws.view == View::Live;
+        Text::new(if live { format!("Live sheet · page {} of {}", ws.page + 1, ws.spec.pages()) } else { "Tray sheet (frozen)".to_owned() }).show(ui);
+        Text::new("The canvas shows the sheet while this tab is in front; Plot… plots it.").shade(Shade::Faint).show(ui);
         ui.add_space(6.0);
+        // The page stepper beside what is shown: it changes what the canvas shows, and so what Plot plots.
         ui.horizontal(|ui| {
-            if Button::new("Plot…").id_salt("sheets-plot").enabled(current && ws.job.is_none()).show(ui).clicked() {
+            if Button::new("Page −").id_salt("sheets-prev").enabled(ws.page > 0).show(ui).clicked() {
+                ws.page -= 1;
+                ws.view = View::Live;
+            }
+            Text::new(format!("page {} of {}", ws.page + 1, ws.spec.pages())).show(ui);
+            if Button::new("Page +").id_salt("sheets-next").enabled(ws.page + 1 < ws.spec.pages()).show(ui).clicked() {
+                ws.page += 1;
+                ws.view = View::Live;
+            }
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if Button::new("Plot…").id_salt("sheets-plot").variant(ButtonVariant::PRIMARY).enabled(now && ws.job.is_none()).show(ui).clicked() {
                 plot = true;
+            }
+            if !live && Button::new("Show the live sheet").id_salt("sheets-live").show(ui).clicked() {
+                ws.view = View::Live;
             }
             if Button::new("Close").id_salt("sheets-close").show(ui).clicked() {
                 close = true;
             }
         });
-        ui.add_space(8.0);
-        let live = ws.view == View::Live;
-        let mut grid_open_now = ws.grid_open;
-        let _ = Section::new(Label::from("Grid sheet")).id_salt("sheets-grid").open(Bind::bound(&mut grid_open_now)).show(ui, |ui, _| {
-            if !live {
-                if Button::new("Show the live sheet").id_salt("sheets-live").show(ui).clicked() {
+        // ---- the layout of the live sheet
+        group(ui, "Layout");
+        ui.horizontal(|ui| {
+            Text::new("Frames a page").shade(Shade::Muted).show(ui);
+            for (n, c, r) in [(1, 1, 1), (2, 2, 1), (4, 2, 2), (16, 4, 4)] {
+                let on = ws.spec.cols == c && ws.spec.rows == r;
+                if Button::new(format!("{n}")).id_salt(("sheets-preset", n)).enabled(!on || !live).show(ui).clicked() {
+                    let mut s = ws.spec.clone();
+                    s.cols = c;
+                    s.rows = r;
+                    if s.frames < 2 {
+                        s.frames = 2;
+                    }
+                    ws.set_spec(s);
                     ws.view = View::Live;
                 }
             }
-            ui.horizontal(|ui| {
-                Text::new("Frames a page").show(ui);
-                for (n, c, r) in [(1, 1, 1), (2, 2, 1), (4, 2, 2), (16, 4, 4)] {
-                    let on = ws.spec.cols == c && ws.spec.rows == r;
-                    if Button::new(format!("{n}")).id_salt(("sheets-preset", n)).enabled(!on || !live).show(ui).clicked() {
-                        let mut s = ws.spec.clone();
-                        s.cols = c;
-                        s.rows = r;
-                        if s.frames < 2 {
-                            s.frames = 2;
-                        }
-                        ws.set_spec(s);
-                        ws.view = View::Live;
+        });
+        let changed = ParamRows::new(Label::from("Sheet"), &ws.rows, Bind::bound(&mut ws.fields)).sliders(SliderFieldLayout::Stacked).show(ui).changed;
+        if changed {
+            let s = read(&ws.fields, &ws.spec);
+            if s != ws.spec {
+                let mut g = crate::timeline::grid(ui.ctx());
+                (g.frames, g.t_from, g.t_to) = (s.frames as usize, s.t_from, s.t_to);
+                crate::timeline::set_grid(ui.ctx(), g);
+                ws.spec = s;
+                ws.page = ws.page.min(ws.spec.pages().saturating_sub(1));
+                ws.view = View::Live;
+            }
+        }
+        if live && let Some(s) = ws.shown.as_ref().filter(|_| now) {
+            Text::new(format!("{} cells on this page · {} pass(es)", ws.spec.cells_on(ws.page), s.passes.len())).shade(Shade::Muted).show(ui);
+            for (i, pass) in s.passes.iter().enumerate() {
+                let (name, _) = sheets::pen_label(&p.state, &pens, &pass.pen_id);
+                let pts: usize = pass.paths.iter().map(|x| x.points.len()).sum();
+                Text::new(format!("{}. {name} · {} paths, {pts} points", i + 1, pass.paths.len())).shade(Shade::Faint).show(ui);
+            }
+        }
+        // ---- the tray
+        group(ui, "Tray");
+        let groups = staging::list(&p.state);
+        ui.horizontal_wrapped(|ui| {
+            let spec = ws.spec.clone();
+            if Button::new("Capture to tray").id_salt("sheets-capture").enabled(ws.pending.is_none()).show(ui).clicked() {
+                let mut params = spec.to_json();
+                params["kind"] = json!("sheet");
+                params["name"] = json!(format!("{} × {} · {} frames", spec.cols, spec.rows, spec.frames));
+                op = Some(("capture", json!({"op": "capture_to_staging", "params": params})));
+            }
+            if Button::new("Capture drawing").id_salt("sheets-capture-plot").enabled(ws.pending.is_none()).show(ui).clicked() {
+                op = Some(("capture", json!({"op": "capture_to_staging", "params": {"kind": "plot", "name": "drawing"}})));
+            }
+        });
+        if groups.is_empty() {
+            ws.drag_group = None;
+            Text::new("Nothing captured yet. Capture keeps a sheet frozen, as it is now, to plot or export later.").shade(Shade::Faint).show(ui);
+        }
+        let n = groups.len();
+        let mut titles: Vec<egui::Rect> = Vec::new();
+        let mut dropped: Option<(usize, f32)> = None;
+        for (gi, g) in groups.iter().enumerate() {
+            let gid = g.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            let name = g.get("name").and_then(Value::as_str).unwrap_or("capture").to_string();
+            let kind = g.get("kind").and_then(Value::as_str).unwrap_or("?");
+            let list = g.get("sheets").and_then(Value::as_array).cloned().unwrap_or_default();
+            let selected_group = matches!(&ws.view, View::Tray { group, .. } if *group == gid);
+            ui.add_space(4.0);
+            // The title line drags the group to a new place in the tray (Up and Down do it a step at a time).
+            let title = ui
+                .add(egui::Label::new(egui::RichText::new(format!("{name}  ·  {kind}, {} sheet(s){}", list.len(), if staging::compensated(g) { " · from the web app" } else { "" }))).sense(egui::Sense::drag()))
+                .on_hover_cursor(egui::CursorIcon::Grab);
+            titles.push(title.rect);
+            if title.drag_started() {
+                ws.drag_group = Some(gi);
+            }
+            if title.drag_stopped() && ws.drag_group == Some(gi) {
+                dropped = Some((gi, ui.input(|i| i.pointer.latest_pos()).map_or(title.rect.center().y, |p| p.y)));
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (si, s) in list.iter().enumerate() {
+                    let sid = s.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let on = matches!(&ws.view, View::Tray { group, sheet } if *group == gid && *sheet == sid);
+                    if Button::new(format!("{}", si + 1)).id_salt(("sheets-tray-sheet", gi, si)).enabled(!on).show(ui).clicked() {
+                        ws.view = View::Tray { group: gid.clone(), sheet: sid };
                     }
                 }
             });
-            let changed = ParamRows::new(Label::from("Sheet"), &ws.rows, Bind::bound(&mut ws.fields)).sliders(SliderFieldLayout::Stacked).show(ui).changed;
-            if changed {
-                let s = read(&ws.fields, &ws.spec);
-                if s != ws.spec {
-                    let mut g = crate::timeline::grid(ui.ctx());
-                    (g.frames, g.t_from, g.t_to) = (s.frames as usize, s.t_from, s.t_to);
-                    crate::timeline::set_grid(ui.ctx(), g);
-                    ws.spec = s;
-                    ws.page = ws.page.min(ws.spec.pages().saturating_sub(1));
-                    ws.view = View::Live;
-                }
-            }
-            ui.horizontal(|ui| {
-                if Button::new("Page −").id_salt("sheets-prev").enabled(ws.page > 0).show(ui).clicked() {
-                    ws.page -= 1;
-                    ws.view = View::Live;
-                }
-                Text::new(format!("page {} of {}", ws.page + 1, ws.spec.pages())).show(ui);
-                if Button::new("Page +").id_salt("sheets-next").enabled(ws.page + 1 < ws.spec.pages()).show(ui).clicked() {
-                    ws.page += 1;
-                    ws.view = View::Live;
-                }
-            });
-            if live && let Some(s) = ws.shown.as_ref().filter(|_| current) {
-                Text::new(format!("{} cells on this page · {} pass(es):", ws.spec.cells_on(ws.page), s.passes.len())).shade(Shade::Muted).show(ui);
-                for (i, pass) in s.passes.iter().enumerate() {
-                    let (name, _) = sheets::pen_label(&p.state, &pens, &pass.pen_id);
-                    let pts: usize = pass.paths.iter().map(|x| x.points.len()).sum();
-                    Text::new(format!("{}. {name} · {} paths, {pts} points", i + 1, pass.paths.len())).shade(Shade::Faint).show(ui);
-                }
-            }
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                let spec = ws.spec.clone();
-                if Button::new("Capture to tray").id_salt("sheets-capture").enabled(ws.pending.is_none()).show(ui).clicked() {
-                    let mut params = spec.to_json();
-                    params["kind"] = json!("sheet");
-                    params["name"] = json!(format!("{} × {} · {} frames", spec.cols, spec.rows, spec.frames));
-                    op = Some(("capture", json!({"op": "capture_to_staging", "params": params})));
-                }
-                if Button::new("Export page SVG…").id_salt("sheets-export-page").show(ui).clicked() {
-                    export = Some(Kind::SheetSvg { spec: spec.clone(), page: ws.page });
-                }
-                if Button::new("Export sheets zip…").id_salt("sheets-export-zip").show(ui).clicked() {
-                    export = Some(Kind::SheetsZip { spec: spec.clone() });
-                }
-                if Button::new("Contact sheet PNG…").id_salt("sheets-export-contact").show(ui).clicked() {
-                    export = Some(Kind::ContactPng { spec });
-                }
-            });
-        });
-        ws.grid_open = grid_open_now;
-        ui.add_space(8.0);
-        let groups = staging::list(&p.state);
-        let mut tray_open = ws.tray_open;
-        let _ = Section::new(Label::from("Tray")).id_salt("sheets-tray").open(Bind::bound(&mut tray_open)).show(ui, |ui, _| {
-            ui.horizontal_wrapped(|ui| {
-                if Button::new("Capture drawing").id_salt("sheets-capture-plot").enabled(ws.pending.is_none()).show(ui).clicked() {
-                    op = Some(("capture", json!({"op": "capture_to_staging", "params": {"kind": "plot", "name": "drawing"}})));
-                }
-                if Button::new("Export tray zip…").id_salt("sheets-export-tray").enabled(!groups.is_empty()).show(ui).clicked() {
-                    export = Some(Kind::TrayZip { group: None });
-                }
-            });
-            if groups.is_empty() {
-                ws.drag_group = None;
-                Text::new("Nothing captured yet. Capture keeps a sheet frozen, as it is now, to plot or export later.").shade(Shade::Faint).show(ui);
-            }
-            let n = groups.len();
-            let mut titles: Vec<egui::Rect> = Vec::new();
-            let mut dropped: Option<(usize, f32)> = None;
-            for (gi, g) in groups.iter().enumerate() {
-                let gid = g.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-                let name = g.get("name").and_then(Value::as_str).unwrap_or("capture").to_string();
-                let kind = g.get("kind").and_then(Value::as_str).unwrap_or("?");
-                let list = g.get("sheets").and_then(Value::as_array).cloned().unwrap_or_default();
-                let selected_group = matches!(&ws.view, View::Tray { group, .. } if *group == gid);
-                ui.add_space(4.0);
-                // The title line drags the group to a new place in the tray (Up and Down do it a step at a time).
-                let title = ui
-                    .add(egui::Label::new(egui::RichText::new(format!("{name}  ·  {kind}, {} sheet(s){}", list.len(), if staging::compensated(g) { " · from the web app" } else { "" })).strong()).sense(egui::Sense::drag()))
-                    .on_hover_cursor(egui::CursorIcon::Grab);
-                titles.push(title.rect);
-                if title.drag_started() {
-                    ws.drag_group = Some(gi);
-                }
-                if title.drag_stopped() && ws.drag_group == Some(gi) {
-                    dropped = Some((gi, ui.input(|i| i.pointer.latest_pos()).map_or(title.rect.center().y, |p| p.y)));
-                }
+            if selected_group {
+                let busy = ws.pending.is_some();
                 ui.horizontal_wrapped(|ui| {
-                    for (si, s) in list.iter().enumerate() {
-                        let sid = s.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-                        let on = matches!(&ws.view, View::Tray { group, sheet } if *group == gid && *sheet == sid);
-                        if Button::new(format!("{}", si + 1)).id_salt(("sheets-tray-sheet", gi, si)).enabled(!on).show(ui).clicked() {
-                            ws.view = View::Tray { group: gid.clone(), sheet: sid };
-                        }
+                    if Button::new("Insert as layers").id_salt(("sheets-insert", gi)).enabled(!busy).show(ui).clicked()
+                        && let View::Tray { sheet, .. } = &ws.view
+                    {
+                        op = Some(("insert", json!({"op": "insert_staged_sheet", "group_id": gid, "sheet_id": sheet})));
+                    }
+                    if Button::new("Rename…").id_salt(("sheets-rename", gi)).enabled(!busy).show(ui).clicked() {
+                        ws.rename = Some((gid.clone(), name.clone()));
+                    }
+                    if Button::new("Duplicate").id_salt(("sheets-dup", gi)).enabled(!busy).show(ui).clicked() {
+                        op = Some(("duplicate", json!({"op": "duplicate_capture_group", "group_id": gid})));
+                    }
+                    if Button::new("Re-bake").id_salt(("sheets-rebake", gi)).enabled(!busy && kind != "batch").show(ui).clicked() {
+                        op = Some(("re-bake", json!({"op": "rebake_capture_group", "group_id": gid})));
                     }
                 });
-                if selected_group {
-                    let busy = ws.pending.is_some();
-                    ui.horizontal_wrapped(|ui| {
-                        if Button::new("Insert as layers").id_salt(("sheets-insert", gi)).enabled(!busy).show(ui).clicked()
-                            && let View::Tray { sheet, .. } = &ws.view
-                        {
-                            op = Some(("insert", json!({"op": "insert_staged_sheet", "group_id": gid, "sheet_id": sheet})));
+                ui.horizontal_wrapped(|ui| {
+                    if Button::new("Up").id_salt(("sheets-up", gi)).enabled(!busy && gi > 0).show(ui).clicked() {
+                        let mut ids: Vec<String> = groups.iter().filter_map(|g| g.get("id").and_then(Value::as_str).map(String::from)).collect();
+                        ids.swap(gi, gi - 1);
+                        op = Some(("move", json!({"op": "reorder_capture_groups", "ids": ids})));
+                    }
+                    if Button::new("Down").id_salt(("sheets-down", gi)).enabled(!busy && gi + 1 < n).show(ui).clicked() {
+                        let mut ids: Vec<String> = groups.iter().filter_map(|g| g.get("id").and_then(Value::as_str).map(String::from)).collect();
+                        ids.swap(gi, gi + 1);
+                        op = Some(("move", json!({"op": "reorder_capture_groups", "ids": ids})));
+                    }
+                    if Button::new("Export SVG…").id_salt(("sheets-export-sheet", gi)).show(ui).clicked()
+                        && let View::Tray { sheet, .. } = &ws.view
+                    {
+                        export = Some(Kind::TraySvg { group: gid.clone(), sheet: sheet.clone() });
+                    }
+                    if Button::new("Export zip…").id_salt(("sheets-export-group", gi)).show(ui).clicked() {
+                        export = Some(Kind::TrayZip { group: Some(gid.clone()) });
+                    }
+                    if Button::new("Delete").id_salt(("sheets-delete", gi)).enabled(!busy).show(ui).clicked() {
+                        op = Some(("delete", json!({"op": "delete_capture_group", "group_id": gid})));
+                    }
+                });
+                if let Some((rid, text)) = ws.rename.as_mut().filter(|(r, _)| *r == gid) {
+                    let _ = TextField::new("New name", Bind::bound(text)).show(ui);
+                    // Enter commits, as the Rename button does (the field does not pass Enter on itself).
+                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let rid = rid.clone();
+                    let text = text.clone();
+                    ui.horizontal(|ui| {
+                        if Button::new("Rename").id_salt(("sheets-rename-ok", gi)).show(ui).clicked() || (enter && !text.trim().is_empty()) {
+                            op = Some(("rename", json!({"op": "rename_capture_group", "group_id": rid, "name": text})));
                         }
-                        if Button::new("Rename…").id_salt(("sheets-rename", gi)).enabled(!busy).show(ui).clicked() {
-                            ws.rename = Some((gid.clone(), name.clone()));
-                        }
-                        if Button::new("Duplicate").id_salt(("sheets-dup", gi)).enabled(!busy).show(ui).clicked() {
-                            op = Some(("duplicate", json!({"op": "duplicate_capture_group", "group_id": gid})));
-                        }
-                        if Button::new("Re-bake").id_salt(("sheets-rebake", gi)).enabled(!busy && kind != "batch").show(ui).clicked() {
-                            op = Some(("re-bake", json!({"op": "rebake_capture_group", "group_id": gid})));
-                        }
-                        if Button::new("Up").id_salt(("sheets-up", gi)).enabled(!busy && gi > 0).show(ui).clicked() {
-                            let mut ids: Vec<String> = groups.iter().filter_map(|g| g.get("id").and_then(Value::as_str).map(String::from)).collect();
-                            ids.swap(gi, gi - 1);
-                            op = Some(("move", json!({"op": "reorder_capture_groups", "ids": ids})));
-                        }
-                        if Button::new("Down").id_salt(("sheets-down", gi)).enabled(!busy && gi + 1 < n).show(ui).clicked() {
-                            let mut ids: Vec<String> = groups.iter().filter_map(|g| g.get("id").and_then(Value::as_str).map(String::from)).collect();
-                            ids.swap(gi, gi + 1);
-                            op = Some(("move", json!({"op": "reorder_capture_groups", "ids": ids})));
-                        }
-                        if Button::new("Export SVG…").id_salt(("sheets-export-sheet", gi)).show(ui).clicked()
-                            && let View::Tray { sheet, .. } = &ws.view
-                        {
-                            export = Some(Kind::TraySvg { group: gid.clone(), sheet: sheet.clone() });
-                        }
-                        if Button::new("Export zip…").id_salt(("sheets-export-group", gi)).show(ui).clicked() {
-                            export = Some(Kind::TrayZip { group: Some(gid.clone()) });
-                        }
-                        if Button::new("Delete").id_salt(("sheets-delete", gi)).enabled(!busy).show(ui).clicked() {
-                            op = Some(("delete", json!({"op": "delete_capture_group", "group_id": gid})));
+                        if Button::new("Cancel").id_salt(("sheets-rename-cancel", gi)).show(ui).clicked() {
+                            ws.rename = Some((String::new(), String::new()));
                         }
                     });
-                    if let Some((rid, text)) = ws.rename.as_mut().filter(|(r, _)| *r == gid) {
-                        let _ = TextField::new("New name", Bind::bound(text)).show(ui);
-                        // Enter commits, as the Rename button does (the field does not pass Enter on itself).
-                        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        let rid = rid.clone();
-                        let text = text.clone();
-                        ui.horizontal(|ui| {
-                            if Button::new("Rename").id_salt(("sheets-rename-ok", gi)).show(ui).clicked() || (enter && !text.trim().is_empty()) {
-                                op = Some(("rename", json!({"op": "rename_capture_group", "group_id": rid, "name": text})));
-                            }
-                            if Button::new("Cancel").id_salt(("sheets-rename-cancel", gi)).show(ui).clicked() {
-                                ws.rename = Some((String::new(), String::new()));
-                            }
-                        });
-                    }
                 }
             }
-            // While a title is dragged, a line shows where it lands; released elsewhere, one reorder (one undo step).
-            if let (Some(from), Some(pos)) = (ws.drag_group, ui.input(|i| i.pointer.latest_pos()))
-                && dropped.is_none()
-                && let Some(first) = titles.first()
-            {
-                let to = titles.iter().filter(|r| r.center().y < pos.y).count();
-                let y = titles.get(to).map_or_else(|| titles.last().map_or(first.bottom(), |r| r.bottom() + 4.0), |r| r.top() - 2.0);
-                if to != from && to != from + 1 {
-                    ui.painter().hline(first.left()..=first.left() + 260.0, y, Stroke::new(2.0, ui.visuals().selection.stroke.color));
-                }
+        }
+        // While a title is dragged, a line shows where it lands; released elsewhere, one reorder (one undo step).
+        if let (Some(from), Some(pos)) = (ws.drag_group, ui.input(|i| i.pointer.latest_pos()))
+            && dropped.is_none()
+            && let Some(first) = titles.first()
+        {
+            let to = titles.iter().filter(|r| r.center().y < pos.y).count();
+            let y = titles.get(to).map_or_else(|| titles.last().map_or(first.bottom(), |r| r.bottom() + 4.0), |r| r.top() - 2.0);
+            if to != from && to != from + 1 {
+                ui.painter().hline(first.left()..=first.left() + 260.0, y, Stroke::new(2.0, ui.visuals().selection.stroke.color));
             }
-            if let Some((from, y)) = dropped {
-                ws.drag_group = None;
-                let mut to = titles.iter().enumerate().filter(|(i, r)| *i != from && r.center().y < y).count();
-                to = to.min(n.saturating_sub(1));
-                if to != from && ws.pending.is_none() {
-                    let mut ids: Vec<String> = groups.iter().filter_map(|g| g.get("id").and_then(Value::as_str).map(String::from)).collect();
-                    let moved = ids.remove(from);
-                    ids.insert(to, moved);
-                    op = Some(("move", json!({"op": "reorder_capture_groups", "ids": ids})));
-                }
+        }
+        if let Some((from, y)) = dropped {
+            ws.drag_group = None;
+            let mut to = titles.iter().enumerate().filter(|(i, r)| *i != from && r.center().y < y).count();
+            to = to.min(n.saturating_sub(1));
+            if to != from && ws.pending.is_none() {
+                let mut ids: Vec<String> = groups.iter().filter_map(|g| g.get("id").and_then(Value::as_str).map(String::from)).collect();
+                let moved = ids.remove(from);
+                ids.insert(to, moved);
+                op = Some(("move", json!({"op": "reorder_capture_groups", "ids": ids})));
             }
-            if !ui.input(|i| i.pointer.any_down()) && dropped.is_none() {
-                ws.drag_group = None;
-            }
-        });
-        ws.tray_open = tray_open;
+        }
+        if !ui.input(|i| i.pointer.any_down()) && dropped.is_none() {
+            ws.drag_group = None;
+        }
         if let Some((w, t, _)) = &ws.pending {
             Text::new(format!("{w}… {:.0} s", t.elapsed().as_secs_f64())).shade(Shade::Muted).show(ui);
         }
+        // ---- the exports
+        group(ui, "Export");
+        ui.horizontal_wrapped(|ui| {
+            let spec = ws.spec.clone();
+            if Button::new("Export page SVG…").id_salt("sheets-export-page").show(ui).clicked() {
+                export = Some(Kind::SheetSvg { spec: spec.clone(), page: ws.page });
+            }
+            if Button::new("Export sheets zip…").id_salt("sheets-export-zip").show(ui).clicked() {
+                export = Some(Kind::SheetsZip { spec: spec.clone() });
+            }
+            if Button::new("Contact sheet PNG…").id_salt("sheets-export-contact").show(ui).clicked() {
+                export = Some(Kind::ContactPng { spec });
+            }
+            if Button::new("Export tray zip…").id_salt("sheets-export-tray").enabled(!groups.is_empty()).show(ui).clicked() {
+                export = Some(Kind::TrayZip { group: None });
+            }
+        });
+        ui.add_space(8.0);
     });
     if let Some((word, v)) = op {
         if word == "rename" {
@@ -782,10 +820,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         if let Some(ws) = scene.sheets.ws.as_mut() {
             ws.cancel();
         }
-        scene.sheets.ws = None;
-        scene.status = "Sheets closed".into();
-    } else if let Some(s) = said {
-        scene.status = s;
+        scene.tab_wanted = Some(crate::Panel::Layers);
+        scene.status = "Sheets closed: the canvas shows the drawing".into();
     }
 }
 

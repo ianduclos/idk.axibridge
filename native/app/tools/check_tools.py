@@ -2,7 +2,7 @@
 
 Fill (hover preview, click stores a styled Found face in one step, a face with a hole and the hole itself, undo,
 redo, refusals), what occludes what on the canvas, versions (keep, list, restore as one undo step, delete; the
-dialog), the Pen's Curvature mode, Draw's brushes, and the open-from-Finder delegate. Kept apart from check.py so
+tab), the Pen's Curvature mode, Draw's brushes, and the open-from-Finder delegate. Kept apart from check.py so
 the branches that each add a step merge without touching each other's code; `check.py` imports it lazily.
 """
 
@@ -98,15 +98,17 @@ def step_tools(run, g):
     run.call("doc.apply", {"op": "undo"})
     check(len(run.engine.project()["layers"]) == before - 1, "undo of the restore")
     run.call("doc.apply", {"op": "redo"})
+    # Versions is a tab beside Layers since uiplot (Z2): File > Versions… brings it to the front, the Layers tab
+    # takes it back.
     run.call("app.command", {"id": "axibridge.versions"})
-    state = run.settled(lambda s: (s["canvas"]["tool"]["versions"] or {}).get("open") and any(t["text"].startswith("Named (1)") for t in s["texts"]), "the Versions dialog lists the named version")
-    run.shot("versions-dialog")
+    state = run.settled(lambda s: (s["canvas"]["tool"]["versions"] or {}).get("open") and any(t["text"].startswith("Named (1)") for t in s["texts"]), "the Versions tab lists the named version")
+    run.shot("versions-tab")
     run.call("doc.delete_version", {"id": kept["id"]})
     check(run.call("doc.versions")["snapshots"] == [], "the named version was not deleted")
-    close = [t for t in run.inspect()["texts"] if t["text"] == "Close" and t["layer"] not in ("Background", "Middle")]
-    check(close, "the Versions dialog has no Close button")
-    run.click(*centre(close[-1]))
-    run.settled(lambda s: not (s["canvas"]["tool"]["versions"] or {}).get("open"), "the Versions dialog closed")
+    tab = [t for t in run.inspect()["texts"] if t["text"] == "Layers"]
+    check(tab, "no Layers tab beside Versions")
+    run.click(*centre(tab[0]))
+    run.settled(lambda s: not (s["canvas"]["tool"]["versions"] or {}).get("open"), "the Layers tab in front again")
 
     # The Pen's Curvature mode: three clicks make smooth anchors.
     run.key("P")
