@@ -40,7 +40,7 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
    `eigh` decides whether a part is turned 180°. The first measurement for each new facility
    is its bits against numpy's, before any module uses it.
 
-## Where things stand (read this first; updated 2026-11-23 after slice 4c)
+## Where things stand (read this first; updated 2026-11-23 after slice 5 parts 1 and 2)
 
 | slice | state | check |
 |---|---|---|
@@ -50,7 +50,8 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 | 4a. the `nib` renderer (every style), Pillow's raster, the `wire` / `constant` / `timing` / `field` modulators, Mark channels (danced_chain, two_voices) | **done**, bit-identical (106 drawings) | `parity/gesture.py` (`--nib` for these alone, `--pildraw` for the raster) |
 | 4b, part 1. `poly_converse` / `poly_page` arrangers with every annotation mode, the `dance` voice and `own_tempo` (conversation, annotated_page, three_voices); numpy's linear algebra through Accelerate (`accel.rs`) | **done**, bit-identical (SVD included) | `parity/gesture.py --nib`, `--linalg` |
 | 4c. the prosody family: `prosody` modulator, `swell` / `swell_dots` / `restate` / `dev_beads` renderers, `dev_chorus` and the voices glue (bold_swell, swell_sentence, swell_answer, chorus) | **done**, bit-identical | `parity/gesture.py --pros` |
-| 5. the measure family | **next**; see "Slice 5: what to do" | |
+| 5, parts 1 and 2. `measure_pair` (every chart but drawn_by, layouts but wrap), `measure_shadow`, `measure_next` (every cut, plate, hist, page, rechain order; not drawn_by), `measure_next_rechain`, `measure_wire`, the measurement roles; numpy's `tanh`, `np.cov` + `eigh`, scipy's Ward linkage + `fcluster` (numbered_atlas, margin_chart, dance_atlas, merged_shadow, specimen_plate, river_taxonomy, dance_triptych, rechain) | **done**, bit-identical (444 cases) | `parity/gesture.py --measure`, `--tanh`, `--eigh` |
+| 5, part 3. `handover` + `annotate` (drawing_and_measure: the six machine grammars), then `grammar.restyle` + the clothoid fitting (`drawn_by`: ledger_straight; shape_atlas with the `grid` arranger and `diagram` voice) | **next**; see "Slice 5, part 3: what to do" | |
 | 6 to 10 | not started | see (e) |
 
 **How a fresh agent picks this up:**
@@ -58,10 +59,10 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 1. Read this file, then PORTING.md rules 1 to 38.
 2. Run `.venv/bin/python native/engine/parity/gesture.py`: about an hour under load (Python is most
    of it). It should end `NO FAILURES (1 known divergent, listed above)`; the counts are in "Slice
-   4c" below. `--kit` runs the kit cases (slices 3 and 4), `--nib` the slice-4 cases (4c's included),
-   `--pros` slice 4c's alone,
+   5" below. `--kit` runs the kit cases (slices 3 to 5), `--nib` the slice-4 cases (4c's included),
+   `--pros` slice 4c's alone, `--measure` slice 5's alone, `--tanh` / `--eigh` the numpy checks,
    `--pildraw` the Pillow raster check, `--linalg` the Accelerate check, `--only TEXT` filters labels.
-3. Start slice 5 from the "Slice 5: what to do" notes at the end.
+3. Continue slice 5 from the "Slice 5, part 3: what to do" notes at the end.
 
 The code is in `native/engine/src/gesture/`, one file per Python file or facility. The
 headers name the Python each file ports.
@@ -267,10 +268,10 @@ against the installed wheels on 50,000 to 300,000 inputs.
 | element-wise `sin cos exp log log2 sqrt arctan arctan2 arcsinh hypot` | in crate (libm) | **(measured)** numpy forwards to libm on this Mac: 0 mismatches of 300,000 each. Rust's own `asinh` is NOT libm's: call libm |
 | `(n, 2) @ (2, 2)` (a rotation, `voices_trails._rot`) | ported (`kitmods::rot`) | **(measured, slice 3)** Accelerate's dgemm: every row `fma(b, R[1][j], a * R[0][j])`, except the last row of an odd n below 1600, which is plain `a * R[0][j] + b * R[1][j]` (1599 plain, 1601 fused); one row `(1, 2) @ (2, 2)` is plain. 0 of 3M values differ with this rule. Other shapes are unmeasured: measure before reusing it |
 | `array ** e` (Python float e) | ported (`kitmods::np_pow`) | **(measured, slice 3)** numpy's fast scalar powers: `** 2.0` is `x * x`, `** 0.5` is `sqrt` (both differ from libm `pow` on ~0.13 %), `** 1.0` a copy, anything else libm `pow` |
-| `np.tanh` | **medium** | **(measured)** numpy's own SIMD tanh differs from libm on 51,116 of 300,000; one call site (measure_pairs) |
+| `np.tanh` | ported (`npmath::np_tanh`, slice 5) | **(measured)** numpy's own SIMD tanh (differs from libm on 51,116 of 300,000), reproduced from the wheel's own table: 0 of 450,013 differ |
 | `np.linalg.norm(v)` of a 2-vector, `x.dot(x)` | ported | **(measured)** `sqrt(a*a + b*b)` (no FMA, 0 of 50,000); with `axis=1` the same |
-| `np.dot`, `np.cov`, `np.outer`, `np.einsum` | medium | `cov` goes through BLAS (Accelerate) dgemm, whose summation order needs measuring |
-| `np.linalg.eigh` / `eigvalsh` (2×2 covariance), `svd` (N×2), `solve`, `det` (small) | `svd` ported (`accel.rs`, bit-identical by calling Accelerate itself, slice 4b); the others the same way, to be measured | Accelerate's LAPACK is closed, but callable: see slice 4b trap 1. Before that finding: 2×2 cases can use closed forms only if LAPACK's **eigenvector sign** and bits can be matched; otherwise these stay within tolerance and risk branch flips. 9 call sites in 8 files |
+| `np.dot`, `np.cov`, `np.outer`, `np.einsum` | `np.cov` ported (`accel::cov2`, slice 5) | `cov` is `cblas_dsyrk` (a matrix times its own transpose), 1,500 of 1,500 identical |
+| `np.linalg.eigh` / `eigvalsh` (2×2 covariance), `svd` (N×2), `solve`, `det` (small) | `svd` ported (`accel.rs`, bit-identical by calling Accelerate itself, slice 4b); `eigh` of a 2 x 2 (`accel::eigh2`, `dsyevd`, slice 5, 1,500 of 1,500); `solve` and `det` the same way, still to be measured | Accelerate's LAPACK is closed, but callable: see slice 4b trap 1. Before that finding: 2×2 cases can use closed forms only if LAPACK's **eigenvector sign** and bits can be matched; otherwise these stay within tolerance and risk branch flips. 9 call sites in 8 files |
 
 ### scipy
 
@@ -282,7 +283,7 @@ against the installed wheels on 50,000 to 300,000 inputs.
 | `ndimage.map_coordinates` | `order=1, mode=nearest` ported | **(measured)** floor/fraction of the unclamped coordinate, indices clamped, `(v * wy) * wx` summed in C order, unfused. `order=3` (prefilter + cubic) not yet |
 | `binary_erosion`, `binary_dilation`, `distance_transform_edt`, `maximum_filter1d` | erosion / dilation ported (disc structures, border 0) | exact boolean maths; EDT and `maximum_filter1d` not yet |
 | `signal.find_peaks` | medium | plateaus and prominence rules |
-| `cluster.hierarchy.linkage` / `fcluster` | medium | measure_next; exact given the distances |
+| `cluster.hierarchy.linkage` / `fcluster` | ward + maxclust ported (`kitnext`, slice 5) | **(measured)** pdist plain, the Ward update fused one way (PORTING rule 45); 0 of 300 / 0 of 6,400 differ |
 
 ### Geometry and raster
 
@@ -1012,43 +1013,115 @@ buffers; Python makes the same calls. A `voice: N` layer looks faster in Python 
 Once native/app calls `gesture::generate`, the swell trio and the chorus (0.1 to 1 s in Python)
 draw without Python, as one layer per voice when kept.
 
-## Slice 5: what to do
+## Slice 5, parts 1 and 2: the measure family without the hands (done 2026-11-23)
 
-The measure family. What each study needs beyond what is ported:
+Eight more kit studies draw in Rust with every control: **numbered_atlas**, **margin_chart** and
+**dance_atlas** (`measure_pair`), **merged_shadow** (`measure_shadow`), **specimen_plate**,
+**river_taxonomy** and **dance_triptych** (`measure_next`) and **rechain** (`measure_next_rechain`), all
+through the `measure_wire` renderer. With a `measure_role` a measurement study draws as Python does:
+`drawing` keeps the drawing's inks, `chart` / `index` / `shadow` / `rechain` that kind alone, on a layer
+named `Measure · <label>` in the colour `measure_colour` gives (`#100F0F`).
 
-| study | arranger | parts (voice, modulators) | renderer |
-|---|---|---|---|
-| numbered_atlas, margin_chart | single | drift + `measure_pair` | `measure_wire` |
-| dance_atlas | single | dance + `measure_pair` | `measure_wire` |
-| ledger_straight | single | hand + `measure_pair` (a machine-drawn ledger: `voices_machine`, the clothoid fitting) | `measure_wire` |
-| merged_shadow | single | drift + `measure_shadow` | `measure_wire` |
-| specimen_plate, river_taxonomy, dance_triptych | single | drift / hand / dance + `measure_next` | `measure_wire` |
-| rechain | single | drift + `measure_next_rechain` | `measure_wire` |
-| drawing_and_measure | single | drift + `handover` + `annotate` | `wire` |
+Still answering `NotPorted` (`kitmeasure::unported_params`, `kitnext::unported_params`, `kit::PORTED`):
+`drawn_by` on either modulator (it needs `grammar.restyle`), `measure_pair` layout `wrap`, and the modules
+`measure_atlas`, `measure_answer`, `measure_next_rehand`, `measure_next_duet`, `handover`, `annotate`,
+`diagram` and the `grid` arranger.
 
-The Python: `kit/measure_pairs.py` (810 lines: `measure_pair`, `measure_shadow`, `measure_atlas`,
-`measure_answer`, `measure_wire`), `kit/measure_next.py` (1,289: `measure_next`, `_rechain`,
-`_rehand`, `_duet`), `kit/voices_machine_diagram.py` (642: `diagram`, `annotate`, `hand_drawn`),
-`kit/voices_machine.py` (537: `machine`, `handover`), `kit/_research/clothoid.py` (1,601; only
-`fit_stroke` and what it calls are reached) and `grammar.restyle`. Suggested order:
-`measure_wire` + `measure_pair` first (numbered_atlas, margin_chart, dance_atlas), then
-`measure_shadow`, then `measure_next` (+ rechain), then `handover` / `annotate`, and the clothoid
-fitting (ledger_straight) last. Notes:
+### What was built
 
-1. **Measurement roles reach the app.** `measure_wire` writes ink meta `measure_role`; renderers
-   of measure marks keep `voice_id` `measure:<role>`; the `annotate` chart has voice `annotate`
-   (`engine.role_of`). `mod.rs` assumes today that no ported ink is a measurement (a measurement
-   role keeps nothing, `drawing` keeps everything): `kit::Ink` needs a role, `role_of` and
-   `_role_keeps` ported, and `sheet_roles` / `split_roles` only matter for the bench's preview extra.
-2. **Linear algebra:** `eigh` (2x2 covariances: measure_pairs 3 sites, measure_next 5,
-   voices_machine_diagram 6), `np.cov`, `np.linalg.solve` / `det` / `svd` in `voices_machine`.
-   Make each through Accelerate as `accel.rs` does (`dsyevd`, `dgesv`, `dgetrf`; `np.cov` is a
-   dgemm) and measure it with a `--linalg`-style check before any module uses it (slice 4b, trap 1).
-3. **`np.tanh`** (measure_pairs 2, voices_machine_diagram 2) is numpy's own SIMD tanh, not libm
-   (51,116 of 300,000 differ, section (c)): port numpy's algorithm or find where it only moves ink.
-4. **scipy:** `cluster.hierarchy.linkage` / `fcluster` (measure_next), `cKDTree` (both files; check
-   whether any use depends on tie order, slice 2 trap 5), `gaussian_filter` (ported).
-5. `argsort(kind="stable")` only (measure_pairs, voices_machine): Rust's stable sort.
-6. Add each study to a case list (a `measure_cases` with its own flag, like `--pros`), and remove
-   these studies from `kit_cases`' not-ported list as they land.
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/kitmeasure.rs` | `voices_machine_diagram.py`: the stroke font (`text`, `text_width`, `short`, `num`), `measure`, `runs`, `_nice`, `chart_kappa`, `chart_route`, `chart_phase`, `chart_ledger` (numpy's `convolve` of ones: `_pyarray_correlate`, `DOUBLE_dot` at the ends, `small_correlate` up to 8), `chart_atlas`; `measure_pairs.py`: `anchors`, `_at`, `index_on_drawing`, `kappa/route/phase_with_index`, `specimens`, `order_specimens`, `_chord_frame`, `atlas_layout` (grid, frieze, exploded), `_template`, `_new_marks` (with `src`), `refit`, `measure_pair`, `_law`, `shadow_lines`, `merged_rings`, `measure_shadow`, `measure_wire` | 1,250 |
+| `src/gesture/kitnext.rs` | `measure_next.py`: `measure_plus`, `_select`, `_cover`, `self_crossings` (GEOS `intersects` on envelope candidates), `closest_approaches` (k = 96), `cut_specimens` (all seven cuts), `norm_geom`, `_turning_fn`, `families` (Ward `linkage` + `fcluster`), the plates (`_trace`, `_cell`, grid, frieze, exploded, taxonomy), `plate_hist` (steps, tally), `plate_strip`, `place_labels` (avoid), `rechain_order` (all eight), `_ext`, `_tangent`, `rechain`, `_chain_mark`, `measure_next`, `measure_next_rechain` | 1,100 |
+| `npmath.rs` (+) | `np_tanh`: numpy's own SIMD tanh, its 16 x 18 coefficient table read out of the wheel | +45 |
+| `accel.rs` (+) | `cov2` (`np.cov` through `cblas_dsyrk`), `eigh2` (`dsyevd`) | +80 |
+| `kit.rs` (+) | `Mark.meta` (`voices`, `machines`, `mrole` = meta measure_role, `vrole` = the role meta voice_id names), `Ink.role`, the new modules and their reaches | +40 |
+| `kitmods.rs`, `kitcorpus.rs`, `kitnib.rs` (+) | the `voices` meta on hand / drift / dance marks; `wire` and `nib` inks carry the mark's role; the `nearest` channels (`machine`, `mn_specimen`, ...) | +15 |
+| `mod.rs` (+) | `_role_keeps` on kit inks, the Measure layer's name and colour | +15 |
+| `parity/gesture.py` (+) | `measure_cases` (`--measure`), `study_grid` (seeds, bounds, choices, library samples and random settings of any study, reusable), `--tanh`, `--eigh` | +200 |
 
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py --measure` | kit specs match; rng 51 of 51; linalg 600 of 600; tanh 450,013 of 450,013; eigh 1,500 of 1,500. **440 identical bit for bit, 4 raise in both, 0 FAIL, of 444 cases**; Python 371 s, Rust 183 s over the identical cases, under load |
+| 2 | `parity/gesture.py` (every slice) | 1,352 identical, 72 raise in both, 7 not ported, 1 known divergent (timing mass_width 30), 0 FAIL of 1,432; rng 51/51, linalg 600/600, tanh 450,013/450,013, eigh 1,500/1,500. Python 1,771 s, Rust 627 s under load |
+| 3 | `cargo test --release` | 82 passed, 0 failed, 1 ignored |
+| 4 | `parity.py` | 40 of 40 modules bit-identical (ALL BIT-IDENTICAL) |
+
+The 444 cases: each study's defaults and 4 seeds; every numeric control at its bounds and middle, every
+choice, 6 sampled hands / routes / trails per library control, 8 random settings per study; the
+measurement roles as layers; forks: every chart (kappa, route, phase, atlas, ledger) x every layout but
+wrap, index 0 / 1 / 3 / 40 by even / seams / peaks, every atlas order, cells 4 and 80, rows 12 with label 8,
+split 0.1 and 0.8, route and ledger on a dance, kappa on a hand, pens 0.05 / 3, margin null (the reaches),
+`wire` as renderer; `measure_shadow` every law x every side, beads / strip x close 0 / 1 / 4, merge none,
+keep_drawing, gap and gain at both ends, speed and time on a dance, after `timing`; `measure_next` every cut
+on a drift and on a dance, every plate x trace, every norm, every hist x style, a tally on few specimens,
+every page, every rechain order (triptych and the rechain modulator), mirror and blend, every `numbers`,
+both shadows, avoid off, group hand, families 2 and 10 with 120 cells, cells 2, grain at both ends, exploded
+cap 0, frieze without degrees, the rechain modulator on a dance; 4 raising cases.
+
+### Traps found
+
+1. **`np.tanh` is numpy's own, and its coefficients sit in the wheel**: `_DOUBLE_tanh` addresses a 16 x 18
+   table of doubles, one row per interval (`b, c0..c16`). From the disassembly: `idx = clamp(((bits &
+   0x7ff8...) - 0x3fc0...) >> 32, 0, 0x780000) >> 19`, `y = |x| - b`, fused Horner from c16 down to c0,
+   1.0 where `bits & 0x7ff8... >= 0x7fe0...01`, the sign or-ed back (PORTING rule 43).
+2. **`np.cov(q.T)` takes `dsyrk`, not `dgemm`**: `X.T.conj()` of a real array is the same view, so `dot`
+   sees a matrix times its own transpose (rule 44). The `+ 1e-12 * np.eye(2)` adds `+ 0.0` off the diagonal.
+3. **scipy's Ward update is FMA-contracted in one particular way** (rule 45); `pdist` is plain.
+4. **`fcluster(maxclust)` with k >= n numbers the points in index order**, not by the tree. With n = 2
+   the Cython reads one element past `max_dists` (uninitialised); in practice that gives [1, 2] too.
+5. **CPython's `sum()` over a mix of floats and numpy floats** (the frieze's row width: `max(np_ptp * si,
+   label_width)` is a numpy or an exact float by which wins): compensated while the items are exact floats,
+   plain from the first numpy float on (`kitnext::py_sum_mixed`).
+6. **A Measure layer's colour is `#100F0F`** (uppercase, through `ink_style`); the drawing layer's is
+   `#100f0f`.
+7. **`np.linspace(p, q, 7)` with array endpoints** switches to `(i / div) * delta + start` for every
+   coordinate when any step is exactly zero (`place_labels`' leader samples, `kitnext::seg_points`).
+8. Not hit, recorded: `closest_approaches` takes the first of the k = 96 neighbours at the minimum far
+   distance; on an exact distance tie cKDTree's order is its tree's, the port's the lower index (slice 2,
+   trap 5). `_new_marks(src=...)` picks the nearest sample's `voice` / `r` the same way; no coordinate
+   reads them.
+
+### Speed (warm, this Mac, under load)
+
+| setting | Python | Rust |
+|---|---|---|
+| numbered_atlas defaults | 350 ms | 26 ms |
+| margin_chart defaults | 150 ms | 10 ms |
+| specimen_plate defaults | 0.87 s | 99 ms |
+| dance_triptych / river_taxonomy / rechain defaults | 112 / 226 / 420 ms | 26 / 23 / 27 ms |
+| merged_shadow defaults | 1.3-2.2 s | 1.0-2.8 s |
+
+merged_shadow is GEOS: the union of a few thousand strip triangles and bead discs, each buffered by
+0.02 mm, then closed; Python makes the same calls through vectorised shapely. Rust measured slower than
+Python on some runs under load: profile it on a quiet machine before trusting either number.
+
+## Slice 5, part 3: what to do
+
+| study | needs |
+|---|---|
+| drawing_and_measure | `voices_machine.handover` (`choose_stretches`, `hand_over`, `speak` with all six grammars: compass, ruler, stair, koch, lsys, codebook; `land`, `rdp`, `resample`, `_dedupe`), `voices_machine_diagram.annotate` (`draw_chart` kappa / route / phase, layouts below / right / shadow, `vd.shadow`, `_chart_marks`; its marks have voice_id "annotate", so `wire` inks get role chart) |
+| ledger_straight | `measure_pair` with `drawn_by` (`vd.straight_flags`, `chart_roles`, `hand_drawn` -> `grammar.restyle` -> `clothoid.fit_stroke`) |
+| shape_atlas | the `grid` arranger, the `diagram` voice (`grow`, optional handover, `draw_chart` atlas / ledger, `hand_drawn`) |
+
+Notes:
+
+1. **The machine grammars' numerics**: `g_ruler` uses `np.linalg.svd` of an (m, 2) (`accel::svd_thin`,
+   ported), `np.linalg.det` and `solve` of a 2 x 2 (`dgetrf` / `dgesv` through Accelerate as `accel.rs`
+   does; measure first, `--linalg` style), `np.dot` of 2-vectors (`accel::dot`); `g_compass` `dirs @ tgt`
+   ((k, 2) @ (2,): `accel::matvec`) and an argmin of row norms; `g_codebook` a k-means (`rng.choice(n, K,
+   replace=False)` without `p`, `((X[:, None] - C[None]) ** 2).sum(-1)` pairwise over 26 values, axis-0
+   means); `g_stair` `np.round` of a resampled line; `land`'s `(q - q[0]) @ _rot(a).T * k` is
+   `kitnext::matmul_n22`. Each grammar draws from `rng` (phase, the motif, the codebook seeds) in Python's
+   order.
+2. **`grammar.restyle` and the clothoid fitting** (`_research/clothoid.py`'s `fit_stroke`, `_greedy`) is
+   the survey's slowest code (Shape atlas 31-44 s). Its greedy knot search compares residuals of
+   `np.linalg.solve` per candidate, so `dgesv` must be Accelerate's exactly (rule 40 says it can be). Port
+   it after drawing_and_measure. `hand_drawn` then unlocks `drawn_by` on `measure_pair`, `measure_next`,
+   `annotate` and `diagram` (remove their `unported_params` entries) and `measure_atlas`.
+3. **Trace before porting**: a `sys.monitoring` LINE trace over a study's `study_grid` cases (method in
+   "How the survey was measured") shows what really runs (measure_next: 727 of 1,289 lines).
+4. Add each study to `MEASURE_STUDIES` in `parity/gesture.py` and take drawing_and_measure / shape_atlas
+   off `kit_cases`' not-ported list as they land. Slice 6 (arrangers and voices) follows as planned in (e).
