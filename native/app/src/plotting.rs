@@ -703,6 +703,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             }
         }
     }
+    // The canvas's frame or position, when the drawing is what is plotted (timeline.rs).
+    let canvas_label = crate::timeline::plot_label(ui.ctx(), scene);
     let Some(dialog) = scene.plot_dialog.as_mut() else { return };
     dialog.receive();
     let mut clicked: Option<&'static str> = None;
@@ -715,7 +717,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         .show(ui, |ui, _| {
             let d = &*dialog;
             // What is plotted: the label is the contract.
-            line(ui, format!("Plotting: {}", d.shown.as_ref().map_or("the drawing on the canvas", |s| s.label.as_str())));
+            line(ui, format!("Plotting: {}", d.shown.as_ref().map_or(canvas_label.as_str(), |s| s.label.as_str())));
             // The machine.
             match (&d.base, &d.machine) {
                 (None, _) => line(ui, "Engine: finding it…"),

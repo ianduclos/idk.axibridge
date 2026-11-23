@@ -72,7 +72,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Every method the channel answers; anything else is an error reply that names these.
-const METHODS: [&str; 35] = [
+const METHODS: [&str; 36] = [
     "app.bench",
     "app.command",
     "app.open_urls",
@@ -98,6 +98,7 @@ const METHODS: [&str; 35] = [
     "doc.sheet_request",
     "doc.state",
     "doc.timeline",
+    "doc.animation",
     "doc.versions",
     "methods",
     "ui.click",
@@ -344,7 +345,15 @@ impl Control {
                 let Some(doc) = self.doc.as_ref() else {
                     return Reply::from_result(Err(format!("`{m}`: the window is in engine mode; use the engine's HTTP API")));
                 };
-                let answer = document(doc, m, &request.params);
+                // The Animation dialog's state lives in the window's memory (motion.rs).
+                let background = m == "doc.export" && request.params.get("wait").and_then(Value::as_bool) == Some(false);
+                let answer = if m == "doc.animation" {
+                    crate::motion::control(ctx, doc, &request.params)
+                } else if background {
+                    crate::motion::export_in_background(ctx, doc, &request.params)
+                } else {
+                    document(doc, m, &request.params)
+                };
                 ctx.request_repaint();
                 Reply::from_result(answer)
             }

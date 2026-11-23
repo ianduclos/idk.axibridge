@@ -11,11 +11,12 @@ use crate::model::id_of;
 use crate::ops::{Applied, Coalesce, Document};
 
 /// Every operation name `apply` accepts.
-pub const OPS: [&str; 37] = [
+pub const OPS: [&str; 39] = [
     "add_fill_layer", "keep_gesture_study_group", "keep_synthesis_group", "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets",
     "duplicate_layer", "duplicate_targets", "group_targets", "ungroup_targets", "transform_targets", "patch_group", "reorder_layers",
     "reparent_targets", "update_project", "append_shape_op", "assign_pen", "insert_gallery_asset", "undo", "redo", "noop",
     "animate_layer", "unanimate_layer", "add_chain_keyframe", "remove_chain_keyframe", "reorder_chain_keyframes", "set_tween_params",
+    "create_tween_layer", "explode_tween",
     // the tray (ops::staging)
     "capture_to_staging", "rename_capture_group", "delete_capture_group", "duplicate_capture_group", "reorder_capture_groups",
     "rebake_capture_group", "insert_staged_sheet",
@@ -110,6 +111,8 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
         "remove_chain_keyframe" => doc.remove_chain_keyframe(s(&op, "id")?, s(&op, "key")?),
         "reorder_chain_keyframes" => doc.reorder_chain_keyframes(s(&op, "id")?, &strings(&op, "ids")?),
         "set_tween_params" => doc.set_tween_params(s(&op, "id")?, &obj(&op, "values")?),
+        "create_tween_layer" => doc.create_tween_layer(s(&op, "a")?, s(&op, "b")?),
+        "explode_tween" => doc.explode_tween(s(&op, "id")?),
         "insert_gallery_asset" => doc.insert_gallery_asset(s(&op, "name")?, crate::ops::gallery::paths_from_json(op.get("paths").unwrap_or(&Value::Null))?),
         "undo" => doc.undo(),
         "redo" => doc.redo(),

@@ -138,3 +138,55 @@ def test_the_gallery_maps_onto_the_gallery_methods_with_its_two_step_save():
                        ("gallery.insert", {"id": "g1"}), ("gallery.delete", {"id": "g1"})]
     with pytest.raises(ToolError, match="not available"):
         c.get("/api/gallery/g1/thumbnail")
+
+
+class Timeline(Recorder):
+    """A recorder whose timeline draws wherever it is sent."""
+
+    def __init__(self):
+        super().__init__()
+        self.t = None
+
+    def call(self, method, params=None):
+        if method == "doc.timeline":
+            self.calls.append((method, params or {}))
+            if params and "t" in params:
+                self.t = params["t"]
+            return {"master_t": self.t, "drawn_t": self.t, "exact_t": None, "rev": 3, "drawing": {"rev": 3, "exact": True}, "follows": True, "keys": []}
+        if method == "doc.resolved":
+            return {"ready": True, "layers": [], "bed": [300, 218], "rev": 3, "exact": True}
+        if method == "doc.sheet":
+            self.calls.append((method, params or {}))
+            return {"rev": 3, "pages": 2, "cells": 4, "passes": [{"pen_id": "p1", "name": "Red", "color": "#f00", "paths": 3, "points": 9}]}
+        return super().call(method, params)
+
+
+def test_the_timeline_reads_and_moves_through_doc_timeline():
+    c = Timeline()
+    assert c.get("/api/timeline")["follows"] is True
+    c.put("/api/timeline", {"t": 0.25})
+    assert c.calls == [("doc.timeline", {}), ("doc.timeline", {"t": 0.25})]
+
+
+def test_resolved_at_t_draws_there_and_puts_the_timeline_back():
+    c = Timeline()
+    c.t = 0.75
+    r = c.get("/api/compose/resolved", t=0.5)
+    assert r["master_t"] == 0.5
+    moves = [p["t"] for m, p in c.calls if m == "doc.timeline" and "t" in p]
+    assert moves == [0.5, 0.75] and c.t == 0.75
+
+
+def test_sheet_info_is_doc_sheet_in_the_web_shape():
+    c = Timeline()
+    info = c.get("/api/animation/sheet_info", frames=6, cols=2, rows=2, page=1)
+    assert c.calls == [("doc.sheet", {"spec": {"frames": 6, "cols": 2, "rows": 2}, "page": 1})]
+    assert info == {"sheets": 2, "page": 1, "cells": 4, "passes": [{"pen_id": "p1", "name": "Red", "color": "#f00"}]}
+
+
+@pytest.mark.parametrize("path, method", [("/api/native/sheet", "doc.sheet"), ("/api/native/sheet_request", "doc.sheet_request"),
+                                          ("/api/native/export", "doc.export"), ("/api/native/animation", "doc.animation")])
+def test_the_native_output_methods_are_call_api_paths(path, method):
+    c = Recorder()
+    c.post(path, {"kind": "gif", "path": "/tmp/x.gif"})
+    assert c.calls == [(method, {"kind": "gif", "path": "/tmp/x.gif"})]

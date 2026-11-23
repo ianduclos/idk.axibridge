@@ -57,7 +57,7 @@ impl Kind {
         })
     }
 
-    fn noun(&self) -> &'static str {
+    pub(crate) fn noun(&self) -> &'static str {
         match self {
             Kind::DrawingSvg => "the drawing as SVG",
             Kind::DrawingPng => "the drawing as PNG",
@@ -86,7 +86,7 @@ impl Kind {
     }
 }
 
-fn library() -> Vec<Value> {
+pub(crate) fn library() -> Vec<Value> {
     axibridge_document::import::read_pen_library(&crate::local::config_dir().join("pens.json"))
 }
 
@@ -111,7 +111,7 @@ fn exact(remote: &Remote, wait: Duration) -> Result<(axibridge_document::model::
 }
 
 /// A pass list's layers for the rasteriser: colour, width, paths.
-fn raster_layers(state: &axibridge_document::model::State, pens: &[Value], passes: &[Pass]) -> Vec<([u8; 3], f64, Vec<Path>)> {
+pub(crate) fn raster_layers(state: &axibridge_document::model::State, pens: &[Value], passes: &[Pass]) -> Vec<([u8; 3], f64, Vec<Path>)> {
     passes
         .iter()
         .map(|p| {
@@ -121,7 +121,7 @@ fn raster_layers(state: &axibridge_document::model::State, pens: &[Value], passe
         .collect()
 }
 
-fn rgb(hex: &str) -> [u8; 3] {
+pub(crate) fn rgb(hex: &str) -> [u8; 3] {
     let h = hex.trim_start_matches('#');
     let full: String = if h.len() == 3 { h.chars().flat_map(|c| [c, c]).collect() } else { h.to_string() };
     let byte = |i: usize| full.get(i..i + 2).and_then(|s| u8::from_str_radix(s, 16).ok()).unwrap_or(0x26);
@@ -193,7 +193,7 @@ fn contact(pages: &[image::RgbImage]) -> image::RgbImage {
     out
 }
 
-fn png_bytes(img: &image::RgbImage) -> Result<Vec<u8>, String> {
+pub(crate) fn png_bytes(img: &image::RgbImage) -> Result<Vec<u8>, String> {
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
     Ok(out.into_inner())

@@ -362,6 +362,10 @@ def py_apply(s, op):
                 l.visible = v
                 l.inherited_visible = True
         return None
+    if name == "create_tween_layer":
+        return s.create_tween_layer(op["a"], op["b"])
+    if name == "explode_tween":
+        return s.explode_tween(op["id"])
     if name == "undo":
         if not s.undo():
             raise RuntimeError("nothing to undo")
@@ -865,6 +869,38 @@ SCRIPTS: dict[str, tuple[str, list]] = {
         {"op": "patch_group", "id": "@g0", "patch": {"transform": TURN}, "master_t": 0.5},
         {"op": "unanimate_layer", "id": "@3"},
         {"op": "undo", "master_t": 0.2}, {"op": "undo"}, {"op": "redo", "master_t": 0.8},
+    ]),
+    # Manual tweens (tween_ops.rs): an interpolation layer between two rectangles (the parameter route), refusals
+    # (the same layer, rect and polygon, an owned key, two steps of different structure), t and sweep, explode (one baked layer per sweep step, the
+    # tween hidden), a tween between two exploded steps (the structural route), sweep 7 (t=0.125 names), undo.
+    # Layers after the first step: 0 rect, 1 polygon, 2 key B, 3 key A, 4 master, 5 grid, 6 tween, 7 region rect.
+    "manual-tween": ("family", [
+        {"op": "create_tween_layer", "a": "@0", "b": "@6"},
+        {"op": "create_tween_layer", "a": "@0", "b": "@0"},                    # the same layer: refused
+        {"op": "create_tween_layer", "a": "@0", "b": "@1"},                    # rect and polygon: refused
+        {"op": "create_tween_layer", "a": "@2", "b": "@0"},                    # an owned key: refused
+        {"op": "set_tween_params", "id": "@6", "values": {"t": 0.25, "sweep": 3}},
+        {"op": "explode_tween", "id": "@6"},                                   # 7, 8, 9 baked; the tween hidden
+        {"op": "explode_tween", "id": "@0"},                                   # not a tween: refused
+        {"op": "undo"}, {"op": "redo"},
+        {"op": "create_tween_layer", "a": "@7", "b": "@8"},                    # 5 and 281 points (the jitter steps in): refused
+        {"op": "duplicate_layer", "id": "@7"},
+        {"op": "create_tween_layer", "a": "@7", "b": "@8"},                    # a baked step and its copy: structural
+        {"op": "set_tween_params", "id": "@6", "values": {"sweep": 7}},
+        {"op": "explode_tween", "id": "@6"},
+        {"op": "set_tween_params", "id": "@6", "values": {"sweep": 1, "t": 0.7}},
+        {"op": "explode_tween", "id": "@6"},
+        {"op": "undo"}, {"op": "undo"}, {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
+    ]),
+    # In groups: a tween between layers of different groups (inserted after the upper one's block), exploded; a
+    # tween between two layers of one group (it joins the group).
+    "manual-tween-grouped": ("grouped", [
+        {"op": "create_tween_layer", "a": "@0", "b": "@4"},
+        {"op": "explode_tween", "id": "@5"},
+        {"op": "undo"}, {"op": "undo"},
+        {"op": "duplicate_layer", "id": "@0"},
+        {"op": "create_tween_layer", "a": "@0", "b": "@1"},
+        {"op": "undo"}, {"op": "redo"},
     ]),
 }
 

@@ -193,6 +193,8 @@ pub fn fingerprint(state: &State, pens: &[Value]) -> u64 {
     let mut d: Vec<(String, u64)> = state.diameters(pens).into_iter().map(|(k, v)| (k, v.to_bits())).collect();
     d.sort();
     d.hash(&mut h);
+    // The image assets: a replaced clip or depth map changes the frames without any other edit.
+    axibridge_engine::image::assets::store().version().hash(&mut h);
     h.finish()
 }
 

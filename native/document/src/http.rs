@@ -45,6 +45,9 @@ pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
         ("DELETE", ["layers", id, "chain", "keyframe", key]) => json!({ "op": "remove_chain_keyframe", "id": id, "key": key }),
         ("PUT", ["layers", id, "chain", "order"]) => json!({ "op": "reorder_chain_keyframes", "id": id, "ids": get("order") }),
         ("PUT", ["layers", id, "tween"]) => json!({ "op": "set_tween_params", "id": id, "values": body }),
+        // Manual tweens (tween_ops.rs).
+        ("POST", ["layers", "tween"]) => json!({ "op": "create_tween_layer", "a": get("a"), "b": get("b") }),
+        ("POST", ["layers", id, "explode"]) => json!({ "op": "explode_tween", "id": id }),
         ("POST", ["compose", "groups"]) => {
             json!({ "op": "group_targets", "targets": get("targets"), "name": body.get("name").cloned().unwrap_or(json!("Group")) })
         }

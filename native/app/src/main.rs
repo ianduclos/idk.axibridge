@@ -53,6 +53,10 @@ mod sheets;
 mod show_only;
 mod tool_options;
 mod versions;
+// Animation and sheets, what was left (native/app/RESULTS-motion.md).
+mod glyphs;
+mod gif;
+mod motion;
 
 use craft::layers::ui::options::LayersSettings;
 use craft::theme::ModeChoice;
@@ -150,6 +154,15 @@ pub enum AppCmd {
     /// Keeps the selected animation's keyframe A as a plain layer and removes the rest.
     #[command(label = "Un-animate")]
     Unanimate,
+    /// A manual tween from the lower of two selected layers to the upper (`timeline.rs`), one undo step.
+    #[command(label = "Interpolate Between Layers")]
+    Interpolate,
+    /// The selected tween as baked layers, one per sweep step; the tween stays, hidden.
+    #[command(label = "Explode Tween")]
+    Explode,
+    /// Document mode: the Animation dialog (`motion.rs`): the frame grid, a preview that plays, GIF, MP4 and frame exports.
+    #[command(label = "Animation…")]
+    Animation,
     /// Document mode: the Sheets workspace (`sheets.rs`): grid sheets, the tray, Plot… of the sheet shown.
     #[command(label = "Sheets…")]
     Sheets,
@@ -315,6 +328,8 @@ struct Scene {
     plot_shows: Option<plotting::Shown>,
     /// Sheets, the tray and the exports (`sheets.rs`, `output.rs`).
     sheets: sheets::Sheets,
+    /// The Animation dialog's preview (`motion.rs`).
+    motion: motion::Motion,
     /// The machine pen library (`CONFIG_DIR/pens.json`), its writes and the Pens dialog (`pens.rs`).
     library: pens::Library,
     /// Pens a stored change used that the library lacks, to store in it at the next pass (`pens_tick`).
@@ -695,6 +710,11 @@ impl ShellApp for App {
             _ => [false; 3],
         };
         commands = commands.state(AppCmd::Animate, on(anim[0])).state(AppCmd::AddKeyframe, on(anim[1])).state(AppCmd::Unanimate, on(anim[2]));
+        let tween = match &self.phase {
+            Phase::Ready(state) => timeline::tween_commands(&state.scene),
+            _ => [false; 2],
+        };
+        commands = commands.state(AppCmd::Interpolate, on(tween[0])).state(AppCmd::Explode, on(tween[1])).state(AppCmd::Animation, on(document));
         for command in [AppCmd::Sheets, AppCmd::ExportSvg, AppCmd::ExportPng, AppCmd::ExportTray, AppCmd::ExportWeb] {
             commands = commands.state(command, on(document));
         }
@@ -741,6 +761,9 @@ impl ShellApp for App {
                 Some(AppCmd::Animate) => scene.animate_lead(),
                 Some(AppCmd::AddKeyframe) => scene.add_keyframe_lead(),
                 Some(AppCmd::Unanimate) => scene.unanimate_lead(),
+                Some(AppCmd::Interpolate) => scene.interpolate_selection(),
+                Some(AppCmd::Explode) => scene.explode_lead(),
+                Some(AppCmd::Animation) => scene.motion.want_open = true,
                 Some(AppCmd::Group) => scene.group_ids(&selection),
                 Some(AppCmd::Ungroup) => scene.ungroup_selection(),
                 Some(AppCmd::RefreshDrawing) => scene.refresh_drawing(),
@@ -929,6 +952,7 @@ impl ShellApp for App {
                 file::show(ui, &mut state.scene);
                 sheets::tick(ui, &mut state.scene);
                 plotting::show(ui, &mut state.scene);
+                motion::show(ui, &mut state.scene);
                 pens::show(ui, &mut state.scene);
                 library::show(ui, &mut state.scene);
                 gallery::show(ui, &mut state.scene);
@@ -1088,7 +1112,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
     let layer = [AppCmd::NewLayer, AppCmd::Duplicate, AppCmd::DeleteLayer, AppCmd::Rename, AppCmd::OpenBench].map(|command| item(command.into()));
     let library = [AppCmd::ModuleLibrary, AppCmd::Gallery, AppCmd::SaveToGallery].map(|command| item(command.into()));
     let group = [AppCmd::Group, AppCmd::Ungroup].map(|command| item(command.into()));
-    let animate = [AppCmd::Animate, AppCmd::AddKeyframe, AppCmd::Unanimate].map(|command| item(command.into()));
+    let animate = [AppCmd::Animate, AppCmd::AddKeyframe, AppCmd::Unanimate, AppCmd::Interpolate, AppCmd::Explode, AppCmd::Animation].map(|command| item(command.into()));
     let tools = [AppCmd::ToolSelect, AppCmd::ToolPen, AppCmd::ToolDraw, AppCmd::ToolRect, AppCmd::ToolEllipse, AppCmd::ToolLine, AppCmd::ToolKnife, AppCmd::ToolFill, AppCmd::ToolClosePath]
         .map(|command| item(command.into()));
     let clip = [EditCommands::Cut, EditCommands::Copy, EditCommands::Paste].map(|command| item(command.into()));
@@ -1182,7 +1206,7 @@ impl DockPanels<Panel> for Scene {
         let mut rest = egui::Rect::from_min_max(egui::pos2(rect.min.x + width, rect.min.y), rect.max);
         // The timeline bar under the canvas, only while something animates (`timeline.rs`).
         if timeline::wanted(self) {
-            let bar = egui::Rect::from_min_max(egui::pos2(rest.min.x, rest.max.y - timeline::HEIGHT), rest.max);
+            let bar = egui::Rect::from_min_max(egui::pos2(rest.min.x, rest.max.y - timeline::height(self)), rest.max);
             rest.max.y = bar.min.y;
             ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| timeline::show(ui, self));
         }
@@ -1361,6 +1385,7 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             plot_wanted: false,
             plot_shows: None,
             sheets: sheets::Sheets::default(),
+            motion: motion::Motion::default(),
             library: pens::Library::new(local::config_dir().join("pens.json")),
             pens_to_store: Vec::new(),
             modlib: library::LibraryUi::new(&local::config_dir()),
@@ -1416,6 +1441,7 @@ impl eframe::App for Driver {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.app.cpu_ms = frame.info().cpu_usage.map(|seconds| f64::from(seconds) * 1000.0);
         embed::before_ui(ui.ctx(), frame);
+        glyphs::install(ui.ctx());
         self.app.ui(ui);
     }
 }
