@@ -366,6 +366,9 @@ pub struct Grid {
     cell: f64,
     lo: Pt,
     cells: HashMap<(i64, i64), Vec<usize>>,
+    /// each point's position in cKDTree's `tree.indices`: `query`'s tie order (identical points always
+    /// share a leaf, whose points it visits in that order, keeping the first at a strict `<`)
+    rank: Vec<usize>,
 }
 
 impl Grid {
@@ -379,7 +382,11 @@ impl Grid {
         for (i, p) in pts.iter().enumerate() {
             cells.entry((((p.0 - lo.0) / cell).floor() as i64, ((p.1 - lo.1) / cell).floor() as i64)).or_default().push(i);
         }
-        Grid { pts, cell, lo, cells }
+        let mut rank = vec![0usize; pts.len()];
+        for (k, &i) in super::kdtree::KdOrder::new(pts.clone()).idx.iter().enumerate() {
+            rank[i] = k;
+        }
+        Grid { pts, cell, lo, cells, rank }
     }
 
     fn d2(&self, q: Pt, i: usize) -> f64 {
@@ -416,7 +423,7 @@ impl Grid {
         let mut best = (f64::INFINITY, self.pts.len());
         self.visit(q, ub, |i| {
             let d = self.d2(q, i).sqrt();
-            if d < best.0 || (d == best.0 && i < best.1) {
+            if d < best.0 || (d == best.0 && best.1 < self.pts.len() && self.rank[i] < self.rank[best.1]) {
                 best = (d, i);
             }
         });

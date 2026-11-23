@@ -27,7 +27,7 @@ use super::synrel::{cut, fp, Grid};
 use super::synth::{ev, mid_s0, sget, truthy, with_meta, RCtx, RelOut, M};
 use super::{accel, npmath};
 
-pub const PORTED: &[&str] = &["paste", "answer", "cover", "cover_cut", "carry", "ride", "reverse", "contain", "spill",
+pub const PORTED: &[&str] = &["paste", "answer", "catch", "cover", "cover_cut", "carry", "ride", "reverse", "contain", "spill",
                               "touch", "steer", "flicker"];
 const UNSEEN: &str = "unseen";
 
@@ -35,6 +35,7 @@ pub fn call(kind: &str, rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value
     match kind {
         "paste" => paste(rctx, src, dst, p),
         "answer" => answer(rctx, src, dst, p),
+        "catch" => catch(rctx, src, dst, p),
         "cover" => cover(rctx, src, dst, p),
         "cover_cut" => cover_cut(rctx, src, dst, p),
         "carry" => carry(rctx, src, dst, p),
@@ -1239,3 +1240,318 @@ fn flicker(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<
     Ok(RelOut { dst: Some(d), src: None, events })
 }
 
+
+// ---------------------------------------------------------------------------
+// catch: found_play's walk of one made line
+// ---------------------------------------------------------------------------
+
+/// `found_play`'s validated defaults (`get("arranger", "found_play").defaults()`).
+fn found_play_defaults() -> Result<Map<String, Value>, String> {
+    super::kit::module("arranger", "found_play")?.validate(&Map::new(), "found_play defaults")
+}
+
+/// `_found_ground(...).r1 / r2`: the found parts' pads, as found_play builds them.
+fn pads(lines: &[(usize, Vec<Pt>, bool)], kinds: &[(usize, String)], r: f64) -> Result<Vec<(usize, Geom)>, String> {
+    use crate::geom::poly::Buffer;
+    let mut out = Vec::new();
+    for (pi, _) in kinds {
+        let ls: Vec<&Vec<Pt>> = lines.iter().filter(|(q, l, t)| q == pi && !t && l.len() >= 2).map(|(_, l, _)| l).collect();
+        if !ls.is_empty() {
+            let parts: Vec<Geom> = ls.iter().map(|l| Geom::line_string(l)).collect::<Result<_, _>>()?;
+            let ml = Geom::multi(crate::geom::poly::MULTILINESTRING, parts)?;
+            let mut g = ml.buffer(r, &Buffer { quad_segs: 8, ..Buffer::METHOD })?;
+            g.prepare();
+            out.push((*pi, g));
+        }
+    }
+    Ok(out)
+}
+
+fn regions(pp: &[(usize, Geom)], pts: &[Pt]) -> Result<Vec<i64>, String> {
+    let mut reg = vec![-1i64; pts.len()];
+    for (pi, poly) in pp {
+        for (t, &(x, y)) in pts.iter().enumerate() {
+            if reg[t] < 0 && poly.contains(&Geom::point(x, y))? {
+                reg[t] = *pi as i64;
+            }
+        }
+    }
+    Ok(reg)
+}
+
+fn catch(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<RelOut, String> {
+    use super::kitplay::{contagion_walk, entry, exit_motif, merge_short, runs_ab, turning, Gram, HandGen, PlayQ, Regime, WalkQ};
+    use super::kitfound::Ground as FGround;
+    if dst.is_empty() {
+        return Ok(RelOut::default());
+    }
+    if bp(p, "legend") {
+        return Err(format!("{}catch legend (the round-13 diagnostic map)", super::synth::NOT_PORTED));
+    }
+    let a = found_play_defaults()?;
+    let f = |k: &str| a[k].as_f64().unwrap();
+    let step = f("step");
+    let on = set_of(sp(p, "rules"));
+    let has = |r: &str| on.iter().any(|x| x == r);
+    let breaks = bp(p, "breaks");
+    let fr = boxed(&floats(p, "frame_box"), rctx, 0.0);
+    let o = (fr[0], fr[1]);
+    let bd = boxed(&floats(p, "bounds"), rctx, 5.0);
+    let bnds = [bd[0] - o.0, bd[1] - o.1, bd[0] + bd[2] - o.0, bd[1] + bd[3] - o.1];
+    let nd = need(&[src, dst]);
+    let gs = groups(src);
+    let fgroups: Vec<&(String, Vec<M>)> = gs.iter().filter(|(_, v)| role(&v[0]) == Some("found")).collect();
+    let heard: Vec<&(String, Vec<M>)> = gs.iter()
+        .filter(|(k, v)| !fgroups.iter().any(|(q, _)| q == k) && sget(&v[0], "hand").is_some_and(truthy)).collect();
+    // _found_ground
+    let mut lines: Vec<(usize, Vec<Pt>, bool)> = Vec::new();
+    let mut kinds: Vec<(usize, String)> = Vec::new();
+    for (pi, (_, ms)) in fgroups.iter().enumerate() {
+        kinds.push((pi, mstr(&ms[0], "found_kind").filter(|s| !s.is_empty()).unwrap_or("printed").to_string()));
+        for m in ms {
+            if m.points.len() >= 2 {
+                lines.push((pi, m.points.iter().map(|&z| sub(z, o)).collect(), is_text(m)));
+            }
+        }
+    }
+    let kind_at = |pi: usize| kinds.iter().find(|(q, _)| *q == pi).map(|(_, k)| k.as_str()).unwrap_or("printed");
+    let ridable: Vec<(usize, &Vec<Pt>)> = lines.iter().filter(|(_, _, t)| !t).map(|(pi, l, _)| (*pi, l)).collect();
+    let g_found = FGround::new(&ridable.iter().map(|(_, l)| (*l).clone()).collect::<Vec<_>>(), step, 1);
+    let owner: Vec<usize> = ridable.iter().filter(|(_, l)| l.len() >= 2 && arclen(l)[l.len() - 1] > 4.0 * step).map(|(pi, _)| *pi).collect();
+    let (r1_pads, r2_pads) = (pads(&lines, &kinds, f("region_pad"))?, pads(&lines, &kinds, f("exit_pad"))?);
+    let river: Vec<Vec<Pt>> = ridable.iter().filter(|(pi, _)| kind_at(*pi) == "river").map(|(_, l)| (*l).clone()).collect();
+    let chart: Vec<&Vec<Pt>> = ridable.iter().filter(|(pi, l)| kind_at(*pi) == "chart" && arclen(l)[l.len() - 1] > 30.0).map(|(_, l)| *l).collect();
+    let mut found_regs: Vec<(String, FGround, Gram)> = Vec::new();
+    if !river.is_empty() {
+        if let Ok(g) = super::kitplay::river_grammar(&river, f("river_axis"), f("omega_max")) {
+            found_regs.push(("river".into(), FGround::new(&river, step, 1), Gram::River(g)));
+        }
+    }
+    let mut tick_pitch = 6.3;
+    let mut plate: Option<super::kitplay::PlateG> = None;
+    if !chart.is_empty() {
+        let rows: Vec<Vec<Pt>> = chart.iter().map(|l| (*l).clone()).collect();
+        let g = super::kitplay::chart_grammar(&rows)?;
+        tick_pitch = g.pitch_mm * f("spike_space");
+        plate = Some(g.clone());
+        found_regs.push(("plate".into(), FGround::new(&rows, step, 2), Gram::Plate(g)));
+    }
+    // the line
+    let m0 = &dst[0];
+    let pts0: Vec<Pt> = m0.points.iter().map(|&z| sub(z, o)).collect();
+    let neg0: Vec<i64> = m0.ch.get("neg").map(|v| v.iter().map(|&x| x as i64).collect()).unwrap_or_else(|| vec![0; pts0.len()]);
+    let k_pre = neg0.iter().position(|&c| c != 10).unwrap_or(neg0.len());
+    let mut pre: Option<Vec<Pt>> = if k_pre > 0 { Some(pts0[..k_pre].to_vec()) } else { None };
+    let mut mm = resample(if k_pre > 0 { &pts0[k_pre..] } else { &pts0 }, step);
+    if mm.len() < 4 {
+        return Ok(RelOut::default());
+    }
+    let length_r = m0.meta.length_r.unwrap_or(3.0);
+    let r_mm = match sget(m0, "R_mm").and_then(Value::as_f64).filter(|v| *v != 0.0) {
+        Some(v) => v,
+        None => arclen(&mm)[mm.len() - 1] / pyfloat::max(length_r, 0.2),
+    };
+    let hand_id: Option<String> = mstr(m0, "hand").filter(|s| !s.is_empty()).map(str::to_string)
+        .or_else(|| m0.meta.voices.as_ref().and_then(|v| v.first().cloned()))
+        .or_else(|| sget(m0, "voices").and_then(Value::as_array).and_then(|v| v.first()).and_then(Value::as_str).map(str::to_string));
+    let mut rng = rctx.rng(&[Tag::Str("line")]);
+    let mut log: Vec<String> = Vec::new();
+    let mut pre_tag = 10.0;
+    if pre.is_none() && has("R3") {
+        let (pieces, m2) = entry(mm, &g_found, &owner, &mut rng, [fr[2], fr[3]], [bnds[0], bnds[1], bnds[2] - bnds[0], bnds[3] - bnds[1]],
+                                 step, fp(p, "inset"), f("grow_reach"), breaks, fp(p, "ride"), f("ride_gap"));
+        mm = m2;
+        if let Some((pp, tg)) = pieces.into_iter().next() {
+            log.push(if tg == 1.0 { "R3_break" } else { "R3_fire" }.into());
+            pre = Some(pp[..pp.len() - 1].to_vec());
+            pre_tag = tg;
+        }
+    }
+    let mm = resample(&mm, step);
+    let listen_win = f("listen_win");
+    let k_own = turning(&mm, step, listen_win);
+    let found_kf: Vec<Vec<Vec<f64>>> = found_regs.iter().map(|(_, g, _)| g.lines.iter().map(|l| turning(l, step, listen_win)).collect()).collect();
+    let mut hand_grounds: Vec<(usize, FGround, Gram)> = Vec::new();
+    for (j, (_, ms)) in heard.iter().enumerate() {
+        let h = mstr(&ms[0], "hand").unwrap_or("").to_string();
+        let rs = sget(&ms[0], "R_mm").and_then(Value::as_f64).filter(|v| *v != 0.0).unwrap_or(30.0);
+        let g = FGround::new(&ms.iter().filter(|m| m.points.len() >= 2).map(|m| m.points.iter().map(|&z| sub(z, o)).collect()).collect::<Vec<_>>(), step, 3);
+        if g.lines.is_empty() {
+            continue;
+        }
+        let hg = HandGen { g: super::library::load_library_hand(rctx.lib, &h)?, r_mm: rs * f("hand_scale"), step: 0.2, pull: f("hand_pull"),
+                           axis_mm: f("river_axis"), amp_max: f("hand_amp") };
+        hand_grounds.push((j, g, Gram::Hand(hg)));
+    }
+    let hand_kf: Vec<Vec<Vec<f64>>> = hand_grounds.iter().map(|(_, g, _)| g.lines.iter().map(|l| turning(l, step, listen_win)).collect()).collect();
+    let mut regs: Vec<Regime> = Vec::new();
+    for (ri, (name, g, gm)) in found_regs.iter().enumerate() {
+        let (full, decay) = if name == "plate" { (f("full_chart"), f("decay_chart")) } else { (f("full_river"), f("decay_river")) };
+        regs.push(Regime { name: name.clone(), ground: g, gram: gm, full, decay, kf: &found_kf[ri] });
+    }
+    for (ri, (j, g, gm)) in hand_grounds.iter().enumerate() {
+        regs.push(Regime { name: format!("line{j}"), ground: g, gram: gm, full: f("full_hand"), decay: f("decay_hand"), kf: &hand_kf[ri] });
+    }
+    let r4 = has("R4");
+    let (listen_k, straight_k) = (f("listen_k"), f("straight_k"));
+    let gate = |i: usize, ri: usize, j: usize, i0: usize, c: f64| -> bool {
+        if !r4 {
+            return true;
+        }
+        let i = i.min(k_own.len() - 1);
+        if k_own[i] >= listen_k {
+            return true;
+        }
+        let kfj = &regs[ri].kf[j];
+        breaks && k_own[i] < straight_k && kfj[i0.min(kfj.len() - 1)] < straight_k && c.abs() >= 0.985
+    };
+    let wq = WalkQ { step, capture: f("capture"), align: f("align"), ride: fp(p, "ride"), ride_sd: f("ride_sd"), min_ride: f("min_ride"),
+                     ride_gap: f("ride_gap"), return_mm: f("return_mm"), ramp: f("ramp"), max_offset: f("max_offset"),
+                     catches: ip(p, "catches"), own_mm: f("own_mm"), immune_mm: f("immune_mm"), omega_max: f("omega_max"),
+                     tick_linger: f("tick_linger"), rule_tol: f("rule_tol"), snap: f("snap"), tick_pitch,
+                     rule_shared: f("rule_shared") };
+    let (wpts, codes, caught_ri) = contagion_walk(&mm, &regs, &mut rng, &wq, &gate)?;
+    let wpts = match &plate {
+        Some(g) => super::kitplay::chart_needles(&wpts, &codes, g),
+        None => wpts,
+    };
+    let mut tags: Vec<f64> = codes.iter().map(|&c| match c as i64 { 1 | 2 | 6 => 1.0, 3 => 6.0, 4 => 7.0, 5 => 8.0, 9 => 9.0, _ => 0.0 }).collect();
+    let mut events: Vec<Map<String, Value>> = Vec::new();
+    let mut caught: Vec<String> = Vec::new();
+    for ri in caught_ri {
+        let name = &regs[ri].name;
+        let (who, what) = if let Some(j) = name.strip_prefix("line") {
+            let who = heard[j.parse::<usize>().unwrap()].0.clone();
+            caught.push(who.clone());
+            (who, "hand")
+        } else {
+            let kd = if name == "plate" { "chart" } else { "river" };
+            let who = kinds.iter().find(|(_, k)| k == kd).map(|(pi, _)| fgroups[*pi].0.clone()).unwrap_or_else(|| name.clone());
+            (who, kd)
+        };
+        let mut e = ev("catch");
+        e.insert("caught".into(), Value::from(who));
+        e.insert("what".into(), Value::from(what));
+        e.insert("mark".into(), Value::from(0));
+        events.push(e);
+    }
+    let mut pts = wpts;
+    if let Some(pre) = pre.filter(|q| !q.is_empty()) {
+        let mut np_ = pre.clone();
+        np_.extend(pts);
+        pts = np_;
+        let mut nt = vec![pre_tag; pre.len()];
+        nt.extend(tags);
+        tags = nt;
+    }
+    // finish_line: R2, then R1
+    let pq = PlayQ { lead: f("lead"), motif_len: f("motif_len"), motif_scale: f("motif_scale"), sigma: f("sigma"),
+                     loops_r: f("loops_r"), loops_p: f("loops_p"), breaks };
+    let mut motif_part: Option<i64> = None;
+    if has("R2") {
+        let reg2 = regions(&r2_pads, &pts)?;
+        let inside: Vec<bool> = reg2.iter().map(|&r| r >= 0).collect();
+        if let Some((p2, t2, evr, sp_)) = exit_motif(&pts, &tags, &inside, &reg2, &g_found, &owner, step, &pq, bnds) {
+            log.push(format!("R2_{evr}"));
+            pts = p2;
+            tags = t2;
+            motif_part = sp_;
+        }
+    }
+    let reg1 = regions(&r1_pads, &pts)?;
+    let riding: Vec<bool> = tags.iter().map(|&t| t == 1.0 || t == 4.0).collect();
+    let mut bold = if has("R1") {
+        let base: Vec<bool> = reg1.iter().zip(&riding).map(|(&r, &rd)| r >= 0 || rd).collect();
+        let mut bold = merge_short(&base, pyfloat::round(f("min_run") / step).max(1) as usize);
+        for _ in runs_ab(&bold).into_iter().skip(1) {
+            log.push("R1_fire".into());
+        }
+        if breaks {
+            let s = arclen(&pts);
+            for (a0, b0, v) in runs_ab(&riding) {
+                if !v {
+                    continue;
+                }
+                let l = s[b0 - 1] - s[a0];
+                if l < f("carry_min") || b0 >= pts.len() {
+                    continue;
+                }
+                let reach = f("carry_k") * l;
+                let (mut j, mut added) = (b0, 0usize);
+                while j < pts.len() && s[j] - s[b0] < reach {
+                    if !bold[j] && reg1[j] < 0 {
+                        bold[j] = true;
+                        added += 1;
+                    }
+                    j += 1;
+                }
+                if added as f64 * step >= 6.0 {
+                    log.push("R1_break".into());
+                }
+            }
+        }
+        bold
+    } else {
+        vec![true; pts.len()]
+    };
+    let n = pts.len();
+    let mut needle: Vec<bool> = tags.iter().map(|&t| t == 8.0).collect();
+    for i in 0..n.saturating_sub(1) {
+        needle[i] = needle[i] || tags[i + 1] == 8.0;
+    }
+    if breaks && has("R1") && (0..n).any(|i| needle[i] && bold[i]) {
+        log.push("R1_break".into());
+    }
+    for i in 0..n {
+        if needle[i] {
+            bold[i] = false;
+        }
+    }
+    for e in log {
+        events.push(ev(&e));
+    }
+    let motif_from: Value = match motif_part {
+        Some(sp_) if sp_ >= 0 && (sp_ as usize) < fgroups.len() => Value::from(fgroups[sp_ as usize].0.clone()),
+        _ => Value::Null,
+    };
+    let pp: Vec<Pt> = pts.iter().map(|&z| (z.0 + o.0, z.1 + o.1)).collect();
+    let s_all = arclen(&pp);
+    let colour = colour_of(m0).unwrap_or_else(|| "black".into());
+    let heard_ids: Vec<Value> = heard.iter().map(|(k, _)| Value::from(k.clone())).collect();
+    let (bold_pen, hair_pen) = (fp(p, "bold_pen"), fp(p, "hair_pen"));
+    let mut out: Vec<M> = Vec::new();
+    for (a0, b0, v) in runs_ab(&bold) {
+        let e = (b0 + 1).min(pp.len());
+        if e - a0 < 2 {
+            continue;
+        }
+        let q = pp[a0..e].to_vec();
+        let nq = q.len();
+        let mut mk = Mark::new(q);
+        mk.ch.insert("neg".into(), tags[a0..e].to_vec());
+        mk.ch.insert("bold".into(), vec![if v { 1.0 } else { 0.0 }; nq]);
+        for k in &nd {
+            if k == "age" {
+                mk.age = Some(vec![0.0; nq]);
+            } else if !mk.ch.contains_key(k) {
+                mk.ch.insert(k.clone(), vec![0.0; nq]);
+            }
+        }
+        // {**m0.meta less answer_info, hand, R_mm, caught, heard, motif_from, bold, pen_mm, mid_s0, (own_pen)}
+        mk.meta = m0.meta.clone();
+        mk.part = m0.part;
+        mk.fit = m0.fit;
+        mk.prosody = m0.prosody.clone();
+        let mut kv: Vec<(&str, Option<Value>)> = vec![("answer_info", None), ("hand", Some(hand_id.clone().map(Value::from).unwrap_or(Value::Null))),
+                                                       ("R_mm", Some(Value::from(r_mm))), ("caught", Some(json!(caught))),
+                                                       ("heard", Some(Value::from(heard_ids.clone()))), ("motif_from", Some(motif_from.clone())),
+                                                       ("bold", Some(Value::from(v))), ("pen_mm", Some(Value::from(if v { bold_pen } else { hair_pen }))),
+                                                       ("mid_s0", Some(Value::from(s_all[a0])))];
+        if v {
+            kv.push(("own_pen", Some(json!({"colour": colour, "renderer": {"id": "wire", "pen": bold_pen}}))));
+        }
+        out.push(Arc::new(with_meta(mk, &kv)));
+    }
+    out.extend(dst[1..].iter().cloned());
+    Ok(RelOut { dst: Some(out), src: None, events })
+}
