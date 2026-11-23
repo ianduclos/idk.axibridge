@@ -342,6 +342,7 @@ fn call(kind: &str, rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -
     match kind {
         "cross" | "yield" | "crossing" | "sympathy" | "hesitate" | "accompany" | "make_room" => super::synrel::call(kind, rctx, src, dst, p),
         k if super::synlisten::PORTED.contains(&k) => super::synlisten::call(kind, rctx, src, dst, p),
+        k if super::synccolour::PORTED.contains(&k) => super::synccolour::call(kind, rctx, src, dst, p),
         other => np(format!("relation {other:?}")),
     }
 }
@@ -1628,7 +1629,8 @@ fn generate_inner(params: &Value, data: &Data) -> Result<Drawn, String> {
     }
     for r in rec["relations"].as_array().unwrap() {
         let kind = r["kind"].as_str().unwrap();
-        if !super::synrel::PORTED.contains(&kind) && !super::synlisten::PORTED.contains(&kind) {
+        if !super::synrel::PORTED.contains(&kind) && !super::synlisten::PORTED.contains(&kind)
+            && !super::synccolour::PORTED.contains(&kind) {
             return np(format!("relation {kind:?}"));
         }
     }

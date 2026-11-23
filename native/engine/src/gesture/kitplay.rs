@@ -829,7 +829,7 @@ fn edge_point(p: Pt, frame: [f64; 2], inset: f64) -> (Pt, Pt, f64) {
     (cands[k].0, cands[k].1, d[k])
 }
 
-fn shift_into(m: &[Pt], want: Pt, lo: Pt, hi: Pt, eps: f64) -> Option<Vec<Pt>> {
+pub(crate) fn shift_into(m: &[Pt], want: Pt, lo: Pt, hi: Pt, eps: f64) -> Option<Vec<Pt>> {
     let k = pyfloat::min(1.0, 60.0 / pyfloat::max(norm(want), 1e-9));
     for f in [1.0, 0.7, 0.45, 0.25, 0.0] {
         let mt: Vec<Pt> = m.iter().map(|p| (p.0 + (f * want.0) * k, p.1 + (f * want.1) * k)).collect();
@@ -1066,7 +1066,7 @@ fn exit_motif(pts: &[Pt], tags: &[f64], inside: &[bool], region_of: &[i64], g: &
 }
 
 /// R5: `densest(...)`: (centre, value, made share) or None.
-fn densest(found: &[Vec<Pt>], made: &[Vec<Pt>], frame: [f64; 2], cw: f64, ch: f64, margin: f64) -> Option<(Pt, f64, f64)> {
+pub(crate) fn densest(found: &[Vec<Pt>], made: &[Vec<Pt>], frame: [f64; 2], cw: f64, ch: f64, margin: f64) -> Option<(Pt, f64, f64)> {
     let cell = 4.0;
     let [w, h] = frame;
     let (gx, gy) = ((w / cell).ceil() as usize, (h / cell).ceil() as usize);
@@ -1552,7 +1552,7 @@ pub fn found_play(ctx: &Ctx, parts: &[Part], a: &Map<String, Value>) -> Result<(
 }
 
 /// found_play's `answer_bridge`: the answer's Bézier kept inside the paper by shortening its handles.
-fn answer_bridge(a: Pt, ta: Pt, b: Pt, tb: Pt, step: f64, bounds: [f64; 4]) -> Vec<Pt> {
+pub(crate) fn answer_bridge(a: Pt, ta: Pt, b: Pt, tb: Pt, step: f64, bounds: [f64; 4]) -> Vec<Pt> {
     let qv = bridge(a, ta, b, tb, step);
     let (lo, hi) = ((bounds[0], bounds[1]), (bounds[2], bounds[3]));
     if qv.is_empty() || qv.iter().all(|p| p.0 >= lo.0 && p.1 >= lo.1 && p.0 <= hi.0 && p.1 <= hi.1) {

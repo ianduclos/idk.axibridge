@@ -356,8 +356,103 @@ def listen_cases(quick: bool) -> list[tuple[str, dict]]:
     return out
 
 
+def _drop(score: dict, kinds: set) -> dict:
+    s = copy.deepcopy(score)
+    s["relations"] = [r for r in s["relations"] if r["kind"] not in kinds]
+    return s
+
+
+CC_SEEDS = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597, 4545, 15045, 99999]
+
+
+def ccolour_cases(quick: bool) -> list[tuple[str, dict]]:
+    """The ccolour and arch writers' scores (slice C), and each relation on its own. A label holding
+    "[draw]" must draw in Rust (a "not ported" answer is a FAIL)."""
+    seeds = CC_SEEDS[:3] if quick else CC_SEEDS
+    out = []
+    for w in ("ccolour", "arch"):
+        ws = writer_scores(w, seeds)
+        out += ws
+        # without catch (slice C, part 1): paste, answer, cover, cover_cut, steer, flicker and the pens
+        for label, p in ws:
+            # (ccolour's writer also speaks the gmorph, passage and morph_handover voices: not ported yet)
+            tag = " [draw]" if w == "arch" else ""
+            out.append((f"{label} nocatch{tag}", {"score": _drop(p["score"], {"catch"})}))
+    out += [(f"fixture {n}", {"score": fixture(n)}) for n in ("arch-15045", "ccolour-4545")]
+    base = {"version": 2, "frame": FRAME, "seed": 4242, "label": "ccolour relations",
+            "layers": [{"id": "Fs", "role": "unseen", "pen": "red-400", "region": [20, 30, 200, 110],
+                        "part": hand("river_bend", length=5.0)},
+                       {"id": "F", "role": "found", "pen": "red-400", "renderer": {"id": "wire", "pen": 0.35}},
+                       {"id": "M0", "role": "made", "pen": "blue", "region": [10, 20, 160, 120], "part": hand("trail_miner", length=3.0)},
+                       {"id": "M1", "role": "made", "pen": "black", "region": [60, 40, 170, 120], "part": hand("hokusai", length=2.5)}],
+            "relations": [{"id": "P", "kind": "paste", "src": "Fs", "dst": "F",
+                           "params": {"from_box": [20, 30, 200, 110], "to": [125, 87, 200, 110, 12.0], "kind": "river"}}]}
+    forks = [("paste clip", []),
+             ("paste whole", [("P", {"mode": "whole", "to": [125, 87, 300, 160, -20.0]})]),
+             ("paste keep", [("P", {"mode": "keep"})]),
+             ("answer call", [{"id": "A", "kind": "answer", "src": "M0", "dst": "M1"}]),
+             ("answer call refuse", [{"id": "A", "kind": "answer", "src": "M0", "dst": "M1", "params": {"answer_p": 0.0}}]),
+             ("answer call box", [{"id": "A", "kind": "answer", "src": ["F", "M0"], "dst": "M1",
+                                   "params": {"box": [60, 40, 170, 120], "trace_mm": 30.0, "ride_gap": 2.0}}]),
+             ("answer carry call", [{"id": "A", "kind": "answer", "src": "M0", "dst": "M1"},
+                                    {"id": "C", "kind": "carry", "src": "*", "dst": "*", "params": {"what": "call", "p": 1.0}}]),
+             ("touch", [{"id": "T", "kind": "touch", "src": "*", "dst": "*", "params": {"touched": "made", "p": 1.0, "reach": 2.0}}]),
+             ("contain", [{"id": "K", "kind": "contain", "src": "F", "dst": "*", "params": {"rect": [120, 90, 60, 50, 10.0], "p": 1.0}}]),
+             ("spill", [{"id": "K", "kind": "spill", "src": "F", "dst": "*", "params": {"rect": [120, 90, 60, 50, 10.0], "p": 1.0}}]),
+             ]
+    for label, edit in (forks[:4] if quick else forks):
+        s = copy.deepcopy(base)
+        for e in edit:
+            if isinstance(e, tuple):
+                next(r for r in s["relations"] if r["id"] == e[0])["params"].update(e[1])
+            else:
+                s["relations"].append(e)
+        out.append((f"cc {label} [draw]", {"score": s}))
+    # the cover: on the found and made so far, cutting what lies under it
+    s = copy.deepcopy(base)
+    s["layers"].append({"id": "C", "role": "cover", "pen": "red-400", "renderer": {"id": "wire", "pen": 0.25}})
+    s["relations"] += [{"id": "CV", "kind": "cover", "src": "*", "dst": "C", "params": {"made_share": 0.0}},
+                       {"id": "CC", "kind": "cover_cut", "src": "*", "dst": "C"}]
+    out.append(("cc cover cut made [draw]", {"score": s}))
+    s2 = copy.deepcopy(s)
+    s2["relations"][-2]["params"] = {"breaks": False, "wh": [40.0, 60.0]}
+    out.append(("cc cover cut found [draw]", {"score": s2}))
+    # steer: one source; two with a zone and its pen; a tempo
+    st = {"version": 2, "frame": FRAME, "seed": 777, "label": "steer",
+          "layers": [{"id": "Ts", "role": "unseen", "pen": "red-400", "region": [0, 0, 250, 175],
+                      "part": {"voice": {"id": "drift", "hands": ["lichtenberg", "matisse"], "length": 10.0, "joins": "chain"}}},
+                     {"id": "Cs", "role": "unseen", "pen": "red-400", "region": [0, 0, 250, 175], "part": hand("meander69", length=9.0)},
+                     {"id": "K", "role": "container", "pen": "green", "lines": [[[100, 60], [170, 60], [170, 120], [100, 120], [100, 60]]]},
+                     {"id": "T", "role": "traverse", "pen": "blue", "renderer": {"id": "nib", "style": "e", "pen": 0.3}}],
+          "relations": []}
+    for label, params, src in [("steer", {"a": [12, 110], "b": [238, 100], "via": [95, 112], "zoom": 0.43}, "Ts"),
+                               ("steer timing", {"a": [12, 110], "b": [238, 100], "timing": "staccato", "seed": 9}, "Ts"),
+                               ("steer zone", {"a": [12, 40], "b": [238, 150], "zone": [135, 90, 70, 60, 0.0], "depth": 0.3}, ["Ts", "Cs", "K"])]:
+        s = copy.deepcopy(st)
+        s["relations"] = [{"id": "S", "kind": "steer", "src": src, "dst": "T", "params": params}]
+        out.append((f"cc {label} [draw]", {"score": s}))
+    # flicker: figures from a revisit_glyph host surface on made lines
+    s = copy.deepcopy(base)
+    s["layers"] += [{"id": "FLs", "role": "unseen", "pen": "black", "region": [0, 0, 175, 175],
+                     "part": {"voice": {"id": "revisit_glyph", "trail": "particles", "host": "rfoot"}}},
+                    {"id": "FL", "role": "flicker", "pen": "black", "renderer": {"id": "nib", "style": "c+e", "pen": 0.3}}]
+    s["relations"].append({"id": "FK", "kind": "flicker", "src": ["FLs", "M0", "M1"], "dst": "FL", "params": {"n": 3}})
+    out.append(("cc flicker [draw]", {"score": s}))
+    # answer by stress: the chorus
+    pros = {"id": "prosody", "rhythm": "phrase"}
+    s = {"version": 2, "frame": FRAME, "seed": 31, "label": "chorus",
+         "layers": [{"id": "A", "role": "made", "pen": "black", "part": {**hand("shikasta", length=1.5), "modulators": [pros], "renderer": {"id": "swell"}}},
+                    {"id": "B", "role": "made", "pen": "red", "part": {**hand("matisse", length=1.5), "modulators": [pros], "renderer": {"id": "swell"}}}],
+         "relations": [{"id": "AN", "kind": "answer", "src": "A", "dst": "B", "params": {"by": "stress"}}]}
+    out.append(("cc answer stress [draw]", {"score": s}))
+    s = copy.deepcopy(s)
+    s["relations"][0]["params"] = {"by": "stress", "listen_by": "time"}
+    out.append(("cc answer stress time [draw]", {"score": s}))
+    return out
+
+
 GROUPS = {"fixtures": fixture_cases, "aware": aware_cases, "score": score_cases, "pins": pin_cases,
-          "sealed": sealed_cases, "raise": raise_cases, "listen": listen_cases}
+          "sealed": sealed_cases, "raise": raise_cases, "listen": listen_cases, "ccolour": ccolour_cases}
 
 
 def all_cases(quick: bool, group: str | None) -> list[tuple[str, dict]]:
@@ -479,12 +574,15 @@ def run(cases, verbose: bool, gfast: bool = False) -> bool:
             pos += 8
             rust = common.decode_doc(buf[pos:pos + n])
             pos += n
-        py, err, py_s = python_run(params)
         if status == 1:
+            if "[draw]" in label:
+                fails.append((label, f"must draw, Rust answers not ported: {info.get('why')}"))
+                continue
             n_np += 1
             if verbose:
                 print(f"  not ported  {label}: {info.get('why')}")
             continue
+        py, err, py_s = python_run(params)
         if err is not None:
             if status == 2:
                 n_raise += 1

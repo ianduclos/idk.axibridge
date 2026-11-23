@@ -583,6 +583,8 @@ pub struct Meta {
     /// a Synthesis score's meta on the mark (`_synth._tag`: layer, score_layer, part, of_role, colour,
     /// pen_mm, mid, mid_s0, own_pen, and what relations write), as JSON; None outside a score
     pub syn: Option<Arc<Map<String, Value>>>,
+    /// meta "length_R" (`voices_base.grow`: the hand / drift voices' length, reference lengths)
+    pub length_r: Option<f64>,
 }
 
 /// `core.DEFAULT_CHANNELS`.
