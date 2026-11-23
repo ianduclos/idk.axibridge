@@ -7,13 +7,11 @@
 use crate::Scene;
 use crate::ops::{self, children};
 use crate::server::{Group, Module, ProjectLayer};
-use craft::behavior::{EditEvent, Mixed, SelectionChange};
+use craft::behavior::{EditEvent, SelectionChange};
 use craft::layers::ui::panel::{ActivateOn, LayerColumn, LayerDrop, LayersEvent, LayersFooterAction, LayersFooterButton, LayersPanel, MenuTarget};
 use craft::layers::ui::tree::{
     LayerInfo, LayerKind, LayerPart, LayerProperties, LayerRowKey, LayerSelection, LayerTree, LayersFooterState, SubRow, SubRowGroup, SubRows,
 };
-use craft::theme::Srgba;
-use craft::ui::choice::Swatch;
 use craft::ui::contract::{Entry, Props as _, Show as _};
 use egui::{Color32, Ui};
 use std::collections::{HashMap, HashSet};
@@ -154,8 +152,48 @@ impl LayerTree for Tree<'_> {
     }
 }
 
-fn srgba(color: Color32) -> Srgba {
-    Srgba::rgb(f32::from(color.r()) / 255.0, f32::from(color.g()) / 255.0, f32::from(color.b()) / 255.0)
+/// The pen column at the list's right edge (Ian, 2026-11-23: "id make it smaller and always to the right of the list so
+/// they stay aligned"): the strip's width and the chip's side, in points (about two thirds of the control-height swatch
+/// it replaces). Craft's `LayersPanel::trailing` puts the host's cell inside the row's own trailing parts (left of the
+/// fx badge and the effects arrow), and the framework is pinned, so the list is shown narrower by the strip and the
+/// chips are painted in it, each at its row's height (`pen_column`).
+const PEN_STRIP: f32 = 22.0;
+const PEN_CHIP: f32 = 14.0;
+
+/// A row's pen: its colour, or `None` for a group whose layers do not share one (drawn as a dash).
+type RowPen = Option<Color32>;
+
+/// Whether a pen is dark enough to vanish on the dark panel: it gets a thin lighter outline.
+fn near_black(c: Color32) -> bool {
+    let lin = |v: u8| f32::from(v) / 255.0;
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b()) < 0.2
+}
+
+/// Paints each row's pen chip in the strip, centred on the row's height, clipped to the part of the row in view.
+fn pen_column(ui: &Ui, strip: egui::Rect, rows: &[(egui::Rect, RowPen)]) {
+    let edge = ui.visuals().weak_text_color();
+    for (row, pen) in rows {
+        let seen = row.intersect(ui.clip_rect());
+        if seen.height() <= 0.0 {
+            continue;
+        }
+        let chip = egui::Rect::from_center_size(egui::pos2(strip.center().x, row.center().y), egui::vec2(PEN_CHIP, PEN_CHIP));
+        let painter = ui.painter().with_clip_rect(egui::Rect::from_x_y_ranges(strip.x_range(), seen.y_range()));
+        let radius = egui::CornerRadius::same(2);
+        match pen {
+            Some(color) => {
+                painter.rect_filled(chip, radius, *color);
+                if near_black(*color) {
+                    painter.rect_stroke(chip, radius, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+                }
+            }
+            None => {
+                painter.rect_stroke(chip, radius, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+                let y = chip.center().y;
+                painter.line_segment([egui::pos2(chip.left() + 3.5, y), egui::pos2(chip.right() - 3.5, y)], egui::Stroke::new(1.5, edge));
+            }
+        }
+    }
 }
 
 /// The row menu where it was opened: on a group, on a layer, or on the empty space.
@@ -206,31 +244,37 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         let (layers, pens, groups) = (&scene.layers, &scene.pens, &scene.groups);
         let library_pens = &scene.catalog.pens;
         let benched: HashSet<String> = layers.iter().filter(|l| has_bench(l)).map(|l| l.id.clone()).collect();
-        // Each layer row ends with its pen colour; a group's with its layers' pen when they share one, else a dash.
-        let pen = |id: &String, _: &LayerInfo| {
+        // Each layer row's pen colour; a group's its layers' pen when they share one, else a dash. The row's own
+        // trailing cell is an empty text: it draws nothing and reports where the row is, for the pen column.
+        let pen_of = |id: &String| -> RowPen {
             let colors: Vec<Color32> = layers
                 .iter()
                 .enumerate()
                 .filter(|(_, layer)| layer.id == *id || ops::chain(groups, layer.group_id.as_deref()).contains(id))
                 .filter_map(|(at, _)| pens.get(at).map(|pen| pen.0))
                 .collect();
-            let color = match colors.split_first() {
-                Some((first, rest)) if rest.iter().all(|c| c == first) => Mixed::Same(srgba(*first)),
-                _ => Mixed::Mixed,
-            };
-            Swatch::new("Pen", color)
+            match colors.split_first() {
+                Some((first, rest)) if rest.iter().all(|c| c == first) => Some(*first),
+                _ => None,
+            }
         };
+        let mut rows: Vec<(egui::Rect, RowPen)> = Vec::new();
         let panel = LayersPanel::new(&tree)
             .settings(&scene.layers_settings)
             .blend_rows(false)
             .filter_bar(false)
-            .trailing(pen, |_, _| {})
+            .trailing(|_: &String, _: &LayerInfo| craft::ui::display::Text::new(""), |id: &String, shown: egui::Response| rows.push((shown.rect, pen_of(id))))
             .row_menu(move |target| row_menu(target, groups, library_pens, &benched));
         let panel = match reveal {
             Some((id, groups)) => panel.reveal(id, groups),
             None => panel,
         };
+        // The list, narrower by the pen column at its right edge; the column is painted beside it.
+        let right = ui.max_rect().right();
+        ui.set_max_width(ui.max_rect().width() - PEN_STRIP);
         let out = panel.show(ui);
+        let strip = egui::Rect::from_min_max(egui::pos2(right - PEN_STRIP, out.response.rect.top()), egui::pos2(right, out.response.rect.bottom()));
+        pen_column(ui, strip, &rows);
         // The catalogue's button, at the start of the footer's row, where the framework's own buttons leave room
         // (they sit at its end): New Layer… with its pictures, stars and presets (Z3).
         let rect = out.response.rect;

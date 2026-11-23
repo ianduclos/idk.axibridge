@@ -1591,12 +1591,17 @@ def catalogue_row(state, label):
     return min(found, key=lambda t: t["x"])
 
 
+#: The pen column at the Layers list's right edge (`layers.rs` PEN_STRIP): the framework's list, footer included,
+#: ends this far before the panel's end edge.
+PEN_STRIP = 22
+
+
 def footer_button(state, which):
-    """A footer button of the Layers panel: icons without text, at fixed steps from the panel's end edge on its last
-    line (the framework's order, from the end: Delete, New Layer, New Group)."""
+    """A footer button of the Layers panel: icons without text, at fixed steps from the list's end edge (the panel's,
+    less the pen column) on its last line (the framework's order, from the end: Delete, New Layer, New Group)."""
     offsets = {"delete": 20, "new layer": 48, "new group": 76}
     x, y, w, h = panel_rect(state, "Layers")
-    return x + w - offsets[which], y + h - FOOTER_LIFT
+    return x + w - PEN_STRIP - offsets[which], y + h - FOOTER_LIFT
 
 
 def eye_at(state, row):
