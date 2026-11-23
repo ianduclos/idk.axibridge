@@ -81,8 +81,10 @@ fn names(scene: &Scene, at: &[usize]) -> String {
 
 fn dashed_rect(ui: &Ui, scene: &Scene, at: usize, color: Color32) {
     let (Some(view), Some(Some(b))) = (scene.edit.shown, scene.plot.layer_bounds.get(at)) else { return };
-    let corners = [Point::new(b.x0, b.y0), Point::new(b.x1, b.y0), Point::new(b.x1, b.y1), Point::new(b.x0, b.y1), Point::new(b.x0, b.y0)];
-    let pts: Vec<Pos2> = corners.iter().map(|p| view.to_screen(*p)).collect();
+    // The layer's bounds on screen, widened by a few points so the dashes frame its lines instead of covering them.
+    let corners = [Point::new(b.x0, b.y0), Point::new(b.x1, b.y0), Point::new(b.x1, b.y1), Point::new(b.x0, b.y1)];
+    let screen = egui::Rect::from_points(&corners.iter().map(|p| view.to_screen(*p)).collect::<Vec<Pos2>>()).expand(6.0);
+    let pts = [screen.left_top(), screen.right_top(), screen.right_bottom(), screen.left_bottom(), screen.left_top()];
     ui.painter().extend(egui::Shape::dashed_line(&pts, Stroke::new(1.5, color), 6.0, 4.0));
 }
 
