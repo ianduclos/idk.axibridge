@@ -280,6 +280,23 @@ impl Controls {
     }
 }
 
+/// A turn's stream, seeded when first drawn from: seeding has no effect of its
+/// own, and the first and encounters readings never touch the shape stream.
+struct LazyRng {
+    key: (i64, i64, i64),
+    rng: Option<crate::pyrandom::PyRandom>,
+}
+
+impl LazyRng {
+    fn new(seed: i64, turn: i64, branch: i64) -> Self {
+        LazyRng { key: (seed, turn, branch), rng: None }
+    }
+    fn get(&mut self) -> &mut crate::pyrandom::PyRandom {
+        let (s, t, b) = self.key;
+        self.rng.get_or_insert_with(|| core::turn_rng(s, t, b))
+    }
+}
+
 /// One step of the process: the marks added, and Python's telemetry and metadata.
 pub struct Step {
     pub paths: Vec<Path>,
@@ -387,8 +404,8 @@ pub fn run(p: &SecondReadingParams, last: i64) -> Result<Vec<Step>, String> {
         }
         let reading = controls.reading.clone();
         let enc = reading == "encounters";
-        let mut rng = core::turn_rng(p.seed, turn, branch);
-        let mut shape_rng = core::turn_rng(p.seed, turn, branch + 2_147_483_648);
+        let mut rng = LazyRng::new(p.seed, turn, branch);
+        let mut shape_rng = LazyRng::new(p.seed, turn, branch + 2_147_483_648);
         let dials = controls.dials();
         let choose = |memory: &[Passage], rng: &mut crate::pyrandom::PyRandom| {
             let mut c = if is_shape_reading(&reading) {
@@ -403,14 +420,13 @@ pub fn run(p: &SecondReadingParams, last: i64) -> Result<Vec<Step>, String> {
             }
             c
         };
-        let make = |c: &mut Commitment, memory: &[Passage], rng: &mut crate::pyrandom::PyRandom,
-                    shape_rng: &mut crate::pyrandom::PyRandom| {
+        let make = |c: &mut Commitment, memory: &[Passage], rng: &mut LazyRng, shape_rng: &mut LazyRng| {
             if is_shape_reading(&reading) {
-                experiment::make_action(c, memory, &dials, p.width, p.height, shape_rng, &p.boundary, is_relational(&reading))
+                experiment::make_action(c, memory, &dials, p.width, p.height, shape_rng.get(), &p.boundary, is_relational(&reading))
             } else if enc {
-                core::make_action(c, memory, dials.reach, p.width, p.height, rng, true, boundary_fn)
+                core::make_action(c, memory, dials.reach, p.width, p.height, rng.get(), true, boundary_fn)
             } else {
-                first::make_action(c, memory, dials.reach, p.width, p.height, rng, boundary_fn)
+                first::make_action(c, memory, dials.reach, p.width, p.height, rng.get(), boundary_fn)
             }
         };
         let mut targets: Vec<i64> = vec![];
@@ -427,14 +443,14 @@ pub fn run(p: &SecondReadingParams, last: i64) -> Result<Vec<Step>, String> {
                 Some(c) if c.remaining > 0 => {
                     let mut c = c;
                     if enc && c.iteration != 0 {
-                        core::reconsider(&mut c, &memory, &mut rng);
+                        core::reconsider(&mut c, &memory, rng.get());
                         if !p.historical_stacks {
                             unstack(&mut c);
                         }
                     }
                     c
                 }
-                _ => choose(&memory, &mut rng),
+                _ => choose(&memory, rng.get()),
             };
             targets = c.target_ids.clone();
             let mut act = c.action;
@@ -443,7 +459,7 @@ pub fn run(p: &SecondReadingParams, last: i64) -> Result<Vec<Step>, String> {
                 if !made.is_empty() {
                     break;
                 }
-                c = choose(&memory, &mut rng);
+                c = choose(&memory, rng.get());
                 targets = c.target_ids.clone();
                 act = c.action;
                 (made, cons) = make(&mut c, &memory, &mut rng, &mut shape_rng);
@@ -546,5 +562,28 @@ impl SourceModule for SecondReading {
     fn try_generate(p: &SecondReadingParams) -> Result<PathDocument, String> {
         let steps = run(p, p.turns)?;
         Ok(document(p, &steps))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // `generate(SecondReadingParams())` in Python: 14 paths, 769 points, this bbox.
+    #[test]
+    fn defaults_as_python() {
+        let doc = crate::registry::run_source("second_reading", &json!({})).unwrap();
+        let paths = &doc.layers[0].paths;
+        assert_eq!(paths.len(), 14);
+        assert_eq!(paths.iter().map(|p| p.points.len()).sum::<usize>(), 769);
+        let b = doc.bounds().unwrap();
+        assert_eq!(b, (6.762066324200081, 60.970822368267264, 208.93448071027427, 198.0));
+        assert_eq!(doc.source, "second_reading @ 12");
+    }
+
+    #[test]
+    fn rejects_a_recipe_python_rejects() {
+        let bad = json!({"events": [{"kind": "branch", "turn": 5, "seed": 1}, {"kind": "branch", "turn": 3, "seed": 2}]});
+        assert!(crate::registry::run_source("second_reading", &bad).is_err());
     }
 }

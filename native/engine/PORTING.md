@@ -29,6 +29,12 @@ identical-output work run in parallel (paths, levels, layers; any thread count g
 bytes), and a `compose::Resolver` that keeps Python's caches across resolves. See "Two modes,
 parallelism and caching".
 
+2026-11-23 (rs2r): **`second_reading` ported, bit-identical** (all five readings, the three
+boundaries, strokes, control changes and branches; 125 bench-like recipes in `parity/rs2r.py`, 108
+grid cases in `parity.py`, the bench's step report equal too), about 10x faster like for like and
+55x at 12 turns. Registered by default; `AXENGINE_RS2R=0` leaves it to the door. See
+`RESULTS-rs2r.md`.
+
 ## Commands
 
 ```bash
@@ -421,7 +427,7 @@ too; it is not used by the modules themselves.
 | 45 | `lineart_hatch` | source | image | 2 | 138/1759 | PIL, fontTools, numpy, scipy |  |
 | 46 | `linedraw_v3` | source | image | 1 | 33/3890 | PIL, contourpy, fontTools, numpy, scipy, shapely |  |
 | 47 | `misremembered` | source | image | 1 | 406/1301 | PIL, fontTools, numpy +random | ported, bit-identical, 3x |
-| 48 | `second_reading` | source | image | 1 | 261/2189 | PIL, fontTools, shapely +random |  |
+| 48 | `second_reading` | source | image | 1 | 261/2189 | PIL, fontTools, shapely +random | ported, bit-identical, 10x (RESULTS-rs2r.md) |
 | 49 | `dots` | source | image | 0 | 59/954 | PIL, fontTools +random | ported, bit-identical, 24x |
 | 50 | `halftone` | source | image | 0 | 60/955 | PIL, fontTools | ported, bit-identical, 58x |
 | 51 | `homeostat` | source | image | 0 | 374/1384 | PIL, fontTools, numpy |  |
@@ -576,10 +582,10 @@ this.
 input is the ported sampler), `eigen_fill` (scipy eigensolvers), `mosca`, `text_fill`
 (skia-pathops + fontTools). Each needs its own
 numerical stack reproduced (scikit-fmm's fast marching, contourpy's marching squares,
-scipy's `gaussian_filter` and sparse eigensolvers). `second_reading` also seeds
-`random.Random` from a SHA-256 digest (`PyRandom::from_be_bytes` is ready for that) and
-creates one unseeded `random.Random()` (`_second_reading.py:305`), which is
-nondeterministic by design and cannot have a parity test at that point.
+scipy's `gaussian_filter` and sparse eigensolvers). `second_reading` is ported (2026-11-23,
+RESULTS-rs2r.md): its streams are seeded from a BLAKE2b digest (`src/blake2b.rs` +
+`PyRandom::from_be_bytes`), and its "unseeded" `random.Random()` is immediately
+`setstate(rng.getstate())`, a copy, so deterministic after all.
 
 ## The compositor (`src/compose.rs`, 2026-11-20)
 
@@ -922,7 +928,7 @@ sheets and staging, clip-follow generators under a master t, and more than one p
 |---|---|---|
 | Integer lattice hashes masked to 32 bits | freehand, coherent_jitter, flowfield, eyelets, parasite_line | yes (`noise`, per module) |
 | CPython `random.Random(int)`: `random`, `randrange`, `randint`, `choice`, `uniform`, `gauss`, `shuffle`, `getrandbits` | continue_strokes, grammar, two_hands, dots, linedraw, misremembered (ported); glyphgram, second_reading family | yes (`pyrandom`), tested against CPython 3.13 |
-| CPython `random.Random(int.from_bytes(sha256(...)))` | second_reading family | yes (`PyRandom::from_be_bytes`), tested |
+| CPython `random.Random(int.from_bytes(blake2b(..., digest_size=16)))`, `choices(weights=)`, `sample` | second_reading family (ported) | yes (`blake2b`, `PyRandom::from_be_bytes`, `choices_weighted_index`, `sample_indices`), tested |
 | numpy `default_rng` (SeedSequence + PCG64), `normal` (ziggurat), `uniform`, `integers`, `choice(p=)`, `permutation` | magnetic_field, homeostat, venation, hand_drift, `_lineart`, `_eigenmode`, hand, gesture_studies and synthesis kits | yes (`gesture::nprandom`, 2026-11-22): 51 streams, 341,600 values identical to numpy 2.2.6 (`parity/gesture.py --rng`); `gamma`, `lognormal`, `multivariate_normal` not yet |
 | numpy's legacy GLOBAL `np.random` (unseeded) | vpype's `reloop` (the `reloop` plot-pass transform) | no: nondeterministic, see D |
 

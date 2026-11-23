@@ -68,7 +68,14 @@ impl PyRandom {
     }
 
     fn init_by_array(&mut self, key: &[u32]) {
-        self.init_genrand(19_650_218);
+        // `init_genrand(19650218)` is the same state for every seed: computed once.
+        static BASE: std::sync::OnceLock<[u32; N]> = std::sync::OnceLock::new();
+        self.mt = *BASE.get_or_init(|| {
+            let mut r = PyRandom { mt: [0; N], mti: N + 1, gauss_next: None };
+            r.init_genrand(19_650_218);
+            r.mt
+        });
+        self.mti = N;
         let mut i = 1usize;
         let mut j = 0usize;
         let len = key.len();
