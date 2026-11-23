@@ -1,0 +1,1054 @@
+# Porting Gesture Studies and Synthesis to Rust: survey and plan
+
+Written 2026-11-22 on branch `native/gesture-port`. Part 1 of the brief: what the two benches
+really are, what a port would take, and in what order. Every number here comes from the code
+or from a run on this Mac (app venv: numpy 2.2.6 with Accelerate as BLAS/LAPACK, scipy 1.18.1,
+shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In table (c),
+"ported" means the facility is in the crate since slice 1 (see "Slice 1" at the end).
+
+## Summary
+
+1. **True size.** The two frozen kits hold 90k lines. A port needs about **12,100 executed
+   Python lines** of them: every built-in study at its defaults plus 5 random control settings
+   each, 16 Sampler seeds, the 13 measuring devices and a Synthesis play of each writer. In
+   whole functions that is 15,800 lines, which bounds the port from above. Synthesis adds about
+   **2,700 executed lines of its own**, since its kit is otherwise the Gesture Studies kit,
+   copied. Numpy code roughly doubles in Rust, as Territory and ribbon did, so the port is
+   **about 30,000 lines of Rust**. On top of that comes a numerical foundation: numpy's random
+   generator and reductions, parts of scipy, a Pillow line rasterizer, and small LAPACK
+   problems. At Territory's pace (6,300 checked lines in one session) that is **8 to 12 agent
+   sessions** for Gesture Studies with its devices, plus 2 to 3 for Synthesis's player.
+   With Ian reviewing each slice, it is **several weeks** of calendar time.
+2. **Most of the value.** Slices 1 to 4 port about 40 % of the code and cover the slow,
+   common machinery. That is the Hand Drift engine with its regimes, the kit core, and the
+   nib and regime renderers with their tempo, field and prosody modulators. Those slices make
+   these studies redraw live: Hand Drift (0.24 to 3.5 s today), Danced chain (3.6 to 5.2 s),
+   Two voices (2 to 9 s), Annotated page (2.6 to 3.7 s), Conversation, Chorus, Three voices
+   and the swell studies. The long tail is 7,100 lines that only one study reaches; each of
+   those studies can keep drawing through the door until its slice lands.
+3. **Slice 1 is done and bit-identical.** It is the default study, Hand Drift, with Regimes off,
+   and covers every control that is live in that setting: the four hands from the engine's set
+   or the library, plateau, blend, joins, length, 1 to 8 lines, route per line, pen, frame and
+   seed. All 143 drawing cases are identical to Python bit for bit, the 28 raising cases raise in
+   both, and numpy's random streams match draw for draw. It is 21× faster at the median: about
+   20 ms for one line, against 0.24 s. See "Slice 1" at the end.
+4. **Biggest risk.** These are seeded stochastic drawings. If one value that feeds a decision
+   differs in its last bit, a branch can flip, the random stream shifts, and the result is a
+   different drawing, not a nearby one. Three things make that a real risk: numpy and scipy
+   wheels are compiled with FMA contraction (measured on `np.interp` and cKDTree, see (c)),
+   `np.linalg` goes through Apple's closed Accelerate, and the eigenvector sign of a 2×2
+   `eigh` decides whether a part is turned 180°. The first measurement for each new facility
+   is its bits against numpy's, before any module uses it.
+
+## Where things stand (read this first; updated 2026-11-23 after slice 4c)
+
+| slice | state | check |
+|---|---|---|
+| 1. Hand Drift, Regimes off | **done**, bit-identical | `parity/gesture.py` |
+| 2. Hand Drift regimes (timing, field, inks a / b+ / c / e / c+e) | **done**; bit-identical except a rare `cKDTree` tie (one known case, with a contact sheet) | `parity/gesture.py`, `parity/gesture_sheets.py` |
+| 3. kit core + `hand` / `drift` / `belt` / `trail_brood` voices + `wire` / `trail_gallery` renderers (morphing_belt, leaf_miner, brood_gallery) | **done**, bit-identical (177 drawings) | `parity/gesture.py` (`--kit` for these alone) |
+| 4a. the `nib` renderer (every style), Pillow's raster, the `wire` / `constant` / `timing` / `field` modulators, Mark channels (danced_chain, two_voices) | **done**, bit-identical (106 drawings) | `parity/gesture.py` (`--nib` for these alone, `--pildraw` for the raster) |
+| 4b, part 1. `poly_converse` / `poly_page` arrangers with every annotation mode, the `dance` voice and `own_tempo` (conversation, annotated_page, three_voices); numpy's linear algebra through Accelerate (`accel.rs`) | **done**, bit-identical (SVD included) | `parity/gesture.py --nib`, `--linalg` |
+| 4c. the prosody family: `prosody` modulator, `swell` / `swell_dots` / `restate` / `dev_beads` renderers, `dev_chorus` and the voices glue (bold_swell, swell_sentence, swell_answer, chorus) | **done**, bit-identical | `parity/gesture.py --pros` |
+| 5. the measure family | **next**; see "Slice 5: what to do" | |
+| 6 to 10 | not started | see (e) |
+
+**How a fresh agent picks this up:**
+
+1. Read this file, then PORTING.md rules 1 to 38.
+2. Run `.venv/bin/python native/engine/parity/gesture.py`: about an hour under load (Python is most
+   of it). It should end `NO FAILURES (1 known divergent, listed above)`; the counts are in "Slice
+   4c" below. `--kit` runs the kit cases (slices 3 and 4), `--nib` the slice-4 cases (4c's included),
+   `--pros` slice 4c's alone,
+   `--pildraw` the Pillow raster check, `--linalg` the Accelerate check, `--only TEXT` filters labels.
+3. Start slice 5 from the "Slice 5: what to do" notes at the end.
+
+The code is in `native/engine/src/gesture/`, one file per Python file or facility. The
+headers name the Python each file ports.
+
+## (a) The kit's real shape
+
+### Where the code is reached from
+
+The traces ran every built-in study through `GestureStudiesSource.generate`, as the bench does
+(script: see "How the survey was measured"). Each line of a function body counts once; lines
+that only run at import (`def`, decorators) do not count.
+
+| | executed lines | lines of touched functions | file lines |
+|---|---|---|---|
+| everything the 31 studies, their variants and the 13 devices reach | 12,103 | 15,800 | 33,242 in 72 files |
+| of which app glue (`gesture_studies.py`, `studies.py`, `engine.py`, `devices.py`, `frozen_library.py`) | ~800 | 1,136 | 2,706 |
+
+Function lines grouped by how many of the 31 studies reach them:
+
+| reached by | lines |
+|---|---|
+| 20 or more studies (core) | 1,796 |
+| 6 to 19 | 1,305 |
+| 2 to 5 | 4,609 |
+| 1 study only | 7,089 |
+| devices only | 1,653 |
+
+**Never reached:** 4,083 lines in 11 files. None of the traced runs reaches
+`_research/signs.py` (2,208), `broadnib.py` (505), `voices_handover.py` (360, which owns no
+registration the studies use), `voices_gmorph.py` (358), `modulators_lcorp.py` (280),
+`modulators_revisit.py` (230), `renderers_rzoom.py` (76) or `calligraphy.py` (a policy stub).
+Inside reached files, roughly half the lines are research-only and also never run: learning
+and fitting in `grammar.py` (2,325 lines, 314 run), `regime_field.py` (1,610, 79 run) and
+`gesture_timing.py` (775, 52 run). Those are what `freeze.py` copies for import closure.
+
+### The layers
+
+- **The line engine (core).** `_research/grammar.py` provides `Grammar.draw`,
+  `generate_tokens`, `tokens_to_points` and `_jitter`. `_research/hybrid.py` provides
+  `HybridGrammar`, `merge_data` and `drift_line`. Together they make an order-2 k-NN chain over
+  clothoid tokens: one `np.argpartition` per token, and best-of-8 chunk proposals scored by
+  crowding through a cKDTree nearest distance. `_research/curvature.py` integrates curvature
+  into points.
+  - The Hand Drift study does not use these files. It runs its own older frozen copy of the
+    same engine in `sources/_hand_drift/` (`grammar.py` and `hybrid.py`, frozen at research
+    commit c897f28, against the kit's c712045).
+  - The two copies differ in ways that change the drawing. The kit's `HybridGrammar` merges
+    the parents' data with its own generator (`_mix_dict`, `_resample_list`), and the kit's
+    `draw` has the kmatch, weights and dscale branches. So the shared engine has to be ported
+    twice: slice 1 ports the copy in `_hand_drift/`, slice 3 the one in the kit.
+- **The kit pipeline** is `kit/core.py`: Mark, Ink, Sheet, Ctx, recipe validation and fitting,
+  arranger then voices then modulators then renderer, and part seeds. Every random stream other
+  than a voice's own is `np.random.default_rng([crc32(seed), crc32(stage), crc32(module),
+  *tags])`. The `hand` and `drift` voices use `np.random.default_rng(part seed)`.
+- **Hands, tempos and trails** come from the content-addressed library:
+  `library/<kind>/<id>/<hash12>/`, with `entry.json`, `tables.npz` and `sheet.json.gz` for a
+  hand. The Hand Drift engine also has its own 8 hands and 6 tempos in `_hand_drift/hands/`
+  (npz files of integers scaled by 10^7). Library decoding is `kit/library.py`:
+  `decode_hand_json`, `_unpack`, `_derive_trans`, `decode_tempo`, and the policy gate `check`.
+- **The rest is per study.** Arrangers are listen, arch, ccolour, contagion, oehlen_found,
+  found_play and rules; they hold 5,700 lines and each is reached by one or two studies. The
+  measure family is `measure_next`, `measure_pairs` and `voices_machine_diagram`. Renderers
+  are nib/regime (`_research/regime.py` and `penrender.py`), swell, trails and beads. Voices
+  include machine, corpus/dance, rzoom, revisit, accrue and belt.
+
+### Call graph: study → kit files (executed lines, defaults plus 5 random settings)
+
+| study | Python s (first / warm) | arranger · voices · modulators · renderer | kit files beyond the core (executed lines) |
+|---|---|---|---|
+| hand_drift | 0.35 / 0.24 (8 lines 1.8; timing 1.8; field 1.4) | own engine | `_hand_drift/` grammar 171, hybrid 110, regime 239, penrender 209, prosody 53, hands 50; `hand_drift.py` 101 |
+| leaf_miner | 0.15 / 0.21 | single · hand · trail_gallery | voices_trails 119, dev_beads 29 |
+| morphing_belt | 0.17 / 0.16 | single · belt · wire | voices_belt 28 |
+| brood_gallery | 0.38 / 0.34 | single · trail_brood | voices_trails |
+| bold_swell, swell_sentence, swell_answer | 0.11–0.16 | single/dev_chorus · hand/drift_tokens · prosody · swell/wire | swell_ink 405, prosody_modulators 124, prosody_voices |
+| danced_chain | 3.6 / 5.2 | single · drift · timing · nib | `_research/regime` 317, `penrender` 229 (Pillow raster), gesture_timing, modulators_base, renderers_base |
+| two_voices | 9.1 / 2.2 | single · drift+hand · constant, field, wire · nib, wire | + regime_field (gaussian_filter, map_coordinates) |
+| three_voices | 0.65 / 0.63 | single · dance+hand · own_tempo · nib, wire | voices_corpus 97 |
+| conversation, annotated_page | 1.6 / 1.2; 3.7 / 2.6 | poly_converse / poly_page · hand, drift · timing · nib | poly_sheets 351, poly_converse 142 |
+| chorus | 0.81 / 0.68 | dev_chorus · drift_tokens, hand · prosody · nib, restate, dev_beads | dev_chorus, dev_beads, prosody_renderers |
+| merged_shadow | 0.93 / 0.79 | single · drift · measure_shadow | measure_pairs |
+| drawing_and_measure, numbered_atlas, margin_chart, dance_atlas, specimen_plate, rechain, river_taxonomy, dance_triptych | 0.02–0.31 | single · drift/hand/dance · measure_pair / measure_next / annotate | measure_next 710, measure_pairs 149, voices_machine_diagram 247 |
+| ledger_straight | 13.2 / 4.7 | single · hand · measure_pair (machine-drawn ledger) | + voices_machine 309, `_research/clothoid` 646 (clothoid FITTING: solve, svd, det) |
+| shape_atlas | 44 / 31 | grid · diagram ×2 | clothoid fitting 1,087 function lines, voices_machine_diagram |
+
+Profiles (cProfile, one warm run):
+
+- **Shape atlas and Ledger straight.** They spend 95 % of their time (37 of 39 s, 6.2 of 6.5 s)
+  drawing their charts by hand. The path is `voices_machine_diagram.hand_drawn` →
+  `grammar.restyle` → `clothoid.fit_stroke` → `_greedy`, a greedy knot search that compares the
+  squared error of one `np.linalg.solve` per candidate move, so LAPACK sits inside a decision
+  loop.
+- **Two voices and Danced chain.** Their time is the nib renderer: `regime.render`,
+  `penrender.chain` (about 950,000 `linalg.norm` calls on 2-vectors in Danced chain),
+  `_coverage_mask` (Pillow lines and ellipses), `_fill_paths` and `_densify`.
+- **Hand Drift.** Its 0.24 s is the drift line itself: about 1,800 `draw` calls, each with an
+  `argpartition`, plus small numpy calls.
+| listen | 0.70 / 0.62 | listen · 11 hands | arrangers_listen 706 (distance_transform_edt, binary_dilation, eigh) |
+| arch | 2.1 / 0.9 | arch / ccolour · 12 hands | arrangers_arch 494, ccolour 433, contagion 328 (multivariate_normal) |
+| found_ground | 0.44 / 0.29 | oehlen_found · hand, oehlen_found_river | arrangers_oehlen_found 419, found_play 259, rules 258 |
+| river_zoom (river / relay) | 0.035 | single · river_zoom | voices_rzoom 217 |
+| limb_signs, limb_signs_levitation | 1.1 / 0.8 | single · revisit_glyph | voices_revisit, renderers_revisit |
+| sampler | 0.7 / 2.3 | samples a whole recipe (machine, chart, dance, drift voices; every renderer) | 3,261 executed lines over 30 files in 16 seeds; its sample space is the union of the above |
+
+The times are single-process, one study at a time, default values; "warm" is the best of the
+next two seeds. The machine was shared, with load around 3.
+
+**Measuring devices.** Each device adds 290 to 520 executed lines of its own on top of its
+study. Everything they share is `kit/_devices.py`, the app side `devices.py`, and
+`devices_meas_read.py` for the seven process devices.
+
+| device | own executed lines | Python s on its fixture study |
+|---|---|---|
+| heading_rose, scale_ruler, survey_marks, density_isoline | 289–381 | 0.001–0.06 |
+| arc_ticks, misfit_grid | 358, 404 | 0.07, **3.3** |
+| meas_air, meas_arcs, meas_inventory, meas_roll, meas_turning, meas_stations | 428–521 | 0.006–0.03 |
+| meas_ledger | 446 | **3.8** (rules drawn by a hand) |
+
+Their numerics: `gaussian_filter`, `map_coordinates`, `meshgrid`, Pillow `resize`, `eigh` of a
+2×2 covariance, `np.round`, `ufunc.at`.
+
+### Bugs found by the random-settings runs (Python, not part of the port)
+
+1. **Arch study.** With `{'arranger.density': 0.195, 'arranger.pens': 2, 'arranger.mode':
+   'auto', 'arranger.duet': 0.49, 'seed': 1818698728}` it raises `unknown voice 'river_loops'`.
+   The ccolour arranger in the gesture kit (`kit/arrangers_ccolour.py:405`) names a voice that
+   only the Synthesis kit registers (`_synthesis/kit/voices_rivers.py`).
+2. **Synthesis, `writer:arch`.** At seeds 11 and 3333 it raises `unknown voice 'mutual'`, in
+   the Synthesis kit's ccolour arranger (`_synthesis/kit/arrangers_ccolour.py:205/403`).
+
+Both are reported here only; the frozen kits are not edited.
+
+## (b) Synthesis against the Gesture Studies kit
+
+Diffing `_synthesis/kit/` against `_gesture_studies/kit/` with the two FROZEN header lines
+removed:
+
+| | files | lines |
+|---|---|---|
+| identical to the Gesture Studies kit | 53 | 31,570 |
+| near-identical: `core.py` (a `Param.when` field: advice only, nothing drawn depends on it), `library.py` (`ROOT` points at Gesture Studies' library) | 2 | 1,547 |
+| Synthesis only | 37 | 21,818 |
+
+What really belongs to Synthesis, out of the 21,818 lines:
+
+- **The executor and relations: about 2,100 executed lines in a play.** These are `_synth.py`
+  (572), `relations_ccolour` (742), `relations_aware` (294), `relations_aware_more` (157),
+  `_relations` (103) and the app's `engine.py` and `synthesis.py` (230).
+- **The writers, run only on compose and recompose: about 850 lines.** These are
+  `writers_listen` (417), `writers_ccolour` (333), `_writers` (96) and `relations_listen`
+  (489, used by the listen writer's own plays).
+- **Never executed: about 13,000 lines,** although they are imported. The copied research
+  modules `grammar_v3/v4/v6_frozen`, `extract*`, `tremor`, `topology`, `lognormal`, `panel`,
+  `restyle`, `subpixel`, `earth_lines` and `medium` do not run in any traced play or compose.
+  Neither do the round-16 process-document devices (`devices_mdoc_*`, 1,700 lines), because no
+  writer turns them on by default.
+
+**Consequence.** One Rust kit serves both benches: Synthesis is the same kit with a score
+executor on top. What has to redraw as dials move is the **play**, the executor and its
+relations. Writers run on a click (compose, recompose), so they can stay in Python behind the
+door for a long time. Synthesis play times today:
+
+| play | Python s |
+|---|---|
+| ccolour writer | 2.4–7.3 |
+| arch writer, seed 222 | 1.8 |
+| a sealed `danced_chain` | 5.1 |
+| a sealed `listen` | 0.94 |
+| a sealed `leaf_miner` | 0.29 |
+
+Compose for the listen writer takes 1.1 to 1.7 s, and that includes a play.
+
+## (c) numpy, scipy, shapely and Pillow facilities
+
+These are the facilities the reached code calls, recorded at each call site. "In crate" means
+`native/engine` already has it. Measured facts are marked **(measured)**; each was checked
+against the installed wheels on 50,000 to 300,000 inputs.
+
+### Random numbers (every study)
+
+| facility | status | notes |
+|---|---|---|
+| `np.random.default_rng(int or [ints])`: SeedSequence (entropy as uint32 words, the hash-mix pool of 4) → PCG64 (`generate_state(4, uint64)`, 128-bit LCG, XSL-RR) | ported (`src/gesture/nprandom.rs`) | integer-exact |
+| `Generator.random` (`(next64 >> 11) * 2^-53`), `uniform(lo, hi[, n])` | ported | **(measured)** `uniform` is `fma(hi - lo, u, lo)`: the plain form differed in the last bit on most streams |
+| `Generator.integers(n)` | ported | Lemire's bounded method on **32-bit** draws when the range < 2^32: PCG64's `next_uint32` keeps the high half of a 64-bit draw for the next call, so `integers` and `random` interleave through that buffer |
+| `Generator.choice(k, p=w)` | ported | one `random()` then `cdf.searchsorted(u, 'right')` on `cumsum(p) / cdf[-1]`; without `p`, `integers` |
+| `Generator.normal(loc, scale)` | ported | `fma(scale, z, loc)` **(measured)**; z is the 256-region ziggurat. Its `ki/wi/fi` tables are **read out of the installed `_generator` binary** (`parity/export_ziggurat.py` → `data/ziggurat.bin`) and checked against draws. The tails use libm `log1p`/`exp`. One draw is consumed even when `scale == 0` |
+| `permutation`, `shuffle` | ported (`permutation`) | Fisher–Yates from the end, each index by `random_interval` (masked rejection on 32-bit draws) |
+| `standard_normal`, `lognormal` (exp of normal), `gamma` (Marsaglia–Tsang) | easy | one call site each |
+| `multivariate_normal` | **hard** | default method `svd` goes through LAPACK; a single call site (arrangers_contagion) |
+| CRC-32 string tags (`zlib.crc32`) | easy | 20 lines |
+
+### Reductions and array maths
+
+| facility | status | notes |
+|---|---|---|
+| `np.sum`, `.sum()`, `np.mean` on float64 | ported | **(measured)** pairwise: n < 8 is a left fold from -0.0; up to 128 uses 8 accumulators combined ((r0+r1)+(r2+r3))+((r4+r5)+(r6+r7)) plus the tail; above that, split at n/2 rounded to 8; chunks of 8,192 added left to right. `sum(axis=1)` of an (N, 3) or (N, 8) array is the same per row (0 mismatches of 100,000 rows). A left fold or `a0 + pairwise(rest)` disagrees on 30–60 % of rows |
+| `np.cumsum`, `np.diff`, `np.linspace` | ported | `linspace` is `i * step + start` with the last value set to `stop` (measured on 400 sizes) |
+| `np.interp` | ported | **(measured)** `fma(slope, x - xp[j], fp[j])`: the wheel's C is FMA-contracted (0 mismatches as fma, 63,131 of 200,000 as plain `a*b+c`). Rust uses `mul_add` |
+| `np.argpartition` | ported | **(measured)** numpy's generic introselect (median of 3, median of medians of 5, unguarded partition, `dumb_select` for small kth). Not SIMD on arm64: the Python transcription reproduced the full index order on 1,230 arrays with ties. The ORDER of the first k matters (`near[rng.integers(k)]`) |
+| `np.argsort(kind="stable")`, `np.lexsort`, `np.unique`, `np.sort` (values only) | easy | stable everywhere except one call: `arrangers_listen.py:409`, a default (quicksort) `argsort` whose tie order would need measuring |
+| `np.percentile`, `median`, `quantile` (linear) | percentile, median ported | **(measured)** linear: virtual index `(n - 1) * q`, `_lerp` (`a + d * g`, or `b - d * (1 - g)` when g >= 0.5), no fma; median of an even count = pairwise sum of the middle two / 2 |
+| `np.gradient`, `np.unwrap`, `np.convolve` (short kernels), `np.round` (ties to even, then `* 10^d` scaling) | gradient, unwrap, round ported | `np.mod` is Python's `%`; mean / std of a strided view = a contiguous copy, pairwise (**measured**); convolve not yet |
+| element-wise `sin cos exp log log2 sqrt arctan arctan2 arcsinh hypot` | in crate (libm) | **(measured)** numpy forwards to libm on this Mac: 0 mismatches of 300,000 each. Rust's own `asinh` is NOT libm's: call libm |
+| `(n, 2) @ (2, 2)` (a rotation, `voices_trails._rot`) | ported (`kitmods::rot`) | **(measured, slice 3)** Accelerate's dgemm: every row `fma(b, R[1][j], a * R[0][j])`, except the last row of an odd n below 1600, which is plain `a * R[0][j] + b * R[1][j]` (1599 plain, 1601 fused); one row `(1, 2) @ (2, 2)` is plain. 0 of 3M values differ with this rule. Other shapes are unmeasured: measure before reusing it |
+| `array ** e` (Python float e) | ported (`kitmods::np_pow`) | **(measured, slice 3)** numpy's fast scalar powers: `** 2.0` is `x * x`, `** 0.5` is `sqrt` (both differ from libm `pow` on ~0.13 %), `** 1.0` a copy, anything else libm `pow` |
+| `np.tanh` | **medium** | **(measured)** numpy's own SIMD tanh differs from libm on 51,116 of 300,000; one call site (measure_pairs) |
+| `np.linalg.norm(v)` of a 2-vector, `x.dot(x)` | ported | **(measured)** `sqrt(a*a + b*b)` (no FMA, 0 of 50,000); with `axis=1` the same |
+| `np.dot`, `np.cov`, `np.outer`, `np.einsum` | medium | `cov` goes through BLAS (Accelerate) dgemm, whose summation order needs measuring |
+| `np.linalg.eigh` / `eigvalsh` (2×2 covariance), `svd` (N×2), `solve`, `det` (small) | `svd` ported (`accel.rs`, bit-identical by calling Accelerate itself, slice 4b); the others the same way, to be measured | Accelerate's LAPACK is closed, but callable: see slice 4b trap 1. Before that finding: 2×2 cases can use closed forms only if LAPACK's **eigenvector sign** and bits can be matched; otherwise these stay within tolerance and risk branch flips. 9 call sites in 8 files |
+
+### scipy
+
+| facility | status | notes |
+|---|---|---|
+| `cKDTree.query(k=1)` distances | ported for the crowding test (exact, on a grid) | **(measured)** the wheel computes `sqrt(fma(dy, dy, dx*dx))`: 0 mismatches as fma, 1,610 of 20,000 as plain. Any exact nearest search gives the same minimum |
+| `cKDTree.query(k=64)` order, `query_ball_point` (result order) | k-NN ported (exact k-d tree, `regime::Knn`); **tie order not** | **(measured, slice 2)** on an exact distance tie cKDTree returns the point its tree reaches first (seen: the higher of two indices), the port the lower index; reproducing it needs cKDTree's sliding-midpoint build and traversal (scipy's C++). Found once in 70 regime cases: `penrender.chain` |
+| `ndimage.gaussian_filter1d` (41 runs), `gaussian_filter` | ported (`gesture::scipy`) | **(measured, disassembled)** `NI_Correlate1D`'s symmetric loop: `centre * w0`, then taps outside-in, FMA-fused; from half-width 10 on the loop is vectorised: blocks of 8 taps multiplied unfused and added in order, the remainder fused (0 mismatches in nearest / wrap / reflect, σ 0.7 to 20). 2-D = axis 0 then axis 1 |
+| `ndimage.map_coordinates` | `order=1, mode=nearest` ported | **(measured)** floor/fraction of the unclamped coordinate, indices clamped, `(v * wy) * wx` summed in C order, unfused. `order=3` (prefilter + cubic) not yet |
+| `binary_erosion`, `binary_dilation`, `distance_transform_edt`, `maximum_filter1d` | erosion / dilation ported (disc structures, border 0) | exact boolean maths; EDT and `maximum_filter1d` not yet |
+| `signal.find_peaks` | medium | plateaus and prominence rules |
+| `cluster.hierarchy.linkage` / `fcluster` | medium | measure_next; exact given the distances |
+
+### Geometry and raster
+
+| facility | status | notes |
+|---|---|---|
+| shapely `simplify` (DP), `buffer`, `union_all`, `difference`, `intersection`, `intersects`, `contains` (prepared), `project`, `distance`, `convex_hull`, points, lines, polygons | in crate (`geom::poly`, GEOS 3.13.1 = the wheel's) | `convex_hull` added in slice 2; `contains_xy` not yet |
+| Pillow `ImageDraw.line(width)` / `ellipse` (penrender's pen-lift coverage mask), `Image.resize` | **medium** | integer rasterizer: exact if ported from Pillow's C (`draw.c`), as the image foundation did for resampling |
+
+## (d) Where bit-identity is realistic
+
+The drawings are seeded and stochastic. If one random draw is added or dropped, every later draw
+shifts, and from then on the line is a different line, not a slightly moved one. Bits matter in
+three ways:
+
+1. **Every random stream must match draw for draw.** Rust has to consume the same stream, in the
+   same order, with the same method. That includes conditional draws (`rng.random() < p_follow`
+   draws only when there is a previous record), multiple draws inside one expression (Python
+   evaluates left to right), the 32-bit buffer of `integers`, and `normal`'s ziggurat, whose
+   rejection loop consumes a varying number of 64-bit draws.
+2. **Every value that feeds a decision must match bit for bit.** Decisions are comparisons,
+   `argpartition` and `argmin`, sort keys, `int()`, `floor` and thresholds. One value one ulp
+   off can flip a branch and shift the stream, as above. Territory measured it: a 1-ulp change
+   in 5 % of transcendental calls changed a dense sheet's stroke count from 803 to 768.
+3. Values that only move ink continuously, such as a final rotation or a fitted scale, may
+   differ in the last bits and still pass "same strokes within 0.05 mm".
+
+So the target is: **bit-identical wherever every facility on the path can be matched; within
+0.05 mm with the same strokes otherwise; and a facility is never shipped as "close" unless its
+measured error cannot reach a decision.**
+
+| path | expected |
+|---|---|
+| slice 1 (Hand Drift, regimes off) and slice 3 (kit core, hand/drift/belt voices, wire and trail renderers) | **bit-identical**: random streams, pairwise sums, interp with fma, introselect, libm and GEOS are all reproducible. Slice 1 measured: bit-identical |
+| nib / regime renderers (slices 2 and 4) | bit-identical is realistic, provided Pillow's rasterizer, `gaussian_filter1d` and the KD attribution query are ported operation by operation |
+| anything through `eigh`, `svd`, `solve`, `det`, `cov` or `multivariate_normal` (arch, listen, measure_next, oehlen_found, voices_machine, clothoid fitting, devices_measg2) | **within 0.05 mm at best**. Accelerate's LAPACK and BLAS bits are not reproducible from source. Where they feed a decision (an eigenvector's sign, a `det < 1e-6` test, a fitted break), a flip is possible; the parity runs would show it as different stroke counts |
+| `np.tanh` (one site), the default `argsort` (one site) | measure first; reproducible if numpy's algorithm is reproduced |
+
+### Ian's ruling on divergences (2026-11-22)
+
+Ian: "in the end if they are different drawings but following the same principles and
+aesthetics i could be able to compromise, lets see."
+
+So every slice still aims at bit-identity, or the same strokes within 0.05 mm, wherever that
+comes cheaply, because parity is the only automatic proof that a port is right. But no session
+goes into a last-bit hunt (FMA contraction, Accelerate's LAPACK in a decision loop). When a
+divergence turns out to be a last-bit branch flip, and tracing it would take more than about an
+hour, do this:
+
+1. Stop tracing.
+2. Record exactly where and why the streams part.
+3. Verify the port up to that point: identical until the flip, with every intermediate quantity
+   equal before it.
+4. Produce evidence Ian can judge by eye, for that study:
+   - a contact sheet of the same 8 seeds drawn by Python and by Rust side by side (PNG, thin
+     black lines on the paper colour, same framing);
+   - over 50 seeds, statistics that should agree in distribution: stroke count, total ink
+     length, bounding box, a curvature histogram.
+
+The sheets go under `parity/gesture-sheets/`, which is git-ignored if they are large.
+
+Slice 1 needed none of this, because it is bit-identical.
+
+## (e) Port order: slices that each end usable and checked
+
+Each slice ends with a parity run against Python, `cargo test` and `parity.py` green, and a
+commit. Sizes are executed Python lines new to the slice (Rust is about 2 to 2.5 lines per
+line).
+
+| # | slice | Python lines new | parity check | what the bench gains |
+|---|---|---|---|---|
+| 1 | **Hand Drift study, Regimes off.** The `_hand_drift` engine (grammar, hybrid, the hand files), library hands, `studies.resolve` for the hand_drift engine, simplify, fit-inside, and the numpy foundation (RNG, reductions, interp, introselect, nearest distance, npz/json.gz reader) | ~600 + foundation | `parity/gesture.py`: every case through `GestureStudiesSource().generate` vs Rust, raw bits | the default study redraws in milliseconds once the app calls `gesture::generate` (a native/app change, not in this branch) |
+| 2 | **Hand Drift regimes** (timing, field, the five ink styles): `_hand_drift/regime.py`, `penrender.py`, `prosody.py`, `gaussian_filter1d`, binary morphology, the KD attribution query (`k=64`), convex hull, buffers and unions | ~400 + scipy pieces | same script, the regime controls added; then register `hand_drift` in the registry (now complete), so `parity.py` covers the standalone generator too | Hand Drift complete: its slowest settings (1.4 to 3.5 s) go live |
+| 3 | **The kit core + simple studies:** `kit/core.py` (Mark/Ink/Sheet/Ctx, validate, fit, CRC-32 seeds), the kit's own grammar and hybrid copy, library tempos and trails, `hand`, `drift`, `belt` voices, `single` arranger, `wire` and `trail_gallery` renderers, `voices_trails`, `dev_beads` | ~760 | the same script on morphing_belt, leaf_miner and brood_gallery with their control grids | first kit studies live; the base every other kit slice builds on |
+| 4 | **Nib and regime renderers and their modulators:** `_research/regime.py`, `penrender.py` (Pillow line/ellipse rasterizer), `gesture_timing`, `regime_field` (gaussian_filter, map_coordinates), `modulators_base`, prosody voices, modulators and renderers, `swell_ink`, `poly_sheets`, `poly_converse`, `dev_chorus`, `voices_corpus` | ~2,350 | danced_chain, two_voices, three_voices, annotated_page, conversation, chorus, the swell trio and merged_shadow, each with a control grid | **the slow, common studies go live** (the 2 to 9 s ones) |
+| 5 | **The measure family:** `measure_pairs`, `measure_next` (linkage, fcluster, eigh), `voices_machine_diagram`, `voices_machine`, the clothoid fitting for ledger_straight and shape_atlas (solve, svd, det) | ~2,150 | specimen_plate, numbered_atlas, dance_atlas, margin_chart, rechain, river_taxonomy, dance_triptych, drawing_and_measure, ledger_straight; **within tolerance** where LAPACK feeds them | measured studies live, ledger_straight (4.7 to 13 s) and shape_atlas (31 to 44 s) above all |
+| 6 | **The remaining arrangers and voices:** listen (EDT, dilation), arch, ccolour, contagion (multivariate_normal), oehlen_found, found_play, rules, rzoom with its relay mode, revisit, accrue, and the sampler's sample space | ~4,000 | every remaining study, each with a grid; the sampler over 50 seeds | all 31 built-in studies in Rust |
+| 7 | **Measuring devices:** `_devices.py`, `devices.py` (`check_specs`, `apply`, `grown_frame`), `devices_measg1/2`, `meas_read` and the seven process devices | ~1,000 | each device on its fixture study (`tests/fixtures/gesture_studies/devices/`) and on two more | Measure on and off, live |
+| 8 | **Voices, chorus and measure roles:** `engine.render_voices_styled`, `render_measured`, `role_of`, `split_roles`, the `voice` / `show` / `measure_device` / `measure_role` params, and preview styles | ~300 (app glue) | every combination for chorus, swell_answer, and the role-splitting studies | keep as group and per-voice layers drawn in Rust |
+| 9 | **Synthesis play:** `_synth.py` (score validation, the play loop, pins and locks), relations (`_relations`, ccolour, aware, aware_more), `engine.layer_paths`, `clip_to_frame`, `played_summary`, `show` modes. Writers stay in Python | ~2,100 | plays of saved and fixture scores (`tests/fixtures/synthesis/`), sealed studies, locked and pinned layers | Synthesis dials and locks redraw live |
+| 10 | (optional) writers and recompose; the process-document devices | ~2,500 | compose outputs equal | compose without Python |
+
+**Most of the value for the least work: slices 1 to 4**, about 4,100 executed lines (≈ 10,000
+lines of Rust plus the foundation). They cover the machinery 20 of the 31 studies share and the
+studies that are slow today, except ledger_straight and shape_atlas, which need slice 5's
+clothoid fitting.
+
+## (f) Controls and the frozen library come across as data
+
+Nothing is re-encoded. The Rust side reads the same files the Python side reads, at run time.
+
+- **The study and its values come in the params.** The bench sends `{study, values, library?,
+  pins?}`, the whole study snapshot included, exactly the `gesture_studies` source params. Rust
+  reproduces `studies.resolve`: the mode, the defaults, each control's `path` or `paths`
+  written in, coercion and bounds. A kept layer therefore never depends on a built-in study file.
+- **The frozen library** (`axibridge/sources/_gesture_studies/library/`) is read in place:
+  - `index.json` (current, withdrawn) and `snapshots/<id>.json`; an id resolves through the
+    pins first, then the snapshot (`FrozenLibrary.hash_of`);
+  - `<kind>/<id>/<hash12>/entry.json` for the policy gate (`Library.check`: generative,
+    measure-only with `generative_items`, the corpus rule);
+  - `tables.npz` (a zip of `.npy` files, deflated) and `sheet.json.gz`.
+
+  The Rust reader is about 150 lines over `miniz_oxide`, which is already in the lock file
+  through `png`, so the new direct dependency downloads nothing. A kept layer's pins choose the
+  hash folder, so a refreeze never changes it, exactly as in Python.
+- **The Hand Drift engine's own data** (`_hand_drift/hands/*.npz`, `hands.json`,
+  `timing.npz`) is read the same way.
+- **The kit's module parameter specs** (defaults filled in by `kit.validate`) live in Python
+  code, not data. `parity/export_kit_specs.py` (slice 3) writes `kit.describe()` for every
+  registered module (69 of them) to `data/kit_specs.json`, which the engine compiles in
+  (`include_str!`). `parity/gesture.py` runs its `--check` first and fails if the committed copy
+  has drifted from the frozen kit, so a refreeze cannot silently diverge from Rust: re-run the
+  export and commit it.
+- **Where the data lives.** The engine is given the axibridge source root:
+  `gesture::Data::open(root)`, found from `AXENGINE_GESTURE_ROOT` or from the crate's own
+  location (`native/engine/../../axibridge/sources`). The app will need to ship or point at
+  the same folder. That is a packaging decision for native/app, flagged rather than settled.
+
+**Integration (slice 1's choice).** `gesture::generate(params) -> Result<Outcome, String>`
+returns `Outcome::Drawn(PathDocument)` or `Outcome::NotPorted(reason)`, so a caller can fall
+back to the door, the way `compose` returns `Unsupported`.
+
+It is deliberately **not** in the generic registry (`modules::sources()`) yet, for two reasons:
+
+- The registry has no "not ported" answer: a partly ported `gesture_studies` would raise where
+  Python draws.
+- `parity.py` checks every module `axengine list` prints on its whole schema grid and the stored
+  layers of real projects, so the 7 stored layers of other studies would fail it.
+
+`hand_drift` joins the registry when slice 2 completes it, and `gesture_studies` when every
+study is ported (slice 6). Until then the checking is `parity/gesture.py`, the way Territory
+is checked by `parity/territory.py`.
+
+## (g) Risks and unknowns, ranked
+
+| # | risk | what I would measure first |
+|---|---|---|
+| 1 | **Branch flips from last-bit differences** shift the random stream and change the drawing | Measure every new facility's bits against numpy's on 10^5 inputs before porting a module on it (as done in (c)). Every parity case compares stroke and point counts first, so a flip shows as a structure failure, never as a small distance |
+| 2 | **FMA contraction in numpy and scipy wheels** (seen in `np.interp` and cKDTree) | For each C routine (correlate1d, map_coordinates, percentile's lerp, convolve), test plain against fused on random data, as done for interp |
+| 3 | **Accelerate LAPACK and BLAS**: `eigh` sign and bits, `svd`, `solve`, `det`, `cov`'s dgemm. Worst case: the clothoid fitting behind Shape atlas and Ledger straight, whose greedy search branches on residuals of `np.linalg.solve` | 2×2 `eigh` against a closed form plus a sign rule on 10^5 random covariances. If the signs always match and the bits are off by at most a few ulps, accept within-tolerance and measure flips on the real studies |
+| 4 | **Pillow's line and ellipse rasterizer** (pen-lift coverage in the kit's penrender) | port `draw.c` for wide lines and ellipses and compare masks pixel for pixel on 10^4 random strokes |
+| 5 | **Size**: 30,000 lines is a long port, and the frozen kits move on every refreeze | port against a frozen commit. Re-run parity after each refreeze: the new fixtures show what moved. Port by slice so the bench gains at every step |
+| 6 | **Library data access from the app** (where the frozen folder lives once the app is packaged) | decide with native/app; the engine takes a root path, so either way works |
+| 7 | **The Pi**: libm differs there (PORTING rule 13) | parity re-run on the Pi before trusting it there; the app runs on the Mac, so this is low |
+| 8 | **Timing**: Python's cost is numpy calls on small arrays (e.g. 948,000 `linalg.norm` calls in danced_chain's pen-lift chaining), so Rust's gain will be large but uneven; GEOS-bound pieces stay 1 to 5× | profile each slice's Rust; the target is Territory's, under 100 ms for a redraw |
+
+## How the survey was measured
+
+These scripts are scratch, not part of the repo; they are described here so the numbers can be
+reproduced.
+
+- **Tracing.** Each run is a fresh process with `sys.monitoring` LINE and CALL events. LINE
+  events cover the five app files and the kits; CALL events record, at each call site, the
+  callee's qualified name when it belongs to numpy, scipy, shapely, Pillow or math. Each run
+  calls `GestureStudiesSource().generate(GestureStudiesParams(...))`.
+- **The runs:**
+  - each built-in study at its defaults, plus 5 random control settings (random values
+    within each control's bounds, choices and library ids; modes included);
+  - 16 Sampler seeds;
+  - each device on its fixture study;
+  - `synthesis_api.start` for each writer (3 seeds each, compose and play traced separately),
+    and three sealed studies.
+- **Line counts.** Only lines inside function bodies count. "Function lines" are the spans of
+  functions with at least one executed body line.
+- **Times.** One process, studies run in sequence, caches cleared before each run.
+
+## Slice 1: the Hand Drift study, Regimes off (done 2026-11-22)
+
+### What was built
+
+All new files under `native/engine/` except two lines in `src/lib.rs` and one dependency.
+Nothing in `axibridge/`, `native/app` or `native/document` changed.
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/nprandom.rs` | numpy's `default_rng`: `SeedSequence` (`hashmix`, `mix`, `generate_state`), PCG64 with its 32-bit buffer, `random`, `uniform`, `integers` (Lemire, 32- and 64-bit), `choice(p=)`, `normal` (ziggurat, numpy's tables), `permutation` | 360 |
+| `src/gesture/npmath.rs` | `np.sum` / `mean` (pairwise, 8,192-element chunks), `cumsum`, `linspace`, `interp` (fma), `argpartition` (numpy's introselect, value and index moved together), libm `asinh` and `hypot` | 360 |
+| `src/gesture/npz.rs` | `.npz` (zip and zip64, stored or deflated; `.npy` v1–3, little-endian ints, floats and bools) and `.json.gz`, read in place; a per-process memo for files that never change under the app | 245 |
+| `src/gesture/library.rs` | `FrozenLibrary` (snapshot, pins, `hash_of`, `entry`, the policy gate with the corpus rule, `library_ids`); the engine's own hands (`hands._grammar_from_arrays`); library hands (`engine._hd_grammar`: `decode_hand_json`, `_derive_trans`, the training strokes' token pools) | 330 |
+| `src/gesture/study.rs` | `studies.py` for the `hand_drift` engine: the Study and Control shapes, `hand_drift_spec`, `_check_control`, `coerce`, `when` conditions, `check_study`, `resolve`, `validate_recipe` (`HandDriftParams` through `params.rs`'s Pydantic rules) | 640 |
+| `src/gesture/handdrift.rs` | `_hand_drift/grammar.py` (`_feat`, `_ctx`, the pools, `draw`, `_jitter`, `_continuity`, `generate_tokens`, `integrate_kappa`, `tokens_to_points`, `_nearest`), `hybrid.py` (`HybridGrammar`, `interp_params`, `route_weights`, `drift_line`), `hand_drift.py` (`line_routes`, `_grid`, `drift_centrelines`, `_simplified`, `_fit_inside`) | 830 |
+| `src/gesture/mod.rs` | `gesture::generate(params, data) -> Outcome::{Drawn, NotPorted}`: `GestureStudiesParams` validated in Python's order, `GestureStudiesSource._generate` for engine `hand_drift` (layer, frame, source tag, measure roles) | 230 |
+| `src/bin/gesture-run.rs` | the cases runner for the parity script, plus `--rng` streams | 100 |
+| `parity/gesture.py` | the check (below) | 400 |
+| `parity/export_ziggurat.py`, `data/ziggurat.bin` | numpy's ziggurat tables read out of the installed `_generator` binary (6,144 bytes) | 70 |
+
+The new dependency is `miniz_oxide` 0.9, for inflate. It was already in the lock file through
+`png`'s `flate2`, so nothing was downloaded. PORTING.md gained the layout row, the commands,
+exactness rules 35 and 36, and the RNG inventory row.
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `.venv/bin/python native/engine/parity/gesture.py --rng` | 51 of 51 numpy streams identical: 341,600 values, including a 300,000-draw normal stream and `normal` with `loc != 0` |
+| 2 | `.venv/bin/python native/engine/parity/gesture.py` | **143 drawings identical bit for bit, 28 raise in both, 3 not ported as expected, 0 FAIL, of 174 cases**. Python 60.9 s, Rust 2.56 s |
+| 3 | `cargo test --release` (native/engine) | 75 passed, 1 ignored (the V8 comparison, as before) |
+| 4 | `.venv/bin/python native/engine/parity/parity.py` | `ALL BIT-IDENTICAL`, exit 0 (every ported module as before; `gesture` is not registered, so it adds nothing there) |
+
+The 174 cases:
+
+- The defaults, and no study given (the default study).
+- 8 seeds, including 0 and 2^31 − 1.
+- plateau, length, pen, width and height at their bounds and in between.
+- Both blends × both joins.
+- 1 to 8 lines.
+- Every route per line × 1, 3 and 5 lines.
+- Each engine hand as hand 1.
+- **Each of the 44 library hands** (decoded from the frozen library).
+- Four hands.
+- Ints given for floats, and floats for ints.
+- 30 random settings over every control.
+- Library state:
+  - the current snapshot given by id;
+  - the three older snapshots, each with a hand only it holds;
+  - a pinned hand;
+  - `measure_role` drawing, and chart (empty);
+  - `sampled` ignored.
+- A fork with another recipe and fewer controls, and a fork with a two-path control.
+- 28 raising cases:
+  - out-of-range, mistyped and unknown values;
+  - unknown hands, `hand_1 = none`;
+  - voice, show and measure_device on a non-voices, non-device study;
+  - bad and missing snapshots, a pin to a missing hash, a bad measure role, too many values,
+    an extra param;
+  - a control wider than its param, duplicate control keys, a recipe out of range, a control
+    on no param.
+- 3 not-ported cases: Regimes timing, Regimes field, and devices. Rust must answer
+  `NotPorted` for these and never draw.
+
+### Speed
+
+All times are on this Mac, which another build was sharing. Python times are
+`GestureStudiesSource().generate` in one process, so its library and hand caches are warm, as
+in the app. Rust times are `gesture::generate` in one process, also warm. Lines are grown in
+parallel, one per thread, and each line's own random stream keeps the output identical.
+
+| setting | Python | Rust | speedup |
+|---|---|---|---|
+| defaults (1 line, length 6) | 0.24–0.39 s | 18–27 ms | 13–15× |
+| 3 lines, rotate | 0.66–0.76 s | 33 ms | 23× |
+| 8 lines | 1.95 s | 32 ms | 61× |
+| the slowest random setting (9,992 points) | 2.47 s | 47 ms | 52× |
+| all 143 drawings | 60.9 s | 2.56 s | median 21×, max 82× |
+
+The floor for one line is numpy's own `argpartition`, which runs once per token over thousands
+of training records. It is half of Rust's time, and it cannot be skipped: its exact index
+order picks the next token. Rust runs it at about numpy's speed. The rest is integration and
+the crowding test.
+
+### Choices made
+
+1. **Not in the module registry**, for the reasons in (f). A partly ported `gesture_studies` in
+   `modules::sources()` would raise where Python draws, and `parity.py` would fail on the stored
+   layers of other studies. `gesture::generate` is the entry point, with `NotPorted` as the
+   fall-back signal, the way Territory has `territory::run`.
+2. **The Hand Drift engine's own copy was ported first, not the kit's.** The built-in study
+   runs it, and the standalone `hand_drift` generator is the same code. The kit's copy (slice 3)
+   differs where it matters (merged data, more `draw` branches), so it will be ported as well,
+   not shared.
+3. **Data is read at run time from the axibridge checkout** (`AXENGINE_GESTURE_ROOT`, default
+   `../../axibridge/sources` from the crate). Content-addressed entries, snapshots and the files
+   Python caches for the process are read once per process.
+4. **Study validation covers what can change a drawing or make Python raise for a hand_drift
+   study.** The recipe's 64 kB limit and the text patterns of labels and help are not checked.
+
+### What the bench gains, and what it does not yet
+
+Once native/app calls `gesture::generate` before the door, the default study redraws in about
+20 ms instead of 0.24 to 2.5 s, and it no longer needs Python. That wiring is a native/app
+change, outside this branch. Any other study, Regimes on, or devices answer `NotPorted`, so the
+app keeps the door for those.
+
+### Unverified
+
+- Other machines: libm and the wheels' FMA choices are this Mac's (PORTING.md rules 13 and 35).
+- Settings outside the 174 cases. Every value that decides a branch is computed with Python's
+  exact operations, so a flip would need a mismatch these cases did not hit. A failure would
+  show as a structure difference in `gesture.py`, not as a small distance.
+- Malformed study snapshots that break only the unchecked shape rules in choice 4.
+
+## Slice 2: the Hand Drift regimes (done 2026-11-22)
+
+The whole Hand Drift study is now in Rust, with every control. Regimes timing and field, the five
+ink styles, the wrist nib, amount, nib and mass widths, nib angle, every tempo, and library hands
+and tempos are all covered. Only measuring devices still answer `NotPorted`.
+
+### What was built
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/scipy.rs` | `gaussian_filter1d` (nearest / wrap / reflect), 2-D `gaussian_filter`, `map_coordinates(order=1, nearest)`, `binary_dilation` / `binary_erosion` with discs | 190 |
+| `src/gesture/regime.rs` | `_hand_drift/regime.py`: `RegimeStroke`, `make`, `resample`, `footprint`, `_prep`, `_hulls` (multipoint convex hulls), `_geom_parts`, `_polygonal` / `_polys` / `_lines`, `_outline_rings`, `_densify`, `_fill_paths`, `_attribute`, `render_parts`, `from_field`; `Knn`, an exact k-d tree with cKDTree's FMA distance | 680 |
+| `src/gesture/penrender.rs` | `_hand_drift/penrender.py`: the five styles, `_mass_fill`, `ideal_ink`, `_centre_frame`, `_runs`, `_clip`, `_coverage_mask`, `chain`, `_lanes_c`, `_lanes_e`, `touch_up` | 420 |
+| `src/gesture/prosody.rs` | `_hand_drift/prosody.py` (`ink_profile`, `line_profiles`, `danced`, `_noise_grid`, `noise_fronts`, `field_sampler`) and `hand_drift._strokes` | 245 |
+| `npmath.rs` (+) | `percentile` (linear), `median`, `unwrap`, `gradient`, `linspace_open`, Python's `%` | +80 |
+| `library.rs` (+) | `load_timing`: the engine's `timing.npz`, or a library tempo (`fps = 1 / (t[1] - t[0])`) | +45 |
+| `handdrift.rs` (+) | `_ink_reach` (the frame inset with regimes on), `render` (each line inked in parallel, results in line order), `_closed` | +60 |
+| `geom/poly.rs` (+) | `convex_hull` (`GEOSConvexHull`) | +5 |
+| `parity/gesture.py` (+) | 47 regime cases; `KNOWN_DIVERGENT` (a recorded divergence is listed, not failed) | |
+| `parity/gesture_sheets.py` | Ian's evidence: Python and Rust side by side for 8 seeds (PNG) and statistics over 50 seeds | 150 |
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py` | rng 51 of 51 streams identical. Studies: **191 identical bit for bit, 28 raise in both, 1 not ported (devices), 1 known divergent, 0 FAIL, of 221 cases** |
+| 2 | `parity/gesture_sheets.py timing-mass30 '{"regimes": "timing", "mass_width": 30.0}'` | 44 of 50 seeds bit-identical. Over 50 seeds: strokes 65.86 ± 13.27 (Python) and 65.92 ± 13.25 (Rust); ink 13,372.6 and 13,372.4 mm; bounding box and curvature histogram equal to the shown digits. Sheet: `parity/gesture-sheets/timing-mass30.png`, git-ignored; regenerate with the command |
+| 3 | `cargo test --release` | 75 passed, 1 ignored |
+| 4 | `parity.py` | `ALL BIT-IDENTICAL`, exit 0 (`poly.rs` gained `convex_hull`; every ported module unchanged) |
+
+### Traps found (each measured against the installed wheels)
+
+1. **scipy's `correlate1d` is vectorised from half-width 10 on.** I found this by disassembly:
+   `cmp x26, #0xa` in `NI_Correlate1D`. Blocks of 8 taps are multiplied unfused and added in
+   order; the remaining taps go through the fused scalar loop. Below 10 taps, every tap is fused.
+   With the plain or the all-fused model, 15 to 50 % of outputs miss in the last bit.
+2. **`map_coordinates(order=1, mode="nearest")` clamps the indices, not the coordinate.** A
+   coordinate-clamp model misses 111 of 5,100 values, all of them outside the grid.
+3. **numpy's linear percentile uses `(n - 1) * q`, not Hyndman–Fan's `_compute_virtual_index`.**
+4. **The mean of a strided 2-D view is a contiguous copy, pairwise in chunks.** Summing row by
+   row misses.
+5. **cKDTree's answer on an exact distance tie follows its tree.** On a tie it returns the
+   point its traversal reaches first; the port takes the lower index. It is the one divergence
+   in this slice:
+   - **Where:** in `penrender.chain`, the pen end is exactly equidistant from two vertices of a
+     closed ring (vertices 2738 and 2739 of one ring, 148 and 172 of another). Python starts
+     the ring at the higher index, Rust at the lower. The pen-up test `ok()` then differs, so
+     one more or one fewer join happens.
+   - **Verified up to there:** the 21 outline rings and the first 8 chains are identical bit
+     for bit; path 29 is the first that differs.
+   - **Effect:** the same ink is drawn; only how the pen strings it together differs. Bounding
+     boxes are equal, and the ink length differs by 0.2 mm in 13,372 mm.
+   - **Fix:** port cKDTree's sliding-midpoint build and its query order (scipy C++). That is
+     more than Ian's hour, so per his rule it is recorded here instead.
+6. **Performance, k-NN:** the first grid k-NN was 4× slower than Python, because rings of empty
+   cells were scanned for far queries. An exact k-d tree with a pruning margin fixed it.
+
+### Speed
+
+| setting | Python | Rust |
+|---|---|---|
+| timing, ink e, 1 line (defaults) | 1.83–2.0 s | 0.66 s |
+| field, ink c+e, 1 line | 1.4–1.6 s | 0.68–0.81 s |
+| field, pen 0.1, tall frame (42,019 points) | 25.1 s | 14.8 s |
+| every regime case together | 176.9 s for all 191 identical cases | 57.4 s |
+
+**The honest ceiling here is GEOS.** What is left in Rust's time is the same GEOS C++ that
+Python calls: the union of thousands of stadium hulls, `touch_up`'s union of buffered passes, and
+the inward buffers of the fill rings. As with the polygon modules in PORTING.md, a regime line
+is about 2–3× faster, not 20×. Wire drawings are still about 20 ms. Going faster means less
+GEOS work (Fast-mode style routes within 0.05 mm), which is a choice for Ian.
+
+## Slice 3: the kit core and its simple studies (done 2026-11-22)
+
+Three kit studies now draw in Rust, every control included: **morphing_belt** (voice `belt`,
+renderer `wire`), **leaf_miner** (voice `hand`, renderer `trail_gallery`) and **brood_gallery**
+(voice `trail_brood`, renderer `trail_gallery`). The kit core is general: any kit recipe whose
+modules are all among `kit::PORTED` (arranger `single`; voices `hand`, `drift`, `belt`,
+`trail_brood`; renderers `wire`, `trail_gallery`; no modulators) is validated and drawn, so forks
+of these studies and new recipes on these modules work too. Any other module, a voices study
+(`keep: voices`), a sampler study, modes or devices answer `NotPorted` before anything is drawn.
+
+### What was built
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/kit.rs` | `kit/core.py`: `Param.validate` / `Module.validate` from `data/kit_specs.json`, `_module_spec` (library refs checked), `validate` (shorthand, frame, seed, margin, parts), `unported`, CRC-32 seed tags and `Ctx.rng`, part seeds, `Part.reach` and the inset, `run` (arranger `single`, then each part's renderer), `fit` / `fitted` | 560 |
+| `src/gesture/kitmods.rs` | `voices_base` (`hand`, `drift`, `grow`), `voices_belt` (`kappa_of`, `belt_line`, `belt`), `voices_trails` (`_resample`, `_rot`, `trail_brood`, `gallery_radius`, `trail_gallery` with fill chamber / late / none and frass line / wander / none), `dev_beads.solid`, `renderers_base.wire` | 470 |
+| `src/gesture/study.rs` (+) | `studies.py` for engine `kit`: `kit_spec` (dotted paths into `arranger`, `renderer`, `parts.N.voice`, `parts.N.modulators.M`, `parts.N.renderer`), `get_at` / `set_at`, `_kit_recipe` (the app's 20-400 mm frame), `options_for`; `coerce` and `_check_control` now one implementation for both engines, with `toggles` and `hands` controls | +330 |
+| `src/gesture/mod.rs` (+) | engine `kit` in `_generate` (`render_styled`), `engine._simplify` + `_tagged` | +60 |
+| `src/gesture/library.rs` (+) | `load_library_hand` (the kit's `ctx.use("hand", id)`: always the library entry, even for an id the Hand Drift engine also has) | +15 |
+| `parity/export_kit_specs.py`, `data/kit_specs.json` | the kit's param specs as data (above) | 50 |
+| `parity/gesture.py` (+) | `kit_cases`: 209 cases; `--kit`, `--only TEXT` | +190 |
+
+**The kit's drift line is `handdrift::drift_line`.** Diffing the two research copies function by
+function: `_feat`, `_ctx`, `_jitter`, `_continuity`, `route_weights`, `interp_params`, `_nearest`,
+`stroke_length`, `end_heading` are identical. `Grammar.draw` and `generate_tokens` differ only in
+branches the kit's voices never take (kmatch, weights, dscale, budget, seg_scale, gB). The kit's
+`HybridGrammar` merges its parents' tables with its own generator, but its `draw` delegates to the
+parents and the merged tables are never read; both copies draw the one `integers(1 << 30)`. So the
+slice reuses slice 1's engine on library hands, and it is bit-identical.
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py` | kit specs match; rng 51 of 51 streams identical. Studies: **368 identical bit for bit, 52 raise in both, 9 not ported (expected), 1 known divergent (slice 2's), 0 FAIL, of 430 cases** |
+| 2 | `parity/gesture.py --kit` (after parallelising) | 177 identical, 24 raise in both, 8 not ported, 0 FAIL, of 209 |
+| 3 | `cargo test --release` | 76 passed, 1 ignored (`kit::tests::crc32_matches_zlib` added) |
+| 4 | `parity.py` | `ALL BIT-IDENTICAL`, exit 0 (no registered module changed) |
+
+The 209 kit cases: each study's defaults and 5 seeds (0 and 2^31 - 1 included); every numeric
+control at its low and high bound and the middle; every frass choice; leaf_miner with each of the
+44 library hands; 12 hands for the belt; 10 hand pairs for the brood; 10 random settings per
+study; ints for floats and a float for an int. Forks: fill late (solid_from 0.6 and 1.0), fill
+none with no chamber, grow 2.0 / 0.5 / 1.0 / 3.3 (numpy's fast powers), w0 0 with a 2.5 mm pen,
+a fine pitch (the spiral fill), frass wander on the brood, straighten 0 and fan 85, 60 long larvae,
+one larva, a long mother, gain_end null, the belt's step / drift_mm / read_box / chain joins, pull 0
+and gain 0, a hand voice with chain joins and with `wire`, a `drift` voice (mixture, interp, one
+hand) behind a `hands` control, two parts with a part-level renderer, margin 12 and 0, a 20 x 400
+frame, the top-level `voice` shorthand, a module given as a bare id; a pinned hand, the snapshot
+given, measure_role drawing and chart. 24 raising cases (control bounds, bad choices, unknown and
+engine-only hands, a voice on a layer study, recipe params out of range or unknown, the app's
+frame limit, margin, a float seed, an unknown recipe key, a control wider than its param, on no
+param, on a voice id, a joined hands control on a list param, a degenerate read_box). 8 not
+ported: danced_chain, two_voices (modulators), chorus (voices), sampler, river_zoom (modes),
+shape_atlas (grid), numbered_atlas (measure_wire), leaf_miner with a device.
+
+### Traps found
+
+1. **Accelerate's small matmul.** `voices_trails._rot` is `v @ R` with R 2 x 2. numpy hands it to
+   Accelerate's dgemm, which fuses each row as `fma(b, R[1][j], a * R[0][j])`, except the last row
+   of an odd row count below 1600, which comes out plain. A single row is plain. A plain model
+   misses 43 % of values; the fused model without the tail rule misses the last row of odd n.
+   With the rule: 0 of 3M (n from 1 to 9,000). Ported as `kitmods::rot`; any other matmul shape
+   must be measured before it is reused (rule 37).
+2. **numpy's fast scalar powers.** `array ** 2.0` is `x * x` and `** 0.5` is `sqrt`; libm `pow`
+   differs from both on about 0.13 % of inputs. `trail_gallery`'s `grow` control reaches both
+   (its range is 0.3 to 5). Ported as `kitmods::np_pow` (rule 38).
+3. **The kit's hands are always the library's.** An id the Hand Drift engine also has (its 8
+   own hands) must load from the library in a kit recipe: `load_hand` prefers the engine's copy,
+   so the kit uses `load_library_hand`.
+4. **`sin` and `cos` of one angle** appear together in `belt_line`, `_rot` and the mother's
+   re-integration: all through `pyfloat::sin` / `cos` so LLVM cannot merge them into
+   `__sincos_stret` (PORTING rule 3).
+5. **Python's sheet cache** (`engine.run_kit` keeps the last 4 sheets) makes a repeated recipe
+   look 10x faster in Python in the timing lines; it changes nothing drawn.
+
+### Speed (warm, this Mac)
+
+| setting | Python | Rust |
+|---|---|---|
+| morphing_belt defaults | 165-180 ms | 13-15 ms |
+| brood_gallery defaults | 390 ms | 50 ms (larvae grown and marks inked in parallel) |
+| brood_gallery, 30 larvae / long larvae | 650-840 ms | 67-86 ms |
+| leaf_miner defaults | 155-165 ms | 88-93 ms |
+| a `drift` voice fork | 110-220 ms | 8-23 ms |
+| all 177 kit drawings | 43-46 s | 15.4 s |
+
+leaf_miner is GEOS-bound: one mark is the union of several hundred disc buffers, then two
+buffers, exactly the calls Python makes, on one thread. Going faster needs a Fast-mode route (a
+union within 0.05 mm), which is Ian's call, as for the slice 2 regimes.
+
+### What the bench gains
+
+Once native/app calls `gesture::generate` before the door, these three studies (and kit recipes
+on the same modules) redraw in 15 to 90 ms without Python. The wiring is a native/app change,
+outside this branch.
+
+### Unverified
+
+- Matmul shapes other than `(n, 2) @ (2, 2)`; settings outside the 209 cases (a flip would show
+  as a structure failure in `gesture.py`, not as a small distance); other machines (rules 13, 35).
+
+## Slice 4a: the nib renderer and the seed modulators (done 2026-11-22)
+
+Two more kit studies draw in Rust with every control: **danced_chain** (drift voice, `timing`
+modulator, `nib` renderer style e) and **two_voices** (drift voice under `constant` + `field`,
+nib c, beside a hand voice under `wire`, wire renderer). Any kit recipe on the ported modules
+works, so the `nib` renderer runs every style it offers (a, b, b+, c, e, c+e, b++c+e) and the
+four seed modulators run in any order. `field` presets other than `noise` answer `NotPorted`
+(`kitnib::unported_params`).
+
+### What was built
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/pildraw.rs` | Pillow 12.3.0's `Draw.c` and `ImageDraw.line` on an `L` image: `polygon_generic` (the scanline fill with its corner fix-ups), `ImagingDrawWideLine`, Bresenham `line8`, `ellipseNew` (the quarter iterator), `pieNew` with its clip tree and `normalize_angles`, and `ImageDraw.line(..., joint="curve")` (pie slices at the joints, gap lines past width 8) | 560 |
+| `src/gesture/kitpen.rs` | the kit's `penrender.py` as the `nib` renderer's hook: `_coverage_mask` (Pillow), `chain` (argmin ring entry, stable sort), `inset` (b, b+), `combined` / the lane strategies (c, e, c+e, b++c+e), `renderers_base._on_outline` | 330 |
+| `src/gesture/kitnib.rs` | `core.Mark.remap` / `resampled` / `interp_channel` (linear, axial, nearest), `_median_channel`, `modulators_base` (`wire`, `constant`, `timing`, `field` with `noise`), `renderers_base.nib` (marks inked in parallel, in order) | 290 |
+| `regime.rs` (+) | the kit's `regime.render`: `raw_parts`, `_splice`, `_merge_open`, `render_kit`, `ink_width`, `argmin_dist` | +150 |
+| `penrender.rs`, `prosody.rs`, `library.rs` (+) | the shared helpers made public; `line_profiles` with `q_mass` and `jitter_gain`; `noise_fronts` with `scale`; `load_library_tempo` (the kit's `ctx.use("tempo")`) | +40 |
+| `kit.rs` (+) | Mark channels (`ch`, `chan` with `DEFAULT_CHANNELS`), `Ctx.frame` / `sheet_seed`, modulators run per part (`Part.modulate`), reaches of `nib`, `constant`, `timing`, `field` | +70 |
+| `parity/gesture.py` (+) | `nib_cases` (111 cases), `--nib`, `--pildraw` (Pillow against `pildraw.rs` on 560 canvases) | +190 |
+
+**What the diff against slice 2 showed.** The kit's `regime.py` differs from the Hand Drift copy
+almost only in comments: `_densify` is the per-segment loop the app vectorised (same points),
+`_geom_parts` gained an `edge_fn` (None unless a stroke carries wet or edge meta, which no ported
+voice writes) and more per-sample fields (only `P`, `f`, `H` reach the fill), and the kit's
+`render` splices line runs into the rings they touch. So `geom_parts`, `outline_rings` and
+`fill_paths` are shared; `render_kit` adds the splice. `penrender.py` really differs (the bullets
+at the top of `kitpen.rs`); `_centre_frame`, `_lanes_c`, `_lanes_e`, `touch_up`, `ideal_ink` and
+`_mass_fill` are shared.
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py --pildraw --both` | Pillow vs `pildraw.rs`: **560 of 560 canvases identical** (130,591,576 pixels) with the edge x fused; the plain form misses 51 canvases |
+| 2 | `parity/gesture.py --nib` | **106 identical bit for bit, 4 raise in both, 1 not ported (expected: field preset radial), 0 FAIL, of 111 cases** (105 in the full run plus the corrected `timing after constant W 1` fork, re-run alone) |
+| 3 | `parity/gesture.py` | kit specs match; rng 51 of 51. **474 identical bit for bit, 56 raise in both, 9 not ported (expected), 1 known divergent (slice 2's), 0 FAIL, of 540 cases**; Python 1,288 s, Rust 360 s over the identical cases, under load |
+| 4 | `cargo test --release` | 76 passed, 1 ignored |
+| 5 | `parity.py` | `ALL BIT-IDENTICAL`, exit 0 (no registered module changed) |
+
+The 111 slice-4 cases: each study's defaults and 4 seeds (0 and 2^31 - 1 included); every numeric
+control at its bounds and middle; 12 library tempos; 6 sampled routes for each `hands` control and
+6 dry-voice hands; 8 random settings per study over every control; every nib style on both studies;
+nib pens 0.05, 0.2, 0.55 and 1.2 mm (Pillow widths 1, 4, 11 and 24 px, so every joint branch);
+timing with wrist_nib off, amount 0, jitter 0 / 4, q_mass 1.5 / 30, after a `constant`, on a hand
+voice; field smooth 0 / 12, seed_offset, amount 0, a tall frame; `constant` with every channel;
+constant without field; a `wire` modulator before the nib; margin 5; field preset radial (not
+ported); 4 raising cases (unknown tempo, amount out of range, a bad style, W 0).
+
+### Traps found
+
+1. **Pillow's polygon fill is FMA-contracted.** `polygon_generic`'s scanline x,
+   `(y - e->y0) * e->dx + e->x0` in `float`, is an `fmaf` in the wheel: the plain form misses
+   pixels on 51 of 560 canvases, the fused one none (measured with long oblique wide lines; short
+   dense pen paths do not show it). The other float expressions (`ROUND_UP`'s `f + 0.5F` in
+   float, the clip tree in double) match as written. `FUSED_EDGE_X` is a switch only so
+   `--pildraw --both` can show the difference.
+2. **Pillow takes `(int)` of every coordinate and `float` angles.** `draw_lines` truncates each
+   vertex; the joint pie slices get `start - 90` as a C `float`, normalised in mixed float /
+   double exactly as `normalize_angles` writes it.
+3. **`_on_outline` is O(points x boundary) in GEOS.** `shapely.distance(points(p), G.boundary)`
+   for each closed path took 9 s of a 14 s drawing. `kitpen::Outline` indexes the boundary
+   segments once per mark and evaluates GEOS's own `pointToSegment` (GEOS builds with
+   `-ffp-contract=off`, so plain arithmetic) only on segments whose box comes within the
+   tolerance, which gives GEOS's decision. 35 ms.
+4. **`chain` is O(paths x ring vertices) per join.** A ring is now measured only when its box
+   could hold one of the six nearest candidates; the stable sort of the measured ones gives
+   Python's six in Python's order (the box bound carries a 1e-12 relative margin).
+5. **The kit's channels default lazily.** A Mark carries only the channels a stage wrote; a
+   required one (r, phi, W, M) reads as `DEFAULT_CHANNELS`. Python fills them as constant arrays,
+   and `np.interp` / the axial interpolation of a constant are that constant exactly, so the
+   two agree under every `remap`. `tremor` and `dance_t` are not carried: no ported module reads
+   them.
+
+### Speed
+
+The machine was shared with several other agents' builds through this slice (load average 20 to
+150), so only CPU-bound stage times are worth quoting. two_voices defaults: Rust about 4 s wall
+under load (regime.render 1.3 s, ideal ink + touch_up 1.7 s, the coverage mask 0.7 s, chain
+joins 23 ms, outline tests 35 ms); Python took 57 s wall in the same conditions (9.1 / 2.2 s on a
+quiet machine in the survey). Over the 105 identical cases of the `--nib` run, under the same load: Python 1,640 s, Rust 606 s (median 3x per case, max 19x); the slowest, nib pen 0.05 (81,532 points, a 1-px Pillow line), 358 s against 116 s. What is left is GEOS, the same calls Python makes (the
+union of the stadium hulls, touch_up's union of buffered passes), and the 13 M-pixel coverage
+mask; as in slice 2, going much faster needs Fast-mode unions, which is Ian's call. Re-time
+on a quiet machine.
+
+### What the bench gains
+
+Once native/app calls `gesture::generate`, danced_chain and two_voices (the 2 to 9 s studies)
+and nib recipes on these modules draw without Python.
+
+## Slice 4b, part 1: the polyphonic arrangers and the dance (done 2026-11-23)
+
+Three more kit studies draw in Rust with every control: **conversation** (`poly_converse`: turns
+whose reply hand, length, weight and start derive from the previous unit), **annotated_page**
+(`poly_page`: body words in rows and columns, ltr / rtl, justified, glosses in the margin, and
+annotation by a staccato-danced nib) and **three_voices** (the `dance` voice under `own_tempo`, nib
+e, beside two dry hands). Both arrangers run every annotation mode (`underline`, `bracket`,
+`encircle`, `tether`, `point`, `echo`, `mixed`), with targets drawn by size (`choice` without
+replacement) or by the page's rules. `poly_scatter` is not ported (no built-in study uses it).
+
+### What was built
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/accel.rs` | numpy's `x.dot(y)`, `a @ x` and `np.linalg.svd(full_matrices=False)`, made on Accelerate with numpy's arguments (below) | 150 |
+| `src/gesture/kitpoly.rs` | `poly_sheets.py` (`_variant`, `_bbox`, `native_bbox`, `_native_size`, `_at_native`, `_rotate`, `clip_marks` with `_cross`, `cut_marks`, `band_warp`, `_overlap`, `Unit`, `_annot_route` in every mode, `_bow`, `annotate_units`, `_page_targets`, `poly_page`) and `poly_converse.py` (`line_stats`, `_ends`, `_reply_spec`, the arranger) | 900 |
+| `src/gesture/kitcorpus.rs` | `voices_corpus.py`: the `dance_trail` loader, `phrase_cuts`, `_dedupe`, the `dance` voice, `own_tempo` (`maximum_filter1d` nearest) | 300 |
+| `kit.rs` (+) | `Part` (`voice`, `modulate`, `run`, a seed per variant), arranger dispatch, `Mark.fit` (meta "fit": `fitted`, `transformed`, dropped by `_rotate` / `clip_marks`), the `own_tempo` reach | +90 |
+| `handdrift.rs` (+) | `drift_line_full`: the line with its tokens, hand log and reference length | +25 |
+| `kitmods.rs` (+) | the `voice` channel on `hand` / `drift` (`_voice_channel`), the `drift_tokens` voice (`token`, `tok_turn` channels, nearest interpolation) | +70 |
+| `nprandom.rs` (+) | `gamma` (Marsaglia and Tsang), `integers(low, high)`, `choice(n, size=k, replace=False, p=)` | +80 |
+| `npmath.rs` (+) | `quantile` | +5 |
+| `parity/gesture.py` (+) | conversation, annotated_page, three_voices in `NIB_STUDIES`; 47 forks; `--linalg` | +110 |
+
+The `voice`, `token` and `tok_turn` channels are written but no ported module reads them yet
+(slice 4c's `prosody` does), so the parity run cannot see them; check them first in 4c.
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py --linalg` | **600 of 600** (m, 2) / (m, 3) matrices: SVD u, s, vt, `a @ x` and `x.dot(x)` identical bit for bit |
+| 2 | `parity/gesture.py` | kit specs match; rng 51 of 51; linalg 600 of 600. **641 identical bit for bit, 62 raise in both, 8 not ported (expected), 1 known divergent (slice 2's), 0 FAIL, of 712 cases**; Python 1,604 s, Rust 322 s over the identical cases, under load |
+| 3 | `cargo test --release` | 76 passed, 1 ignored |
+| 4 | `parity.py` | `ALL BIT-IDENTICAL`, exit 0 (the axengine binary now links Accelerate; no registered module changed) |
+
+The new cases: each study's defaults and 4 seeds; every numeric control at its bounds and middle,
+every choice, 6 sampled hands / hand lists / trails per control (the pool control up to every
+library hand), 8 random settings per study; forks: each annotation mode on the converse (targets by
+size) and on the page (12 annotations), annotator 0 of three parts, an empty pool (every generative
+hand), memory 0 and weight keep, length_follow 0 and gap 0, 40 turns of big units, drift voices as
+speakers (routes), a two-hand pool; the page not interlinear and ragged with a right margin, outer
+margin rtl with bleed 1, no gloss, default roles over 4 columns of 40 rows, two body voices, gloss
+share 1, words 2 on one row; own_tempo beads dwell, norm absolute, bead 0, amount 0 and 2, the
+pause thresholds at both ends; the dance cut none, t0 at the window's end, 60 s, every frozen trail
+with hands+head; own_tempo on a hand voice (unchanged), a dance under timing and wire; 4 raising
+cases (an unknown pool hand, bad roles, no body part, annotator out of range).
+
+### Traps found
+
+1. **numpy's linear algebra is Accelerate's, and Accelerate can simply be called** (PORTING rule
+   40). The wheel imports `cblas_ddot$NEWLAPACK$ILP64`, `cblas_dgemv…`, `cblas_dgemm…`,
+   `dgesdd…`, `dsyevd…`, `dgesv…`, `dgetrf…` from the system framework. Linking it and calling the
+   same symbols with numpy's arguments gives numpy's bits: `matmul`'s matrix-vector case is
+   `dgemv(ColMajor, Trans, n, m, 1, a, n, x, 1, 0, y, 1)`, a 1-row matmul and every 1-D `@` / `dot`
+   / `norm` is `0.0 + ddot`, `svd` copies to Fortran order and calls `dgesdd('S')` with the queried
+   workspace and 8k iwork. **This changes the plan's risk 3**: `eigh` (`dsyevd`), `solve`
+   (`dgesv`), `det` (`dgetrf`) and `(n, 2) @ (2, 2)` (`dgemm`) can be made the same way, so slice
+   5's clothoid fitting and `measure_next`'s `eigh` should be bit-identical, not "within
+   tolerance". Measure each with `--linalg`-style specs before use (argument order, `uplo`, the
+   workspace query). `kitmods::rot` (slice 3's measured dgemm rule) was left as it is.
+2. **Reductions along axis 0 are left folds**, not pairwise: `a.mean(axis=0)` of an (N, 2) array is
+   `a[0] + a[1] + ...` per column, / N (0 misses of 6,000 columns; the pairwise model misses 7,060).
+   `np.std(axis=0)` is that mean, the squared deviations folded the same way, / N, `sqrt`.
+3. **`Generator.gamma` fuses `V = 1 + c * X`** (`fma(c, X, 1.0)`; the plain form misses 589 of 600
+   streams). The two acceptance tests never decided differently fused or plain in 180,000 draws.
+4. **Builtin `sum()` over numpy scalars is a plain left fold.** CPython's compensated float path
+   runs only while the items are exact Python floats; the first `np.float64` drops it to
+   `PyNumber_Add` (`poly_converse`'s overlap cost).
+5. **The default `argsort` (quicksort) is not stable on ties** (2,878 of 3,000 tie-heavy arrays
+   differ from `kind="stable"`). None of this slice's sorts reach it; `find_peaks`'s distance rule
+   (slice 4c) does, but only for peaks of exactly equal height within the distance.
+6. **The dance trails are float32**; numpy converts each slice to float64 (exactly) before any
+   arithmetic, so the Rust reader's f64 values are the same numbers.
+
+### Speed (warm, this Mac, under load)
+
+| setting | Python | Rust |
+|---|---|---|
+| conversation defaults | 1.7 s | 0.17 s |
+| annotated_page defaults | 4.1 s | 0.37 s |
+| three_voices, the slowest random setting | 2.6 s | 0.30 s |
+| the 44 three_voices cases | 40 s | 4.8 s |
+
+### What the bench gains
+
+Once native/app calls `gesture::generate`, conversation, annotated_page and three_voices (1 to 4 s
+today) draw in 0.2 to 0.4 s without Python.
+
+## Slice 4c: the prosody family and the voices glue (done 2026-11-23)
+
+Four more kit studies draw in Rust with every control, and so does any kit recipe on their
+modules: **bold_swell** (hand + `prosody`, renderer `swell`, with its occasional dots),
+**swell_sentence** (`drift_tokens` + `prosody`, renderer `swell_dots`: full stops, phrases, the line
+swelling), **swell_answer** and **chorus** (the `dev_chorus` arranger, `keep: voices`: each voice
+re-decides its stresses where the earlier voices are silent; renderers `wire`, `swell`, `nib`,
+`restate`, `dev_beads`). A voices study now draws as Python does: one layer per sung voice (id
+index + 1, named `<label> · <ink>`, in the arranger's Flexoki ink, uppercase hex as `dev_chorus`
+writes it), or only voice N for `voice: N`, with " voice N" on the source. A voices study whose
+study file lists its own `inks` (the Oehlen found ground, slice 6) still answers `NotPorted`.
+merged_shadow stays with slice 5 (`measure_shadow`, `measure_wire`).
+
+### What was built
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/kitpros.rs` | `prosody_modulators.py` (`line_events` with every kind: switch, corner, kappa, inflection, token, tempo; `merge_events`, `relative`, `_greedy`, `_beats`, `select_stresses` in every rhythm, `with_ends`, `stress_profile`, `apply_stress`, the modulator), `prosody_arrangers.answer_mark` (time and space), `scipy.signal.find_peaks` (height, distance), numpy's default `argsort`, float `np.arange` | 820 |
+| `src/gesture/kitswell.rs` | `swell_ink.py`: `swell` (every profile: bell, lens, drop, press, turn, momentum, sag, necklace; line wire / none / outside; dots count / turns in every shape), `swell_dots` (every rule, size pattern, shape, line wire / none / swell, swell through / outside), `sweep`, `line_fill`, `_inset_paths`, `spiral_disc`, `wound_path`, `dot_shapes`, `dot_plan`, `_phrases`, `shape_events`; `dev_beads`' `bead_emphasis`, `runs`, `bead_diameter` | 800 |
+| `src/gesture/kitchorus.rs` | `dev_chorus.py` (the arranger, `parse_inks`, `FLEXOKI`), `prosody_renderers.restate` (with `restated`, `_wobble`, `bound_ring` hull / contour), `dev_beads` (string, gather, pool, cluster, knot; at event / peak / end / low; line wire / nib / none) | 470 |
+| `kit.rs`, `kitnib.rs`, `kitmods.rs` (+) | `Mark.prosody` (meta "prosody", rounded as Python writes it), the new modules registered with their reaches; the `timing` modulator now writes `dance_t` (prosody's tempo events and `own_tempo` read it) | +40 |
+| `prosody.rs` (+) | `line_profiles` returns the tempo time `t` | +5 |
+| `mod.rs` (+) | the voices glue (`voices_of`, `render_voices_styled`, the `voice` param's checks in Python's order); `tagged` keeps each ink's part | +60 |
+| `parity/gesture.py` (+) | `pros_cases` (`--pros`), appended to the nib cases | +150 |
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py --pros` | kit specs match; rng 51 of 51; linalg 600 of 600. **271 identical bit for bit, 6 raise in both, 0 FAIL, of 277 cases**; Python 85.8 s, Rust 26.5 s over the identical cases, under load |
+| 2 | `parity/gesture.py` (every slice) | kit specs, rng and linalg as above. **912 identical bit for bit, 68 raise in both, 8 not ported (expected), 1 known divergent (slice 2's), 0 FAIL, of 989 cases** (one FAIL on the first run was the parity list itself: `kit_cases` still expected chorus to be not ported; it is now merged_shadow, re-checked with `--only "not ported"`, 8 of 8); Python 1,342 s, Rust 304 s over the identical cases, under load |
+| 3 | `cargo test --release` | 78 passed, 1 ignored (`kitpros::tests`: `argsort_quick` with ties, `find_peaks` plateaus / height / distance) |
+| 4 | `parity.py` | `ALL BIT-IDENTICAL`, exit 0 (no registered module changed) |
+
+The 277 cases: `prosody` alone first, through the ported `nib` renderer on bold_swell's recipe (every
+rhythm x both units, contrast 0 and 2, lead -6 and 9, span 20, metre 3, phrase_min 20, r_max 1,
+each event kind alone, none, a pair; on `drift_tokens` for switch and token events; after `timing`
+for tempo events; an unknown kind raises). Then each study's defaults and 4 seeds, every numeric
+control at its bounds and middle, every choice, 6 sampled hands or routes per hand control, 8
+random settings per study; the swell's dots (count and turns x disc, ring, comma, wound; turns on
+swell_answer's swelling voice); swell forks (every profile, at event / end / centre, line wire and
+none, necklace with 6 lobes and no tail, bell length 4, sag 1.5 with pitch 3, momentum carry 1.5
+with pen 1.5, thr 0.9 with size 40, size 1 with length_gain 0, a swell after `timing` so emphasis
+comes from r - 1); swell_dots forks (every rule, every shape, line wire and none, the swell through
+its line, size patterns with rests on turns and count, decel 14 with q 0.2, pauses thr 0.5 gap 5,
+wound dots on a ghost line, fullstop on a hand so the phrases come from events); chorus forks
+(answer_to previous / all / leader / none x listen_by space / time, rows, time with delay 0.3 and
+window 0.1 and answer 5, voices null and 1, cycled inks, restate bound none / hull, copies 1 and 20
+with gamma 3 and trim 0, every bead shape x every `at`, bead line wire / nib / none, nib c capped
+at 1, a knot ghost, a dense string, a voice without prosody heard as r / 2); swell_answer answering
+the previous voice by time; every voice of the chorus and of swell_answer, voice 1 of 2, measure
+roles drawing and chart; 6 raising cases (voice 3 of 3, a voice with a measurement role, a voice on
+a non-voices study, an unknown ink, an unknown profile, an unknown event kind).
+
+### Speed (warm, this Mac, under load)
+
+| setting | Python | Rust |
+|---|---|---|
+| bold_swell defaults | 125 ms | 80 ms |
+| swell_sentence defaults | 280 ms | 61 ms |
+| swell_answer defaults | 183 ms | 72 ms |
+| chorus defaults (4 voices) | 955 ms | 211 ms |
+| the 271 identical cases | 85.8 s | 26.5 s |
+
+What is left is GEOS, as before: the swell's sweep is one disc buffer per 0.25 mm of a stressed
+stretch, the pairwise unions and hulls, then their union, and the line-built fills are inward
+buffers; Python makes the same calls. A `voice: N` layer looks faster in Python only because
+`engine.run_kit` keeps the last 4 sheets (the same recipe was just drawn for the whole group).
+
+### Traps found
+
+1. **numpy's default `argsort` is its introsort with SMALL_QUICKSORT 15**, not 16: arrays of 17
+   values are already partitioned (median of 3, unguarded Hoare loops), so ties come out unstable.
+   A Python transcription matched `np.argsort` on 4,000 tie-heavy arrays (0 misses; with 16, every
+   17-value array missed). `find_peaks`' distance rule sorts the peak heights with it
+   (`kitpros::argsort_quick`).
+2. **Float `np.arange` is FMA-contracted**: element 0 is `start`, element 1 `start + step`, and the
+   rest `fma(i, (start + step) - start, start)` (0 of 20,000 random arrays differ; plain
+   `start + i * delta` and `start + i * step` miss most of them). `kitpros::arange`; slice 3's
+   `kitmods::arange0` (start 0) is the same values.
+3. **`meta["prosody"]` is rounded**: events, saliences and the length are written with
+   `round(x, 3)`, and `answer_mark` re-decides from those rounded numbers (`pyfloat::round_ndigits`).
+4. **`restate`'s `(p - c) @ Rm.T`** with `Rm` the usual rotation is slice 3's measured dgemm rule
+   exactly (`kitmods::rot`, 0 of 3,000 random cases differ, the odd-row tail included).
+5. **`answer_mark`'s space branch** needs only the SET of lead points within the radius (it takes
+   their maximum emphasis), so a grid with scipy's squared-distance test `fma(dy, dy, dx*dx) <= r*r`
+   replaces `cKDTree.query_ball_point`; no tie order is involved.
+6. `_harm` draws its two phases and two amplitudes before the dot's shape is looked at, so a wound
+   or split dot still consumes them; `blob` draws normal then uniform per harmonic; `_wobble` draws
+   lambda, then the normal, then the phase.
+
+### What the bench gains
+
+Once native/app calls `gesture::generate`, the swell trio and the chorus (0.1 to 1 s in Python)
+draw without Python, as one layer per voice when kept.
+
+## Slice 5: what to do
+
+The measure family. What each study needs beyond what is ported:
+
+| study | arranger | parts (voice, modulators) | renderer |
+|---|---|---|---|
+| numbered_atlas, margin_chart | single | drift + `measure_pair` | `measure_wire` |
+| dance_atlas | single | dance + `measure_pair` | `measure_wire` |
+| ledger_straight | single | hand + `measure_pair` (a machine-drawn ledger: `voices_machine`, the clothoid fitting) | `measure_wire` |
+| merged_shadow | single | drift + `measure_shadow` | `measure_wire` |
+| specimen_plate, river_taxonomy, dance_triptych | single | drift / hand / dance + `measure_next` | `measure_wire` |
+| rechain | single | drift + `measure_next_rechain` | `measure_wire` |
+| drawing_and_measure | single | drift + `handover` + `annotate` | `wire` |
+
+The Python: `kit/measure_pairs.py` (810 lines: `measure_pair`, `measure_shadow`, `measure_atlas`,
+`measure_answer`, `measure_wire`), `kit/measure_next.py` (1,289: `measure_next`, `_rechain`,
+`_rehand`, `_duet`), `kit/voices_machine_diagram.py` (642: `diagram`, `annotate`, `hand_drawn`),
+`kit/voices_machine.py` (537: `machine`, `handover`), `kit/_research/clothoid.py` (1,601; only
+`fit_stroke` and what it calls are reached) and `grammar.restyle`. Suggested order:
+`measure_wire` + `measure_pair` first (numbered_atlas, margin_chart, dance_atlas), then
+`measure_shadow`, then `measure_next` (+ rechain), then `handover` / `annotate`, and the clothoid
+fitting (ledger_straight) last. Notes:
+
+1. **Measurement roles reach the app.** `measure_wire` writes ink meta `measure_role`; renderers
+   of measure marks keep `voice_id` `measure:<role>`; the `annotate` chart has voice `annotate`
+   (`engine.role_of`). `mod.rs` assumes today that no ported ink is a measurement (a measurement
+   role keeps nothing, `drawing` keeps everything): `kit::Ink` needs a role, `role_of` and
+   `_role_keeps` ported, and `sheet_roles` / `split_roles` only matter for the bench's preview extra.
+2. **Linear algebra:** `eigh` (2x2 covariances: measure_pairs 3 sites, measure_next 5,
+   voices_machine_diagram 6), `np.cov`, `np.linalg.solve` / `det` / `svd` in `voices_machine`.
+   Make each through Accelerate as `accel.rs` does (`dsyevd`, `dgesv`, `dgetrf`; `np.cov` is a
+   dgemm) and measure it with a `--linalg`-style check before any module uses it (slice 4b, trap 1).
+3. **`np.tanh`** (measure_pairs 2, voices_machine_diagram 2) is numpy's own SIMD tanh, not libm
+   (51,116 of 300,000 differ, section (c)): port numpy's algorithm or find where it only moves ink.
+4. **scipy:** `cluster.hierarchy.linkage` / `fcluster` (measure_next), `cKDTree` (both files; check
+   whether any use depends on tie order, slice 2 trap 5), `gaussian_filter` (ported).
+5. `argsort(kind="stable")` only (measure_pairs, voices_machine): Rust's stable sort.
+6. Add each study to a case list (a `measure_cases` with its own flag, like `--pros`), and remove
+   these studies from `kit_cases`' not-ported list as they land.
+

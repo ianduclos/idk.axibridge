@@ -23,6 +23,9 @@
 //! * [`jsmath`]    JavaScript's `Math` as V8 computes it (for ports of the bench engines)
 //! * [`territory`] the Territory bench's meander engine, ported from its JavaScript (checked
 //!                 against node within 0.05 mm, not bit for bit: `parity/territory.py`)
+//! * [`gesture`]   Gesture Studies, slice by slice (`GESTURE-PORT.md`): numpy's random
+//!                 generator and reductions, the frozen library, the Hand Drift study
+//!                 (`parity/gesture.py`)
 
 pub mod cache;
 pub mod compose;
@@ -31,6 +34,7 @@ pub mod curvefit;
 pub mod face;
 pub mod fasthash;
 pub mod geom;
+pub mod gesture;
 pub mod image;
 pub mod io;
 pub mod jsmath;

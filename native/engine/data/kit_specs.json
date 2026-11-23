@@ -1,0 +1,6584 @@
+{
+ "voice": [
+  {
+   "id": "accrue_walk",
+   "params": [
+    {
+     "name": "hand",
+     "type": "ref",
+     "default": "river_belt",
+     "kind": "hand"
+    },
+    {
+     "name": "length",
+     "type": "float",
+     "default": 9.0,
+     "min": 0.3,
+     "max": 60.0
+    },
+    {
+     "name": "scale",
+     "type": "float",
+     "default": 0.45,
+     "min": 0.05,
+     "max": 4.0
+    },
+    {
+     "name": "K",
+     "type": "int",
+     "default": 8,
+     "min": 1,
+     "max": 40
+    },
+    {
+     "name": "step",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 2.0
+    },
+    {
+     "name": "chunk",
+     "type": "float",
+     "default": 0.06,
+     "min": 0.01,
+     "max": 2.0
+    },
+    {
+     "name": "clear",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.1,
+     "max": 20.0
+    },
+    {
+     "name": "h0",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "h_len",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 10.0
+    },
+    {
+     "name": "h_use",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.0,
+     "max": 40.0
+    },
+    {
+     "name": "lam",
+     "type": "float",
+     "default": 0.08,
+     "min": 0.005,
+     "max": 2.0
+    },
+    {
+     "name": "c_max",
+     "type": "float",
+     "default": 32.0,
+     "min": 2.0,
+     "max": 400.0
+    },
+    {
+     "name": "habit",
+     "type": "choice",
+     "default": "loops",
+     "choices": [
+      "leaky",
+      "loops"
+     ]
+    },
+    {
+     "name": "c0",
+     "type": "float",
+     "default": 3.0,
+     "min": 0.0,
+     "max": 100.0
+    },
+    {
+     "name": "grow",
+     "type": "float",
+     "default": 0.45,
+     "min": 0.0,
+     "max": 4.0
+    },
+    {
+     "name": "learn",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 10.0
+    },
+    {
+     "name": "relapse",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "knot_len",
+     "type": "float",
+     "default": 14.0,
+     "min": 2.0,
+     "max": 200.0
+    },
+    {
+     "name": "relapse_turn",
+     "type": "float",
+     "default": 3.1416,
+     "min": 0.1,
+     "max": 12.0
+    },
+    {
+     "name": "c_rate",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 50.0
+    },
+    {
+     "name": "keep",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "transfer",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.0,
+     "max": 40.0
+    },
+    {
+     "name": "spin_half",
+     "type": "float",
+     "default": 35.0,
+     "min": 1.0,
+     "max": 1000.0
+    },
+    {
+     "name": "release",
+     "type": "float",
+     "default": 40.0,
+     "min": 0.0,
+     "max": 500.0
+    },
+    {
+     "name": "release_damp",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "press_r",
+     "type": "float",
+     "default": 3.0,
+     "min": 0.3,
+     "max": 30.0
+    },
+    {
+     "name": "press_on",
+     "type": "float",
+     "default": 0.45,
+     "min": 0.01,
+     "max": 1.0
+    },
+    {
+     "name": "press_hold",
+     "type": "float",
+     "default": 30.0,
+     "min": 0.5,
+     "max": 500.0
+    },
+    {
+     "name": "tire",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.0,
+     "max": 4.0
+    },
+    {
+     "name": "exhaust",
+     "type": "int",
+     "default": 2,
+     "min": 1,
+     "max": 40
+    },
+    {
+     "name": "recall",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.0,
+     "max": 100.0
+    },
+    {
+     "name": "recall_gap",
+     "type": "float",
+     "default": 150.0,
+     "min": 0.0,
+     "max": 5000.0
+    },
+    {
+     "name": "mix",
+     "type": "float",
+     "default": 0.8,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "stereo",
+     "type": "float",
+     "default": 0.6,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "route",
+     "type": "choice",
+     "default": "ltr",
+     "choices": [
+      "centre",
+      "ltr"
+     ]
+    },
+    {
+     "name": "pull",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.0,
+     "max": 20.0
+    },
+    {
+     "name": "look",
+     "type": "float",
+     "default": 15.0,
+     "min": 0.0,
+     "max": 100.0
+    },
+    {
+     "name": "edge_k",
+     "type": "float",
+     "default": 40.0,
+     "min": 0.0,
+     "max": 400.0
+    }
+   ]
+  },
+  {
+   "id": "belt",
+   "params": [
+    {
+     "name": "hand",
+     "type": "ref",
+     "default": "river_belt",
+     "kind": "hand"
+    },
+    {
+     "name": "length",
+     "type": "float",
+     "default": 8.0,
+     "min": 0.5,
+     "max": 12.0
+    },
+    {
+     "name": "joins",
+     "type": "choice",
+     "default": "smooth",
+     "choices": [
+      "smooth",
+      "chain"
+     ]
+    },
+    {
+     "name": "gain",
+     "type": "float",
+     "default": 1.8,
+     "min": 0.0,
+     "max": 4.0
+    },
+    {
+     "name": "gain_end",
+     "type": "float",
+     "default": null,
+     "min": 0.0,
+     "max": 4.0,
+     "optional": true
+    },
+    {
+     "name": "pull",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 1.5
+    },
+    {
+     "name": "drift_mm",
+     "type": "float",
+     "default": 40.0,
+     "min": 5.0,
+     "max": 200.0
+    },
+    {
+     "name": "step",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.1,
+     "max": 1.0
+    },
+    {
+     "name": "read_box",
+     "type": "floats",
+     "default": [
+      0.175,
+      0.175,
+      129.65,
+      99.65
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dance",
+   "params": [
+    {
+     "name": "trail",
+     "type": "ref",
+     "default": "levitation",
+     "kind": "dance_trail"
+    },
+    {
+     "name": "effectors",
+     "type": "choice",
+     "default": "all",
+     "choices": [
+      "all",
+      "hands",
+      "feet",
+      "hands+head",
+      "lhand",
+      "rhand",
+      "head"
+     ]
+    },
+    {
+     "name": "t0",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 60.0
+    },
+    {
+     "name": "seconds",
+     "type": "float",
+     "default": 15.0,
+     "min": 1.0,
+     "max": 60.0
+    },
+    {
+     "name": "cut",
+     "type": "choice",
+     "default": "phrase",
+     "choices": [
+      "phrase",
+      "none"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "diagram",
+   "params": [
+    {
+     "name": "chart",
+     "type": "choice",
+     "default": "kappa",
+     "choices": [
+      "kappa",
+      "route",
+      "tempo",
+      "phase",
+      "atlas",
+      "ledger"
+     ]
+    },
+    {
+     "name": "rows",
+     "type": "int",
+     "default": 4,
+     "min": 1,
+     "max": 12
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 2.2,
+     "min": 0.8,
+     "max": 8.0
+    },
+    {
+     "name": "drawn_by",
+     "type": "ref",
+     "default": null,
+     "kind": "hand",
+     "optional": true
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "keep",
+     "type": "float",
+     "default": 0.006,
+     "min": 0.001,
+     "max": 0.2
+    },
+    {
+     "name": "hands",
+     "type": "refs",
+     "default": [
+      "matisse",
+      "shikasta",
+      "lichtenberg"
+     ],
+     "kind": "hand",
+     "min_len": 1,
+     "max_len": 6
+    },
+    {
+     "name": "length",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.2,
+     "max": 12.0
+    },
+    {
+     "name": "joins",
+     "type": "choice",
+     "default": "smooth",
+     "choices": [
+      "smooth",
+      "chain"
+     ]
+    },
+    {
+     "name": "of_part",
+     "type": "int",
+     "default": null,
+     "min": 0,
+     "max": 999,
+     "optional": true
+    },
+    {
+     "name": "machine_a",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "compass",
+      "ruler",
+      "stair",
+      "koch",
+      "lsys",
+      "codebook",
+      "none"
+     ]
+    },
+    {
+     "name": "machine_b",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "compass",
+      "ruler",
+      "stair",
+      "koch",
+      "lsys",
+      "codebook",
+      "none"
+     ]
+    },
+    {
+     "name": "share",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.0,
+     "max": 0.95
+    },
+    {
+     "name": "aspect",
+     "type": "float",
+     "default": null,
+     "min": 0.1,
+     "max": 20.0,
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "drift",
+   "params": [
+    {
+     "name": "hands",
+     "type": "refs",
+     "default": [
+      "matisse",
+      "shikasta",
+      "lichtenberg"
+     ],
+     "kind": "hand",
+     "min_len": 1,
+     "max_len": 6
+    },
+    {
+     "name": "blend",
+     "type": "choice",
+     "default": "mixture",
+     "choices": [
+      "mixture",
+      "interp"
+     ]
+    },
+    {
+     "name": "plateau",
+     "type": "float",
+     "default": 0.12,
+     "min": 0.0,
+     "max": 0.6
+    },
+    {
+     "name": "length",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.2,
+     "max": 12.0
+    },
+    {
+     "name": "joins",
+     "type": "choice",
+     "default": "smooth",
+     "choices": [
+      "smooth",
+      "chain"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "drift_tokens",
+   "params": [
+    {
+     "name": "hands",
+     "type": "refs",
+     "default": [
+      "matisse",
+      "shikasta",
+      "lichtenberg"
+     ],
+     "kind": "hand",
+     "min_len": 1,
+     "max_len": 6
+    },
+    {
+     "name": "blend",
+     "type": "choice",
+     "default": "mixture",
+     "choices": [
+      "mixture",
+      "interp"
+     ]
+    },
+    {
+     "name": "plateau",
+     "type": "float",
+     "default": 0.12,
+     "min": 0.0,
+     "max": 0.6
+    },
+    {
+     "name": "length",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.2,
+     "max": 12.0
+    },
+    {
+     "name": "joins",
+     "type": "choice",
+     "default": "smooth",
+     "choices": [
+      "smooth",
+      "chain"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "gmorph",
+   "params": [
+    {
+     "name": "hand",
+     "type": "ref",
+     "default": "river_belt",
+     "kind": "hand"
+    },
+    {
+     "name": "length",
+     "type": "float",
+     "default": 8.0,
+     "min": 0.5,
+     "max": 40.0
+    },
+    {
+     "name": "span",
+     "type": "floats",
+     "default": null,
+     "optional": true
+    },
+    {
+     "name": "turn",
+     "type": "floats",
+     "default": null,
+     "optional": true
+    },
+    {
+     "name": "corners",
+     "type": "floats",
+     "default": null,
+     "optional": true
+    },
+    {
+     "name": "sharp",
+     "type": "floats",
+     "default": null,
+     "optional": true
+    },
+    {
+     "name": "sign",
+     "type": "floats",
+     "default": null,
+     "optional": true
+    },
+    {
+     "name": "gain",
+     "type": "floats",
+     "default": null,
+     "optional": true
+    },
+    {
+     "name": "pull",
+     "type": "floats",
+     "default": null,
+     "optional": true
+    },
+    {
+     "name": "r",
+     "type": "floats",
+     "default": null,
+     "optional": true
+    },
+    {
+     "name": "loop_rad",
+     "type": "float",
+     "default": 7.0,
+     "min": 3.5,
+     "max": 60.0
+    },
+    {
+     "name": "pull0",
+     "type": "float",
+     "default": 0.12,
+     "min": 0.0,
+     "max": 1.5
+    },
+    {
+     "name": "hold",
+     "type": "float",
+     "default": 0.02,
+     "min": 0.0,
+     "max": 0.5
+    },
+    {
+     "name": "focus",
+     "type": "float",
+     "default": 0.14,
+     "min": 0.03,
+     "max": 1.0
+    },
+    {
+     "name": "knn",
+     "type": "int",
+     "default": 40,
+     "min": 4,
+     "max": 200
+    },
+    {
+     "name": "scale_mm",
+     "type": "float",
+     "default": 100.0,
+     "min": 10.0,
+     "max": 600.0
+    },
+    {
+     "name": "step",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.05,
+     "max": 2.0
+    }
+   ]
+  },
+  {
+   "id": "hand",
+   "params": [
+    {
+     "name": "hand",
+     "type": "ref",
+     "default": "matisse",
+     "kind": "hand"
+    },
+    {
+     "name": "length",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.2,
+     "max": 12.0
+    },
+    {
+     "name": "joins",
+     "type": "choice",
+     "default": "smooth",
+     "choices": [
+      "smooth",
+      "chain"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "hdist_zoom",
+   "params": [
+    {
+     "name": "source",
+     "type": "choice",
+     "default": "hand",
+     "choices": [
+      "hand",
+      "relay"
+     ]
+    },
+    {
+     "name": "hand",
+     "type": "ref",
+     "default": "hokusai",
+     "kind": "hand"
+    },
+    {
+     "name": "hands",
+     "type": "refs",
+     "default": [
+      "hokusai",
+      "matisse"
+     ],
+     "kind": "hand",
+     "min_len": 1,
+     "max_len": 6
+    },
+    {
+     "name": "schedule",
+     "type": "choice",
+     "default": "push",
+     "choices": [
+      "push",
+      "pulses",
+      "drift",
+      "dive",
+      "steps",
+      "ramp_in",
+      "ramp_out",
+      "swell",
+      "breath"
+     ]
+    },
+    {
+     "name": "recur",
+     "type": "int",
+     "default": 3,
+     "min": 1,
+     "max": 8
+    },
+    {
+     "name": "calib",
+     "type": "choice",
+     "default": "R",
+     "choices": [
+      "ladder",
+      "R"
+     ]
+    },
+    {
+     "name": "R_mm",
+     "type": "float",
+     "default": 80.0,
+     "min": 5.0,
+     "max": 400.0
+    },
+    {
+     "name": "peak_fine_mm",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.5,
+     "max": 40.0
+    },
+    {
+     "name": "fine_mm",
+     "type": "float",
+     "default": 0.8,
+     "min": 0.3,
+     "max": 8.0
+    },
+    {
+     "name": "top_mm",
+     "type": "float",
+     "default": 50.0,
+     "min": 5.0,
+     "max": 200.0
+    },
+    {
+     "name": "far_min_mm",
+     "type": "float",
+     "default": 2.2,
+     "min": 0.5,
+     "max": 20.0
+    },
+    {
+     "name": "far_max_mm",
+     "type": "float",
+     "default": 8.0,
+     "min": 2.0,
+     "max": 40.0
+    },
+    {
+     "name": "zoom_max",
+     "type": "float",
+     "default": 24.0,
+     "min": 1.0,
+     "max": 64.0
+    },
+    {
+     "name": "zoom",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 64.0
+    },
+    {
+     "name": "far_turn_mm",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 40.0
+    },
+    {
+     "name": "res_mm",
+     "type": "float",
+     "default": 0.45,
+     "min": 0.1,
+     "max": 4.0
+    },
+    {
+     "name": "reveal",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "valley",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.0,
+     "max": 400.0
+    },
+    {
+     "name": "valley_R",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 40.0
+    },
+    {
+     "name": "pace",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "angle",
+     "type": "float",
+     "default": 0.0,
+     "min": -180.0,
+     "max": 180.0
+    },
+    {
+     "name": "drawn_mm",
+     "type": "float",
+     "default": 1500.0,
+     "min": 100.0,
+     "max": 20000.0
+    },
+    {
+     "name": "span",
+     "type": "float",
+     "default": 0.8,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "fill",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 1.0
+    }
+   ]
+  },
+  {
+   "id": "lcorp_zoom",
+   "params": [
+    {
+     "name": "source",
+     "type": "choice",
+     "default": "hand",
+     "choices": [
+      "hand",
+      "relay",
+      "dance",
+      "river"
+     ]
+    },
+    {
+     "name": "hand",
+     "type": "ref",
+     "default": "hokusai",
+     "kind": "hand"
+    },
+    {
+     "name": "hands",
+     "type": "refs",
+     "default": [
+      "hokusai",
+      "matisse"
+     ],
+     "kind": "hand",
+     "min_len": 1,
+     "max_len": 6
+    },
+    {
+     "name": "trail",
+     "type": "ref",
+     "default": "mantis",
+     "kind": "dance_trail"
+    },
+    {
+     "name": "effector",
+     "type": "choice",
+     "default": "rhand",
+     "choices": [
+      "lhand",
+      "rhand",
+      "lfoot",
+      "rfoot",
+      "head"
+     ]
+    },
+    {
+     "name": "length_R",
+     "type": "float",
+     "default": 30.0,
+     "min": 2.0,
+     "max": 200.0
+    },
+    {
+     "name": "river_start",
+     "type": "float",
+     "default": 0.05,
+     "min": 0.0,
+     "max": 0.95
+    },
+    {
+     "name": "river_share",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.02,
+     "max": 1.0
+    },
+    {
+     "name": "schedule",
+     "type": "choice",
+     "default": "push",
+     "choices": [
+      "push",
+      "pulses",
+      "drift",
+      "dive",
+      "steps",
+      "ramp_in",
+      "ramp_out",
+      "swell",
+      "breath",
+      "pinch"
+     ]
+    },
+    {
+     "name": "recur",
+     "type": "int",
+     "default": 3,
+     "min": 1,
+     "max": 8
+    },
+    {
+     "name": "zoom",
+     "type": "float",
+     "default": 24.0,
+     "min": 1.0,
+     "max": 64.0
+    },
+    {
+     "name": "pace",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "far_turn_mm",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 20.0
+    },
+    {
+     "name": "lod",
+     "type": "float",
+     "default": 0.8,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "reveal",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "valley",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.0,
+     "max": 400.0
+    },
+    {
+     "name": "lead",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "angle",
+     "type": "float",
+     "default": 0.0,
+     "min": -180.0,
+     "max": 180.0
+    },
+    {
+     "name": "drawn_mm",
+     "type": "float",
+     "default": 1500.0,
+     "min": 100.0,
+     "max": 20000.0
+    }
+   ]
+  },
+  {
+   "id": "machine",
+   "params": [
+    {
+     "name": "grammar",
+     "type": "choice",
+     "default": "compass",
+     "choices": [
+      "compass",
+      "ruler",
+      "stair",
+      "koch",
+      "lsys",
+      "codebook"
+     ]
+    },
+    {
+     "name": "hand",
+     "type": "ref",
+     "default": "matisse",
+     "kind": "hand"
+    },
+    {
+     "name": "length",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.2,
+     "max": 12.0
+    },
+    {
+     "name": "unit",
+     "type": "float",
+     "default": 0.035,
+     "min": 0.005,
+     "max": 0.3
+    },
+    {
+     "name": "source_part",
+     "type": "int",
+     "default": null,
+     "min": 0,
+     "max": 999,
+     "optional": true
+    },
+    {
+     "name": "k",
+     "type": "int",
+     "default": 5,
+     "min": 2,
+     "max": 16
+    },
+    {
+     "name": "angle",
+     "type": "float",
+     "default": 72.0,
+     "min": 5.0,
+     "max": 175.0
+    },
+    {
+     "name": "rules",
+     "type": "str",
+     "default": "L=LSR,R=RRS,S=SL"
+    },
+    {
+     "name": "depth",
+     "type": "int",
+     "default": 2,
+     "min": 0,
+     "max": 4
+    },
+    {
+     "name": "overshoot",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 1.5
+    }
+   ]
+  },
+  {
+   "id": "measure_next_duet",
+   "params": [
+    {
+     "name": "hand_a",
+     "type": "ref",
+     "default": "matisse",
+     "kind": "hand"
+    },
+    {
+     "name": "hand_b",
+     "type": "ref",
+     "default": "lichtenberg",
+     "kind": "hand"
+    },
+    {
+     "name": "length",
+     "type": "float",
+     "default": 3.5,
+     "min": 0.2,
+     "max": 12.0
+    },
+    {
+     "name": "apart",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.0,
+     "max": 1.2
+    },
+    {
+     "name": "joins",
+     "type": "choice",
+     "default": "smooth",
+     "choices": [
+      "smooth",
+      "chain"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "morph_handover",
+   "params": [
+    {
+     "name": "hands",
+     "type": "refs",
+     "default": [
+      "meander69",
+      "fly_open"
+     ],
+     "kind": "hand",
+     "min_len": 2,
+     "max_len": 2
+    },
+    {
+     "name": "order",
+     "type": "str",
+     "default": "bend,turn,corner,length"
+    },
+    {
+     "name": "windows",
+     "type": "floats",
+     "default": []
+    },
+    {
+     "name": "ease",
+     "type": "float",
+     "default": 1.6,
+     "min": 0.3,
+     "max": 5.0
+    },
+    {
+     "name": "run",
+     "type": "float",
+     "default": 3.0,
+     "min": 1.0,
+     "max": 30.0
+    },
+    {
+     "name": "R_mm",
+     "type": "float",
+     "default": 110.0,
+     "min": 10.0,
+     "max": 1000.0
+    },
+    {
+     "name": "rows",
+     "type": "int",
+     "default": 1,
+     "min": 1,
+     "max": 12
+    },
+    {
+     "name": "route",
+     "type": "floats",
+     "default": []
+    },
+    {
+     "name": "ahead",
+     "type": "float",
+     "default": 25.0,
+     "min": 2.0,
+     "max": 300.0
+    },
+    {
+     "name": "band",
+     "type": "float",
+     "default": 20.0,
+     "min": 1.0,
+     "max": 300.0
+    },
+    {
+     "name": "chunk",
+     "type": "int",
+     "default": 8,
+     "min": 2,
+     "max": 60
+    },
+    {
+     "name": "K",
+     "type": "int",
+     "default": 10,
+     "min": 1,
+     "max": 40
+    },
+    {
+     "name": "pull",
+     "type": "float",
+     "default": 3.0,
+     "min": 0.0,
+     "max": 40.0
+    },
+    {
+     "name": "clear",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.1,
+     "max": 20.0
+    },
+    {
+     "name": "step",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 2.0
+    },
+    {
+     "name": "max_mm",
+     "type": "float",
+     "default": 20000.0,
+     "min": 50.0,
+     "max": 100000.0
+    },
+    {
+     "name": "mode",
+     "type": "choice",
+     "default": "features",
+     "choices": [
+      "features",
+      "tokens",
+      "average"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "oehlen_found_river",
+   "params": [
+    {
+     "name": "tile",
+     "type": "choice",
+     "default": "SB19",
+     "choices": [
+      "SB18",
+      "SB19",
+      "SB20",
+      "SC18",
+      "SC20"
+     ]
+    },
+    {
+     "name": "rank",
+     "type": "int",
+     "default": 0,
+     "min": 0,
+     "max": 20
+    },
+    {
+     "name": "start",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 0.95
+    },
+    {
+     "name": "span_w",
+     "type": "int",
+     "default": 1600,
+     "min": 100,
+     "max": 4000
+    },
+    {
+     "name": "angle",
+     "type": "float",
+     "default": 0.0,
+     "min": -180.0,
+     "max": 180.0
+    },
+    {
+     "name": "stems",
+     "type": "ref",
+     "default": "grwl_far_sb19",
+     "kind": "river_stems",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "passage",
+   "params": [
+    {
+     "name": "hands",
+     "type": "refs",
+     "default": [
+      "meander69",
+      "fly_open",
+      "river_belt",
+      "hokusai",
+      "dance_staccato",
+      "mime_roadrunner"
+     ],
+     "kind": "hand",
+     "min_len": 3,
+     "max_len": 8
+    },
+    {
+     "name": "opening",
+     "type": "choice",
+     "default": "free",
+     "choices": [
+      "free",
+      "none"
+     ]
+    },
+    {
+     "name": "free_seed",
+     "type": "int",
+     "default": 3966,
+     "min": 0,
+     "max": 2147483647
+    },
+    {
+     "name": "erratic",
+     "type": "float",
+     "default": 0.35,
+     "min": 0,
+     "max": 1
+    },
+    {
+     "name": "many",
+     "type": "float",
+     "default": 0.35,
+     "min": 0,
+     "max": 1
+    },
+    {
+     "name": "specimen",
+     "type": "float",
+     "default": 0.35,
+     "min": 0,
+     "max": 1
+    },
+    {
+     "name": "section_length",
+     "type": "float",
+     "default": 24.0,
+     "min": 2,
+     "max": 160
+    },
+    {
+     "name": "asym",
+     "type": "float",
+     "default": 0.7,
+     "min": 0,
+     "max": 1
+    },
+    {
+     "name": "aware",
+     "type": "float",
+     "default": 0.8,
+     "min": 0,
+     "max": 1
+    },
+    {
+     "name": "recall",
+     "type": "float",
+     "default": 6.0,
+     "min": 0,
+     "max": 40
+    },
+    {
+     "name": "recall_gap",
+     "type": "float",
+     "default": 150.0,
+     "min": 10,
+     "max": 2000
+    },
+    {
+     "name": "malleable",
+     "type": "float",
+     "default": 0.2,
+     "min": 0,
+     "max": 1
+    },
+    {
+     "name": "R_mm",
+     "type": "float",
+     "default": 100.0,
+     "min": 20,
+     "max": 300
+    },
+    {
+     "name": "rows",
+     "type": "int",
+     "default": 2,
+     "min": 1,
+     "max": 8
+    },
+    {
+     "name": "K",
+     "type": "int",
+     "default": 8,
+     "min": 1,
+     "max": 30
+    },
+    {
+     "name": "chunk",
+     "type": "int",
+     "default": 5,
+     "min": 1,
+     "max": 20
+    },
+    {
+     "name": "step",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.1,
+     "max": 1
+    },
+    {
+     "name": "band",
+     "type": "float",
+     "default": 18.0,
+     "min": 2,
+     "max": 70
+    },
+    {
+     "name": "ahead",
+     "type": "float",
+     "default": 23.0,
+     "min": 3,
+     "max": 80
+    },
+    {
+     "name": "pull",
+     "type": "float",
+     "default": 4.0,
+     "min": 0,
+     "max": 20
+    },
+    {
+     "name": "clear",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.1,
+     "max": 12
+    },
+    {
+     "name": "max_mm",
+     "type": "float",
+     "default": 6500.0,
+     "min": 50,
+     "max": 20000
+    }
+   ]
+  },
+  {
+   "id": "revisit_glyph",
+   "params": [
+    {
+     "name": "trail",
+     "type": "ref",
+     "default": "levitation",
+     "kind": "dance_trail"
+    },
+    {
+     "name": "host",
+     "type": "choice",
+     "default": "head",
+     "choices": [
+      "lhand",
+      "rhand",
+      "lfoot",
+      "rfoot",
+      "head"
+     ]
+    },
+    {
+     "name": "with_",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "others",
+      "lhand",
+      "rhand",
+      "lfoot",
+      "rfoot",
+      "head"
+     ]
+    },
+    {
+     "name": "layout",
+     "type": "choice",
+     "default": "body",
+     "choices": [
+      "body",
+      "rows"
+     ]
+    },
+    {
+     "name": "row_gap",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "t0",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 60.0
+    },
+    {
+     "name": "seconds",
+     "type": "float",
+     "default": 30.0,
+     "min": 1.0,
+     "max": 60.0
+    },
+    {
+     "name": "still",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.01,
+     "max": 0.8
+    },
+    {
+     "name": "min_hold_s",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.05,
+     "max": 5.0
+    },
+    {
+     "name": "merge_s",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "pad_s",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "draw",
+     "type": "choice",
+     "default": "figures",
+     "choices": [
+      "figures",
+      "stops"
+     ]
+    },
+    {
+     "name": "pick",
+     "type": "choice",
+     "default": "path",
+     "choices": [
+      "path",
+      "turning"
+     ]
+    },
+    {
+     "name": "limbs",
+     "type": "choice",
+     "default": "loudest",
+     "choices": [
+      "loudest",
+      "all"
+     ]
+    },
+    {
+     "name": "max_fig_s",
+     "type": "float",
+     "default": 1.6,
+     "min": 0.2,
+     "max": 10.0
+    },
+    {
+     "name": "size",
+     "type": "choice",
+     "default": "fit",
+     "choices": [
+      "true",
+      "fit"
+     ]
+    },
+    {
+     "name": "spread",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.0,
+     "max": 1.5
+    },
+    {
+     "name": "scale",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.02,
+     "max": 3.0
+    },
+    {
+     "name": "fig",
+     "type": "float",
+     "default": 0.07,
+     "min": 0.005,
+     "max": 0.5
+    },
+    {
+     "name": "close",
+     "type": "choice",
+     "default": "excursion",
+     "choices": [
+      "excursion",
+      "carry"
+     ]
+    },
+    {
+     "name": "max_glyphs",
+     "type": "int",
+     "default": 12,
+     "min": 0,
+     "max": 80
+    },
+    {
+     "name": "r_glyph",
+     "type": "float",
+     "default": 1.15,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "slow_mass",
+     "type": "float",
+     "default": 0.6,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "slow_at",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.02,
+     "max": 1.0
+    },
+    {
+     "name": "ramp",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.0,
+     "max": 0.5
+    },
+    {
+     "name": "nib_mm",
+     "type": "float",
+     "default": 0.9,
+     "min": 0.1,
+     "max": 12.0
+    },
+    {
+     "name": "mass_mm",
+     "type": "float",
+     "default": 1.6,
+     "min": 0.2,
+     "max": 30.0
+    },
+    {
+     "name": "nib_deg",
+     "type": "float",
+     "default": 40.0,
+     "min": -90.0,
+     "max": 90.0
+    }
+   ]
+  },
+  {
+   "id": "river_zoom",
+   "params": [
+    {
+     "name": "mode",
+     "type": "choice",
+     "default": "magnify",
+     "choices": [
+      "magnify",
+      "window"
+     ]
+    },
+    {
+     "name": "schedule",
+     "type": "choice",
+     "default": "push",
+     "choices": [
+      "push",
+      "pulses",
+      "drift",
+      "dive",
+      "steps",
+      "ramp_in",
+      "ramp_out",
+      "swell",
+      "breath"
+     ]
+    },
+    {
+     "name": "recur",
+     "type": "int",
+     "default": 3,
+     "min": 1,
+     "max": 8
+    },
+    {
+     "name": "zoom",
+     "type": "float",
+     "default": 24.0,
+     "min": 1.0,
+     "max": 80.0
+    },
+    {
+     "name": "start",
+     "type": "float",
+     "default": 0.05,
+     "min": 0.0,
+     "max": 0.95
+    },
+    {
+     "name": "river",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.02,
+     "max": 1.0
+    },
+    {
+     "name": "pace",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "max_mm",
+     "type": "float",
+     "default": 9000.0,
+     "min": 100.0,
+     "max": 20000.0
+    },
+    {
+     "name": "far_mm_per_km",
+     "type": "float",
+     "default": 0.8,
+     "min": 0.2,
+     "max": 3.0
+    },
+    {
+     "name": "course",
+     "type": "choice",
+     "default": "steer",
+     "choices": [
+      "free",
+      "steer"
+     ]
+    },
+    {
+     "name": "angle",
+     "type": "float",
+     "default": 0.0,
+     "min": -180.0,
+     "max": 180.0
+    },
+    {
+     "name": "smooth_w",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 12.0
+    },
+    {
+     "name": "valley_w",
+     "type": "float",
+     "default": 100.0,
+     "min": 20.0,
+     "max": 400.0
+    },
+    {
+     "name": "turn_mm",
+     "type": "float",
+     "default": 45.0,
+     "min": 10.0,
+     "max": 400.0
+    },
+    {
+     "name": "frames",
+     "type": "int",
+     "default": 5,
+     "min": 2,
+     "max": 12
+    },
+    {
+     "name": "span_w",
+     "type": "float",
+     "default": 1600.0,
+     "min": 100.0,
+     "max": 8000.0
+    },
+    {
+     "name": "pan",
+     "type": "float",
+     "default": 0.0,
+     "min": -1.0,
+     "max": 1.0
+    },
+    {
+     "name": "heading",
+     "type": "choice",
+     "default": "linear",
+     "choices": [
+      "linear",
+      "step"
+     ]
+    },
+    {
+     "name": "tile",
+     "type": "choice",
+     "default": "SB19",
+     "choices": [
+      "SB18",
+      "SB19",
+      "SB20",
+      "SC18",
+      "SC20"
+     ]
+    },
+    {
+     "name": "rank",
+     "type": "int",
+     "default": 0,
+     "min": 0,
+     "max": 20
+    },
+    {
+     "name": "stems",
+     "type": "ref",
+     "default": "grwl_far_sb19",
+     "kind": "river_stems",
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "trail_brood",
+   "params": [
+    {
+     "name": "mother",
+     "type": "ref",
+     "default": "bubble",
+     "kind": "hand"
+    },
+    {
+     "name": "larvae",
+     "type": "ref",
+     "default": "lichtenberg",
+     "kind": "hand"
+    },
+    {
+     "name": "mother_length",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.2,
+     "max": 6.0
+    },
+    {
+     "name": "larva_length",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "count",
+     "type": "int",
+     "default": 14,
+     "min": 1,
+     "max": 60
+    },
+    {
+     "name": "fan",
+     "type": "float",
+     "default": 40.0,
+     "min": 0.0,
+     "max": 85.0
+    },
+    {
+     "name": "straighten",
+     "type": "float",
+     "default": 0.85,
+     "min": 0.0,
+     "max": 1.0
+    }
+   ]
+  },
+  {
+   "id": "trail_sheet",
+   "params": [
+    {
+     "name": "hand",
+     "type": "ref",
+     "default": "lichtenberg",
+     "kind": "hand"
+    },
+    {
+     "name": "relations",
+     "type": "choice",
+     "default": "learned",
+     "choices": [
+      "learned",
+      "tree"
+     ]
+    },
+    {
+     "name": "lines",
+     "type": "int",
+     "default": 0,
+     "min": 0,
+     "max": 80
+    },
+    {
+     "name": "ink",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.2,
+     "max": 4.0
+    }
+   ]
+  }
+ ],
+ "modulator": [
+  {
+   "id": "annotate",
+   "params": [
+    {
+     "name": "chart",
+     "type": "choice",
+     "default": "kappa",
+     "choices": [
+      "kappa",
+      "route",
+      "tempo",
+      "phase",
+      "atlas",
+      "ledger"
+     ]
+    },
+    {
+     "name": "rows",
+     "type": "int",
+     "default": 4,
+     "min": 1,
+     "max": 12
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 2.2,
+     "min": 0.8,
+     "max": 8.0
+    },
+    {
+     "name": "drawn_by",
+     "type": "ref",
+     "default": null,
+     "kind": "hand",
+     "optional": true
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "keep",
+     "type": "float",
+     "default": 0.006,
+     "min": 0.001,
+     "max": 0.2
+    },
+    {
+     "name": "layout",
+     "type": "choice",
+     "default": "below",
+     "choices": [
+      "below",
+      "right",
+      "shadow"
+     ]
+    },
+    {
+     "name": "split",
+     "type": "float",
+     "default": 0.36,
+     "min": 0.1,
+     "max": 0.8
+    },
+    {
+     "name": "gap",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.0,
+     "max": 30.0
+    },
+    {
+     "name": "gain",
+     "type": "float",
+     "default": 5.0,
+     "min": 0.0,
+     "max": 60.0
+    }
+   ]
+  },
+  {
+   "id": "constant",
+   "params": [
+    {
+     "name": "r",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 2.0,
+     "optional": true
+    },
+    {
+     "name": "phi",
+     "type": "float",
+     "default": null,
+     "min": -90.0,
+     "max": 90.0,
+     "optional": true
+    },
+    {
+     "name": "W",
+     "type": "float",
+     "default": null,
+     "min": 0.1,
+     "max": 30.0,
+     "optional": true
+    },
+    {
+     "name": "M",
+     "type": "float",
+     "default": null,
+     "min": 0.5,
+     "max": 60.0,
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "field",
+   "params": [
+    {
+     "name": "preset",
+     "type": "choice",
+     "default": "noise",
+     "choices": [
+      "noise",
+      "axis",
+      "bands",
+      "radial",
+      "margins"
+     ]
+    },
+    {
+     "name": "scale",
+     "type": "float",
+     "default": 0.13,
+     "min": 0.02,
+     "max": 0.6
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "smooth",
+     "type": "float",
+     "default": null,
+     "min": 0.0,
+     "max": 50.0,
+     "optional": true
+    },
+    {
+     "name": "seed_offset",
+     "type": "int",
+     "default": 0,
+     "min": 0,
+     "max": 1000000
+    }
+   ]
+  },
+  {
+   "id": "handover",
+   "params": [
+    {
+     "name": "a",
+     "type": "choice",
+     "default": "ruler",
+     "choices": [
+      "compass",
+      "ruler",
+      "stair",
+      "koch",
+      "lsys",
+      "codebook"
+     ]
+    },
+    {
+     "name": "b",
+     "type": "choice",
+     "default": "compass",
+     "choices": [
+      "compass",
+      "ruler",
+      "stair",
+      "koch",
+      "lsys",
+      "codebook",
+      "none"
+     ]
+    },
+    {
+     "name": "share",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.0,
+     "max": 0.95
+    },
+    {
+     "name": "stretch",
+     "type": "float",
+     "default": 30.0,
+     "min": 2.0,
+     "max": 400.0
+    },
+    {
+     "name": "at",
+     "type": "choice",
+     "default": "seams",
+     "choices": [
+      "seams",
+      "even",
+      "random",
+      "straight"
+     ]
+    },
+    {
+     "name": "unit",
+     "type": "float",
+     "default": 3.0,
+     "min": 0.3,
+     "max": 40.0
+    },
+    {
+     "name": "k",
+     "type": "int",
+     "default": 5,
+     "min": 2,
+     "max": 16
+    },
+    {
+     "name": "angle",
+     "type": "float",
+     "default": 72.0,
+     "min": 5.0,
+     "max": 175.0
+    },
+    {
+     "name": "rules",
+     "type": "str",
+     "default": "L=LSR,R=RRS,S=SL"
+    },
+    {
+     "name": "depth",
+     "type": "int",
+     "default": 2,
+     "min": 0,
+     "max": 4
+    },
+    {
+     "name": "overshoot",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 1.5
+    }
+   ]
+  },
+  {
+   "id": "lcorp_aware",
+   "params": [
+    {
+     "name": "mode",
+     "type": "choice",
+     "default": "depth",
+     "choices": [
+      "depth",
+      "sympathy",
+      "both"
+     ]
+    },
+    {
+     "name": "gap",
+     "type": "float",
+     "default": 0.9,
+     "min": 0.1,
+     "max": 6.0
+    },
+    {
+     "name": "reach",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.5,
+     "max": 20.0
+    },
+    {
+     "name": "gain",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "minsep",
+     "type": "float",
+     "default": 10.0,
+     "min": 1.0,
+     "max": 100.0
+    }
+   ]
+  },
+  {
+   "id": "lcorp_style",
+   "params": [
+    {
+     "name": "source",
+     "type": "choice",
+     "default": "hand",
+     "choices": [
+      "hand",
+      "river"
+     ]
+    },
+    {
+     "name": "hand",
+     "type": "ref",
+     "default": "hokusai",
+     "kind": "hand"
+    },
+    {
+     "name": "split_mm",
+     "type": "float",
+     "default": 12.0,
+     "min": 1.0,
+     "max": 200.0
+    },
+    {
+     "name": "style_turn_mm",
+     "type": "float",
+     "default": 2.5,
+     "min": 0.2,
+     "max": 50.0
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "lod_mm",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.0,
+     "max": 5.0
+    }
+   ]
+  },
+  {
+   "id": "lcorp_zoom_mod",
+   "params": [
+    {
+     "name": "schedule",
+     "type": "choice",
+     "default": "push",
+     "choices": [
+      "push",
+      "pulses",
+      "drift",
+      "dive",
+      "steps",
+      "ramp_in",
+      "ramp_out",
+      "swell",
+      "breath"
+     ]
+    },
+    {
+     "name": "recur",
+     "type": "int",
+     "default": 2,
+     "min": 1,
+     "max": 8
+    },
+    {
+     "name": "zoom",
+     "type": "float",
+     "default": 12.0,
+     "min": 1.0,
+     "max": 64.0
+    },
+    {
+     "name": "pace",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "far_turn_mm",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.2,
+     "max": 20.0
+    },
+    {
+     "name": "lod",
+     "type": "float",
+     "default": 0.8,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "reveal",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "valley",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 400.0
+    },
+    {
+     "name": "min_mm",
+     "type": "float",
+     "default": 20.0,
+     "min": 0.0,
+     "max": 1000.0
+    }
+   ]
+  },
+  {
+   "id": "measure_answer",
+   "params": [
+    {
+     "name": "hand",
+     "type": "ref",
+     "default": "lichtenberg",
+     "kind": "hand"
+    },
+    {
+     "name": "where",
+     "type": "choice",
+     "default": "silence",
+     "choices": [
+      "silence",
+      "echo"
+     ]
+    },
+    {
+     "name": "spine",
+     "type": "float",
+     "default": 0.03,
+     "min": 0.002,
+     "max": 0.2
+    },
+    {
+     "name": "offset",
+     "type": "float",
+     "default": 3.0,
+     "min": -40.0,
+     "max": 40.0
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 2.2,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "listen",
+     "type": "float",
+     "default": 0.08,
+     "min": 0.005,
+     "max": 0.5
+    },
+    {
+     "name": "contrast",
+     "type": "float",
+     "default": 1.6,
+     "min": 0.3,
+     "max": 6.0
+    },
+    {
+     "name": "quiet",
+     "type": "choice",
+     "default": "spine",
+     "choices": [
+      "spine",
+      "lift"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "measure_atlas",
+   "params": [
+    {
+     "name": "order",
+     "type": "choice",
+     "default": "turning",
+     "choices": [
+      "turning",
+      "time",
+      "hand",
+      "length",
+      "sign"
+     ]
+    },
+    {
+     "name": "layout",
+     "type": "choice",
+     "default": "grid",
+     "choices": [
+      "grid",
+      "frieze",
+      "exploded"
+     ]
+    },
+    {
+     "name": "cells",
+     "type": "int",
+     "default": 30,
+     "min": 2,
+     "max": 120
+    },
+    {
+     "name": "grain",
+     "type": "float",
+     "default": 0.012,
+     "min": 0.002,
+     "max": 0.06
+    },
+    {
+     "name": "rows",
+     "type": "int",
+     "default": 3,
+     "min": 1,
+     "max": 20
+    },
+    {
+     "name": "explode",
+     "type": "float",
+     "default": 0.45,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "numbers",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "degrees",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.8,
+     "max": 8.0
+    },
+    {
+     "name": "keep_drawing",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "name": "drawn_by",
+     "type": "ref",
+     "default": null,
+     "kind": "hand",
+     "optional": true
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "keep",
+     "type": "float",
+     "default": 0.006,
+     "min": 0.001,
+     "max": 0.2
+    }
+   ]
+  },
+  {
+   "id": "measure_next",
+   "params": [
+    {
+     "name": "cut",
+     "type": "choice",
+     "default": "turning",
+     "choices": [
+      "turning",
+      "inflection",
+      "pause",
+      "hand",
+      "crossing",
+      "loops",
+      "approach"
+     ]
+    },
+    {
+     "name": "grain",
+     "type": "float",
+     "default": 0.012,
+     "min": 0.002,
+     "max": 0.08
+    },
+    {
+     "name": "plate",
+     "type": "choice",
+     "default": "grid",
+     "choices": [
+      "grid",
+      "frieze",
+      "exploded",
+      "taxonomy"
+     ]
+    },
+    {
+     "name": "order",
+     "type": "choice",
+     "default": "time",
+     "choices": [
+      "turning",
+      "time",
+      "hand",
+      "length",
+      "sign"
+     ]
+    },
+    {
+     "name": "norm",
+     "type": "choice",
+     "default": "chord",
+     "choices": [
+      "chord",
+      "axis",
+      "size",
+      "axis+size"
+     ]
+    },
+    {
+     "name": "cells",
+     "type": "int",
+     "default": 24,
+     "min": 2,
+     "max": 120
+    },
+    {
+     "name": "families",
+     "type": "int",
+     "default": 5,
+     "min": 2,
+     "max": 10
+    },
+    {
+     "name": "group",
+     "type": "choice",
+     "default": "shape",
+     "choices": [
+      "shape",
+      "hand"
+     ]
+    },
+    {
+     "name": "trace",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "name": "hist",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "length",
+      "turning",
+      "strip"
+     ]
+    },
+    {
+     "name": "hist_style",
+     "type": "choice",
+     "default": "steps",
+     "choices": [
+      "steps",
+      "tally"
+     ]
+    },
+    {
+     "name": "page",
+     "type": "choice",
+     "default": "diptych",
+     "choices": [
+      "diptych",
+      "margin",
+      "triptych"
+     ]
+    },
+    {
+     "name": "split",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.15,
+     "max": 0.8
+    },
+    {
+     "name": "rechain",
+     "type": "choice",
+     "default": "sign",
+     "choices": [
+      "time",
+      "turning",
+      "length",
+      "sign",
+      "match",
+      "reverse",
+      "family",
+      "shuffle"
+     ]
+    },
+    {
+     "name": "mirror",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "name": "blend",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 10.0
+    },
+    {
+     "name": "shadow",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "turns",
+      "left"
+     ]
+    },
+    {
+     "name": "shadow_gain",
+     "type": "float",
+     "default": 5.0,
+     "min": 0.0,
+     "max": 30.0
+    },
+    {
+     "name": "degrees",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "explode",
+     "type": "float",
+     "default": 0.6,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "cap",
+     "type": "float",
+     "default": 2.5,
+     "min": 0.0,
+     "max": 20.0
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.8,
+     "max": 8.0
+    },
+    {
+     "name": "index_h",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "avoid",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "numbers",
+     "type": "choice",
+     "default": "all",
+     "choices": [
+      "all",
+      "drawing",
+      "rechain",
+      "none"
+     ]
+    },
+    {
+     "name": "drawn_by",
+     "type": "ref",
+     "default": null,
+     "kind": "hand",
+     "optional": true
+    },
+    {
+     "name": "straight",
+     "type": "choice",
+     "default": "rules+labels",
+     "choices": [
+      "rules+labels",
+      "labels",
+      "rules+labels+specimens",
+      "none"
+     ]
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "keep",
+     "type": "float",
+     "default": 0.006,
+     "min": 0.001,
+     "max": 0.2
+    }
+   ]
+  },
+  {
+   "id": "measure_next_rechain",
+   "params": [
+    {
+     "name": "cut",
+     "type": "choice",
+     "default": "inflection",
+     "choices": [
+      "turning",
+      "inflection",
+      "pause",
+      "hand",
+      "crossing",
+      "loops",
+      "approach"
+     ]
+    },
+    {
+     "name": "grain",
+     "type": "float",
+     "default": 0.012,
+     "min": 0.002,
+     "max": 0.08
+    },
+    {
+     "name": "order",
+     "type": "choice",
+     "default": "sign",
+     "choices": [
+      "time",
+      "turning",
+      "length",
+      "sign",
+      "match",
+      "reverse",
+      "family",
+      "shuffle"
+     ]
+    },
+    {
+     "name": "rotate",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "mirror",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "name": "blend",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 10.0
+    }
+   ]
+  },
+  {
+   "id": "measure_next_rehand",
+   "params": [
+    {
+     "name": "hands",
+     "type": "refs",
+     "default": [
+      "matisse",
+      "lichtenberg",
+      "shikasta"
+     ],
+     "kind": "hand",
+     "min_len": 1,
+     "max_len": 6
+    },
+    {
+     "name": "cut",
+     "type": "choice",
+     "default": "inflection",
+     "choices": [
+      "turning",
+      "inflection",
+      "pause",
+      "hand",
+      "crossing",
+      "loops",
+      "approach"
+     ]
+    },
+    {
+     "name": "grain",
+     "type": "float",
+     "default": 0.02,
+     "min": 0.002,
+     "max": 0.08
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "keep",
+     "type": "float",
+     "default": 0.02,
+     "min": 0.001,
+     "max": 0.2
+    },
+    {
+     "name": "blend",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.0,
+     "max": 10.0
+    }
+   ]
+  },
+  {
+   "id": "measure_pair",
+   "params": [
+    {
+     "name": "chart",
+     "type": "choice",
+     "default": "kappa",
+     "choices": [
+      "kappa",
+      "route",
+      "phase",
+      "atlas",
+      "ledger"
+     ]
+    },
+    {
+     "name": "layout",
+     "type": "choice",
+     "default": "diptych",
+     "choices": [
+      "margin",
+      "diptych",
+      "under",
+      "wrap"
+     ]
+    },
+    {
+     "name": "split",
+     "type": "float",
+     "default": 0.42,
+     "min": 0.1,
+     "max": 0.8
+    },
+    {
+     "name": "index",
+     "type": "int",
+     "default": 9,
+     "min": 0,
+     "max": 40
+    },
+    {
+     "name": "index_by",
+     "type": "choice",
+     "default": "peaks",
+     "choices": [
+      "even",
+      "seams",
+      "peaks"
+     ]
+    },
+    {
+     "name": "rows",
+     "type": "int",
+     "default": 5,
+     "min": 1,
+     "max": 12
+    },
+    {
+     "name": "cells",
+     "type": "int",
+     "default": 24,
+     "min": 4,
+     "max": 80
+    },
+    {
+     "name": "order",
+     "type": "choice",
+     "default": "time",
+     "choices": [
+      "turning",
+      "time",
+      "hand",
+      "length",
+      "sign"
+     ]
+    },
+    {
+     "name": "label_h",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.8,
+     "max": 8.0
+    },
+    {
+     "name": "index_h",
+     "type": "float",
+     "default": 1.6,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "drawn_by",
+     "type": "ref",
+     "default": null,
+     "kind": "hand",
+     "optional": true
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "keep",
+     "type": "float",
+     "default": 0.006,
+     "min": 0.001,
+     "max": 0.2
+    },
+    {
+     "name": "straight",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "rules",
+      "text",
+      "rules+text",
+      "frame",
+      "frame+text"
+     ]
+    },
+    {
+     "name": "straight_share",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 1.0
+    }
+   ]
+  },
+  {
+   "id": "measure_shadow",
+   "params": [
+    {
+     "name": "law",
+     "type": "choice",
+     "default": "kappa",
+     "choices": [
+      "kappa",
+      "speed",
+      "regime",
+      "voice",
+      "time"
+     ]
+    },
+    {
+     "name": "side",
+     "type": "choice",
+     "default": "left",
+     "choices": [
+      "left",
+      "right",
+      "turns",
+      "outer"
+     ]
+    },
+    {
+     "name": "gap",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.0,
+     "max": 30.0
+    },
+    {
+     "name": "gain",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.0,
+     "max": 60.0
+    },
+    {
+     "name": "merge",
+     "type": "choice",
+     "default": "union",
+     "choices": [
+      "none",
+      "union"
+     ]
+    },
+    {
+     "name": "shape",
+     "type": "choice",
+     "default": "beads",
+     "choices": [
+      "beads",
+      "strip"
+     ]
+    },
+    {
+     "name": "close",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 10.0
+    },
+    {
+     "name": "keep_drawing",
+     "type": "bool",
+     "default": false
+    }
+   ]
+  },
+  {
+   "id": "own_tempo",
+   "params": [
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "still",
+     "type": "float",
+     "default": 0.12,
+     "min": 0.01,
+     "max": 0.6
+    },
+    {
+     "name": "nib",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "norm",
+     "type": "choice",
+     "default": "self",
+     "choices": [
+      "self",
+      "absolute"
+     ]
+    },
+    {
+     "name": "v_ref",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.05,
+     "max": 20.0
+    },
+    {
+     "name": "a_ref",
+     "type": "float",
+     "default": 8.0,
+     "min": 0.1,
+     "max": 200.0
+    },
+    {
+     "name": "beads",
+     "type": "choice",
+     "default": "pauses",
+     "choices": [
+      "pauses",
+      "dwell"
+     ]
+    },
+    {
+     "name": "min_pause_s",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "merge_s",
+     "type": "float",
+     "default": 0.6,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "bead_mm",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.0,
+     "max": 10.0
+    },
+    {
+     "name": "mass_width",
+     "type": "float",
+     "default": 3.0,
+     "min": 0.5,
+     "max": 30.0
+    }
+   ]
+  },
+  {
+   "id": "prosody",
+   "params": [
+    {
+     "name": "rhythm",
+     "type": "choice",
+     "default": "event",
+     "choices": [
+      "event",
+      "regular",
+      "syncopated",
+      "phrase"
+     ]
+    },
+    {
+     "name": "listen",
+     "type": "str",
+     "default": "switch,corner,kappa,inflection,token,tempo"
+    },
+    {
+     "name": "contrast",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "density",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.05,
+     "max": 10.0
+    },
+    {
+     "name": "gap",
+     "type": "float",
+     "default": 20.0,
+     "min": 0.0,
+     "max": 500.0
+    },
+    {
+     "name": "unit",
+     "type": "choice",
+     "default": "pulse",
+     "choices": [
+      "pulse",
+      "segment"
+     ]
+    },
+    {
+     "name": "span",
+     "type": "float",
+     "default": 5.0,
+     "min": 0.5,
+     "max": 60.0
+    },
+    {
+     "name": "lead",
+     "type": "float",
+     "default": 0.0,
+     "min": -60.0,
+     "max": 60.0
+    },
+    {
+     "name": "primary",
+     "type": "float",
+     "default": 0.34,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "quiet",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.05,
+     "max": 1.0
+    },
+    {
+     "name": "metre",
+     "type": "int",
+     "default": 2,
+     "min": 1,
+     "max": 7
+    },
+    {
+     "name": "phrase_min",
+     "type": "float",
+     "default": 120.0,
+     "min": 5.0,
+     "max": 1000.0
+    },
+    {
+     "name": "r_max",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "W",
+     "type": "float",
+     "default": 2.5,
+     "min": 0.1,
+     "max": 30.0
+    },
+    {
+     "name": "M",
+     "type": "float",
+     "default": 7.0,
+     "min": 0.5,
+     "max": 60.0
+    }
+   ]
+  },
+  {
+   "id": "revisit_notate",
+   "params": [
+    {
+     "name": "code",
+     "type": "str",
+     "default": "hold=knot,reverse=comma,launch=comb,meet=body,end=hook"
+    },
+    {
+     "name": "size_mm",
+     "type": "float",
+     "default": 2.2,
+     "min": 0.3,
+     "max": 20.0
+    },
+    {
+     "name": "still",
+     "type": "float",
+     "default": 0.12,
+     "min": 0.01,
+     "max": 0.6
+    },
+    {
+     "name": "min_hold_s",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "reverse_deg",
+     "type": "float",
+     "default": 125.0,
+     "min": 45.0,
+     "max": 180.0
+    },
+    {
+     "name": "launch_q",
+     "type": "float",
+     "default": 0.9,
+     "min": 0.5,
+     "max": 0.995
+    },
+    {
+     "name": "meet_mm",
+     "type": "float",
+     "default": 2.5,
+     "min": 0.0,
+     "max": 20.0
+    },
+    {
+     "name": "meet_s",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.0,
+     "max": 10.0
+    },
+    {
+     "name": "gap_mm",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.0,
+     "max": 60.0
+    },
+    {
+     "name": "source",
+     "type": "choice",
+     "default": "detect",
+     "choices": [
+      "detect",
+      "stops"
+     ]
+    },
+    {
+     "name": "max_per_line",
+     "type": "int",
+     "default": 6,
+     "min": 0,
+     "max": 60
+    }
+   ]
+  },
+  {
+   "id": "timing",
+   "params": [
+    {
+     "name": "tempo",
+     "type": "ref",
+     "default": "staccato",
+     "kind": "tempo"
+    },
+    {
+     "name": "amount",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "wrist_nib",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "mass_width",
+     "type": "float",
+     "default": 9.0,
+     "min": 1.0,
+     "max": 30.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.1,
+     "max": 2.0
+    },
+    {
+     "name": "jitter_gain",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 4.0
+    },
+    {
+     "name": "q_mass",
+     "type": "float",
+     "default": 6.0,
+     "min": 1.5,
+     "max": 30.0
+    }
+   ]
+  },
+  {
+   "id": "wire",
+   "params": []
+  }
+ ],
+ "renderer": [
+  {
+   "id": "arch_ink",
+   "params": [
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "nib_style",
+     "type": "choice",
+     "default": "e",
+     "choices": [
+      "a",
+      "b",
+      "b+",
+      "c",
+      "e",
+      "c+e"
+     ]
+    },
+    {
+     "name": "swell_line",
+     "type": "choice",
+     "default": "wire",
+     "choices": [
+      "wire",
+      "outside"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "coil",
+   "params": [
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "thr",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.0,
+     "max": 0.99
+    },
+    {
+     "name": "rings",
+     "type": "int",
+     "default": 5,
+     "min": 1,
+     "max": 60
+    },
+    {
+     "name": "gamma",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.2,
+     "max": 4.0
+    },
+    {
+     "name": "spacing",
+     "type": "float",
+     "default": 0.6,
+     "min": 0.1,
+     "max": 10.0
+    },
+    {
+     "name": "jitter",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "shape",
+     "type": "choice",
+     "default": "spiral",
+     "choices": [
+      "spiral",
+      "rings"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dev_beads",
+   "params": [
+    {
+     "name": "shape",
+     "type": "choice",
+     "default": "gather",
+     "choices": [
+      "string",
+      "gather",
+      "pool",
+      "cluster",
+      "knot"
+     ]
+    },
+    {
+     "name": "at",
+     "type": "choice",
+     "default": "peak",
+     "choices": [
+      "event",
+      "peak",
+      "end",
+      "low"
+     ]
+    },
+    {
+     "name": "line",
+     "type": "choice",
+     "default": "wire",
+     "choices": [
+      "wire",
+      "nib",
+      "none"
+     ]
+    },
+    {
+     "name": "nib_style",
+     "type": "choice",
+     "default": "e",
+     "choices": [
+      "a",
+      "b+",
+      "c",
+      "e",
+      "c+e"
+     ]
+    },
+    {
+     "name": "nib_cap",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "thr",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.0,
+     "max": 0.99
+    },
+    {
+     "name": "size",
+     "type": "float",
+     "default": 7.0,
+     "min": 0.5,
+     "max": 30.0
+    },
+    {
+     "name": "length_gain",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "spacing",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.6,
+     "max": 6.0
+    },
+    {
+     "name": "pitch",
+     "type": "float",
+     "default": 0.85,
+     "min": 0.4,
+     "max": 4.0
+    },
+    {
+     "name": "wobble",
+     "type": "float",
+     "default": 0.06,
+     "min": 0.0,
+     "max": 0.4
+    },
+    {
+     "name": "loops",
+     "type": "int",
+     "default": 4,
+     "min": 1,
+     "max": 12
+    }
+   ]
+  },
+  {
+   "id": "lcorp_ink",
+   "params": [
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "by",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "voice",
+      "part"
+     ]
+    },
+    {
+     "name": "inks",
+     "type": "str",
+     "default": "black,blue,red,green"
+    },
+    {
+     "name": "min_run",
+     "type": "float",
+     "default": 3.0,
+     "min": 0.0,
+     "max": 50.0
+    }
+   ]
+  },
+  {
+   "id": "measure_wire",
+   "params": [
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "chart_pen",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.05,
+     "max": 3.0
+    }
+   ]
+  },
+  {
+   "id": "nib",
+   "params": [
+    {
+     "name": "style",
+     "type": "choice",
+     "default": "e",
+     "choices": [
+      "a",
+      "b",
+      "b+",
+      "c",
+      "e",
+      "c+e",
+      "b++c+e"
+     ]
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 3.0
+    }
+   ]
+  },
+  {
+   "id": "oehlen_found_ink",
+   "params": [
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 3.0
+    }
+   ]
+  },
+  {
+   "id": "restate",
+   "params": [
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "thr",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.0,
+     "max": 0.99
+    },
+    {
+     "name": "copies",
+     "type": "int",
+     "default": 6,
+     "min": 1,
+     "max": 80
+    },
+    {
+     "name": "gamma",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.2,
+     "max": 4.0
+    },
+    {
+     "name": "drift",
+     "type": "float",
+     "default": 0.7,
+     "min": 0.0,
+     "max": 10.0
+    },
+    {
+     "name": "slide",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.0,
+     "max": 20.0
+    },
+    {
+     "name": "turn",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.0,
+     "max": 30.0
+    },
+    {
+     "name": "wobble",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "trim",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.0,
+     "max": 30.0
+    },
+    {
+     "name": "bound",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "hull",
+      "contour"
+     ]
+    },
+    {
+     "name": "bound_gap",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.0,
+     "max": 20.0
+    }
+   ]
+  },
+  {
+   "id": "revisit_nib",
+   "params": [
+    {
+     "name": "style",
+     "type": "choice",
+     "default": "c+e",
+     "choices": [
+      "a",
+      "b",
+      "b+",
+      "c",
+      "e",
+      "c+e",
+      "b++c+e"
+     ]
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "inks",
+     "type": "str",
+     "default": "black"
+    }
+   ]
+  },
+  {
+   "id": "revisit_signs",
+   "params": [
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "nib_deg",
+     "type": "float",
+     "default": 55.0,
+     "min": -90.0,
+     "max": 90.0
+    },
+    {
+     "name": "nib_mm",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.1,
+     "max": 12.0,
+     "optional": true
+    },
+    {
+     "name": "inks",
+     "type": "str",
+     "default": "black"
+    }
+   ]
+  },
+  {
+   "id": "rzoom_ink",
+   "params": [
+    {
+     "name": "pens",
+     "type": "floats",
+     "default": [
+      0.25,
+      0.4,
+      0.6
+     ]
+    },
+    {
+     "name": "inks",
+     "type": "str",
+     "default": "black"
+    },
+    {
+     "name": "min_run",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.0,
+     "max": 100.0
+    }
+   ]
+  },
+  {
+   "id": "swell",
+   "params": [
+    {
+     "name": "profile",
+     "type": "choice",
+     "default": "drop",
+     "choices": [
+      "bell",
+      "lens",
+      "drop",
+      "press",
+      "turn",
+      "momentum",
+      "sag",
+      "necklace"
+     ]
+    },
+    {
+     "name": "at",
+     "type": "choice",
+     "default": "peak",
+     "choices": [
+      "peak",
+      "event",
+      "end",
+      "centre"
+     ]
+    },
+    {
+     "name": "line",
+     "type": "choice",
+     "default": "wire",
+     "choices": [
+      "wire",
+      "none",
+      "outside"
+     ]
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "thr",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.0,
+     "max": 0.99
+    },
+    {
+     "name": "size",
+     "type": "float",
+     "default": 7.0,
+     "min": 0.5,
+     "max": 40.0
+    },
+    {
+     "name": "length_gain",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "length",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.2,
+     "max": 6.0
+    },
+    {
+     "name": "k_head",
+     "type": "float",
+     "default": 0.75,
+     "min": 0.05,
+     "max": 0.98
+    },
+    {
+     "name": "tail",
+     "type": "float",
+     "default": 18.0,
+     "min": 0.0,
+     "max": 120.0
+    },
+    {
+     "name": "tail_w",
+     "type": "float",
+     "default": 1.6,
+     "min": 0.1,
+     "max": 6.0
+    },
+    {
+     "name": "carry",
+     "type": "float",
+     "default": 0.45,
+     "min": 0.0,
+     "max": 1.5
+    },
+    {
+     "name": "sag",
+     "type": "float",
+     "default": 0.7,
+     "min": 0.0,
+     "max": 1.5
+    },
+    {
+     "name": "lobes",
+     "type": "int",
+     "default": 3,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "name": "pitch",
+     "type": "float",
+     "default": 0.85,
+     "min": 0.4,
+     "max": 4.0
+    },
+    {
+     "name": "dots",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "count",
+      "turns"
+     ]
+    },
+    {
+     "name": "dot_shape",
+     "type": "choice",
+     "default": "disc",
+     "choices": [
+      "disc",
+      "ring",
+      "comma",
+      "wound"
+     ]
+    },
+    {
+     "name": "dot_size",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.5,
+     "max": 30.0
+    },
+    {
+     "name": "dot_gap",
+     "type": "float",
+     "default": 24.0,
+     "min": 0.0,
+     "max": 500.0
+    },
+    {
+     "name": "dot_scale",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.5,
+     "max": 60.0
+    }
+   ]
+  },
+  {
+   "id": "swell_dots",
+   "params": [
+    {
+     "name": "rule",
+     "type": "choice",
+     "default": "inflection",
+     "choices": [
+      "inflection",
+      "turns",
+      "beat",
+      "count",
+      "decel",
+      "fullstop",
+      "pauses"
+     ]
+    },
+    {
+     "name": "sizes",
+     "type": "str",
+     "default": ""
+    },
+    {
+     "name": "shape_L",
+     "type": "choice",
+     "default": "disc",
+     "choices": [
+      "disc",
+      "ring",
+      "split",
+      "comma",
+      "wound"
+     ]
+    },
+    {
+     "name": "shape_s",
+     "type": "choice",
+     "default": "disc",
+     "choices": [
+      "disc",
+      "ring",
+      "split",
+      "comma",
+      "wound"
+     ]
+    },
+    {
+     "name": "line",
+     "type": "choice",
+     "default": "wire",
+     "choices": [
+      "wire",
+      "none",
+      "swell"
+     ]
+    },
+    {
+     "name": "swell_profile",
+     "type": "choice",
+     "default": "drop",
+     "choices": [
+      "bell",
+      "lens",
+      "drop",
+      "press",
+      "turn",
+      "momentum",
+      "sag",
+      "necklace"
+     ]
+    },
+    {
+     "name": "swell_size",
+     "type": "float",
+     "default": 9.0,
+     "min": 0.5,
+     "max": 40.0
+    },
+    {
+     "name": "swell_line",
+     "type": "choice",
+     "default": "through",
+     "choices": [
+      "through",
+      "outside"
+     ]
+    },
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "size",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.5,
+     "max": 30.0
+    },
+    {
+     "name": "medium",
+     "type": "float",
+     "default": 0.68,
+     "min": 0.1,
+     "max": 1.0
+    },
+    {
+     "name": "small",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 1.0
+    },
+    {
+     "name": "gap",
+     "type": "float",
+     "default": 18.0,
+     "min": 0.0,
+     "max": 500.0
+    },
+    {
+     "name": "scale",
+     "type": "float",
+     "default": 5.0,
+     "min": 0.5,
+     "max": 60.0
+    },
+    {
+     "name": "period",
+     "type": "float",
+     "default": 16.0,
+     "min": 2.0,
+     "max": 400.0
+    },
+    {
+     "name": "phrase",
+     "type": "float",
+     "default": 70.0,
+     "min": 10.0,
+     "max": 1000.0
+    },
+    {
+     "name": "space",
+     "type": "float",
+     "default": 7.0,
+     "min": 0.0,
+     "max": 60.0
+    },
+    {
+     "name": "decel_n",
+     "type": "int",
+     "default": 6,
+     "min": 2,
+     "max": 14
+    },
+    {
+     "name": "decel_q",
+     "type": "float",
+     "default": 0.68,
+     "min": 0.2,
+     "max": 1.0
+    },
+    {
+     "name": "thr",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.0,
+     "max": 0.99
+    },
+    {
+     "name": "hole",
+     "type": "float",
+     "default": 0.45,
+     "min": 0.1,
+     "max": 0.85
+    },
+    {
+     "name": "pitch",
+     "type": "float",
+     "default": 0.85,
+     "min": 0.4,
+     "max": 4.0
+    },
+    {
+     "name": "wobble",
+     "type": "float",
+     "default": 0.05,
+     "min": 0.0,
+     "max": 0.4
+    }
+   ]
+  },
+  {
+   "id": "trail_gallery",
+   "params": [
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "w0",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 20.0
+    },
+    {
+     "name": "w1",
+     "type": "float",
+     "default": 3.2,
+     "min": 0.1,
+     "max": 30.0
+    },
+    {
+     "name": "grow",
+     "type": "float",
+     "default": 1.6,
+     "min": 0.3,
+     "max": 5.0
+    },
+    {
+     "name": "chamber",
+     "type": "float",
+     "default": 2.2,
+     "min": 0.0,
+     "max": 6.0
+    },
+    {
+     "name": "ramp",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.2,
+     "max": 6.0
+    },
+    {
+     "name": "fill",
+     "type": "choice",
+     "default": "chamber",
+     "choices": [
+      "chamber",
+      "none",
+      "late"
+     ]
+    },
+    {
+     "name": "solid_from",
+     "type": "float",
+     "default": 0.85,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "frass",
+     "type": "choice",
+     "default": "line",
+     "choices": [
+      "line",
+      "wander",
+      "none"
+     ]
+    },
+    {
+     "name": "mother_w",
+     "type": "float",
+     "default": 1.2,
+     "min": 0.1,
+     "max": 20.0
+    },
+    {
+     "name": "pitch",
+     "type": "float",
+     "default": 0.85,
+     "min": 0.4,
+     "max": 4.0
+    }
+   ]
+  },
+  {
+   "id": "wire",
+   "params": [
+    {
+     "name": "pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 3.0
+    }
+   ]
+  }
+ ],
+ "arranger": [
+  {
+   "id": "arch",
+   "params": [
+    {
+     "name": "families",
+     "type": "str",
+     "default": "danced,swell,flicker,passer"
+    },
+    {
+     "name": "density",
+     "type": "float",
+     "default": -1.0,
+     "min": -1.0,
+     "max": 1.0
+    },
+    {
+     "name": "pens",
+     "type": "int",
+     "default": 0,
+     "min": 0,
+     "max": 5
+    },
+    {
+     "name": "mode",
+     "type": "choice",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "registers",
+      "lines",
+      "mono",
+      "inverted",
+      "pair"
+     ]
+    },
+    {
+     "name": "duet",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "acts",
+     "type": "str",
+     "default": "container,counter"
+    }
+   ]
+  },
+  {
+   "id": "call_response",
+   "params": [
+    {
+     "name": "listen_by",
+     "type": "choice",
+     "default": "time",
+     "choices": [
+      "time",
+      "space"
+     ]
+    },
+    {
+     "name": "radius",
+     "type": "float",
+     "default": 15.0,
+     "min": 0.5,
+     "max": 200.0
+    },
+    {
+     "name": "answer",
+     "type": "float",
+     "default": 0.8,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "delay",
+     "type": "float",
+     "default": 0.05,
+     "min": 0.0,
+     "max": 0.5
+    },
+    {
+     "name": "window",
+     "type": "float",
+     "default": 0.012,
+     "min": 0.0,
+     "max": 0.2
+    },
+    {
+     "name": "layout",
+     "type": "choice",
+     "default": "single",
+     "choices": [
+      "single",
+      "rows"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "ccolour",
+   "params": [
+    {
+     "name": "density",
+     "type": "float",
+     "default": -1.0,
+     "min": -1.0,
+     "max": 1.0
+    },
+    {
+     "name": "pens",
+     "type": "int",
+     "default": 0,
+     "min": 0,
+     "max": 5
+    },
+    {
+     "name": "mode",
+     "type": "choice",
+     "default": "auto",
+     "choices": [
+      "auto",
+      "registers",
+      "lines",
+      "mono",
+      "inverted",
+      "pair"
+     ]
+    },
+    {
+     "name": "colouring",
+     "type": "choice",
+     "default": "composed",
+     "choices": [
+      "composed",
+      "legend"
+     ]
+    },
+    {
+     "name": "acts",
+     "type": "str",
+     "default": "core,traverse,counter,container,intruder"
+    }
+   ]
+  },
+  {
+   "id": "contagion",
+   "params": [
+    {
+     "name": "found",
+     "type": "int",
+     "default": 2,
+     "min": 0,
+     "max": 6
+    },
+    {
+     "name": "found_boxes",
+     "type": "floats",
+     "default": [
+      0.5,
+      0.5,
+      0.9,
+      0.9,
+      0.0
+     ]
+    },
+    {
+     "name": "crop",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.6,
+     "max": 2.5
+    },
+    {
+     "name": "late_box",
+     "type": "floats",
+     "default": []
+    },
+    {
+     "name": "regimes",
+     "type": "choice",
+     "default": "both",
+     "choices": [
+      "both",
+      "river",
+      "plate",
+      "none"
+     ]
+    },
+    {
+     "name": "catch",
+     "type": "choice",
+     "default": "catch",
+     "choices": [
+      "catch",
+      "ride"
+     ]
+    },
+    {
+     "name": "step",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.1,
+     "max": 1.0
+    },
+    {
+     "name": "capture",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.2,
+     "max": 30.0
+    },
+    {
+     "name": "align",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "listen",
+     "type": "float",
+     "default": 60.0,
+     "min": 1.0,
+     "max": 500.0
+    },
+    {
+     "name": "ignore",
+     "type": "float",
+     "default": 60.0,
+     "min": 0.0,
+     "max": 1000.0
+    },
+    {
+     "name": "ride",
+     "type": "float",
+     "default": 14.0,
+     "min": 1.0,
+     "max": 200.0
+    },
+    {
+     "name": "ride_sd",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.0,
+     "max": 1.5
+    },
+    {
+     "name": "min_ride",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.5,
+     "max": 100.0
+    },
+    {
+     "name": "ride_gap",
+     "type": "float",
+     "default": 0.9,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "return_mm",
+     "type": "float",
+     "default": 30.0,
+     "min": 1.0,
+     "max": 400.0
+    },
+    {
+     "name": "ramp",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.0,
+     "max": 20.0
+    },
+    {
+     "name": "max_offset",
+     "type": "float",
+     "default": 18.0,
+     "min": 1.0,
+     "max": 300.0
+    },
+    {
+     "name": "catches",
+     "type": "int",
+     "default": 3,
+     "min": 0,
+     "max": 20
+    },
+    {
+     "name": "full_river",
+     "type": "float",
+     "default": 45.0,
+     "min": 0.0,
+     "max": 600.0
+    },
+    {
+     "name": "decay_river",
+     "type": "float",
+     "default": 80.0,
+     "min": 1.0,
+     "max": 600.0
+    },
+    {
+     "name": "full_plate",
+     "type": "float",
+     "default": 35.0,
+     "min": 0.0,
+     "max": 600.0
+    },
+    {
+     "name": "decay_plate",
+     "type": "float",
+     "default": 40.0,
+     "min": 1.0,
+     "max": 600.0
+    },
+    {
+     "name": "tick_linger",
+     "type": "float",
+     "default": 2.0,
+     "min": 1.0,
+     "max": 5.0
+    },
+    {
+     "name": "immune_mm",
+     "type": "float",
+     "default": 60.0,
+     "min": 0.0,
+     "max": 500.0
+    },
+    {
+     "name": "own_mm",
+     "type": "float",
+     "default": 6.0,
+     "min": 1.0,
+     "max": 60.0
+    },
+    {
+     "name": "rule_tol",
+     "type": "float",
+     "default": 3.5,
+     "min": 0.2,
+     "max": 20.0
+    },
+    {
+     "name": "snap",
+     "type": "float",
+     "default": 20.0,
+     "min": 0.0,
+     "max": 45.0
+    },
+    {
+     "name": "rule_shared",
+     "type": "float",
+     "default": 9.0,
+     "min": 6.0,
+     "max": 200.0
+    },
+    {
+     "name": "tick_pitch",
+     "type": "float",
+     "default": 6.3,
+     "min": 1.0,
+     "max": 60.0
+    },
+    {
+     "name": "omega_max",
+     "type": "float",
+     "default": 120.0,
+     "min": 30.0,
+     "max": 160.0
+    },
+    {
+     "name": "river_axis",
+     "type": "float",
+     "default": 10.0,
+     "min": 3.0,
+     "max": 60.0
+    },
+    {
+     "name": "found_ink",
+     "type": "str",
+     "default": "blue"
+    },
+    {
+     "name": "found_pen",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "late_ink",
+     "type": "str",
+     "default": "black"
+    },
+    {
+     "name": "late_pen",
+     "type": "float",
+     "default": 0.7,
+     "min": 0.05,
+     "max": 3.0
+    }
+   ]
+  },
+  {
+   "id": "dev_chorus",
+   "params": [
+    {
+     "name": "answer_to",
+     "type": "choice",
+     "default": "all",
+     "choices": [
+      "previous",
+      "all",
+      "leader",
+      "none"
+     ]
+    },
+    {
+     "name": "listen_by",
+     "type": "choice",
+     "default": "space",
+     "choices": [
+      "space",
+      "time"
+     ]
+    },
+    {
+     "name": "radius",
+     "type": "float",
+     "default": 15.0,
+     "min": 0.5,
+     "max": 200.0
+    },
+    {
+     "name": "answer",
+     "type": "float",
+     "default": 0.8,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "delay",
+     "type": "float",
+     "default": 0.05,
+     "min": 0.0,
+     "max": 0.5
+    },
+    {
+     "name": "window",
+     "type": "float",
+     "default": 0.012,
+     "min": 0.0,
+     "max": 0.2
+    },
+    {
+     "name": "layout",
+     "type": "choice",
+     "default": "single",
+     "choices": [
+      "single",
+      "rows"
+     ]
+    },
+    {
+     "name": "inks",
+     "type": "str",
+     "default": "black,red,blue,cyan,orange,purple"
+    },
+    {
+     "name": "voices",
+     "type": "int",
+     "default": null,
+     "min": 1,
+     "max": 16,
+     "optional": true
+    }
+   ]
+  },
+  {
+   "id": "found_play",
+   "params": [
+    {
+     "name": "found",
+     "type": "int",
+     "default": 2,
+     "min": 0,
+     "max": 6
+    },
+    {
+     "name": "found_boxes",
+     "type": "floats",
+     "default": [
+      0.5,
+      0.5,
+      0.9,
+      0.9,
+      0.0
+     ]
+    },
+    {
+     "name": "made_boxes",
+     "type": "floats",
+     "default": []
+    },
+    {
+     "name": "lines",
+     "type": "int",
+     "default": 2,
+     "min": 1,
+     "max": 12
+    },
+    {
+     "name": "rules",
+     "type": "str",
+     "default": "R1,R2,R3,R4,R5"
+    },
+    {
+     "name": "breaks",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "step",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.1,
+     "max": 1.0
+    },
+    {
+     "name": "capture",
+     "type": "float",
+     "default": 5.0,
+     "min": 0.2,
+     "max": 30.0
+    },
+    {
+     "name": "align",
+     "type": "float",
+     "default": 0.55,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "listen_k",
+     "type": "float",
+     "default": 0.05,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "straight_k",
+     "type": "float",
+     "default": 0.012,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "listen_win",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.5,
+     "max": 40.0
+    },
+    {
+     "name": "ride",
+     "type": "float",
+     "default": 18.0,
+     "min": 1.0,
+     "max": 200.0
+    },
+    {
+     "name": "ride_sd",
+     "type": "float",
+     "default": 0.45,
+     "min": 0.0,
+     "max": 1.5
+    },
+    {
+     "name": "min_ride",
+     "type": "float",
+     "default": 7.0,
+     "min": 0.5,
+     "max": 100.0
+    },
+    {
+     "name": "ride_gap",
+     "type": "float",
+     "default": 0.9,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "return_mm",
+     "type": "float",
+     "default": 30.0,
+     "min": 1.0,
+     "max": 400.0
+    },
+    {
+     "name": "ramp",
+     "type": "float",
+     "default": 2.0,
+     "min": 0.0,
+     "max": 20.0
+    },
+    {
+     "name": "max_offset",
+     "type": "float",
+     "default": 18.0,
+     "min": 1.0,
+     "max": 300.0
+    },
+    {
+     "name": "catches",
+     "type": "int",
+     "default": 4,
+     "min": 0,
+     "max": 20
+    },
+    {
+     "name": "immune_mm",
+     "type": "float",
+     "default": 50.0,
+     "min": 0.0,
+     "max": 500.0
+    },
+    {
+     "name": "full_river",
+     "type": "float",
+     "default": 45.0,
+     "min": 0.0,
+     "max": 600.0
+    },
+    {
+     "name": "decay_river",
+     "type": "float",
+     "default": 80.0,
+     "min": 1.0,
+     "max": 600.0
+    },
+    {
+     "name": "full_chart",
+     "type": "float",
+     "default": 25.0,
+     "min": 0.0,
+     "max": 600.0
+    },
+    {
+     "name": "decay_chart",
+     "type": "float",
+     "default": 35.0,
+     "min": 1.0,
+     "max": 600.0
+    },
+    {
+     "name": "tick_linger",
+     "type": "float",
+     "default": 1.0,
+     "min": 1.0,
+     "max": 5.0
+    },
+    {
+     "name": "spike_space",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.3,
+     "max": 10.0
+    },
+    {
+     "name": "full_hand",
+     "type": "float",
+     "default": 35.0,
+     "min": 0.0,
+     "max": 600.0
+    },
+    {
+     "name": "decay_hand",
+     "type": "float",
+     "default": 60.0,
+     "min": 1.0,
+     "max": 600.0
+    },
+    {
+     "name": "hand_amp",
+     "type": "float",
+     "default": 7.0,
+     "min": 0.5,
+     "max": 40.0
+    },
+    {
+     "name": "hand_scale",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 2.0
+    },
+    {
+     "name": "hand_pull",
+     "type": "float",
+     "default": 0.2,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "own_mm",
+     "type": "float",
+     "default": 6.0,
+     "min": 1.0,
+     "max": 60.0
+    },
+    {
+     "name": "rule_tol",
+     "type": "float",
+     "default": 3.5,
+     "min": 0.2,
+     "max": 20.0
+    },
+    {
+     "name": "snap",
+     "type": "float",
+     "default": 8.0,
+     "min": 0.0,
+     "max": 45.0
+    },
+    {
+     "name": "rule_shared",
+     "type": "float",
+     "default": 9.0,
+     "min": 6.0,
+     "max": 200.0
+    },
+    {
+     "name": "omega_max",
+     "type": "float",
+     "default": 120.0,
+     "min": 30.0,
+     "max": 160.0
+    },
+    {
+     "name": "river_axis",
+     "type": "float",
+     "default": 10.0,
+     "min": 3.0,
+     "max": 60.0
+    },
+    {
+     "name": "answers",
+     "type": "int",
+     "default": 2,
+     "min": 0,
+     "max": 12
+    },
+    {
+     "name": "answer_p",
+     "type": "float",
+     "default": 0.6,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "call_reach",
+     "type": "float",
+     "default": 90.0,
+     "min": 0.0,
+     "max": 400.0
+    },
+    {
+     "name": "trace_mm",
+     "type": "float",
+     "default": 18.0,
+     "min": 2.0,
+     "max": 200.0
+    },
+    {
+     "name": "min_run",
+     "type": "float",
+     "default": 14.0,
+     "min": 0.0,
+     "max": 200.0
+    },
+    {
+     "name": "carry_min",
+     "type": "float",
+     "default": 28.0,
+     "min": 1.0,
+     "max": 400.0
+    },
+    {
+     "name": "carry_k",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "region_pad",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.0,
+     "max": 30.0
+    },
+    {
+     "name": "exit_pad",
+     "type": "float",
+     "default": 10.0,
+     "min": 1.0,
+     "max": 60.0
+    },
+    {
+     "name": "motif_len",
+     "type": "float",
+     "default": 60.0,
+     "min": 5.0,
+     "max": 300.0
+    },
+    {
+     "name": "lead",
+     "type": "float",
+     "default": 10.0,
+     "min": 0.0,
+     "max": 100.0
+    },
+    {
+     "name": "sigma",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 40.0
+    },
+    {
+     "name": "motif_scale",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.25,
+     "max": 10.0
+    },
+    {
+     "name": "loops_r",
+     "type": "float",
+     "default": 2.2,
+     "min": 0.1,
+     "max": 20.0
+    },
+    {
+     "name": "loops_p",
+     "type": "float",
+     "default": 5.5,
+     "min": 0.5,
+     "max": 50.0
+    },
+    {
+     "name": "inset",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.0,
+     "max": 40.0
+    },
+    {
+     "name": "grow_reach",
+     "type": "float",
+     "default": 22.0,
+     "min": 0.0,
+     "max": 200.0
+    },
+    {
+     "name": "cover_after",
+     "type": "int",
+     "default": 1,
+     "min": -1,
+     "max": 12
+    },
+    {
+     "name": "cover_wh",
+     "type": "floats",
+     "default": [
+      24.0,
+      72.0
+     ]
+    },
+    {
+     "name": "cover_tilt",
+     "type": "float",
+     "default": 8.0,
+     "min": 0.0,
+     "max": 60.0
+    },
+    {
+     "name": "cover_margin",
+     "type": "float",
+     "default": 14.0,
+     "min": 0.0,
+     "max": 80.0
+    },
+    {
+     "name": "made_share",
+     "type": "float",
+     "default": 0.45,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "cover_edge",
+     "type": "choice",
+     "default": "drawn",
+     "choices": [
+      "none",
+      "drawn"
+     ]
+    },
+    {
+     "name": "min_stub",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.0,
+     "max": 50.0
+    },
+    {
+     "name": "found_ink",
+     "type": "str",
+     "default": "blue"
+    },
+    {
+     "name": "found_pen",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "made_ink",
+     "type": "str",
+     "default": "black"
+    },
+    {
+     "name": "bold_pen",
+     "type": "float",
+     "default": 0.9,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "hair_pen",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 3.0
+    }
+   ]
+  },
+  {
+   "id": "grid",
+   "params": [
+    {
+     "name": "cols",
+     "type": "int",
+     "default": 0,
+     "min": 0,
+     "max": 12
+    },
+    {
+     "name": "scale",
+     "type": "choice",
+     "default": "common",
+     "choices": [
+      "common",
+      "cell"
+     ]
+    },
+    {
+     "name": "gap",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 40.0
+    }
+   ]
+  },
+  {
+   "id": "listen",
+   "params": [
+    {
+     "name": "density",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.2,
+     "max": 0.8
+    },
+    {
+     "name": "mask_p",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "river_p",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "relations",
+     "type": "str",
+     "default": "imitate,exaggerate,translate,refuse,echo,calm,nest,bind"
+    },
+    {
+     "name": "pens",
+     "type": "int",
+     "default": 0,
+     "min": 0,
+     "max": 4
+    }
+   ]
+  },
+  {
+   "id": "oehlen_found",
+   "params": [
+    {
+     "name": "found",
+     "type": "int",
+     "default": 1,
+     "min": 0,
+     "max": 6
+    },
+    {
+     "name": "late",
+     "type": "int",
+     "default": 1,
+     "min": 0,
+     "max": 6
+    },
+    {
+     "name": "roles",
+     "type": "str",
+     "default": ""
+    },
+    {
+     "name": "found_boxes",
+     "type": "floats",
+     "default": [
+      0.5,
+      0.5,
+      0.9,
+      0.9,
+      0.0
+     ]
+    },
+    {
+     "name": "found_on",
+     "type": "choice",
+     "default": "all",
+     "choices": [
+      "all",
+      "first",
+      "second"
+     ]
+    },
+    {
+     "name": "crop",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.6,
+     "max": 2.5
+    },
+    {
+     "name": "made_box",
+     "type": "floats",
+     "default": []
+    },
+    {
+     "name": "late_box",
+     "type": "floats",
+     "default": []
+    },
+    {
+     "name": "step",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.1,
+     "max": 2.0
+    },
+    {
+     "name": "capture",
+     "type": "float",
+     "default": 3.0,
+     "min": 0.2,
+     "max": 30.0
+    },
+    {
+     "name": "align",
+     "type": "float",
+     "default": 0.75,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "ride",
+     "type": "float",
+     "default": 22.0,
+     "min": 1.0,
+     "max": 300.0
+    },
+    {
+     "name": "ride_sd",
+     "type": "float",
+     "default": 0.6,
+     "min": 0.0,
+     "max": 1.5
+    },
+    {
+     "name": "min_ride",
+     "type": "float",
+     "default": 5.0,
+     "min": 0.5,
+     "max": 100.0
+    },
+    {
+     "name": "listen",
+     "type": "float",
+     "default": 40.0,
+     "min": 1.0,
+     "max": 500.0
+    },
+    {
+     "name": "ignore",
+     "type": "float",
+     "default": 70.0,
+     "min": 0.0,
+     "max": 1000.0
+    },
+    {
+     "name": "return_mm",
+     "type": "float",
+     "default": 35.0,
+     "min": 1.0,
+     "max": 400.0
+    },
+    {
+     "name": "ramp",
+     "type": "float",
+     "default": 2.5,
+     "min": 0.0,
+     "max": 20.0
+    },
+    {
+     "name": "grow",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "grow_reach",
+     "type": "float",
+     "default": 40.0,
+     "min": 1.0,
+     "max": 300.0
+    },
+    {
+     "name": "max_rides",
+     "type": "int",
+     "default": 6,
+     "min": 0,
+     "max": 60
+    },
+    {
+     "name": "ride_gap",
+     "type": "float",
+     "default": 0.0,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "max_offset",
+     "type": "float",
+     "default": 18.0,
+     "min": 1.0,
+     "max": 300.0
+    },
+    {
+     "name": "covers",
+     "type": "int",
+     "default": 2,
+     "min": 0,
+     "max": 4
+    },
+    {
+     "name": "cover_mode",
+     "type": "choice",
+     "default": "cut",
+     "choices": [
+      "cut",
+      "tint"
+     ]
+    },
+    {
+     "name": "cover_shape",
+     "type": "choice",
+     "default": "torn",
+     "choices": [
+      "cut",
+      "torn",
+      "sheet"
+     ]
+    },
+    {
+     "name": "cover_boxes",
+     "type": "floats",
+     "default": []
+    },
+    {
+     "name": "cover_use",
+     "type": "choice",
+     "default": "all",
+     "choices": [
+      "all",
+      "cut",
+      "tint",
+      "none",
+      "all-cut",
+      "all-tint"
+     ]
+    },
+    {
+     "name": "cover_w",
+     "type": "floats",
+     "default": [
+      0.28,
+      0.42
+     ]
+    },
+    {
+     "name": "cover_aspect",
+     "type": "floats",
+     "default": [
+      0.5,
+      1.6
+     ]
+    },
+    {
+     "name": "cover_tilt",
+     "type": "float",
+     "default": 14.0,
+     "min": 0.0,
+     "max": 90.0
+    },
+    {
+     "name": "cover_margin",
+     "type": "float",
+     "default": 12.0,
+     "min": 0.0,
+     "max": 80.0
+    },
+    {
+     "name": "cover_cuts",
+     "type": "choice",
+     "default": "all",
+     "choices": [
+      "all",
+      "found",
+      "made"
+     ]
+    },
+    {
+     "name": "cover_edge",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "drawn"
+     ]
+    },
+    {
+     "name": "late_borrow",
+     "type": "choice",
+     "default": "edges",
+     "choices": [
+      "none",
+      "edges",
+      "all"
+     ]
+    },
+    {
+     "name": "late_grow",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "name": "grow_flip",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "late_capture",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.2,
+     "max": 30.0
+    },
+    {
+     "name": "min_stub",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.0,
+     "max": 50.0
+    },
+    {
+     "name": "found_ink",
+     "type": "str",
+     "default": "blue"
+    },
+    {
+     "name": "found_pen",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "made_ink",
+     "type": "str",
+     "default": "black"
+    },
+    {
+     "name": "made_pen",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "late_ink",
+     "type": "str",
+     "default": "black"
+    },
+    {
+     "name": "late_pen",
+     "type": "float",
+     "default": 0.7,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "tint_ink",
+     "type": "str",
+     "default": "green"
+    },
+    {
+     "name": "tint_found_ink",
+     "type": "str",
+     "default": "green-400"
+    },
+    {
+     "name": "edge_pen",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.05,
+     "max": 3.0
+    }
+   ]
+  },
+  {
+   "id": "poly_converse",
+   "params": [
+    {
+     "name": "turns",
+     "type": "int",
+     "default": 12,
+     "min": 2,
+     "max": 40
+    },
+    {
+     "name": "reply",
+     "type": "choice",
+     "default": "contrast",
+     "choices": [
+      "contrast",
+      "echo",
+      "alternate"
+     ]
+    },
+    {
+     "name": "pool",
+     "type": "str",
+     "default": ""
+    },
+    {
+     "name": "size",
+     "type": "float",
+     "default": 0.25,
+     "min": 0.04,
+     "max": 0.9
+    },
+    {
+     "name": "memory",
+     "type": "int",
+     "default": 2,
+     "min": 0,
+     "max": 8
+    },
+    {
+     "name": "gap",
+     "type": "float",
+     "default": 10.0,
+     "min": 0.0,
+     "max": 60.0
+    },
+    {
+     "name": "weight",
+     "type": "choice",
+     "default": "invert",
+     "choices": [
+      "invert",
+      "keep"
+     ]
+    },
+    {
+     "name": "length_follow",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 1.5
+    },
+    {
+     "name": "annotate",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "underline",
+      "bracket",
+      "encircle",
+      "tether",
+      "point",
+      "echo",
+      "mixed"
+     ]
+    },
+    {
+     "name": "annotator",
+     "type": "int",
+     "default": -1,
+     "min": -1,
+     "max": 11
+    },
+    {
+     "name": "n_annot",
+     "type": "int",
+     "default": 4,
+     "min": 0,
+     "max": 40
+    },
+    {
+     "name": "annot_amp",
+     "type": "float",
+     "default": 2.2,
+     "min": 0.1,
+     "max": 12.0
+    }
+   ]
+  },
+  {
+   "id": "poly_page",
+   "params": [
+    {
+     "name": "roles",
+     "type": "str",
+     "default": ""
+    },
+    {
+     "name": "columns",
+     "type": "int",
+     "default": 1,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "name": "rows",
+     "type": "int",
+     "default": 9,
+     "min": 1,
+     "max": 40
+    },
+    {
+     "name": "words",
+     "type": "int",
+     "default": 30,
+     "min": 2,
+     "max": 120
+    },
+    {
+     "name": "interlinear",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "direction",
+     "type": "choice",
+     "default": "ltr",
+     "choices": [
+      "ltr",
+      "rtl"
+     ]
+    },
+    {
+     "name": "justify",
+     "type": "bool",
+     "default": false
+    },
+    {
+     "name": "x_height",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.2,
+     "max": 2.0
+    },
+    {
+     "name": "word_gap",
+     "type": "float",
+     "default": 0.35,
+     "min": 0.0,
+     "max": 3.0
+    },
+    {
+     "name": "margin",
+     "type": "choice",
+     "default": "outer",
+     "choices": [
+      "left",
+      "right",
+      "outer"
+     ]
+    },
+    {
+     "name": "gloss_width",
+     "type": "float",
+     "default": 0.24,
+     "min": 0.05,
+     "max": 0.5
+    },
+    {
+     "name": "gloss_size",
+     "type": "float",
+     "default": 0.45,
+     "min": 0.1,
+     "max": 1.5
+    },
+    {
+     "name": "gloss_share",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "bleed",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "annotate",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "underline",
+      "bracket",
+      "encircle",
+      "tether",
+      "point",
+      "echo",
+      "mixed"
+     ]
+    },
+    {
+     "name": "annotator",
+     "type": "int",
+     "default": -1,
+     "min": -1,
+     "max": 11
+    },
+    {
+     "name": "n_annot",
+     "type": "int",
+     "default": 4,
+     "min": 0,
+     "max": 40
+    },
+    {
+     "name": "annot_amp",
+     "type": "float",
+     "default": 2.2,
+     "min": 0.1,
+     "max": 12.0
+    }
+   ]
+  },
+  {
+   "id": "poly_scatter",
+   "params": [
+    {
+     "name": "counts",
+     "type": "floats",
+     "default": [
+      1,
+      5,
+      12
+     ],
+     "min": 1,
+     "max": 60
+    },
+    {
+     "name": "sizes",
+     "type": "floats",
+     "default": [
+      0.8,
+      0.3,
+      0.13
+     ],
+     "min": 0.03,
+     "max": 1.2
+    },
+    {
+     "name": "mode",
+     "type": "choice",
+     "default": "cut",
+     "choices": [
+      "cut",
+      "restate"
+     ]
+    },
+    {
+     "name": "bleed",
+     "type": "float",
+     "default": 0.2,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "pull",
+     "type": "choice",
+     "default": "free",
+     "choices": [
+      "free",
+      "edges"
+     ]
+    },
+    {
+     "name": "gap",
+     "type": "float",
+     "default": 3.0,
+     "min": 0.0,
+     "max": 40.0
+    },
+    {
+     "name": "overlap",
+     "type": "float",
+     "default": 0.15,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "rotate",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "quarter",
+      "voice"
+     ]
+    },
+    {
+     "name": "annotate",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "underline",
+      "bracket",
+      "encircle",
+      "tether",
+      "point",
+      "echo",
+      "mixed"
+     ]
+    },
+    {
+     "name": "annotator",
+     "type": "int",
+     "default": -1,
+     "min": -1,
+     "max": 11
+    },
+    {
+     "name": "n_annot",
+     "type": "int",
+     "default": 4,
+     "min": 0,
+     "max": 40
+    },
+    {
+     "name": "annot_amp",
+     "type": "float",
+     "default": 2.2,
+     "min": 0.1,
+     "max": 12.0
+    }
+   ]
+  },
+  {
+   "id": "rules",
+   "params": [
+    {
+     "name": "found",
+     "type": "int",
+     "default": 2,
+     "min": 0,
+     "max": 6
+    },
+    {
+     "name": "found_boxes",
+     "type": "floats",
+     "default": [
+      0.5,
+      0.5,
+      0.9,
+      0.9,
+      0.0
+     ]
+    },
+    {
+     "name": "made_boxes",
+     "type": "floats",
+     "default": []
+    },
+    {
+     "name": "rules",
+     "type": "str",
+     "default": "R1,R2,R3,R4,R5"
+    },
+    {
+     "name": "breaks",
+     "type": "bool",
+     "default": true
+    },
+    {
+     "name": "step",
+     "type": "float",
+     "default": 0.4,
+     "min": 0.1,
+     "max": 2.0
+    },
+    {
+     "name": "capture",
+     "type": "float",
+     "default": 5.0,
+     "min": 0.2,
+     "max": 30.0
+    },
+    {
+     "name": "align",
+     "type": "float",
+     "default": 0.6,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "listen_k",
+     "type": "float",
+     "default": 0.05,
+     "min": 0.0,
+     "max": 2.0
+    },
+    {
+     "name": "straight_k",
+     "type": "float",
+     "default": 0.012,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "listen_win",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.5,
+     "max": 40.0
+    },
+    {
+     "name": "ride",
+     "type": "float",
+     "default": 30.0,
+     "min": 1.0,
+     "max": 300.0
+    },
+    {
+     "name": "ride_sd",
+     "type": "float",
+     "default": 0.5,
+     "min": 0.0,
+     "max": 1.5
+    },
+    {
+     "name": "min_ride",
+     "type": "float",
+     "default": 10.0,
+     "min": 0.5,
+     "max": 100.0
+    },
+    {
+     "name": "max_rides",
+     "type": "int",
+     "default": 4,
+     "min": 0,
+     "max": 40
+    },
+    {
+     "name": "max_offset",
+     "type": "float",
+     "default": 18.0,
+     "min": 1.0,
+     "max": 300.0
+    },
+    {
+     "name": "return_mm",
+     "type": "float",
+     "default": 35.0,
+     "min": 1.0,
+     "max": 400.0
+    },
+    {
+     "name": "ramp",
+     "type": "float",
+     "default": 2.5,
+     "min": 0.0,
+     "max": 20.0
+    },
+    {
+     "name": "ride_gap",
+     "type": "float",
+     "default": 0.9,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "min_run",
+     "type": "float",
+     "default": 14.0,
+     "min": 0.0,
+     "max": 200.0
+    },
+    {
+     "name": "carry_min",
+     "type": "float",
+     "default": 28.0,
+     "min": 1.0,
+     "max": 400.0
+    },
+    {
+     "name": "carry_k",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 5.0
+    },
+    {
+     "name": "region",
+     "type": "choice",
+     "default": "ink",
+     "choices": [
+      "ink",
+      "rect"
+     ]
+    },
+    {
+     "name": "region_pad",
+     "type": "float",
+     "default": 6.0,
+     "min": 0.0,
+     "max": 30.0
+    },
+    {
+     "name": "exit_pad",
+     "type": "float",
+     "default": 10.0,
+     "min": 1.0,
+     "max": 60.0
+    },
+    {
+     "name": "motif_len",
+     "type": "float",
+     "default": 70.0,
+     "min": 5.0,
+     "max": 300.0
+    },
+    {
+     "name": "lead",
+     "type": "float",
+     "default": 10.0,
+     "min": 0.0,
+     "max": 100.0
+    },
+    {
+     "name": "sigma",
+     "type": "float",
+     "default": 1.0,
+     "min": 0.0,
+     "max": 40.0
+    },
+    {
+     "name": "motif_scale",
+     "type": "float",
+     "default": 1.5,
+     "min": 0.25,
+     "max": 10.0
+    },
+    {
+     "name": "loops_r",
+     "type": "float",
+     "default": 2.2,
+     "min": 0.1,
+     "max": 20.0
+    },
+    {
+     "name": "loops_p",
+     "type": "float",
+     "default": 5.5,
+     "min": 0.5,
+     "max": 50.0
+    },
+    {
+     "name": "inset",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.0,
+     "max": 40.0
+    },
+    {
+     "name": "grow_reach",
+     "type": "float",
+     "default": 22.0,
+     "min": 0.0,
+     "max": 200.0
+    },
+    {
+     "name": "cover_after",
+     "type": "int",
+     "default": 1,
+     "min": -1,
+     "max": 12
+    },
+    {
+     "name": "cover_wh",
+     "type": "floats",
+     "default": [
+      34.0,
+      50.0
+     ]
+    },
+    {
+     "name": "cover_tilt",
+     "type": "float",
+     "default": 8.0,
+     "min": 0.0,
+     "max": 60.0
+    },
+    {
+     "name": "cover_margin",
+     "type": "float",
+     "default": 14.0,
+     "min": 0.0,
+     "max": 80.0
+    },
+    {
+     "name": "made_share",
+     "type": "float",
+     "default": 0.45,
+     "min": 0.0,
+     "max": 1.0
+    },
+    {
+     "name": "cover_edge",
+     "type": "choice",
+     "default": "none",
+     "choices": [
+      "none",
+      "drawn"
+     ]
+    },
+    {
+     "name": "min_stub",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.0,
+     "max": 50.0
+    },
+    {
+     "name": "found_ink",
+     "type": "str",
+     "default": "blue"
+    },
+    {
+     "name": "found_pen",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "made_ink",
+     "type": "str",
+     "default": "black"
+    },
+    {
+     "name": "bold_pen",
+     "type": "float",
+     "default": 0.9,
+     "min": 0.05,
+     "max": 3.0
+    },
+    {
+     "name": "hair_pen",
+     "type": "float",
+     "default": 0.3,
+     "min": 0.05,
+     "max": 3.0
+    }
+   ]
+  },
+  {
+   "id": "single",
+   "params": []
+  },
+  {
+   "id": "swell_place",
+   "params": [
+    {
+     "name": "boxes",
+     "type": "floats",
+     "default": [],
+     "min": -0.5,
+     "max": 1.5
+    },
+    {
+     "name": "inks",
+     "type": "str",
+     "default": "black"
+    }
+   ]
+  },
+  {
+   "id": "trail_specimen",
+   "params": [
+    {
+     "name": "cols",
+     "type": "int",
+     "default": 0,
+     "min": 0,
+     "max": 12
+    },
+    {
+     "name": "gap",
+     "type": "float",
+     "default": 4.0,
+     "min": 0.0,
+     "max": 40.0
+    },
+    {
+     "name": "bar",
+     "type": "float",
+     "default": 10.0,
+     "min": 1.0,
+     "max": 100.0
+    }
+   ]
+  }
+ ]
+}

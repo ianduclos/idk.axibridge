@@ -1,0 +1,140 @@
+//! `gesture-run`: Gesture Studies in Rust on a list of params, for `parity/gesture.py` and timing.
+//!
+//!   gesture-run CASES_JSON OUT_BIN
+//!   gesture-run --rng SPECS_JSON OUT_BIN     (numpy random streams, for `gesture.py --rng`)
+//!
+//! CASES_JSON is a list of `gesture_studies` params. OUT_BIN gets, per case, a u8 status
+//! (0 drawn, 1 not ported, 2 error) and, for a drawing, u64 length + the document in `io.rs`'s
+//! doc encoding. stdout: one JSON line per case (`{"status", "ms", "error"?}`).
+
+use std::io::Write;
+
+use axibridge_engine::gesture::{self, nprandom::Rng, Outcome};
+use axibridge_engine::io::write_doc;
+use serde_json::{json, Value};
+
+fn rng_streams(specs: &Value, out: &mut impl Write) {
+    for s in specs.as_array().expect("a list") {
+        let words: Vec<u32> = s["words"].as_array().unwrap().iter().map(|w| w.as_u64().unwrap() as u32).collect();
+        let mut r = Rng::from_entropy_words(&words);
+        let (st, inc) = r.raw_state();
+        out.write_all(&st.to_le_bytes()).unwrap();
+        out.write_all(&inc.to_le_bytes()).unwrap();
+        for op in s["ops"].as_array().unwrap() {
+            let o = op.as_array().unwrap();
+            let v: f64 = match o[0].as_str().unwrap() {
+                "random" => r.random(),
+                "uniform" => r.uniform(o[1].as_f64().unwrap(), o[2].as_f64().unwrap()),
+                "integers" => r.integers(o[1].as_u64().unwrap()) as f64,
+                "normal" => r.normal(o[1].as_f64().unwrap(), o[2].as_f64().unwrap()),
+                "choice" => {
+                    let p: Vec<f64> = o[1].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+                    r.choice_p(&p) as f64
+                }
+                "permutation" => {
+                    let perm = r.permutation(o[1].as_u64().unwrap() as usize);
+                    perm.iter().fold(0.0, |a, &x| a * 31.0 + x as f64)
+                }
+                "raw" => r.next_u64() as f64,
+                other => panic!("unknown op {other}"),
+            };
+            out.write_all(&v.to_le_bytes()).unwrap();
+        }
+    }
+}
+
+/// `--pildraw`: Pillow drawing ops on blank L canvases; out = the pixels of each, in order.
+fn pildraw(specs: &Value, out: &mut impl Write) {
+    use axibridge_engine::gesture::pildraw::{Canvas, FUSED_EDGE_X};
+    let pts = |v: &Value| -> Vec<(f64, f64)> {
+        v.as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect()
+    };
+    for s in specs.as_array().expect("a list") {
+        FUSED_EDGE_X.store(s.get("fused").and_then(Value::as_bool).unwrap_or(true), std::sync::atomic::Ordering::Relaxed);
+        let mut c = Canvas::new(s["w"].as_i64().unwrap() as i32, s["h"].as_i64().unwrap() as i32);
+        for op in s["ops"].as_array().unwrap() {
+            match op["op"].as_str().unwrap() {
+                "line" => c.line(&pts(&op["xy"]), 255, op["width"].as_i64().unwrap() as i32, op["curve"].as_bool().unwrap()),
+                "ellipse" => {
+                    let p = pts(&op["xy"]);
+                    c.ellipse_filled([p[0], p[1]], 255);
+                }
+                o => panic!("unknown op {o}"),
+            }
+        }
+        out.write_all(&c.px).unwrap();
+    }
+}
+
+/// `--linalg`: numpy's BLAS / LAPACK calls (`gesture::accel`) on given matrices; out = per spec
+/// the SVD (u, s, vt), `a @ x` and `x.dot(x)`, as little-endian doubles.
+fn linalg(specs: &Value, out: &mut impl Write) {
+    use axibridge_engine::gesture::accel;
+    let fl = |v: &Value| -> Vec<f64> { v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect() };
+    for s in specs.as_array().expect("a list") {
+        let (m, n) = (s["m"].as_u64().unwrap() as usize, s["n"].as_u64().unwrap() as usize);
+        let a = fl(&s["a"]);
+        let x = fl(&s["x"]);
+        let (u, sv, vt) = accel::svd_thin(&a, m, n).expect("svd");
+        let mut vals = u;
+        vals.extend(sv);
+        vals.extend(vt);
+        vals.extend(accel::matvec(&a, m, n, &x));
+        vals.push(accel::dot(&x, &x));
+        for v in vals {
+            out.write_all(&v.to_le_bytes()).unwrap();
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 4 && args[1] == "--linalg" {
+        let specs: Value = serde_json::from_str(&std::fs::read_to_string(&args[2]).expect("specs")).expect("JSON");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        linalg(&specs, &mut out);
+        return;
+    }
+    if args.len() >= 4 && args[1] == "--pildraw" {
+        let specs: Value = serde_json::from_str(&std::fs::read_to_string(&args[2]).expect("specs")).expect("JSON");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        pildraw(&specs, &mut out);
+        return;
+    }
+    if args.len() >= 4 && args[1] == "--rng" {
+        let specs: Value = serde_json::from_str(&std::fs::read_to_string(&args[2]).expect("specs")).expect("JSON");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        rng_streams(&specs, &mut out);
+        return;
+    }
+    if args.len() < 3 {
+        eprintln!("usage: gesture-run CASES_JSON OUT_BIN | --rng SPECS_JSON OUT_BIN");
+        std::process::exit(2);
+    }
+    let cases: Value = serde_json::from_str(&std::fs::read_to_string(&args[1]).expect("cases")).expect("cases JSON");
+    let data = gesture::Data::locate();
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&args[2]).expect("out"));
+    for c in cases.as_array().expect("a list") {
+        let t = std::time::Instant::now();
+        let res = gesture::generate(c, &data);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        match res {
+            Ok(Outcome::Drawn(doc)) => {
+                let mut b = Vec::new();
+                write_doc(&mut b, &doc);
+                out.write_all(&[0u8]).unwrap();
+                out.write_all(&(b.len() as u64).to_le_bytes()).unwrap();
+                out.write_all(&b).unwrap();
+                println!("{}", json!({"status": "drawn", "ms": ms}));
+            }
+            Ok(Outcome::NotPorted(why)) => {
+                out.write_all(&[1u8]).unwrap();
+                println!("{}", json!({"status": "not_ported", "ms": ms, "why": why}));
+            }
+            Err(e) => {
+                out.write_all(&[2u8]).unwrap();
+                println!("{}", json!({"status": "error", "ms": ms, "error": e}));
+            }
+        }
+    }
+}
