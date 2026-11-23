@@ -33,10 +33,10 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 
 /// The modules this slice runs, by kind.
 const PORTED: &[(&str, &[&str])] = &[
-    ("arranger", &["single", "poly_converse", "poly_page"]),
+    ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus"]),
     ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance"]),
     ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody"]),
-    ("renderer", &["wire", "trail_gallery", "nib"]),
+    ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads"]),
 ];
 
 // ---------------------------------------------------------------------------
@@ -664,6 +664,14 @@ fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
         ("modulator", "own_tempo") => if f("amount") > 0.0 { 0.5 * 1.25 * f("mass_width") + 0.4 } else { 0.0 },
         ("modulator", "prosody") => super::kitpros::reach(p),
         ("modulator", "field") => if f("amount") > 0.0 { 0.5 * 1.25 * 9.0 + 0.4 } else { 0.0 },
+        ("renderer", "swell") => super::kitswell::swell_reach(p),
+        ("renderer", "swell_dots") => super::kitswell::dots_reach(p),
+        ("renderer", "restate") => {
+            0.5 * f("pen") + 3.0 * (f("drift") + f("wobble")) + if p["bound"].as_str() != Some("none") { f("bound_gap") + 1.0 } else { 0.0 }
+        }
+        ("renderer", "dev_beads") => {
+            0.5 * f("size") * 1.3 * (if p["shape"].as_str() == Some("cluster") { 1.6 } else { 1.0 }) + 0.5 * f("pen") + 0.5
+        }
         ("renderer", "trail_gallery") => {
             0.5 * pyfloat::max(f("w1") * pyfloat::max(f("chamber"), 1.0), f("mother_w")) + 0.5 * f("pen") + 0.5
         }
@@ -760,6 +768,7 @@ pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, St
         }
         "poly_converse" => super::kitpoly::poly_converse(&actx, &parts, arr)?,
         "poly_page" => super::kitpoly::poly_page(&actx, &parts, arr)?,
+        "dev_chorus" => super::kitchorus::dev_chorus(&actx, &parts, arr)?,
         other => return Err(format!("kit arranger {other:?} is not ported")),
     };
     let mut inks = Vec::new();

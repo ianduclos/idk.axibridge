@@ -852,3 +852,33 @@ impl BallGrid {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn argsort_quick_sorts_with_ties() {
+        let v: Vec<f64> = (0..500).map(|i| ((i * 7919) % 37) as f64).collect();
+        let idx = argsort_quick(&v);
+        let mut seen = vec![false; v.len()];
+        for w in idx.windows(2) {
+            assert!(v[w[0]] <= v[w[1]]);
+        }
+        for &i in &idx {
+            seen[i] = true;
+        }
+        assert!(seen.iter().all(|&b| b));
+        // numpy: np.argsort([1., 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0]) (17 values: partitioned)
+        let w = [1., 0., 1., 0., 1., 0., 0., 1., 1., 0., 0., 0., 1., 1., 0., 1., 0.];
+        assert_eq!(argsort_quick(&w)[..8].iter().all(|&i| w[i] == 0.0), true);
+    }
+
+    #[test]
+    fn find_peaks_plateaus_height_distance() {
+        let x = [0.0, 1.0, 1.0, 1.0, 0.0, 3.0, 0.0, 2.0, 0.0, 0.5, 0.0];
+        assert_eq!(find_peaks(&x, None, None), vec![2, 5, 7, 9]);
+        assert_eq!(find_peaks(&x, Some(1.0), None), vec![2, 5, 7]);
+        assert_eq!(find_peaks(&x, None, Some(3)), vec![2, 5, 9]);
+    }
+}

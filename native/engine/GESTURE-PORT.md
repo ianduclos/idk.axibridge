@@ -40,7 +40,7 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
    `eigh` decides whether a part is turned 180°. The first measurement for each new facility
    is its bits against numpy's, before any module uses it.
 
-## Where things stand (read this first; updated 2026-11-23 after slice 4b, part 1)
+## Where things stand (read this first; updated 2026-11-23 after slice 4c)
 
 | slice | state | check |
 |---|---|---|
@@ -49,17 +49,19 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 | 3. kit core + `hand` / `drift` / `belt` / `trail_brood` voices + `wire` / `trail_gallery` renderers (morphing_belt, leaf_miner, brood_gallery) | **done**, bit-identical (177 drawings) | `parity/gesture.py` (`--kit` for these alone) |
 | 4a. the `nib` renderer (every style), Pillow's raster, the `wire` / `constant` / `timing` / `field` modulators, Mark channels (danced_chain, two_voices) | **done**, bit-identical (106 drawings) | `parity/gesture.py` (`--nib` for these alone, `--pildraw` for the raster) |
 | 4b, part 1. `poly_converse` / `poly_page` arrangers with every annotation mode, the `dance` voice and `own_tempo` (conversation, annotated_page, three_voices); numpy's linear algebra through Accelerate (`accel.rs`) | **done**, bit-identical (SVD included) | `parity/gesture.py --nib`, `--linalg` |
-| 4c. the prosody family: `prosody` modulator, `drift_tokens`, `swell` / `swell_dots` / `restate` renderers, `dev_beads` shapes, `dev_chorus` and the voices glue (bold_swell, swell_sentence, swell_answer, chorus) | **next**; see "Slice 4c: what to do" | |
-| 5 to 10 | not started | see (e) |
+| 4c. the prosody family: `prosody` modulator, `swell` / `swell_dots` / `restate` / `dev_beads` renderers, `dev_chorus` and the voices glue (bold_swell, swell_sentence, swell_answer, chorus) | **done**, bit-identical | `parity/gesture.py --pros` |
+| 5. the measure family | **next**; see "Slice 5: what to do" | |
+| 6 to 10 | not started | see (e) |
 
 **How a fresh agent picks this up:**
 
 1. Read this file, then PORTING.md rules 1 to 38.
 2. Run `.venv/bin/python native/engine/parity/gesture.py`: about an hour under load (Python is most
    of it). It should end `NO FAILURES (1 known divergent, listed above)`; the counts are in "Slice
-   4b, part 1" below. `--kit` runs the kit cases (slices 3 and 4), `--nib` the slice-4 cases alone,
+   4c" below. `--kit` runs the kit cases (slices 3 and 4), `--nib` the slice-4 cases (4c's included),
+   `--pros` slice 4c's alone,
    `--pildraw` the Pillow raster check, `--linalg` the Accelerate check, `--only TEXT` filters labels.
-3. Start slice 4c from the "Slice 4c: what to do" notes at the end.
+3. Start slice 5 from the "Slice 5: what to do" notes at the end.
 
 The code is in `native/engine/src/gesture/`, one file per Python file or facility. The
 headers name the Python each file ports.
@@ -914,37 +916,139 @@ cases (an unknown pool hand, bad roles, no body part, annotator out of range).
 Once native/app calls `gesture::generate`, conversation, annotated_page and three_voices (1 to 4 s
 today) draw in 0.2 to 0.4 s without Python.
 
-## Slice 4c: what to do
+## Slice 4c: the prosody family and the voices glue (done 2026-11-23)
 
-The prosody family, then the voices glue. What each study needs beyond what is ported:
+Four more kit studies draw in Rust with every control, and so does any kit recipe on their
+modules: **bold_swell** (hand + `prosody`, renderer `swell`, with its occasional dots),
+**swell_sentence** (`drift_tokens` + `prosody`, renderer `swell_dots`: full stops, phrases, the line
+swelling), **swell_answer** and **chorus** (the `dev_chorus` arranger, `keep: voices`: each voice
+re-decides its stresses where the earlier voices are silent; renderers `wire`, `swell`, `nib`,
+`restate`, `dev_beads`). A voices study now draws as Python does: one layer per sung voice (id
+index + 1, named `<label> · <ink>`, in the arranger's Flexoki ink, uppercase hex as `dev_chorus`
+writes it), or only voice N for `voice: N`, with " voice N" on the source. A voices study whose
+study file lists its own `inks` (the Oehlen found ground, slice 6) still answers `NotPorted`.
+merged_shadow stays with slice 5 (`measure_shadow`, `measure_wire`).
 
-| study | arranger | parts (voice, modulators, renderer) | new modules |
+### What was built
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/kitpros.rs` | `prosody_modulators.py` (`line_events` with every kind: switch, corner, kappa, inflection, token, tempo; `merge_events`, `relative`, `_greedy`, `_beats`, `select_stresses` in every rhythm, `with_ends`, `stress_profile`, `apply_stress`, the modulator), `prosody_arrangers.answer_mark` (time and space), `scipy.signal.find_peaks` (height, distance), numpy's default `argsort`, float `np.arange` | 820 |
+| `src/gesture/kitswell.rs` | `swell_ink.py`: `swell` (every profile: bell, lens, drop, press, turn, momentum, sag, necklace; line wire / none / outside; dots count / turns in every shape), `swell_dots` (every rule, size pattern, shape, line wire / none / swell, swell through / outside), `sweep`, `line_fill`, `_inset_paths`, `spiral_disc`, `wound_path`, `dot_shapes`, `dot_plan`, `_phrases`, `shape_events`; `dev_beads`' `bead_emphasis`, `runs`, `bead_diameter` | 800 |
+| `src/gesture/kitchorus.rs` | `dev_chorus.py` (the arranger, `parse_inks`, `FLEXOKI`), `prosody_renderers.restate` (with `restated`, `_wobble`, `bound_ring` hull / contour), `dev_beads` (string, gather, pool, cluster, knot; at event / peak / end / low; line wire / nib / none) | 470 |
+| `kit.rs`, `kitnib.rs`, `kitmods.rs` (+) | `Mark.prosody` (meta "prosody", rounded as Python writes it), the new modules registered with their reaches; the `timing` modulator now writes `dance_t` (prosody's tempo events and `own_tempo` read it) | +40 |
+| `prosody.rs` (+) | `line_profiles` returns the tempo time `t` | +5 |
+| `mod.rs` (+) | the voices glue (`voices_of`, `render_voices_styled`, the `voice` param's checks in Python's order); `tagged` keeps each ink's part | +60 |
+| `parity/gesture.py` (+) | `pros_cases` (`--pros`), appended to the nib cases | +150 |
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py --pros` | kit specs match; rng 51 of 51; linalg 600 of 600. **271 identical bit for bit, 6 raise in both, 0 FAIL, of 277 cases**; Python 85.8 s, Rust 26.5 s over the identical cases, under load |
+| 2 | `parity/gesture.py` (every slice) | kit specs, rng and linalg as above. **912 identical bit for bit, 68 raise in both, 8 not ported (expected), 1 known divergent (slice 2's), 0 FAIL, of 989 cases** (one FAIL on the first run was the parity list itself: `kit_cases` still expected chorus to be not ported; it is now merged_shadow, re-checked with `--only "not ported"`, 8 of 8); Python 1,342 s, Rust 304 s over the identical cases, under load |
+| 3 | `cargo test --release` | 78 passed, 1 ignored (`kitpros::tests`: `argsort_quick` with ties, `find_peaks` plateaus / height / distance) |
+| 4 | `parity.py` | `ALL BIT-IDENTICAL`, exit 0 (no registered module changed) |
+
+The 277 cases: `prosody` alone first, through the ported `nib` renderer on bold_swell's recipe (every
+rhythm x both units, contrast 0 and 2, lead -6 and 9, span 20, metre 3, phrase_min 20, r_max 1,
+each event kind alone, none, a pair; on `drift_tokens` for switch and token events; after `timing`
+for tempo events; an unknown kind raises). Then each study's defaults and 4 seeds, every numeric
+control at its bounds and middle, every choice, 6 sampled hands or routes per hand control, 8
+random settings per study; the swell's dots (count and turns x disc, ring, comma, wound; turns on
+swell_answer's swelling voice); swell forks (every profile, at event / end / centre, line wire and
+none, necklace with 6 lobes and no tail, bell length 4, sag 1.5 with pitch 3, momentum carry 1.5
+with pen 1.5, thr 0.9 with size 40, size 1 with length_gain 0, a swell after `timing` so emphasis
+comes from r - 1); swell_dots forks (every rule, every shape, line wire and none, the swell through
+its line, size patterns with rests on turns and count, decel 14 with q 0.2, pauses thr 0.5 gap 5,
+wound dots on a ghost line, fullstop on a hand so the phrases come from events); chorus forks
+(answer_to previous / all / leader / none x listen_by space / time, rows, time with delay 0.3 and
+window 0.1 and answer 5, voices null and 1, cycled inks, restate bound none / hull, copies 1 and 20
+with gamma 3 and trim 0, every bead shape x every `at`, bead line wire / nib / none, nib c capped
+at 1, a knot ghost, a dense string, a voice without prosody heard as r / 2); swell_answer answering
+the previous voice by time; every voice of the chorus and of swell_answer, voice 1 of 2, measure
+roles drawing and chart; 6 raising cases (voice 3 of 3, a voice with a measurement role, a voice on
+a non-voices study, an unknown ink, an unknown profile, an unknown event kind).
+
+### Speed (warm, this Mac, under load)
+
+| setting | Python | Rust |
+|---|---|---|
+| bold_swell defaults | 125 ms | 80 ms |
+| swell_sentence defaults | 280 ms | 61 ms |
+| swell_answer defaults | 183 ms | 72 ms |
+| chorus defaults (4 voices) | 955 ms | 211 ms |
+| the 271 identical cases | 85.8 s | 26.5 s |
+
+What is left is GEOS, as before: the swell's sweep is one disc buffer per 0.25 mm of a stressed
+stretch, the pairwise unions and hulls, then their union, and the line-built fills are inward
+buffers; Python makes the same calls. A `voice: N` layer looks faster in Python only because
+`engine.run_kit` keeps the last 4 sheets (the same recipe was just drawn for the whole group).
+
+### Traps found
+
+1. **numpy's default `argsort` is its introsort with SMALL_QUICKSORT 15**, not 16: arrays of 17
+   values are already partitioned (median of 3, unguarded Hoare loops), so ties come out unstable.
+   A Python transcription matched `np.argsort` on 4,000 tie-heavy arrays (0 misses; with 16, every
+   17-value array missed). `find_peaks`' distance rule sorts the peak heights with it
+   (`kitpros::argsort_quick`).
+2. **Float `np.arange` is FMA-contracted**: element 0 is `start`, element 1 `start + step`, and the
+   rest `fma(i, (start + step) - start, start)` (0 of 20,000 random arrays differ; plain
+   `start + i * delta` and `start + i * step` miss most of them). `kitpros::arange`; slice 3's
+   `kitmods::arange0` (start 0) is the same values.
+3. **`meta["prosody"]` is rounded**: events, saliences and the length are written with
+   `round(x, 3)`, and `answer_mark` re-decides from those rounded numbers (`pyfloat::round_ndigits`).
+4. **`restate`'s `(p - c) @ Rm.T`** with `Rm` the usual rotation is slice 3's measured dgemm rule
+   exactly (`kitmods::rot`, 0 of 3,000 random cases differ, the odd-row tail included).
+5. **`answer_mark`'s space branch** needs only the SET of lead points within the radius (it takes
+   their maximum emphasis), so a grid with scipy's squared-distance test `fma(dy, dy, dx*dx) <= r*r`
+   replaces `cKDTree.query_ball_point`; no tie order is involved.
+6. `_harm` draws its two phases and two amplitudes before the dot's shape is looked at, so a wound
+   or split dot still consumes them; `blob` draws normal then uniform per harmonic; `_wobble` draws
+   lambda, then the normal, then the phase.
+
+### What the bench gains
+
+Once native/app calls `gesture::generate`, the swell trio and the chorus (0.1 to 1 s in Python)
+draw without Python, as one layer per voice when kept.
+
+## Slice 5: what to do
+
+The measure family. What each study needs beyond what is ported:
+
+| study | arranger | parts (voice, modulators) | renderer |
 |---|---|---|---|
-| bold_swell | single | hand + prosody, renderer `swell` | `prosody_modulators.prosody`, `swell_ink.swell` (with `dev_beads.bead_emphasis` / `runs` / `bead_diameter`; the `dots` controls reach `_swell_dot_inks`) |
-| swell_sentence | single | drift_tokens + prosody, renderer `swell_dots` | `swell_ink.swell_dots` (`dot_plan`, `dot_shapes`, `spiral_disc`, `wound_path`) |
-| swell_answer | `dev_chorus` (`keep: voices`) | hand + prosody + wire, hand + prosody + swell | `dev_chorus`, `prosody_arrangers.answer_mark`, the voices glue |
-| chorus | `dev_chorus` (`keep: voices`) | drift_tokens + prosody + nib, + `restate`, hand + prosody + `dev_beads` (cluster, gather) | `prosody_renderers.restate`, `dev_beads` shapes beyond `solid` |
-| merged_shadow | single, renderer `measure_wire` | drift + measure_shadow | slice 5's `measure_pairs`: leave it there |
+| numbered_atlas, margin_chart | single | drift + `measure_pair` | `measure_wire` |
+| dance_atlas | single | dance + `measure_pair` | `measure_wire` |
+| ledger_straight | single | hand + `measure_pair` (a machine-drawn ledger: `voices_machine`, the clothoid fitting) | `measure_wire` |
+| merged_shadow | single | drift + `measure_shadow` | `measure_wire` |
+| specimen_plate, river_taxonomy, dance_triptych | single | drift / hand / dance + `measure_next` | `measure_wire` |
+| rechain | single | drift + `measure_next_rechain` | `measure_wire` |
+| drawing_and_measure | single | drift + `handover` + `annotate` | `wire` |
 
-Suggested order: `prosody` alone first (a fork of danced_chain with prosody before the nib, or
-bold_swell's recipe with renderer `wire`, so the modulator is checked before any new renderer),
-then `swell` (bold_swell), `swell_dots` (swell_sentence), then `dev_chorus` + the glue (swell_answer,
-chorus) with `restate` and the bead shapes. Notes:
+The Python: `kit/measure_pairs.py` (810 lines: `measure_pair`, `measure_shadow`, `measure_atlas`,
+`measure_answer`, `measure_wire`), `kit/measure_next.py` (1,289: `measure_next`, `_rechain`,
+`_rehand`, `_duet`), `kit/voices_machine_diagram.py` (642: `diagram`, `annotate`, `hand_drawn`),
+`kit/voices_machine.py` (537: `machine`, `handover`), `kit/_research/clothoid.py` (1,601; only
+`fit_stroke` and what it calls are reached) and `grammar.restyle`. Suggested order:
+`measure_wire` + `measure_pair` first (numbered_atlas, margin_chart, dance_atlas), then
+`measure_shadow`, then `measure_next` (+ rechain), then `handover` / `annotate`, and the clothoid
+fitting (ledger_straight) last. Notes:
 
-1. **`prosody` reads the `voice` channel** (the `switch` event: hand changes along a drift line)
-   and `token` / `tok_turn` (`drift_tokens`), which 4b part 1 writes but nothing has checked: a
-   wrong hand log shows first as a different switch event. Its `meta["prosody"]` (events,
-   stresses, length) is what `dev_chorus`'s `answer_mark` re-decides, so add it to `Mark`.
-2. **`scipy.signal.find_peaks(x, height=, distance=)`**: `_local_maxima_1d` (plateau midpoints),
-   `height` as `>=`, then `_select_by_peak_distance` with `distance_ = ceil(distance)` over
-   `np.argsort(heights)` (default quicksort: trap 5 above; a stable order is right unless two peaks
-   tie exactly). Read scipy's `_peak_finding_utils.pyx` before porting.
-3. `relative()` raises the local mean to `contrast` with numpy's fast powers (`kitmods::np_pow`:
-   the default 0.5 is `sqrt`). `_beats` uses `np.arange(ph, L + 1e-9, period)` with `ph != 0`:
-   numpy fills `start + i * ((start + step) - start)`, not `start + i * step`; measure it.
-4. **The voices glue** (`keep: voices`, plan slice 8): `gesture_studies._generate` returns one layer
-   per voice when `voice` is None and the study keeps voices (names, colours from the arranger's
-   `inks`), and only that voice for `voice: N`. Read `gesture_studies.py` and
-   `engine.render_voices_styled`; `mod.rs` refuses `voice` today.
-5. Add each study to `NIB_STUDIES` and remove chorus from the not-ported list in `kit_cases`.
-6. Keep `--pildraw` green if `pildraw.rs` grows (check whether `swell_ink` rasterizes).
+1. **Measurement roles reach the app.** `measure_wire` writes ink meta `measure_role`; renderers
+   of measure marks keep `voice_id` `measure:<role>`; the `annotate` chart has voice `annotate`
+   (`engine.role_of`). `mod.rs` assumes today that no ported ink is a measurement (a measurement
+   role keeps nothing, `drawing` keeps everything): `kit::Ink` needs a role, `role_of` and
+   `_role_keeps` ported, and `sheet_roles` / `split_roles` only matter for the bench's preview extra.
+2. **Linear algebra:** `eigh` (2x2 covariances: measure_pairs 3 sites, measure_next 5,
+   voices_machine_diagram 6), `np.cov`, `np.linalg.solve` / `det` / `svd` in `voices_machine`.
+   Make each through Accelerate as `accel.rs` does (`dsyevd`, `dgesv`, `dgetrf`; `np.cov` is a
+   dgemm) and measure it with a `--linalg`-style check before any module uses it (slice 4b, trap 1).
+3. **`np.tanh`** (measure_pairs 2, voices_machine_diagram 2) is numpy's own SIMD tanh, not libm
+   (51,116 of 300,000 differ, section (c)): port numpy's algorithm or find where it only moves ink.
+4. **scipy:** `cluster.hierarchy.linkage` / `fcluster` (measure_next), `cKDTree` (both files; check
+   whether any use depends on tie order, slice 2 trap 5), `gaussian_filter` (ported).
+5. `argsort(kind="stable")` only (measure_pairs, voices_machine): Rust's stable sort.
+6. Add each study to a case list (a `measure_cases` with its own flag, like `--pros`), and remove
+   these studies from `kit_cases`' not-ported list as they land.
+

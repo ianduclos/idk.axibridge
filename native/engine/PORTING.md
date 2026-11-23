@@ -94,7 +94,7 @@ the copy is incomplete or the original changed; files are copied with fresh time
 | `src/svg.rs` | the project folder's SVG reader (`svg_io.doc_from_svg` on what the engine writes: snapshot SVGs, line-only uploads) |
 | `src/project.rs` | a project folder: `project_io.load_project` (normalised `project.json`, snapshot geometry, pens, assets) and `Session.resolved()` |
 | `src/tween.rs` | tween layers (`tween.materialize`, `Session._materialize_tweens`) |
-| `src/gesture/` | Gesture Studies, slice by slice (`GESTURE-PORT.md`): `nprandom` (numpy's `default_rng`: SeedSequence, PCG64, `random`/`uniform`/`integers`/`choice`/`normal`/`permutation`), `npmath` (numpy's pairwise sum, `interp`, introselect `argpartition`, `linspace`), `npz` (`.npz` / `.json.gz` read in place), `library` (the frozen library and hands), `study` (a study's controls resolved), `handdrift` (the Hand Drift engine), `regime` / `penrender` / `prosody` (its regimes and nib styles), `scipy` (`gaussian_filter1d` / `gaussian_filter`, `map_coordinates` order 1, binary morphology), `kit` (the gesture kit's core: param specs from `data/kit_specs.json`, `validate`, seeds, `run`, Mark channels), `kitmods` (its ported voices and renderers), `kitnib` (Mark `remap`, the seed modulators, the `nib` renderer), `kitpen` (the kit's penrender: nib styles, `chain`), `kitpoly` (the polyphonic arrangers `poly_converse` / `poly_page` and annotation), `kitcorpus` (the `dance` voice and `own_tempo`), `accel` (numpy's BLAS / LAPACK calls made on Accelerate, as numpy makes them) and `pildraw` (Pillow's `ImageDraw` lines, ellipses and pie slices on an `L` image, from `Draw.c`). Not in the registry yet (GESTURE-PORT.md (f)) |
+| `src/gesture/` | Gesture Studies, slice by slice (`GESTURE-PORT.md`): `nprandom` (numpy's `default_rng`: SeedSequence, PCG64, `random`/`uniform`/`integers`/`choice`/`normal`/`permutation`), `npmath` (numpy's pairwise sum, `interp`, introselect `argpartition`, `linspace`), `npz` (`.npz` / `.json.gz` read in place), `library` (the frozen library and hands), `study` (a study's controls resolved), `handdrift` (the Hand Drift engine), `regime` / `penrender` / `prosody` (its regimes and nib styles), `scipy` (`gaussian_filter1d` / `gaussian_filter`, `map_coordinates` order 1, binary morphology), `kit` (the gesture kit's core: param specs from `data/kit_specs.json`, `validate`, seeds, `run`, Mark channels), `kitmods` (its ported voices and renderers), `kitnib` (Mark `remap`, the seed modulators, the `nib` renderer), `kitpen` (the kit's penrender: nib styles, `chain`), `kitpoly` (the polyphonic arrangers `poly_converse` / `poly_page` and annotation), `kitcorpus` (the `dance` voice and `own_tempo`), `kitpros` (the `prosody` modulator, `answer_mark`, `find_peaks`, numpy's default `argsort`, float `arange`), `kitswell` (the `swell` and `swell_dots` renderers, line-built fills), `kitchorus` (the `dev_chorus` arranger, `restate`, `dev_beads`), `accel` (numpy's BLAS / LAPACK calls made on Accelerate, as numpy makes them) and `pildraw` (Pillow's `ImageDraw` lines, ellipses and pie slices on an `L` image, from `Draw.c`). Not in the registry yet (GESTURE-PORT.md (f)) |
 | `src/sha256.rs` | SHA-256 for `compose._layer_seed` |
 | `build.rs`, `geos/fetch.sh` | fetch (checksum-verified) and build GEOS 3.13.1 statically, cached in `target/geos/` |
 | `src/io.rs`, `src/bin/axengine.rs` | binary request format and the CLI the harness drives |
@@ -793,6 +793,14 @@ numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in
     matvecs and dots identical (`parity/gesture.py --linalg`). Off macOS it falls back to plain loops
     and a two-column Jacobi SVD (correct, not numpy's bits). Not a crate dependency: a system
     framework, linked only on macOS.
+
+41. **numpy's default `argsort` is introsort with SMALL_QUICKSORT 15** (median of 3, unguarded
+    partition, heapsort past depth `2 * msb(n)`): unstable on ties from 17 values on
+    (`gesture::kitpros::argsort_quick`, 0 of 4,000 tie-heavy arrays differ). `kind="stable"` is
+    Rust's stable sort.
+42. **Float `np.arange(start, stop, step)` fills `fma(i, (start + step) - start, start)`** from the
+    third value on (the first two are `start` and `start + step`); `ceil((stop - start) / step)`
+    values (`gesture::kitpros::arange`, 0 of 20,000 differ).
 
 **Fast mode only** (`Exactness::Fast`):
 

@@ -221,7 +221,7 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
         add("leaf_miner frass wander", "leaf_miner", {"renderer.frass": "wander"})
         add("brood_gallery count 5", "brood_gallery", {"parts.0.voice.count": 5, "seed": 3})
         add("morphing_belt morph", "morphing_belt", {"parts.0.voice.gain_end": 2.6})
-        add("not ported: chorus (voices)", builtin_study("chorus"))
+        add("not ported: merged_shadow (measure)", builtin_study("merged_shadow"))
         return out
     for sid in studies:
         for seed in (0, 1, 7, 12345, 2_147_483_647):
@@ -350,7 +350,7 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
                                               lambda cs: cs + [{"path": "parts.0.voice.id", "label": "x", "type": "choice", "choices": ["hand"]}]))
     add("raises: belt read_box degenerate", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(read_box=[0, 0, 0, 10])))
     # not ported here: later slices; Rust must say so and never draw
-    for sid in ("chorus", "sampler", "river_zoom", "shape_atlas", "numbered_atlas"):
+    for sid in ("merged_shadow", "sampler", "river_zoom", "shape_atlas", "numbered_atlas"):
         add(f"not ported: {sid}", builtin_study(sid))
     add("not ported: leaf_miner with a device", "leaf_miner", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
     return out + nib_cases(quick)
@@ -566,8 +566,116 @@ def pros_cases(quick: bool) -> list[tuple[str, dict]]:
     nib = lambda **kw: fork("bold_swell", lambda r: (r.update(renderer={"id": "nib", "style": "e", "pen": 0.4}),
                                                      r["parts"][0]["modulators"][0].update(**kw)), no_dots)
     add("pros: bold_swell prosody through nib", nib())
+    for sid in PROS_STUDIES:
+        add(f"{sid} defaults", sid)
+    add("chorus voice 2", "chorus", voice=2)
+    add("swell_answer voice 1", "swell_answer", voice=1)
     if quick:
         return out
+    from axibridge.sources._gesture_studies import studies as ST, frozen_library as FL
+    rnd = random.Random(44)
+    for sid in PROS_STUDIES:
+        st = studies[sid]
+        ctrls = ST.check_study(ST.Study(**st), FL.FrozenLibrary()).controls
+        for seed in (0, 1, 12345, 2_147_483_647):
+            add(f"{sid} seed {seed}", sid, {"seed": seed})
+        for c in st["controls"]:
+            k = c.get("key") or c["path"]
+            if c["type"] in ("int", "float") and k != "seed":
+                lo, hi = c["min"], c["max"]
+                mid = (lo + hi) / 2 if c["type"] == "float" else int((lo + hi) // 2)
+                for v in (lo, hi, mid):
+                    add(f"{sid} {k} {v}", sid, {k: v, "seed": 41})
+            elif c["type"] == "choice":
+                for v in next(x for x in ctrls if x.key == k).choices:
+                    add(f"{sid} {k} {v}", sid, {k: v, "seed": 42})
+            elif c["type"] in ("hand", "hands"):
+                for i in range(6):
+                    v = control_value(c, rnd)
+                    add(f"{sid} {k} {v}", sid, {k: v, "seed": 43 + i})
+        for i in range(8):
+            v = {}
+            for c in st["controls"]:
+                k = c.get("key") or c["path"]
+                ch = next(x for x in ctrls if x.key == k).choices if c["type"] in ("choice", "toggles") else None
+                v[k] = control_value(c, rnd, ch)
+            add(f"{sid} random {i}", sid, v)
+    # the dots on a swell: every rule and shape, against the swell's mass
+    for dots in ("count", "turns"):
+        for shape in ("disc", "ring", "comma", "wound"):
+            add(f"bold_swell dots {dots} {shape}", "bold_swell", {"renderer.dots": dots, "renderer.dot_shape": shape, "seed": 5})
+    add("swell_answer dots turns", "swell_answer", {"parts.1.renderer.dots": "turns"})
+    # swell forks: every profile, head placement and line mode
+    sw = lambda **kw: fork("bold_swell", lambda r: r["renderer"].update(**kw), no_dots)
+    for prof in ("bell", "lens", "drop", "press", "turn", "momentum", "sag", "necklace"):
+        add(f"fork: swell profile {prof}", sw(profile=prof))
+    for at in ("event", "end", "centre"):
+        add(f"fork: swell at {at}", sw(at=at, profile="lens"))
+    for line in ("wire", "none"):
+        add(f"fork: swell line {line}", sw(line=line))
+    add("fork: swell necklace lobes 6, tail 0", sw(profile="necklace", lobes=6, tail=0.0))
+    add("fork: swell bell length 4, k_head 0.98", sw(profile="bell", length=4.0, k_head=0.98))
+    add("fork: swell sag 1.5, pitch 3", sw(profile="sag", sag=1.5, pitch=3.0))
+    add("fork: swell momentum carry 1.5, pen 1.5", sw(profile="momentum", carry=1.5, pen=1.5))
+    add("fork: swell thr 0.9, size 40", sw(thr=0.9, size=40.0))
+    add("fork: swell size 1, length_gain 0", sw(size=1.0, length_gain=0.0))
+    add("fork: swell after timing (no emphasis: r - 1)", fork("bold_swell", lambda r: r["parts"][0].update(
+        modulators=[{"id": "timing", "tempo": "staccato"}]), lambda cs: [c for c in cs if "modulators" not in c["path"]]))
+    # swell_dots forks: every rule, shape and line mode
+    sd = lambda **kw: fork("swell_sentence", lambda r: r["renderer"].update(**kw),
+                           lambda cs: [c for c in cs if not c["path"].startswith("renderer")])
+    for rule in ("inflection", "turns", "beat", "count", "decel", "fullstop", "pauses"):
+        add(f"fork: swell_dots rule {rule}", sd(rule=rule, line="wire"))
+    for shape in ("disc", "ring", "split", "comma", "wound"):
+        add(f"fork: swell_dots shapes {shape}", sd(rule="beat", shape_L=shape, shape_s=shape, period=30.0))
+    for line in ("wire", "none"):
+        add(f"fork: swell_dots line {line}", sd(line=line))
+    add("fork: swell_dots swell through", sd(swell_line="through"))
+    add("fork: swell_dots sizes 'L.ms', rule turns", sd(rule="turns", sizes="L.ms", scale=12.0))
+    add("fork: swell_dots sizes 'smL', rule count", sd(rule="count", sizes="smL"))
+    add("fork: swell_dots decel 14, q 0.2", sd(rule="decel", decel_n=14, decel_q=0.2))
+    add("fork: swell_dots pauses thr 0.5, gap 5", sd(rule="pauses", thr=0.5, gap=5.0))
+    add("fork: swell_dots wobble 0.4, hole 0.85, wound none", sd(rule="beat", shape_L="wound", line="none", wobble=0.4, hole=0.85))
+    add("fork: swell_dots fullstop on a hand (phrases from events)", fork("swell_sentence", lambda r: r["parts"][0].update(
+        voice={"id": "hand", "hand": "shikasta", "length": 2.0, "joins": "smooth"}),
+        lambda cs: [c for c in cs if not c["path"].startswith("parts.0.voice")]))
+    # chorus forks: dev_chorus modes, restate bounds, bead shapes and lines
+    ch = lambda **kw: fork("chorus", lambda r: r["arranger"].update(**kw), lambda cs: [c for c in cs if not c["path"].startswith("arranger")])
+    for a in ("previous", "all", "leader", "none"):
+        for by in ("space", "time"):
+            add(f"fork: chorus answer_to {a} listen_by {by}", ch(answer_to=a, listen_by=by))
+    add("fork: chorus rows layout", ch(layout="rows"))
+    add("fork: chorus time, delay 0.3, window 0.1, answer 5", ch(listen_by="time", delay=0.3, window=0.1, answer=5.0))
+    add("fork: chorus voices null", ch(voices=None))
+    add("fork: chorus voices 1", ch(voices=1))
+    add("fork: chorus inks cycled", ch(inks="green,purple"))
+    part = lambda i, **kw: fork("chorus", lambda r: r["parts"][i]["renderer"].update(**kw))
+    for b in ("none", "hull"):
+        add(f"fork: chorus restate bound {b}", part(1, bound=b))
+    add("fork: chorus restate copies 1", part(1, copies=1))
+    add("fork: chorus restate copies 20, gamma 3, trim 0", part(1, copies=20, gamma=3.0, trim=0.0))
+    for shape in ("string", "gather", "pool", "cluster", "knot"):
+        for at in ("event", "peak", "end", "low"):
+            add(f"fork: chorus beads {shape} at {at}", part(2, shape=shape, at=at))
+    for line in ("wire", "nib", "none"):
+        add(f"fork: chorus beads line {line}", part(2, line=line))
+    add("fork: chorus beads nib c, cap 1", part(2, line="nib", nib_style="c", nib_cap=1.0))
+    add("fork: chorus beads knot line none", part(2, shape="knot", line="none"))
+    add("fork: chorus beads string spacing 0.6, loops 12", part(2, shape="string", spacing=0.6, loops=12))
+    add("fork: chorus a part without prosody (heard as r / 2)", fork("chorus", lambda r: r["parts"][1].update(
+        modulators=[{"id": "timing", "tempo": "staccato"}])))
+    add("fork: swell_answer previous, time", fork("swell_answer", lambda r: r["arranger"].update(answer_to="previous", listen_by="time")))
+    for v in range(4):
+        add(f"chorus voice {v}", "chorus", voice=v)
+    add("swell_answer voice 0", "swell_answer", voice=0)
+    add("chorus voice 1 of 2", "chorus", {"arranger.voices": 2}, voice=1)
+    add("chorus measure_role drawing", "chorus", measure_role="drawing")
+    add("chorus measure_role chart", "chorus", measure_role="chart")
+    add("raises: chorus voice 3 of 3", "chorus", {"arranger.voices": 3}, voice=3)
+    add("raises: chorus voice with a measurement role", "chorus", voice=1, measure_role="chart")
+    add("raises: voice on a non-voices study", "bold_swell", voice=0)
+    add("raises: chorus inks bad", ch(inks="black,teal"))
+    add("raises: swell profile bad", sw(profile="blob"))
     for rh in ("event", "regular", "syncopated", "phrase"):
         for unit in ("pulse", "segment"):
             add(f"pros: nib rhythm {rh} unit {unit}", nib(rhythm=rh, unit=unit, density=2.0, gap=10.0))

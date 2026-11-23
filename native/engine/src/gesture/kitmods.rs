@@ -84,7 +84,7 @@ fn arange0(stop: f64, step: f64) -> Vec<f64> {
 }
 
 /// `_rot(v, a)` = `v @ [[c, s], [-s, c]]` as Accelerate computes it (see the module doc).
-fn rot(v: &[Pt], a: f64) -> Vec<Pt> {
+pub fn rot(v: &[Pt], a: f64) -> Vec<Pt> {
     let (c, sn) = (pyfloat::cos(a), pyfloat::sin(a));
     let n = v.len();
     v.iter().enumerate().map(|(i, &(x, y))| {
@@ -343,6 +343,10 @@ pub fn render(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<
         }
         "trail_gallery" => trail_gallery(ctx, r, marks),
         "nib" => super::kitnib::nib(r, marks),
+        "swell" => super::kitswell::swell(ctx, r, marks),
+        "swell_dots" => super::kitswell::swell_dots(ctx, r, marks),
+        "restate" => super::kitchorus::restate(ctx, r, marks),
+        "dev_beads" => super::kitchorus::dev_beads(ctx, r, marks),
         other => Err(format!("kit renderer {other:?} is not ported")),
     }
 }
@@ -399,7 +403,7 @@ fn largest(g: Geom) -> Geom {
 
 /// `dev_beads.solid(poly, pen, pitch)`: the outer ring (closed, filled) and one spiral through
 /// concentric insets (open), as (points, closed, filled).
-fn solid(g: &Geom, pen: f64, pitch: f64) -> Result<Vec<(Vec<Pt>, bool, bool)>, String> {
+pub fn solid(g: &Geom, pen: f64, pitch: f64) -> Result<Vec<(Vec<Pt>, bool, bool)>, String> {
     if g.is_empty() {
         return Ok(vec![]);
     }

@@ -4,7 +4,8 @@
 //! off, timing and field, the five ink styles) (the four hands from the engine's own set or the frozen library, plateau, blend,
 //! joins, length, 1-8 lines, route per line, pen, frame, seed). Slice 3: kit studies whose
 //! modules are all ported (`kit::PORTED`: morphing_belt, leaf_miner, brood_gallery and recipes on
-//! the same modules). [`generate`] takes the
+//! the same modules). Slice 4: the nib renderer, the polyphonic arrangers, the prosody family and
+//! the voices glue (a voices study draws one layer per voice, or the voice asked for). [`generate`] takes the
 //! `gesture_studies` source's params exactly as the bench sends them (`{study, values, library?,
 //! pins?, ...}`) and returns what `GestureStudiesSource().generate(GestureStudiesParams(**params))`
 //! returns, bit for bit (`parity/gesture.py`), or [`Outcome::NotPorted`] for anything a later
@@ -16,12 +17,14 @@
 pub mod accel;
 pub mod handdrift;
 pub mod kit;
+pub mod kitchorus;
 pub mod kitcorpus;
 pub mod kitmods;
 pub mod kitnib;
 pub mod kitpen;
 pub mod kitpoly;
 pub mod kitpros;
+pub mod kitswell;
 pub mod library;
 pub mod npmath;
 pub mod nprandom;
@@ -97,7 +100,7 @@ fn default_study(data: &Data) -> Result<Value, String> {
 /// `engine._simplify` + `engine._tagged`: kit inks as app paths, simplified at 0.01 mm (a result
 /// under 2 points keeps the original), closed rings closed exactly, `filled` only on a closed ring
 /// of at least 4 points; inks under 2 points dropped.
-fn tagged(inks: &[kit::Ink]) -> Result<Vec<crate::geom::Path>, String> {
+fn tagged(inks: &[kit::Ink]) -> Result<Vec<(usize, crate::geom::Path)>, String> {
     use crate::geom::poly::{Geom, GeomLike, GeomOps};
     let mut out = Vec::new();
     for ink in inks {
@@ -118,15 +121,31 @@ fn tagged(inks: &[kit::Ink]) -> Result<Vec<crate::geom::Path>, String> {
             let n = pts.len();
             pts[n - 1] = pts[0];
             let filled = ink.filled && n >= 4;
-            out.push(crate::geom::Path::new(pts, filled));
+            out.push((ink.part, crate::geom::Path::new(pts, filled)));
         } else {
-            out.push(crate::geom::Path::open(a));
+            out.push((ink.part, crate::geom::Path::open(a)));
         }
     }
     Ok(out)
 }
 
-/// `GestureStudiesSource().generate(GestureStudiesParams(**params))`, for what slices 1 to 3 port.
+/// `studies.voices_of(study, recipe)` for a voices study without its own inks: the ink of each
+/// voice sung (the `dev_chorus` arranger's Flexoki inks, cycled; black for any other arranger).
+fn voices_of(recipe: &Map<String, Value>) -> Result<Vec<String>, String> {
+    let arr = recipe["arranger"].as_object().unwrap();
+    let mut n = recipe["parts"].as_array().unwrap().len();
+    if let Some(v) = arr.get("voices").and_then(Value::as_i64) {
+        n = n.min(v as usize);
+    }
+    let inks = if arr["id"].as_str() == Some("dev_chorus") {
+        kitchorus::parse_inks(arr["inks"].as_str().unwrap_or(""))?
+    } else {
+        vec!["black".to_string()]
+    };
+    Ok((0..n).map(|i| inks[i % inks.len()].clone()).collect())
+}
+
+/// `GestureStudiesSource().generate(GestureStudiesParams(**params))`, for what slices 1 to 4 port.
 pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     let p = match params {
         Value::Object(m) => m.clone(),
@@ -145,8 +164,8 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
         return Ok(Outcome::NotPorted(format!("study engine {:?}", st.engine)));
     }
     if st.engine == "kit" {
-        if st.keep == "voices" {
-            return Ok(Outcome::NotPorted("a voices study (keep: voices)".into()));
+        if st.keep == "voices" && study_v.get("inks").is_some_and(|i| i.as_array().is_some_and(|a| !a.is_empty())) {
+            return Ok(Outcome::NotPorted("a voices study with its own inks".into()));
         }
         if let Some(why) = kit::unported(&st.recipe) {
             return Ok(Outcome::NotPorted(why));
@@ -215,8 +234,17 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     if measure_device.is_some() {
         return Err("a measurement device is selected only on a measure layer".into());
     }
-    if voice.is_some() {
-        return Err("only a voices study (the chorus) draws one voice per layer".into());
+    if role.as_deref().is_some_and(|r| r != "drawing") && voice.is_some() {
+        return Err("a measurement layer draws the measurement of every voice: it takes no voice".into());
+    }
+    let voices = if st.keep == "voices" { voices_of(&recipe)? } else { Vec::new() };
+    if let Some(v) = voice {
+        if voices.is_empty() {
+            return Err("only a voices study (the chorus) draws one voice per layer".into());
+        }
+        if v as usize >= voices.len() {
+            return Err(format!("voice {v} is not sung: this chorus has {} voices", voices.len()));
+        }
     }
 
     // GestureStudiesSource._generate (a study without voices or devices)
@@ -238,7 +266,25 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
         // ported kit module draws a measurement (`role_of` is None for every ink), so a
         // measurement role keeps nothing and `drawing` keeps everything.
         let inks = kit::run(&recipe, &lib)?;
-        let fitted = handdrift::fit_inside(tagged(&inks)?, w, h);
+        let (parts, paths): (Vec<usize>, Vec<crate::geom::Path>) = tagged(&inks)?.into_iter().unzip();
+        let fitted = handdrift::fit_inside(paths, w, h);
+        if !voices.is_empty() && !measurement {
+            // engine.render_voices_styled: the sheet fitted whole, then one layer per voice sung
+            let mut layers = Vec::new();
+            for (vi, ink) in voices.iter().enumerate() {
+                if voice.is_some_and(|v| v as usize != vi) {
+                    continue;
+                }
+                let mine: Vec<crate::geom::Path> = parts.iter().zip(&fitted).filter(|(p, _)| **p == vi).map(|(_, q)| q.clone()).collect();
+                if !mine.is_empty() {
+                    layers.push(Layer::new(vi as i64 + 1, &format!("{} · {ink}", st.label), kitchorus::flexoki(ink), mine));
+                }
+            }
+            if let Some(v) = voice {
+                tag.push_str(&format!(" voice {v}"));
+            }
+            return Ok(Outcome::Drawn(PathDocument { layers, width: Some(w), height: Some(h), source: tag }));
+        }
         if measurement { Vec::new() } else { fitted }
     } else if measurement {
         Vec::new()
