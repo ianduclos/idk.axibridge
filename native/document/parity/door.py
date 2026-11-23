@@ -40,12 +40,31 @@ def study(sid: str) -> dict:
     return s.model_dump(mode="json")
 
 
+def mosca_recording() -> tuple[str, P]:
+    """A small recording with pen lifts and timing, as `mosca.prepare_recording` makes one (its compact NPZ, named by
+    its hash), written into the scratch folder for the document to read."""
+    import hashlib
+    import numpy as np
+    from axibridge import mosca
+    t = np.linspace(0, 6 * np.pi, 400)
+    path = np.stack([40 + 30 * np.cos(t) + t, 60 + 25 * np.sin(1.5 * t)], axis=1)
+    pen = (np.arange(400) % 97) > 6
+    data = mosca._compact_bytes({"path": path, "pen_down": pen, "dt": 10.0, "config_json": None,
+                                  "experiment": "parity", "label": "loops"})
+    name = f"{hashlib.sha256(data).hexdigest()}.npz"
+    docops.SCR.mkdir(parents=True, exist_ok=True)
+    out = docops.SCR / name
+    out.write_bytes(data)
+    return name, out
+
+
 def scripts() -> dict[str, tuple[str, list]]:
     hd = study("hand_drift")
     shape = study("shape_atlas")
     from axibridge.registry import get_source
     score1 = get_source("synthesis").Params().model_dump(mode="json")["score"]
     score2 = {**score1, "seed": score1["seed"] + 7, "label": "one line, again"}
+    rec, rec_path = mosca_recording()
     return {
         # Gesture Studies: completes its params (pins the library), placed by its frame.
         "door-gesture": ("family", [
@@ -107,6 +126,18 @@ def scripts() -> dict[str, tuple[str, list]]:
             {"op": "undo"},
             {"op": "redo"},
             {"op": "keep_synthesis_group", "params": {"score": score1}, "replace": "@g0"},  # refused: not a synthesis
+        ]),
+        # A Mosca recording kept as a layer, its recording stored beside it as an asset (outside history): undone and
+        # redone, regenerated from the stored asset alone (the door here never prepared it), kept again from the
+        # document's own asset, and an unknown recording refused on both sides.
+        "door-mosca": ("family", [
+            {"op": "add_generator_layer", "module": "mosca", "params": {"recording": rec, "progress": 0.5, "tolerance": 0.05},
+             "assets": {rec: str(rec_path)}},
+            {"op": "undo"},
+            {"op": "redo"},
+            {"op": "regenerate", "id": "@-1", "params": {"recording": rec, "progress": 1.0, "tolerance": 0.0}},
+            {"op": "add_generator_layer", "module": "mosca", "params": {"recording": rec, "progress": 0.25}},
+            {"op": "add_generator_layer", "module": "mosca", "params": {"recording": "0" * 64 + ".npz"}},
         ]),
         "door-synthesis": ("family", [
             {"op": "add_generator_layer", "module": "synthesis", "params": {}},

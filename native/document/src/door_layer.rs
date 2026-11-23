@@ -142,7 +142,7 @@ impl Document {
     pub(super) fn add_door_layer(&mut self, module: &str, params: &Obj) -> Result<Applied, String> {
         let info = SourceInfo::get(module).ok_or_else(|| format!("unknown source module: '{module}'"))?;
         if module == "mosca" {
-            return Err("mosca keeps its recording beside the layer; add it in engine mode".into());
+            return self.add_mosca_layer(params, None);
         }
         let mut params = params.clone();
         if let Some(top) = info.seed_top() {

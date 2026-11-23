@@ -54,6 +54,34 @@ pub struct Generic {
     pub quiet: bool,
     /// The numeric fields with bounds, in schema order: (key, label, lo, hi, integer).
     numbers: Vec<(String, String, f64, f64, bool)>,
+    /// The metric the step's trace charts (`bench_trace.rs`).
+    pub trace_metric: String,
+}
+
+/// Homeostat's own control hierarchy (the web's `homeostat_bench.js`): its fields in four groups, Viability open.
+const HOMEOSTAT_GROUPS: [(&str, &[&str]); 4] = [
+    ("Viability", &["measure", "target", "tolerance", "patience"]),
+    ("Hand and coupling", &["variety", "escalation", "pens", "unit"]),
+    ("Frame and seed", &["width", "height", "seed"]),
+    ("Fine tuning", &["step_len", "memory", "lift_on_reroll"]),
+];
+
+/// `homeostatFormSchema`: the schema with each Homeostat field in its group.
+fn grouped(module: &str, mut schema: Value) -> Value {
+    if module != "homeostat" {
+        return schema;
+    }
+    if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+        for (group, keys) in HOMEOSTAT_GROUPS {
+            for k in keys {
+                if let Some(spec) = props.get_mut(*k).and_then(Value::as_object_mut) {
+                    spec.insert("group".into(), json!(group));
+                    spec.insert("groupOpen".into(), json!(group == "Viability"));
+                }
+            }
+        }
+    }
+    schema
 }
 
 impl Generic {
@@ -96,7 +124,8 @@ impl Generic {
             }
         }
         // A new bench starts on a fresh seed, as a new layer does.
-        let g = Generic { module: module.to_owned(), label, schema, defaults, axis, form: None, base: Map::new(), open: HashMap::new(), playing: false, quiet: false, numbers };
+        let schema = grouped(module, schema);
+        let g = Generic { module: module.to_owned(), label, schema, defaults, axis, form: None, base: Map::new(), open: HashMap::new(), playing: false, quiet: false, numbers, trace_metric: String::new() };
         (g, Value::Object(values))
     }
 

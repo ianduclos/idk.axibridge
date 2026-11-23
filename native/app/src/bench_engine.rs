@@ -36,6 +36,32 @@ pub struct Drawing {
     pub engine: &'static str,
 }
 
+/// Files a bench's previews need that the worker may not hold (a Mosca recording it prepared, or one read from the
+/// document): name -> file, passed with every door preview while held.
+fn held() -> &'static std::sync::Mutex<serde_json::Map<String, Value>> {
+    static HELD: std::sync::OnceLock<std::sync::Mutex<serde_json::Map<String, Value>>> = std::sync::OnceLock::new();
+    HELD.get_or_init(Default::default)
+}
+
+/// Holds `bytes` as the asset `name` for the bench's door previews: written once to a temporary file named by the
+/// asset, which is returned (Keep hands the same file to the document).
+pub fn hold_asset(name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!("axibridge-bench-assets-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(name.replace(['/', '\\'], "_"));
+    if std::fs::read(&path).ok().as_deref() != Some(bytes) {
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    held().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(name.to_owned(), Value::from(path.to_string_lossy().into_owned()));
+    Ok(path)
+}
+
+/// The file a held asset is in.
+pub fn held_asset(name: &str) -> Option<String> {
+    held().lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(name).and_then(Value::as_str).map(String::from)
+}
+
 /// Which engine draws `module` today.
 pub fn engine_of(module: &str) -> &'static str {
     if source_ported(module) { "rust" } else { "python" }
@@ -50,9 +76,13 @@ pub fn generate(module: &str, params: &Value) -> Result<Drawing, String> {
         let place = placement(module, params, doc.width, doc.height);
         return Ok(finish(&paths, inks, place, None, None, doc.layers.len(), "rust"));
     }
-    // The images the params name go with the request (an image generator's try; `asset_ops::door_files`).
-    let assets = axibridge_document::ops::asset_ops::door_files(params).ok().filter(|a| !a.is_empty());
-    let options = axibridge_document::door::GenOptions { keep: false, assets, ..Default::default() };
+    // The images the params name go with the request (an image generator's try; `asset_ops::door_files`), and the files
+    // the bench holds for its previews (a Mosca recording: `hold_asset`).
+    let mut assets = axibridge_document::ops::asset_ops::door_files(params).ok().unwrap_or_default();
+    for (name, path) in held().lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter() {
+        assets.insert(name.clone(), path.clone());
+    }
+    let options = axibridge_document::door::GenOptions { keep: false, assets: (!assets.is_empty()).then_some(assets), ..Default::default() };
     let g = axibridge_document::door::generate(module, params, &options)?;
     let paths: Vec<&axibridge_engine::Path> = g.doc.layers.iter().flat_map(|l| l.paths.iter()).collect();
     // The source's own runs of ink (Gesture Studies' styles), else each document layer's colour.
@@ -82,7 +112,7 @@ fn layer_inks(doc: &axibridge_engine::PathDocument) -> Option<Vec<Color32>> {
 }
 
 /// `(scale, dx, dy)`: where a kept layer of this source opens, in landscape.
-fn placement(module: &str, params: &Value, w: Option<f64>, h: Option<f64>) -> (f64, f64, f64) {
+pub fn placement(module: &str, params: &Value, w: Option<f64>, h: Option<f64>) -> (f64, f64, f64) {
     let info = SourceInfo::get(module);
     let (Some(w), Some(h)) = (w, h) else { return (1.0, 0.0, 0.0) };
     if w <= 0.0 || h <= 0.0 {

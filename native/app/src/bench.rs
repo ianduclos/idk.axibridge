@@ -31,6 +31,16 @@ pub mod generic;
 pub mod synthesis;
 #[path = "bench_magnetic.rs"]
 pub mod magnetic;
+#[path = "bench_instrument.rs"]
+pub mod instrument;
+#[path = "bench_mosca.rs"]
+pub mod mosca;
+#[path = "bench_second_reading.rs"]
+pub mod second_reading;
+#[path = "bench_status.rs"]
+pub mod status;
+#[path = "bench_trace.rs"]
+pub mod trace;
 
 use crate::Scene;
 use crate::server::Pick;
@@ -206,6 +216,8 @@ pub struct Bench {
     pub syn: Option<synthesis::Synthesis>,
     /// The Magnetic field's magnets and corners (the generic bench's rows do its other params).
     mag: Option<magnetic::Magnetic>,
+    /// An instrument of its own inside the generic bench (Mosca, Second Reading: `bench_instrument.rs`).
+    inst: Option<Box<dyn instrument::Instrument>>,
     catalog: crate::server::Catalog,
     /// The recipe the controls show now.
     recipe: Value,
@@ -343,6 +355,7 @@ impl Bench {
             generic: None,
             syn: None,
             mag: None,
+            inst: None,
             catalog: catalog.clone(),
             recipe: Value::Null,
             rows: Vec::new(),
@@ -412,6 +425,10 @@ impl Bench {
                 {
                     // A new bench starts on a fresh seed, as a new layer does.
                     crate::form::roll_seed(&m.schema, o, &mut b.dice);
+                }
+                b.inst = instrument::for_module(module, params, &recipe);
+                if b.inst.as_ref().is_some_and(|i| !i.rows()) {
+                    g.quiet = true;
                 }
                 b.recipe = recipe;
                 b.generic = Some(g);
@@ -812,6 +829,12 @@ impl Bench {
         if let Some(t) = self.tries.get_mut(self.cur) {
             t.recipe = self.recipe.clone();
         }
+        if self.inst.as_ref().is_some_and(|i| !i.ready(&self.recipe)) {
+            // Nothing to draw yet (Mosca before a recording is chosen).
+            self.waiting = false;
+            self.since = None;
+            return;
+        }
         // Anything still out is stale now.
         self.sent += 1;
         self.latest.store(self.sent, Ordering::SeqCst);
@@ -1013,6 +1036,34 @@ impl Bench {
         }
     }
 
+    /// What an instrument reads of the bench now.
+    fn at(&self) -> instrument::At<'_> {
+        let shown = self.shown.as_ref();
+        instrument::At {
+            recipe: &self.recipe,
+            landed: shown.is_some_and(|d| d.recipe == self.recipe) && !self.waiting,
+            waiting: self.waiting,
+            strokes: shown.filter(|d| d.recipe == self.recipe).map(|d| d.strokes.as_slice()),
+        }
+    }
+
+    /// Python's last progress report of what the bench waits for: a score operation, an instrument's task, the drawing.
+    fn progress(&self) -> Option<axibridge_document::door::Progress> {
+        let syn = self.syn.as_ref().and_then(|y| y.task.as_ref()).map(|t| t.thread);
+        let inst = self.inst.as_ref().and_then(|i| i.task()).and_then(|t| t.2);
+        let drawing = if self.waiting { self.thread } else { None };
+        status::of(&[syn, inst, drawing])
+    }
+
+    /// An instrument's answer, as the bench's own controls answer.
+    fn asked(&mut self, asked: instrument::Asked) {
+        match asked {
+            instrument::Asked::Edited(r) if r != self.recipe => self.edited(r),
+            instrument::Asked::Jump(r) => self.jump(r),
+            _ => {}
+        }
+    }
+
     /// The bench's name: its instrument's, or the generator's for the generic bench.
     pub fn title(&self) -> String {
         match &self.generic {
@@ -1093,6 +1144,8 @@ impl Bench {
                 "stored": self.recipe.get("presets").and_then(Value::as_array).map_or(0, |a| a.iter().filter(|c| !c.is_null()).count()),
                 "mix_active": self.recipe.get("mix_active"),
             })),
+            "instrument": self.inst.as_ref().map(|i| i.report(&self.at())),
+            "progress": self.progress().map(|p| json!({"frac": p.frac, "msg": p.msg, "line": status::line(&p)})),
             "waiting": self.waiting,
             "elapsed": self.elapsed(),
             "drawing": self.waiting.then(|| self.pending_name()),
@@ -1185,7 +1238,7 @@ impl Bench {
                 .and_then(|s| s.get("controls"))
                 .and_then(Value::as_array)
                 .is_some_and(|cs| cs.iter().any(|c| c.get("key").or_else(|| c.get("path")).and_then(Value::as_str) == Some("seed"))),
-            Kind::Generic => self.generic.as_ref().is_some_and(generic::Generic::has_seed),
+            Kind::Generic => self.inst.as_ref().and_then(|i| i.seeded()).unwrap_or_else(|| self.generic.as_ref().is_some_and(generic::Generic::has_seed)),
             Kind::Synthesis => true,
         }
     }
@@ -1226,13 +1279,19 @@ impl Bench {
 
     /// The shown drawing is the controls' recipe and can be kept.
     fn keepable(&self) -> bool {
-        self.shown.as_ref().is_some_and(|t| t.recipe == self.recipe) && !self.waiting && !self.syn.as_ref().is_some_and(|y| y.task.is_some())
+        self.shown.as_ref().is_some_and(|t| t.recipe == self.recipe)
+            && !self.waiting
+            && !self.syn.as_ref().is_some_and(|y| y.task.is_some())
+            && self.inst.as_ref().is_none_or(|i| i.task().is_none() && i.keep_blocked(&self.at()).is_none())
     }
 
     /// The badge's title and seconds while something is pending: a score operation first, else the drawing.
     fn pending(&self) -> Option<(String, f64)> {
         if let Some(t) = self.syn.as_ref().and_then(|y| y.task.as_ref()) {
             return Some((format!("{}…", t.label), t.since.elapsed().as_secs_f64()));
+        }
+        if let Some((label, secs, _)) = self.inst.as_ref().and_then(|i| i.task()) {
+            return Some((label, secs));
         }
         self.waiting.then(|| (format!("Drawing {}…", self.pending_name()), self.elapsed()))
     }
@@ -1273,6 +1332,9 @@ impl Bench {
             }
             Kind::Generic | Kind::Synthesis => t.recipe.clone(),
         };
+        if let Some(body) = self.inst.as_ref().and_then(|i| i.keep_body(&self.module, &params)) {
+            return Some(body);
+        }
         Some(json!({"module": self.module, "params": params}))
     }
 
@@ -1311,14 +1373,21 @@ impl Bench {
             None => String::new(),
         };
         if let Some(t) = self.syn.as_ref().and_then(|y| y.task.as_ref()) {
-            return format!("{}… {:.0} s · Cancel or Escape stops it", t.label, t.since.elapsed().as_secs_f64());
+            let stage = status::of(&[Some(t.thread)]).map(|p| format!(" · {}", status::line(&p))).unwrap_or_default();
+            return format!("{}… {:.0} s{stage} · Cancel or Escape stops it", t.label, t.since.elapsed().as_secs_f64());
         }
         if let Some(e) = self.syn.as_ref().and_then(|y| y.error.as_ref()) {
             return e.clone();
         }
-        if self.waiting {
-            return format!("drawing {}… {:.0} s · Cancel or Escape stops it", self.pending_name(), self.elapsed());
+        if let Some((label, secs, thread)) = self.inst.as_ref().and_then(|i| i.task()) {
+            let stage = status::of(&[thread]).map(|p| format!(" · {}", status::line(&p))).unwrap_or_default();
+            return format!("{label} {secs:.0} s{stage} · Cancel or Escape stops it");
         }
+        if self.waiting {
+            let stage = self.progress().map(|p| format!(" · {}", status::line(&p))).unwrap_or_default();
+            return format!("drawing {}… {:.0} s{stage} · Cancel or Escape stops it", self.pending_name(), self.elapsed());
+        }
+        let what = self.inst.as_ref().and_then(|i| i.readout(&self.at(), &what)).unwrap_or(what);
         if self.cancelled {
             return format!("drawing cancelled · {what}");
         }
@@ -1393,6 +1462,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let Some(bench) = scene.bench_ws.as_mut() else { return };
     bench.receive(ui.ctx());
     bench.tick_play();
+    if let Some(mut inst) = bench.inst.take() {
+        let asked = inst.tick(ui.ctx(), &bench.at());
+        bench.inst = Some(inst);
+        bench.asked(asked);
+    }
     if let Some(y) = bench.syn.as_mut() {
         let had = y.catalogue.is_some();
         y.want_catalogue(ui.ctx());
@@ -1432,7 +1506,9 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let margin = 24.0;
     // A time axis has its transport between the drawing and the strip.
     let axis = bench.generic.as_ref().and_then(|g| g.axis.clone());
-    let transport_h = if axis.is_some() { 40.0 } else { 0.0 };
+    let band_h = bench.inst.as_ref().map_or(0.0, |i| i.band_height());
+    let axis = if band_h > 0.0 { None } else { axis };
+    let transport_h = if band_h > 0.0 { band_h } else if axis.is_some() { 40.0 } else { 0.0 };
     let room = Rect::from_min_max(stage.min + vec2(margin, margin), stage.max - vec2(margin, margin + strip_h + gap + transport_h));
     let fitted = fit(room, BED.0 / BED.1);
     let block_h = fitted.height() + gap + strip_h + transport_h;
@@ -1444,6 +1520,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     if let Some(t) = &shown {
         paint(&painter, paper, &t.strokes, t.inks.as_deref().map(Vec::as_slice), if t.recipe == bench.recipe && !bench.waiting { 1.0 } else { 0.45 }, 1);
     }
+    let stage = bench.progress();
     if let Some((title, secs)) = bench.pending() {
         // The drawing below is the last one: a veil fades it, and a badge says what is being drawn and for how long.
         painter.rect_filled(paper, 0.0, PAPER.gamma_multiply(0.72));
@@ -1453,10 +1530,13 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         let small = egui::FontId::proportional(12.0);
         let galley = ui.painter().layout_no_wrap(title.clone(), font.clone(), Color32::WHITE);
         let w = (galley.size().x + 40.0).max(260.0).min(paper.width() - 20.0);
-        let badge = Rect::from_center_size(paper.center(), vec2(w, 112.0));
+        let badge = Rect::from_center_size(paper.center(), vec2(w, if stage.is_some() { 136.0 } else { 112.0 }));
         painter.rect_filled(badge, 8.0, Color32::from_rgba_unmultiplied(0x10, 0x0F, 0x0F, 235));
         painter.text(badge.center_top() + vec2(0.0, 14.0), egui::Align2::CENTER_TOP, title, font, Color32::WHITE);
         painter.text(badge.center_top() + vec2(0.0, 40.0), egui::Align2::CENTER_TOP, format!("{elapsed} · {under}").trim_end_matches(" · ").to_owned(), small, Color32::from_gray(200));
+        if let Some(p) = &stage {
+            status::paint(&painter, badge, p);
+        }
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(badge.center_bottom() - vec2(0.0, 26.0), vec2(96.0, 30.0))));
         inner.vertical_centered(|ui| {
             if Button::new("Cancel").id_salt("bench-cancel").show(ui).clicked() {
@@ -1469,6 +1549,15 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         && let Some(r) = m.stage(ui, paper, &bench.recipe)
     {
         bench.edited(r);
+    }
+    if let Some(mut inst) = bench.inst.take() {
+        let at = bench.at();
+        let mut asked = inst.stage(ui, paper, &at);
+        if band_h > 0.0 && matches!(asked, instrument::Asked::Nothing) {
+            asked = inst.band(ui, Rect::from_min_size(egui::pos2(paper.min.x, paper.max.y + 8.0), vec2(paper.width(), transport_h - 8.0)), &at);
+        }
+        bench.inst = Some(inst);
+        bench.asked(asked);
     }
     if let Some(a) = &axis {
         transport(ui, bench, a, Rect::from_min_size(egui::pos2(paper.min.x, paper.max.y + 8.0), vec2(paper.width(), transport_h - 8.0)));
@@ -1533,7 +1622,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             if Button::new("Seed +").id_salt("bench-next").enabled(seeded).show(ui).clicked() {
                 bench.step_seed(1.0);
             }
-            if Button::new("Surprise").id_salt("bench-surprise").show(ui).clicked() {
+            if Button::new("Surprise").id_salt("bench-surprise").enabled(bench.inst.as_ref().and_then(|i| i.seeded()) != Some(false)).show(ui).clicked() {
                 bench.surprise();
             }
             if Button::new("Back").id_salt("bench-back").show(ui).clicked() {
@@ -1558,6 +1647,16 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             }
         } else if bench.kind == Kind::Generic {
             // An instrument of its own first (the Magnetic field's magnets and corners), then the schema's rows.
+            if let Some(mut inst) = bench.inst.take() {
+                let asked = inst.column(ui, &bench.at());
+                let rows = inst.rows();
+                bench.inst = Some(inst);
+                bench.asked(asked);
+                ui.add_space(8.0);
+                if !rows {
+                    return;
+                }
+            }
             if let Some(m) = bench.mag.as_mut() {
                 let recipe = bench.recipe.clone();
                 if let Some(r) = m.column(ui, &recipe) {
@@ -1579,6 +1678,10 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 Text::new("This step").shade(Shade::Muted).show(ui);
                 for line in generic::Generic::process_lines(&process) {
                     Text::new(line).shade(Shade::Faint).show(ui);
+                }
+                if let Some(g) = bench.generic.as_mut() {
+                    ui.add_space(4.0);
+                    trace::show(ui, &process, &mut g.trace_metric);
                 }
             }
         } else if !bench.rows.is_empty() {
@@ -1652,14 +1755,17 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         bench.select(at);
     }
     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape)) && !craft::ui::runtime::windows::WindowHost::of(ui.ctx()).typing();
-    // Escape stops a drawing being made; with none, it closes the bench.
-    let escape = if escape && bench.pending().is_some() {
+    // Escape stops a drawing being made, or what an instrument has pending (a stroke being drawn, play); with none,
+    // it closes the bench.
+    let escape = if escape && bench.pending().is_none() && bench.inst.as_mut().is_some_and(|i| i.cancel()) {
+        false
+    } else if escape && bench.pending().is_some() {
         cancel = true;
         false
     } else {
         escape
     };
-    if cancel && !bench.syn.as_mut().is_some_and(|y| y.cancel()) {
+    if cancel && !bench.syn.as_mut().is_some_and(|y| y.cancel()) && !bench.inst.as_mut().is_some_and(|i| i.task().is_some() && i.cancel()) {
         bench.cancel();
     }
     let readout = bench.readout();
