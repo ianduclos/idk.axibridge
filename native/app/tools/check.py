@@ -3058,6 +3058,33 @@ def step_benches_every_generator(run):
     rev = run.engine.rev()
     run.call("app.command", {"id": "edit.undo"})
     wait("the homeostat keep undone", lambda: len(run.engine.project()["layers"]) == before)
+    # -- Magnetic field: a magnet dragged on the sheet, four corners stored, the blend, Keep
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"module": "magnetic_field"}})
+    m0 = generic_ready(run, "the magnetic field through Python", timeout=120)
+    mag = run.settled(lambda s: ((s.get("workbench") or {}).get("magnetic") or {}).get("on_screen"), "the magnets on the sheet")["workbench"]["magnetic"]
+    x0, y0 = mag["magnets"][0]["x"], mag["magnets"][0]["y"]
+    sx, sy = mag["on_screen"][0]
+    run.drag(sx, sy, sx + 40, sy + 25)
+    moved = run.settled(lambda s: (s["workbench"]["magnetic"]["magnets"][0]["x"], s["workbench"]["magnetic"]["magnets"][0]["y"]) != (x0, y0)
+                        and not s["workbench"]["waiting"] and GENERIC_READY.match(s["status"]), "the dragged magnet drawn", 120)["workbench"]
+    check(moved["tries"] == 1 and moved["magnetic"]["selected"] == 0, f"the magnet drag: {moved['magnetic']} tries {moved['tries']}")
+    run.shot("bench-magnetic-dragged")
+    for i in range(4):
+        state = run.settled(lambda s: bench_texts(s, "Store"), "a Store button")
+        run.click(*centre(bench_texts(state, "Store")[0]))
+        run.settled(lambda s, n=i + 1: s["workbench"]["magnetic"]["stored"] == n, f"{i + 1} corner(s) stored")
+    _, mx0, mx1 = bench_dial(run, "Mix X (A·C to B·D)", 60)
+    blended = run.settled(lambda s: s["workbench"]["magnetic"]["mix_active"] and not s["workbench"]["waiting"] and GENERIC_READY.match(s["status"]), "the blend drawn", 120)["workbench"]
+    run.shot("bench-magnetic-blended")
+    rev = run.engine.rev()
+    bench_click(run, "Keep as layer")
+    wait("the kept magnetic field", lambda: len(bench_layers(run, "magnetic_field")) == 1, timeout=60)
+    one_step(run, rev, "the magnetic keep")
+    kp = bench_layers(run, "magnetic_field")[0]["source"]["params"]
+    check(kp.get("mix_active") and all(kp.get("presets")) and kp["magnets"] == blended["magnetic"]["magnets"], "the kept field is not the blend shown")
+    bench_closed(run)
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the magnetic keep undone", lambda: len(run.engine.project()["layers"]) == before)
     # -- Synthesis
     run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "synthesis"}})
     run.settled(lambda s: ((s.get("workbench") or {}).get("synthesis") or {}).get("task") or BENCH_READY.match(s["status"]), "the Synthesis bench pending or drawn", 20)
@@ -3103,6 +3130,7 @@ def step_benches_every_generator(run):
     wait("the synthesis keeps undone", lambda: len(run.engine.project().get("groups", [])) == groups and len(run.engine.project()["layers"]) == before, timeout=20)
     return (f"generic Flow field (Rust): {f0} -> wavelength {w0} -> {w1} in place -> Surprise {f2}, kept (one step), reopened, undone; "
             f"Homeostat (Python): {h0} -> Step − {h1} -> play/pause at step {step_kept}, kept at it, undone; "
+            f"Magnetic field: {m0[:40]}… magnet dragged ({x0}, {y0}) -> ({moved['magnetic']['magnets'][0]['x']}, {moved['magnetic']['magnets'][0]['y']}), 4 corners stored, Mix X {mx0} -> {mx1} blended, kept (one step), undone; "
             f"Synthesis: pending at once ({pend['status'][:50]}), {s0} -> Seed + {s1}, {layer0} locked, kept as a group of {len(members)}, "
             f"reopened from a member, replaced in place (one step), undone")
 

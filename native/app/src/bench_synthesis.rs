@@ -106,7 +106,7 @@ impl Synthesis {
             catalogue: None,
             task: None,
             ripple: "all".into(),
-            gallery: "writer:listen".into(),
+            gallery: String::new(),
             fields: DialogFields::new(),
             rows: Vec::new(),
             top: Vec::new(),
@@ -205,6 +205,11 @@ impl Synthesis {
             .filter_map(|g| Some((g.get("id")?.as_str()?.to_owned(), Label::from(g.get("label").and_then(Value::as_str).unwrap_or("?").to_owned()))))
             .collect();
         if !gallery.is_empty() {
+            // The score shown came from no card until one is picked (a new bench's default score, a kept layer's).
+            let mut gallery = gallery;
+            if self.gallery.is_empty() {
+                gallery.insert(0, (String::new(), Label::from("this score")));
+            }
             self.top.push(Param::new("gallery", Label::from("Start from"), ParamKind::choice(gallery, None)));
             self.top_fields.set("gallery", FieldValue::Text(self.gallery.clone()));
         }
@@ -274,6 +279,7 @@ impl Synthesis {
             }
             if let Some(FieldValue::Text(g)) = self.top_fields.get("gallery").cloned()
                 && before.get("gallery") != self.top_fields.get("gallery")
+                && !g.is_empty()
                 && !busy
             {
                 self.gallery = g.clone();
@@ -424,6 +430,7 @@ fn layer_lines(score: &Value, played: Option<&Value>) -> Vec<String> {
             let what = l.get("label").and_then(Value::as_str).or_else(|| l.get("role").and_then(Value::as_str)).unwrap_or("");
             let paths = drew.iter().find(|d| d.get("id").and_then(Value::as_str) == Some(id)).and_then(|d| d.get("paths")).and_then(Value::as_u64);
             match paths {
+                Some(1) => format!("{id} · {what} · 1 line"),
                 Some(n) => format!("{id} · {what} · {n} lines"),
                 None if played.is_some() => format!("{id} · {what} · drew nothing"),
                 None => format!("{id} · {what}"),

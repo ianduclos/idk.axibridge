@@ -406,7 +406,8 @@ impl Bench {
                 b.generic = Some(g);
             }
         }
-        b.note = if b.origin.is_some() { "Reopened from a kept layer · Keep makes a new layer".into() } else { "Keep makes a new layer".into() };
+        let keeps = if kind == Kind::Synthesis { "Keep makes a new group" } else { "Keep makes a new layer" };
+        b.note = if b.origin.is_some() { format!("Reopened from a kept layer · {keeps}") } else { keeps.into() };
         b.rebuild();
         b.begin();
         b
@@ -1074,6 +1075,13 @@ impl Bench {
                 "label": self.recipe.pointer("/score/label"),
             })),
             "process": self.shown.as_ref().and_then(|d| d.process.clone()),
+            "magnetic": self.mag.as_ref().map(|m| json!({
+                "selected": m.selected,
+                "on_screen": m.on_screen,
+                "magnets": self.recipe.get("magnets"),
+                "stored": self.recipe.get("presets").and_then(Value::as_array).map_or(0, |a| a.iter().filter(|c| !c.is_null()).count()),
+                "mix_active": self.recipe.get("mix_active"),
+            })),
             "waiting": self.waiting,
             "elapsed": self.elapsed(),
             "drawing": self.waiting.then(|| self.pending_name()),
@@ -1535,20 +1543,21 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 synthesis::Asked::Nothing => {}
             }
         } else if bench.kind == Kind::Generic {
+            // An instrument of its own first (the Magnetic field's magnets and corners), then the schema's rows.
+            if let Some(m) = bench.mag.as_mut() {
+                let recipe = bench.recipe.clone();
+                if let Some(r) = m.column(ui, &recipe) {
+                    bench.edited(r);
+                    bench.rebuild();
+                }
+                ui.add_space(8.0);
+            }
             let Bench { generic, dice, .. } = &mut **bench;
             let changed = generic.as_mut().is_some_and(|g| g.show_rows(ui, dice));
             if changed {
                 let r = bench.read();
                 if r != bench.recipe {
                     bench.edited(r);
-                }
-            }
-            if let Some(m) = bench.mag.as_mut() {
-                ui.add_space(8.0);
-                let recipe = bench.recipe.clone();
-                if let Some(r) = m.column(ui, &recipe) {
-                    bench.edited(r);
-                    bench.rebuild();
                 }
             }
             if let Some(process) = bench.shown.as_ref().filter(|d| d.recipe == bench.recipe).and_then(|d| d.process.clone()) {

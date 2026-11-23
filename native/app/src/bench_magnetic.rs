@@ -27,6 +27,8 @@ pub struct Magnetic {
     pub selected: Option<usize>,
     /// A drag in progress: the magnet and where the press landed relative to its centre (mm).
     drag: Option<(usize, [f64; 2])>,
+    /// Each magnet's centre on screen as last drawn (points), for `ui.inspect`.
+    pub on_screen: Vec<[f32; 2]>,
 }
 
 fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
@@ -192,6 +194,10 @@ impl Magnetic {
         let (w, h) = frame(recipe);
         painter.rect_stroke(Rect::from_two_pos(to_screen([0.0, 0.0]), to_screen([w, h])), 0.0, Stroke::new(1.0, Color32::from_gray(200)), egui::StrokeKind::Inside);
         let ms = magnets(recipe);
+        self.on_screen = ms.iter().map(|m| {
+            let c = to_screen([f(m, "x"), f(m, "y")]);
+            [c.x, c.y]
+        }).collect();
         for (i, m) in ms.iter().enumerate() {
             let pts: Vec<Pos2> = outline(m).into_iter().map(to_screen).collect();
             let on = self.selected == Some(i);

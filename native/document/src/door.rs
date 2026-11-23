@@ -175,7 +175,7 @@ fn launch() -> Result<(), String> {
     let result = launch_into(&mut io);
     if let Err(why) = &result {
         *io = None;
-        set_status(Status::Down(why.clone()), None, None);
+        set_status(down_or_off(why), None, None);
     }
     result
 }
@@ -292,11 +292,17 @@ fn call(command: &str, header: &Value, payload: &[u8], wait: Duration) -> Result
         set_status(Status::Starting, None, None);
         if let Err(why) = launch_into(&mut io) {
             *io = None;
-            set_status(Status::Down(why.clone()), None, None);
+            set_status(down_or_off(&why), None, None);
             return Err(why);
         }
     }
     exchange(&mut io, command, header, payload)
+}
+
+/// The door after a start that failed: a start [`interrupt`] stopped (Cancel while Python was still starting) leaves
+/// it `Off`, so the next request starts it again; anything else is `Down` with the reason.
+fn down_or_off(why: &str) -> Status {
+    if why == INTERRUPTED { Status::Off } else { Status::Down(why.to_owned()) }
 }
 
 /// How long a request waits for a worker another thread is starting.
