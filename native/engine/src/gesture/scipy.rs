@@ -71,6 +71,9 @@ pub fn gaussian_filter1d(line: &[f64], sigma: f64, mode: Mode) -> Vec<f64> {
     let eps = f64::EPSILON;
     let symmetric = (1..=lw).all(|i| (w[lw + i] - w[lw - i]).abs() <= eps);
     let nv = if lw >= 10 { lw - lw % 8 } else { 0 };
+    if symmetric && line.len() >= LANES {
+        return symmetric_lanes(&e, &w, lw, nv, line.len());
+    }
     (0..line.len()).map(|ll| {
         let c = ll + lw;
         if symmetric {
@@ -94,6 +97,80 @@ pub fn gaussian_filter1d(line: &[f64], sigma: f64, mode: Mode) -> Vec<f64> {
             acc
         }
     }).collect()
+}
+
+const LANES: usize = 8;
+
+/// The symmetric branch for `LANES` outputs at a time: each output's taps are applied in exactly
+/// the single-output order (so every output has the same bits), but the outputs' independent
+/// accumulators interleave, which the compiler turns into SIMD lanes instead of one
+/// latency-bound chain. The last block overlaps the one before when the length is not a multiple.
+fn symmetric_lanes(e: &[f64], w: &[f64], lw: usize, nv: usize, n: usize) -> Vec<f64> {
+    let mut out = vec![0.0; n];
+    let mut start = 0;
+    loop {
+        let b = start.min(n - LANES);
+        let mut acc = [0.0f64; LANES];
+        for (k, a) in acc.iter_mut().enumerate() {
+            *a = e[b + k + lw] * w[lw];
+        }
+        for (i, jj) in (1..=lw).rev().enumerate() {
+            let wj = w[lw - jj];
+            let lo = &e[b + lw - jj..b + lw - jj + LANES];
+            let hi = &e[b + lw + jj..b + lw + jj + LANES];
+            if i < nv {
+                for k in 0..LANES {
+                    acc[k] += (lo[k] + hi[k]) * wj;
+                }
+            } else {
+                for k in 0..LANES {
+                    acc[k] = (lo[k] + hi[k]).mul_add(wj, acc[k]);
+                }
+            }
+        }
+        out[b..b + LANES].copy_from_slice(&acc);
+        if b + LANES >= n {
+            break;
+        }
+        start += LANES;
+    }
+    out
+}
+
+#[cfg(test)]
+mod lanes_test {
+    use super::*;
+
+    /// the interleaved branch gives the single-output loop's bits
+    #[test]
+    fn lanes_match_scalar() {
+        let mut x = 0x1234_5678_9abc_def0u64;
+        let mut rnd = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        };
+        for &(n, sigma) in &[(8usize, 0.7), (9, 3.0), (17, 2.4), (100, 25.0), (333, 1.1), (1000, 210.0), (64, 400.0)] {
+            let line: Vec<f64> = (0..n).map(|_| rnd() * 100.0).collect();
+            for mode in [Mode::Nearest, Mode::Wrap, Mode::Reflect] {
+                let (w, lw) = kernel(sigma, 4.0);
+                let e = extend(&line, lw, mode);
+                let nv = if lw >= 10 { lw - lw % 8 } else { 0 };
+                let fast = symmetric_lanes(&e, &w, lw, nv, n);
+                let slow: Vec<f64> = (0..n).map(|ll| {
+                    let c = ll + lw;
+                    let mut acc = e[c] * w[lw];
+                    for (i, jj) in (1..=lw).rev().enumerate() {
+                        let t = e[c - jj] + e[c + jj];
+                        if i < nv { acc += t * w[lw - jj]; } else { acc = t.mul_add(w[lw - jj], acc); }
+                    }
+                    acc
+                }).collect();
+                assert!(fast.iter().zip(&slow).all(|(a, b)| a.to_bits() == b.to_bits()), "n {n} sigma {sigma} {mode:?}");
+            }
+        }
+    }
 }
 
 /// `gaussian_filter(a, sigma, mode=mode)` of a C-order (rows, cols) array.

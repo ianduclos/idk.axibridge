@@ -460,30 +460,41 @@ pub fn continuity(prev: &Tok, tok: Tok, lock_prev: bool) -> (Option<Tok>, Tok) {
 /// `generate_tokens(gA, rng, length=, context=, p_follow=, end_fit=)` (max_run 1).
 fn generate_tokens(g: &mut Hybrid, rng: &mut Rng, length: f64, context: Option<(Tok, Tok)>, p_follow: f64,
                    end_fit: f64) -> Vec<Tok> {
-    generate_with(&mut |p2, p1, s, l, rng, rec, pf| g.draw(p2, p1, s, l, rng, rec, pf), rng, length, context, p_follow, end_fit)
+    generate_with(&mut |p2, p1, s, l, rng, rec, pf| g.draw(p2, p1, s, l, rng, rec, pf), rng, length, context, p_follow, end_fit,
+                  MAX_TOKENS)
 }
 
 /// `generate_tokens(g, rng, length=, p_follow=, end_fit=)` on one plain `Grammar` (no context).
 pub fn generate_tokens_fit(g: &Grammar, rng: &mut Rng, length: f64, p_follow: f64, end_fit: f64) -> Vec<Tok> {
-    generate_with(&mut |p2, p1, s, l, rng, rec, pf| g.draw(p2, p1, s, l, rng, rec, pf), rng, length, None, p_follow, end_fit)
+    generate_with(&mut |p2, p1, s, l, rng, rec, pf| g.draw(p2, p1, s, l, rng, rec, pf), rng, length, None, p_follow, end_fit,
+                  MAX_TOKENS)
 }
 
 /// `generate_tokens(g, rng, length=)` on one plain `Grammar` (restyle's call: no context, p_follow 0).
 pub fn generate_tokens_plain(g: &Grammar, rng: &mut Rng, length: f64) -> Vec<Tok> {
-    generate_with(&mut |p2, p1, s, l, rng, rec, pf| g.draw(p2, p1, s, l, rng, rec, pf), rng, length, None, 0.0, 0.0)
+    generate_with(&mut |p2, p1, s, l, rng, rec, pf| g.draw(p2, p1, s, l, rng, rec, pf), rng, length, None, 0.0, 0.0,
+                  MAX_TOKENS)
+}
+
+/// `generate_tokens(g, rng, length=, context=, max_tokens=)` on one plain `Grammar` (the Hand
+/// effect's chunked stroke: p_follow 0, no end fit, its own token cap).
+pub fn generate_tokens_ctx(g: &Grammar, rng: &mut Rng, length: f64, context: Option<(Tok, Tok)>,
+                           max_tokens: usize) -> Vec<Tok> {
+    generate_with(&mut |p2, p1, s, l, rng, rec, pf| g.draw(p2, p1, s, l, rng, rec, pf), rng, length, context, 0.0, 0.0,
+                  max_tokens)
 }
 
 type DrawFn<'a> = dyn FnMut(&Tok, &Tok, f64, f64, &mut Rng, Option<usize>, f64) -> (Kind, Vec<f64>, usize) + 'a;
 
 fn generate_with(draw: &mut DrawFn, rng: &mut Rng, length: f64, context: Option<(Tok, Tok)>, p_follow: f64,
-                 end_fit: f64) -> Vec<Tok> {
+                 end_fit: f64, max_tokens: usize) -> Vec<Tok> {
     let (mut p2, mut p1) = context.unwrap_or((START, START));
     let mut toks: Vec<Tok> = Vec::new();
     let mut s = 0.0;
     let mut draws = 0;
     let mut rec: Option<usize> = None;
     let mut run = 0usize;
-    while toks.len() < MAX_TOKENS && draws < 4 * MAX_TOKENS {
+    while toks.len() < max_tokens && draws < 4 * max_tokens {
         draws += 1;
         let (kind, p, rec_) = draw(&p2, &p1, s, length, rng, rec, if run < MAX_RUN { p_follow } else { 0.0 });
         run = if rec.is_some_and(|r| rec_ == r + 1) { run + 1 } else { 0 };

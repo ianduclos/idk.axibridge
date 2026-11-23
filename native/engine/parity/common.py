@@ -38,6 +38,10 @@ os.environ.setdefault("AXENGINE_OFFSET", "geos")
 #: check the Rust route: pinned on, whatever the caller's environment says (AXENGINE_RSLINE=0 would
 #: leave both ids to the door and parity.py would find no module to compare).
 os.environ["AXENGINE_RSLINE"] = "1"
+#: rsfx2: `hand` is bit-identical and stays in these harnesses; `eigen_fill` is not (its own
+#: eigensolver, RESULTS-rsfx2.md), so "exact" leaves it to Python here. rsfx2.py measures it,
+#: setting "1" itself.
+os.environ["AXENGINE_RSFX2"] = "exact"
 
 _cfg = tempfile.mkdtemp(prefix="axb-engine-parity-cfg-")
 os.environ["AXIBRIDGE_CONFIG_DIR"] = _cfg

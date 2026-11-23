@@ -12,6 +12,8 @@ pub mod continue_strokes;
 pub mod contract_expand;
 pub mod depth_displace;
 pub mod drawing;
+pub mod eigen_fill;
+pub mod eigensolve;
 pub mod eyelets;
 pub mod fast_marching;
 pub mod fat_tube;
@@ -21,6 +23,7 @@ pub mod freehand;
 pub mod frozen;
 pub mod glyphgram;
 pub mod grammar;
+pub mod hand;
 pub mod hatch_fill;
 pub mod hershey;
 pub mod homeostat;
@@ -52,7 +55,7 @@ pub mod two_hands;
 pub mod venation;
 
 pub fn effects() -> Vec<DynEffect> {
-    vec![
+    let mut v = vec![
         erase_effect::<freehand::Freehand>(),
         erase_effect::<coherent_jitter::CoherentJitter>(),
         erase_effect::<multipass::Multipass>(),
@@ -70,7 +73,16 @@ pub fn effects() -> Vec<DynEffect> {
         erase_effect::<contract_expand::ContractExpand>(),
         erase_effect::<offset_fill_v2::OffsetFillV2>(),
         erase_effect::<bitmap::Bitmap>(),
-    ]
+    ];
+    // rsfx2: hand (bit-identical) and eigen_fill (not), on by default; AXENGINE_RSFX2=0 leaves
+    // both to the Python door, =exact keeps only hand (the parity harnesses' pin)
+    if hand::enabled() {
+        v.push(erase_effect::<hand::Hand>());
+    }
+    if hand::eigen_enabled() {
+        v.push(erase_effect::<eigen_fill::EigenFill>());
+    }
+    v
 }
 
 /// `AXENGINE_RSHOMEO=0`: the homeostat is not registered, so every caller

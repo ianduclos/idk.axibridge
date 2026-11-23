@@ -1,0 +1,288 @@
+{
+ "load": "20:29  up 10 days, 13:29, 1 user, load averages: 10.27 10.44 9.45",
+ "cases": [
+  {
+   "label": "A circle r40, defaults",
+   "params": {},
+   "py": {
+    "strokes": 17,
+    "points": 1131,
+    "length_mm": 1305.33
+   },
+   "rs": {
+    "strokes": 17,
+    "points": 1131,
+    "length_mm": 1305.33
+   },
+   "distance": {
+    "max_mm": 0.0,
+    "p99_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "py_cold_s": 0.03488554200157523,
+   "py_warm_s": 0.013647499959915876,
+   "rs_cold_s": 0.024551125,
+   "rs_warm_s": 0.00219075
+  },
+  {
+   "label": "B square, mode 7, mix 0.6 (degenerate pair)",
+   "params": {
+    "mode": 7,
+    "mix": 0.6
+   },
+   "py": {
+    "strokes": 33,
+    "points": 1954,
+    "length_mm": 2297.17
+   },
+   "rs": {
+    "strokes": 33,
+    "points": 1944,
+    "length_mm": 2290.6
+   },
+   "distance": {
+    "max_mm": 0.8374794320832883,
+    "p99_mm": 0.6396071301570886,
+    "mean_mm": 0.14061540317724983,
+    "coords_differ": null
+   },
+   "py_cold_s": 0.048901209025643766,
+   "py_warm_s": 0.014424125081859529,
+   "rs_cold_s": 0.035644041,
+   "rs_warm_s": 0.001538959
+  },
+  {
+   "label": "C rect 200x120, mode 30, sand, 7 levels",
+   "params": {
+    "mode": 30,
+    "field": "sand",
+    "levels": 7
+   },
+   "py": {
+    "strokes": 121,
+    "points": 7983,
+    "length_mm": 10158.25
+   },
+   "rs": {
+    "strokes": 121,
+    "points": 7983,
+    "length_mm": 10158.25
+   },
+   "distance": {
+    "max_mm": 3.197442310920451e-12,
+    "p99_mm": 1.0849987575056782e-12,
+    "mean_mm": 5.611155895290529e-14,
+    "coords_differ": 1482
+   },
+   "py_cold_s": 0.15987691597547382,
+   "py_warm_s": 0.0748154999455437,
+   "rs_cold_s": 0.124864458,
+   "rs_warm_s": 0.00382425
+  },
+  {
+   "label": "D annulus, mode 12, spread 4",
+   "params": {
+    "mode": 12,
+    "spread": 4
+   },
+   "py": {
+    "strokes": 21,
+    "points": 2015,
+    "length_mm": 2318.48
+   },
+   "rs": {
+    "strokes": 22,
+    "points": 2000,
+    "length_mm": 2321.12
+   },
+   "distance": {
+    "max_mm": 5.839370637449947,
+    "p99_mm": 3.5431071820360356,
+    "mean_mm": 0.785296246885564,
+    "coords_differ": null
+   },
+   "py_cold_s": 0.045599083066917956,
+   "py_warm_s": 0.020773249911144376,
+   "rs_cold_s": 0.043450583,
+   "rs_warm_s": 0.0045105
+  },
+  {
+   "label": "E star, mode 20, 15 levels, bias 0",
+   "params": {
+    "mode": 20,
+    "levels": 15,
+    "level_bias": 0.0
+   },
+   "py": {
+    "strokes": 106,
+    "points": 913,
+    "length_mm": 866.86
+   },
+   "rs": {
+    "strokes": 106,
+    "points": 913,
+    "length_mm": 866.86
+   },
+   "distance": {
+    "max_mm": 0.0,
+    "p99_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "py_cold_s": 0.02269124996382743,
+   "py_warm_s": 0.014017749927006662,
+   "rs_cold_s": 0.012796666,
+   "rs_warm_s": 0.003095542
+  },
+  {
+   "label": "F C shape, mode 60, detail 1",
+   "params": {
+    "mode": 60,
+    "detail": 1.0
+   },
+   "py": {
+    "strokes": 76,
+    "points": 3249,
+    "length_mm": 2538.99
+   },
+   "rs": {
+    "strokes": 76,
+    "points": 3249,
+    "length_mm": 2538.99
+   },
+   "distance": {
+    "max_mm": 0.0,
+    "p99_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "py_cold_s": 0.09126920800190419,
+   "py_warm_s": 0.031195374904200435,
+   "rs_cold_s": 0.1104585,
+   "rs_warm_s": 0.005903791
+  },
+  {
+   "label": "G dumbbell, mode 120, detail 0.8, 5 levels",
+   "params": {
+    "mode": 120,
+    "detail": 0.8,
+    "levels": 5
+   },
+   "py": {
+    "strokes": 122,
+    "points": 5620,
+    "length_mm": 3543.57
+   },
+   "rs": {
+    "strokes": 122,
+    "points": 5620,
+    "length_mm": 3543.57
+   },
+   "distance": {
+    "max_mm": 0.0,
+    "p99_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "py_cold_s": 0.3197059159865603,
+   "py_warm_s": 0.03588437498547137,
+   "rs_cold_s": 0.238495958,
+   "rs_warm_s": 0.004858166
+  },
+  {
+   "label": "H circle, image density 0.8, mode 25",
+   "params": {
+    "mode": 25,
+    "density": 0.8,
+    "image": "photo.jpg"
+   },
+   "py": {
+    "strokes": 51,
+    "points": 2266,
+    "length_mm": 2595.56
+   },
+   "rs": {
+    "strokes": 51,
+    "points": 2266,
+    "length_mm": 2595.56
+   },
+   "distance": {
+    "max_mm": 0.0,
+    "p99_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "py_cold_s": 0.073649707948789,
+   "py_warm_s": 0.017627915949560702,
+   "rs_cold_s": 0.035035625,
+   "rs_warm_s": 0.002925917
+  },
+  {
+   "label": "I rect at x 100 (minx != miny): the raster slip, reproduced",
+   "params": {},
+   "py": {
+    "strokes": 29,
+    "points": 1513,
+    "length_mm": 1946.24
+   },
+   "rs": {
+    "strokes": 29,
+    "points": 1488,
+    "length_mm": 1905.26
+   },
+   "distance": {
+    "max_mm": 4.447148935946381,
+    "p99_mm": 2.625770578304497,
+    "mean_mm": 0.08025059693023497,
+    "coords_differ": null
+   },
+   "py_cold_s": 0.038668125052936375,
+   "py_warm_s": 0.02411733299959451,
+   "rs_cold_s": 0.017648042,
+   "rs_warm_s": 0.001775917
+  },
+  {
+   "label": "J bed rect 280x190, mode 200, spread 24, detail 0.5 (node cap, k 224)",
+   "params": {
+    "mode": 200,
+    "spread": 24,
+    "detail": 0.5
+   },
+   "py": {
+    "strokes": 329,
+    "points": 28909,
+    "length_mm": 27539.25
+   },
+   "rs": {
+    "strokes": 335,
+    "points": 29695,
+    "length_mm": 28356.8
+   },
+   "distance": {
+    "max_mm": 5.958800325749948,
+    "p99_mm": 4.2519810412832815,
+    "mean_mm": 1.0052046700763526,
+    "coords_differ": null
+   },
+   "py_cold_s": 10.750138124916703,
+   "py_warm_s": 0.20806941599585116,
+   "rs_cold_s": 2.699603833,
+   "rs_warm_s": 0.020956709
+  }
+ ],
+ "switch": {
+  "1": {
+   "hand": true,
+   "eigen_fill": true
+  },
+  "0": {
+   "hand": false,
+   "eigen_fill": false
+  },
+  "exact": {
+   "hand": true,
+   "eigen_fill": false
+  }
+ }
+}

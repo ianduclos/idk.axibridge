@@ -149,6 +149,10 @@ def effect_inputs(eid: str, real: bool = True) -> list[dict]:
                     "paths": [(bed, True)] + spiral_shapes()})
     if eid == "offset_fill_v2":
         out.append({"label": "spiral shapes", "paths": spiral_shapes(), "ctx": CTX_SYN})
+    if eid == "hand":
+        # closed rings (seams, folds at concave corners, the bow-tie's own crossing), spirals
+        out.append({"label": "nested / concave rings + spiral shapes", "ctx": CTX_SYN,
+                    "paths": nested_shapes() + spiral_shapes()})
     if real:
         import capture
         for c in capture.load(eid):
@@ -256,6 +260,17 @@ def params_grid(Params, mid: str) -> list[tuple[str, dict]]:
 
 #: per-module settings added to the generic grid (combinations it does not reach)
 EXTRA_GRID: dict[str, list[tuple[str, dict]]] = {
+    "hand": [("hokusai, wander", {"hand": "hokusai", "wander": True}),
+             ("nastaliq, stray 8, bend 6", {"hand": "nastaliq", "stray_mm": 8.0, "bend_mm": 6.0}),
+             ("trail_beetle, step 0.15", {"hand": "trail_beetle", "step": 0.15}),
+             ("river_oxbow, wander, stray 12", {"hand": "river_oxbow", "wander": True, "stray_mm": 12.0}),
+             ("dancer_anna, seed 777", {"hand": "dancer_anna", "seed": 777}),
+             ("pinned (current)", {"hand": "matisse", "pin": "matisse@3b4643415073"}),
+             ("stale pin", {"hand": "matisse", "pin": "matisse@000000000000"}),
+             ("pin of another hand", {"hand": "aaron", "pin": "matisse@3b4643415073"}),
+             ("unknown hand", {"hand": "no_such_hand"}),
+             ("bad hand id", {"hand": "Matisse!"}),
+             ("bad pin", {"pin": "matisse"})],
     "bitmap": [("blocks, cell 0.5", {"style": "blocks", "cell": 0.5}),
                ("blocks, cell 25", {"style": "blocks", "cell": 25.0}),
                ("blocks, cell 1.3, hollow", {"style": "blocks", "cell": 1.3, "solid": False}),
