@@ -811,6 +811,12 @@ numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in
 | channel merges (`unary_union([prev, m])`, a receiver's channels) through i_overlay | U1 | occlusion |
 | line clipping through the purpose-built clipper (edge grid, crossings, ray cast) | L7 | occlusion; region cuts |
 | invert's stroke-band union through i_overlay (bands still GEOS buffers) | I5 | `invert` |
+| occlusion masks never unioned: fill polygon + stroke bands kept apart (`EdgeMask::new_any`), channels as mask lists clipped in turn (rsperf) | - | occlusion |
+| `hatch_fill` rows by a scanline sweep; region by one i_overlay overlay when the shapes cross a lot (rsperf) | - | `hatch_fill` |
+| `offset_fill` region by one i_overlay overlay when the shapes cross a lot; erosions stay GEOS (rsperf) | - | `offset_fill` |
+
+`AXENGINE_GEOS=1` (or a list: `occlusion,hatch_fill,offset_fill`) puts these rsperf routes
+back on GEOS; measurements and proof in `RESULTS-rsperf.md`.
 
 Kept on GEOS (the spike found the pure-Rust versions structurally different): every buffer and
 erosion, `build_mask`'s fill rule, `buffer(0)` repair, `region_stitch_paths`, and three cases
