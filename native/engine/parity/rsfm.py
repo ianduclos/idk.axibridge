@@ -1,7 +1,7 @@
 """The fast marching experiment (RESULTS-rsfm.md): Rust fast marching that does
 NOT try to be bit-identical, measured against the Python reference.
 
-    .venv/bin/python native/engine/parity/rsfm.py            # everything (~15-25 min)
+    .venv/bin/python native/engine/parity/rsfm.py            # everything (~7 min)
     .venv/bin/python native/engine/parity/rsfm.py sheets     # the 8 contact sheets + per-case numbers
     .venv/bin/python native/engine/parity/rsfm.py fields     # travel-time fields on the same speed
     .venv/bin/python native/engine/parity/rsfm.py bench      # time over sizes (pure Python solver too)
@@ -13,7 +13,7 @@ versions under the Python ids). Inputs are 8 procedural images made from seeds 0
 with soft alpha), written to the scratch dir; nothing from ~/AxidrawProjects is read.
 
 Writes `parity/sheets-rsfm/<module>-<set>.png` (rows of seed pairs: Python left, Rust right)
-and `parity/sheets-rsfm/results.json` + `results.md` (every number in RESULTS-rsfm.md).
+and `parity/sheets-rsfm/results.json` (every number in RESULTS-rsfm.md).
 """
 from __future__ import annotations
 
@@ -269,7 +269,8 @@ def sheet(mid, set_id, desc, cases, cell_w=440):
                    fill=TX2, font=font(13))
     OUT.mkdir(parents=True, exist_ok=True)
     f = OUT / f"{mid.replace('fast_marching_', '')}-{set_id}.png"
-    im.save(f, optimize=True)
+    # a 32-grey palette keeps the antialiased lines and cuts the file ~5x
+    im.quantize(colors=32, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(f, optimize=True)
     return f
 
 
