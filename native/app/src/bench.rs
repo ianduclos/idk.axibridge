@@ -1645,7 +1645,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 let now = bench.seed_now().unwrap_or(0);
                 // A typed seed is a jump, as a step is; the field commits on Enter or when it loses focus.
                 let typed = ui
-                    .allocate_ui(vec2(78.0, ui.spacing().interact_size.y), |ui| {
+                    // Wide enough for a ten-digit seed (the Magnetic field's run to 2^31).
+                    .allocate_ui(vec2(100.0, ui.spacing().interact_size.y), |ui| {
                         NumberField::new("Seed", Bind::given(Some(now as f64))).range(0.0..=999_999.0).step(1.0).snap_typed(true).id_salt("bench-seed").show(ui)
                     })
                     .inner;

@@ -351,7 +351,7 @@ impl Rows {
                         fields.set(fk.as_str(), FieldValue::Text(cur));
                         let row = Param::new(fk, Label::from(format!("{label} {}", i + 1)), ParamKind::choice(opts, None));
                         // The route's lock sits on its first slot and holds the whole route.
-                        g.rows.push(gate(if i == 0 { lock(row, None) } else { tipped(row) }));
+                        g.rows.push(gate(if i == 0 { lock(row, None) } else { super::dial::unlocked(row, tip_label.clone()) }));
                     }
                 }
                 "toggles" => {

@@ -31,6 +31,16 @@ const LOCK_TIP: &str = "Lock: Surprise leaves this as it is";
 /// `lock_key(&param.key)`; a route's first slot holds its whole route's lock). `places` is the dial's decimals (`None`:
 /// as dragged), `tip` the row's tooltip (Craft does not hand a row's tooltip back). Any other row is returned as it is.
 pub fn locked_as(param: Param, lock: String, places: Option<u32>, tip: Option<Label>) -> Param {
+    row(param, Some(lock), places, tip)
+}
+
+/// `param` drawn as a locked row is, with an empty space where the lock would be: a row that shares another row's
+/// lock (a route's later slots), so its control lines up with theirs.
+pub fn unlocked(param: Param, tip: Option<Label>) -> Param {
+    row(param, None, None, tip)
+}
+
+fn row(param: Param, lock: Option<String>, places: Option<u32>, tip: Option<Label>) -> Param {
     if !matches!(param.kind, ParamKind::Range { .. } | ParamKind::Choice { .. } | ParamKind::Bool { .. }) {
         return param;
     }
@@ -47,7 +57,14 @@ pub fn locked_as(param: Param, lock: String, places: Option<u32>, tip: Option<La
     let draw = move |ui: &mut Ui, fields: &mut DialogFields, _: &mut craft::ui::patterns::form_dialogs::CustomContext| -> egui::Response {
         // Craft's own row (an egui row gives a Craft control no room): the lock, then the control over the rest.
         Row::new().fill_width().show(ui, |ui, _| {
-            lock_toggle(ui, &key, &name, &lock_field, fields);
+            match &lock_field {
+                Some(lock) => lock_toggle(ui, &key, &name, lock, fields),
+                None => {
+                    // The width a lock takes (the last one drawn), left empty.
+                    let w = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("bench-lock-w"))).unwrap_or(22.0);
+                    ui.allocate_space(egui::vec2(w, 1.0));
+                }
+            }
             match &kind {
                 ParamKind::Range { min, max, scale, .. } => {
                     let integer = matches!(fields.get(&key), Some(FieldValue::Int(_)));
@@ -89,7 +106,7 @@ pub fn locked_as(param: Param, lock: String, places: Option<u32>, tip: Option<La
         })
         .output
     };
-    let mut row = Param::custom(param.key.clone(), param.label.clone(), draw).companions([lock]);
+    let mut row = Param::custom(param.key.clone(), param.label.clone(), draw).companions(lock.into_iter());
     if let Some(v) = opening {
         row = row.opens_with(v);
     }
@@ -123,6 +140,7 @@ fn lock_toggle(ui: &mut Ui, key: &str, name: &Label, lock: &str, fields: &mut Di
         fields.set(lock, FieldValue::Bool(on));
     }
     remember(ui, lock, shown.response.rect);
+    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("bench-lock-w"), shown.response.rect.width()));
 }
 
 /// Where the lock `lock` was drawn on this pass.
