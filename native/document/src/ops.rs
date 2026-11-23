@@ -574,7 +574,9 @@ impl Document {
             return self.add_door_layer(module, params);
         }
         let info = SourceInfo::get(module).ok_or_else(|| format!("unknown source module: '{module}'"))?;
-        if info.placement_frame() || module == "mosca" {
+        if module == "mosca"
+            || (info.placement_frame() && crate::gesture_route::placement_frame(module, &Value::Object(params.clone())).is_none())
+        {
             return Err(format!("{module} is placed by Python; add it in engine mode"));
         }
         let mut params = params.clone();
@@ -608,8 +610,14 @@ impl Document {
         Ok(Applied { what: "layer added", select: Some(vec![id]), answer: Value::Object(layer) })
     }
 
-    /// `_placement_transform` (without `placement_frame`, which only Python modules declare).
+    /// `_placement_transform`: a declared placement frame Rust knows (`gesture_route::placement_frame`) fitted onto
+    /// the bed, else centring plus portrait's quarter-turn.
     fn placement_transform(&self, info: &SourceInfo, params: &Obj, w: Option<f64>, h: Option<f64>, paths: &[Path]) -> Affine {
+        if info.placement_frame() {
+            if let Some(frame) = crate::gesture_route::placement_frame(info.entry.get("id").and_then(Value::as_str).unwrap_or(""), &Value::Object(params.clone())) {
+                return door_layer::fit_frame_placement(frame, self.state.view());
+            }
+        }
         let base = match (w, h) {
             (Some(w), Some(h)) if info.has_field("image") && !sequence_driven(info, params) => {
                 Affine { e: (BED.0 - w) / 2.0, f: (BED.1 - h) / 2.0, ..Affine::IDENTITY }

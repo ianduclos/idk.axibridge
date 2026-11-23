@@ -129,9 +129,15 @@ fn default_study() -> Result<Value, String> {
 }
 
 /// The layer's placement frame (`placement_frame(params)`, which `set_view` refits), when Rust knows it: Hand Drift's
-/// own width and height, or the frame of a study the engine draws. `None`: ask the door.
+/// own width and height, the magnetic field's (when the engine draws it: `AXENGINE_RSMAG`), or the frame of a study
+/// the engine draws. `None`: ask the door.
 pub fn placement_frame(module: &str, params: &Value) -> Option<(f64, f64)> {
     match module {
+        // `MagneticFieldSource.placement_frame`: `float(params.get("width", 240.0))`, the height likewise
+        "magnetic_field" if crate::catalog::source_ported(module) => {
+            let f = |k: &str, d: f64| params.get(k).map_or(Some(d), |v| axibridge_engine::params::coerce_float(k, v).ok());
+            Some((f("width", 240.0)?, f("height", 170.0)?))
+        }
         "hand_drift" => {
             let f = |k: &str, d: f64| params.get(k).map_or(Some(d), Value::as_f64);
             Some((f("width", 267.0)?, f("height", 180.0)?))

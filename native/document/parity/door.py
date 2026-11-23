@@ -81,7 +81,8 @@ def scripts() -> dict[str, tuple[str, list]]:
             {"op": "add_generator_layer", "module": "gesture_studies", "params": {"study": hd, "values": {"plateau": 0.3}}},
             {"op": "add_generator_layer", "module": "gesture_studies", "params": {"study": {"id": "broken"}}},  # refused
         ]),
-        # Seeded generators the engine lacks: the seed rolled by the document, the rest in Python.
+        # Seeded generators: the seed rolled by the document, the rest in Python (magnetic_field in Rust since rsmag,
+        # unless AXENGINE_RSMAG=0).
         "door-seeded": ("family", [
             {"op": "add_generator_layer", "module": "magnetic_field", "params": {}},
             {"op": "add_generator_layer", "module": "venation", "params": {}},
@@ -91,7 +92,8 @@ def scripts() -> dict[str, tuple[str, list]]:
             {"op": "undo"},
             {"op": "add_generator_layer", "module": "magnetic_field", "params": {"seed": "x"}},  # refused
         ]),
-        # Placement in portrait (orientation "geometry" turns, placement frames fit the turned bed).
+        # Placement in portrait (orientation "geometry" turns, placement frames fit the turned bed; magnetic_field's
+        # frame is Rust's own since rsmag: gesture_route::placement_frame).
         "door-portrait": ("family", [
             {"op": "update_project", "patch": {"view": "portrait"}},
             {"op": "add_generator_layer", "module": "gesture_studies", "params": {"study": shape, "values": {"seed": 3}}},
@@ -197,7 +199,7 @@ def no_python() -> bool:
     every edit Rust can make, and an edit that needs Python is refused, saying it waits for it."""
     s = docops._fresh_session()
     s.add_generated_layer("gesture_studies", {"study": study("shape_atlas"), "values": {"seed": 5}})
-    s.add_generated_layer("magnetic_field", {"seed": 3})
+    s.add_generated_layer("venation", {"seed": 3})  # a seeded generator only Python has (magnetic_field is Rust now)
     s.add_generated_layer("rectangle", {"width": 50, "height": 30})
     folder = docops._save(s, "door-python-layers")
     ops = [
