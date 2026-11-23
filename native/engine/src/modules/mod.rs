@@ -20,6 +20,7 @@ pub mod hatch_fill;
 pub mod image_threshold;
 pub mod invert;
 pub mod linedraw;
+pub mod magnetic_field;
 pub mod misremembered;
 pub mod multipass;
 pub mod offset_fill;
@@ -56,7 +57,7 @@ pub fn effects() -> Vec<DynEffect> {
 }
 
 pub fn sources() -> Vec<DynSource> {
-    vec![
+    let mut v = vec![
         erase_source::<shapes::Polygon>(),
         erase_source::<glyphgram::GlyphGram>(),
         erase_source::<shapes::Rectangle>(),
@@ -83,5 +84,10 @@ pub fn sources() -> Vec<DynSource> {
         erase_source::<misremembered::Misremembered>(),
         erase_source::<brush::Brush>(),
         erase_source::<shape::Shape>(),
-    ]
+    ];
+    // on by default; AXENGINE_RSMAG=0 leaves the id to the Python door
+    if magnetic_field::enabled() {
+        v.push(erase_source::<magnetic_field::MagneticField>());
+    }
+    v
 }

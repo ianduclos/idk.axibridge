@@ -279,6 +279,19 @@ def _pen_subpaths(rng, k, empty=False):
     return sps
 
 
+def _magnet(rng, kind, w=240.0, h=170.0) -> dict:
+    """One random magnet whose body fits a w x h frame (magnetic_field's check_fit)."""
+    if kind == "bar":
+        rot, length, thick = rng.uniform(-180, 180), rng.uniform(8, 60), rng.uniform(4, 24)
+        c, s = abs(math.cos(math.radians(rot))), abs(math.sin(math.radians(rot)))
+        xe, ye = c * length / 2 + s * thick / 2, s * length / 2 + c * thick / 2
+    else:
+        rot, length, thick, xe, ye = 0.0, 48.0, 12.0, 4.0, 4.0
+    return {"kind": kind, "x": rng.uniform(xe + 0.01, w - xe - 0.01), "y": rng.uniform(ye + 0.01, h - ye - 0.01),
+            "rotation": rot, "length": length, "thickness": thick, "strength": rng.uniform(0.1, 3.0),
+            "flipped": rng.random() < 0.4, "locked": rng.random() < 0.2}
+
+
 def bases(mid: str) -> list[tuple[str, dict]]:
     rng = random.Random(f"bases-{mid}")
     if mid == "pen":
@@ -350,6 +363,30 @@ def bases(mid: str) -> list[tuple[str, dict]]:
                 ("bad kind (raises)", {"ops": [{"kind": "lasso"}]}),
                 ("too dense pen (raises)", {"ops": [{"kind": "pen", "anchors": [{"x": i % 300, "y": 5}
                                                                                  for i in range(2001)]}]})]
+    if mid == "magnetic_field":
+        def scene(n, kinds=("bar", "north", "south"), w=240.0, h=170.0):
+            return [_magnet(rng, rng.choice(kinds), w, h) for _ in range(n)]
+        many = scene(16)
+        poles = scene(5, ("north", "south"))
+        bars = scene(4, ("bar",))
+        preset = [dict(m, x=min(max(m["x"] + rng.uniform(-3, 3), 30.0), 210.0)) for m in bars]
+        return [("16 mixed magnets", {"magnets": many}),
+                ("5 poles", {"magnets": poles}),
+                ("4 rotated bars, presets, mixing", {"magnets": bars, "presets": [bars, preset, bars, bars],
+                                                     "mix_active": True, "mix_x": 0.3,
+                                                     "preset_sizes": [{"length": m["length"], "thickness": m["thickness"]}
+                                                                      for m in bars]}),
+                ("one north pole", {"magnets": [{"kind": "north", "x": 120.0, "y": 85.0}]}),
+                ("no magnets", {"magnets": []}),
+                ("17 magnets (raises)", {"magnets": scene(17, ("north",))}),
+                ("body outside (raises)", {"magnets": [{"kind": "bar", "x": 5.0, "y": 85.0}]}),
+                ("extra magnet key (raises)", {"magnets": [{"kind": "north", "x": 50.0, "y": 50.0, "zz": 1}]}),
+                ("mixing without presets (raises)", {"mix_active": True}),
+                ("preset count (raises)", {"magnets": bars, "presets": [bars[:2], None, None, None]}),
+                ("preset flip mismatch (raises)",
+                 {"magnets": bars, "presets": [[dict(m, flipped=not m["flipped"]) for m in bars], None, None, None]}),
+                ("scatter min > max (raises)", {"scatter_strength_min": 2.0, "scatter_strength_max": 1.0}),
+                ("preset sizes count (raises)", {"preset_sizes": [{"length": 20.0, "thickness": 8.0}]})]
     if mid == "drawing":
         strokes = [_walk(rng, rng.randint(1, 300), rng.uniform(0, 300), rng.uniform(0, 218), 3.0, with_t=True)
                    for _ in range(20)] + [[]]
