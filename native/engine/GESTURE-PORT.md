@@ -1556,28 +1556,23 @@ case drawn (227; 31 raise in both), the fast mode pinned off. Results, speed, th
 |---|---|---|
 | A | `_synth.validate` / `run` / pins / `_keep_meta` / own-pen jobs, sealed composer layers (`kit::run_sheet`), `engine.layer_paths` / `clip_to_frame` / `played_summary`, `relations_base`, `relations_aware`, `relations_aware_more`, `modulators_place` | **done**, bit-identical |
 | B | `relations_listen` (all nine), on `kitlisten`'s helpers (made `pub(crate)`) | **done**, bit-identical, 20 listen-writer scores among the cases |
-| C | `relations_ccolour` (paste, answer, catch, cover, cover_cut, carry, ride, reverse, contain, spill, touch, steer, flicker), the `passage` voice (`voices_passage.py`, in the Gesture Studies kit too but never reached by a study), `voices_rivers` (river_loops, river_braid: Synthesis-only, specs in `data/syn_specs.json`) | **next**: ccolour-4545, arch-15045 and every ccolour / arch writer score answer "not ported" |
+| C | `relations_ccolour` (all thirteen, `synccolour.rs`), `catch`'s walk with the chart's plate regime (`kitplay.rs`), cKDTree's `query` tie order (`synrel::Grid`) | **done**, bit-identical: every arch writer score, the ccolour writer's voice-free ones |
+| C2 | the ccolour writer's voices `gmorph`, `morph_handover`, `passage` (Synthesis kit; `passage` is in the Gesture Studies kit too but no study reaches it); `voices_rivers` (no writer uses them); `catch` with `legend` | **next**: 12 of the ccolour writer's 17 seeds and ccolour-4545 answer "not ported" |
 | D | devices (slice 7 of Gesture Studies, then the `mdoc_*` process documents), `relations_dig`, `mdoc_outcomes`, `complete_params` | not started |
 
 **How a fresh helper continues.**
 
-1. `.venv/bin/python native/engine/parity/rssyn.py` (about 15 min under load, Python is most of it; `--group NAME`
-   for one of fixtures, aware, score, pins, sealed, raise, listen; `-v` per case; `--only TEXT`). It must end
-   `NO FAILURES`. Add a `ccolour_cases` group the way `listen_cases` was added: `writer_scores("ccolour", seeds)`
-   and `writer_scores("arch", seeds)` (arch raises `unknown voice 'mutual'` at some seeds in Python itself; the
-   harness notes and skips those), the two fixtures, and one score per relation with its params forked.
-2. Port slice C into a new `synccolour.rs`, dispatched from `synth::call` and listed in its `PORTED` (the check in
-   `generate_inner` refuses unported relation kinds up front). Python imports its geometry from
-   `arrangers_arch` (`steer`, `tokens`, `turns`, `_core_depth`), `arrangers_contagion` (`contagion_walk`,
-   `river_grammar`), `arrangers_found_play` (`answer_bridge`, `chart_grammar`, `chart_needles`, `hand_gen`,
-   `HAND_CODE`, `HAND_RIDE`, `_NEG`), `arrangers_rules` (`densest`, `entry`, `finish_line`, `turning`,
-   `_merge_short`, `_runs`) and `arrangers_oehlen_found` (`Ground`, `clip_rect`, `cover_polygon`, `rect_polygon`,
-   `tangents`): all ported inside `kitarch.rs` / `kitplay.rs` / `kitfound.rs`; open them up as `kitlisten` was
-   (`pub(crate)`), never copy them. The relations read and write mark meta through `synth::sget` / `with_meta`
-   (the score's JSON meta on the mark) and the kit's typed meta (`ink`, `pen`, `register`, `draw`, ...); channel
-   `neg` (found_play's codes) rides in `Mark.ch`.
-3. Then the passage voice (`kitmods::voice` dispatch + `kit::PORTED`), the river voices (`kitmods::voice`, and
-   `synth::PORTED_MODULES` since only the Synthesis kit registers them).
+1. `.venv/bin/python native/engine/parity/rssyn.py` (about 20 min under load, Python is most of it; `--group NAME`
+   for one of fixtures, aware, score, pins, sealed, raise, listen, ccolour; `-v` per case; `--only TEXT`). It must
+   end `NO FAILURES`. A label holding `[draw]` must draw in Rust ("not ported" is a FAIL there): when a ccolour
+   voice lands, give the ccolour writer's `nocatch` cases the tag too (`ccolour_cases`, `tag = ...`).
+2. Slice C2: `gmorph` first (5 seeds): `voices_gmorph.morph_tokens` calls `Grammar.draw(..., knn=, weights=)`,
+   whose `weights` branch (`grammar.py` around lines 800 and 820: an accept test per candidate, then a
+   re-weighted k-NN pick) `handdrift::Grammar::draw` does not have; add it there (shared by every hand: rerun
+   `parity/gesture.py --quick` after). Then `voices_handover.morph_handover` (its own token stream, `segments` /
+   `compose` / `average`), then `voices_passage.passage` (uses both and `voices_accrue`). Dispatch in
+   `kitmods::voice`, list them in `synth::PORTED_MODULES` (Synthesis-only) or `kit::PORTED`.
+3. Slice D as before (devices, `mdoc_*`, `relations_dig`, `complete_params`).
 
 **Traps found.**
 
@@ -1595,6 +1590,20 @@ case drawn (227; 31 raise in both), the fast mode pinned off. Results, speed, th
    `Layer(color=...)`; Rust raises there too.
 6. Debug builds only: `nprandom::choice_noreplace` underflowed at `j - pop + size` (release wraps to the right
    index); now `j + size - pop`, same values.
+7. (slice C) cKDTree's `query` (k = 1) on an EXACT distance tie keeps the first point its traversal meets. Points
+   with identical coordinates always share a leaf (every split sends equal coordinates the same way) and a leaf is
+   scanned in `tree.indices` order with a strict `<`, so the tie goes to the lower `tree.indices` position, not
+   the lower index. `synrel::Grid::nearest` now breaks ties by that rank (`kdtree::KdOrder`). It mattered as soon
+   as `catch` drew: its bold / hairline pieces share their boundary points, and `accompany` heard them
+   (arch seeds 2 and 233 moved 0.28 mm and 8e-6 mm before the fix). Ties between distinct points at the same
+   distance are still taken by that rank, which is only right when they share a leaf; never seen.
+8. (slice C) `length_R` (the hand / drift voices' length, read by `answer` and `catch` from the mark's meta) is a
+   typed field, `Meta::length_r`, set in `kitmods::drift_marks`. Another voice that writes `length_R` into its
+   meta in Python would need the same.
+9. (slice C) Events matter only through `played_summary` (outcome counts, and `budget` spending non-neutral
+   ones), so `catch`'s rule log is ported as outcome names only (`R3_fire`, `R2_break`, `R1_fire` per run after the
+   first, ...); exit_motif now also returns its R2 event and the found part it plays (`motif_from`, which `carry`
+   reads for code 5).
 
-**Not reproduced, recorded.** cKDTree's k = 1 index on an exact distance tie (the lowest index is taken, as in
-slice 2); never seen in these cases.
+**Not reproduced, recorded.** cKDTree's k = 1 index on an exact tie between DISTINCT points in different leaves
+(taken by tree rank, trap 7); never seen.
