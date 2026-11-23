@@ -58,8 +58,27 @@ Every tool takes `target`:
   /api/versions/{id}/restore` restores one (one undo step), `DELETE
   /api/versions/{id}` deletes a named one. The control channel names them
   `doc.versions`, `doc.keep_version`, `doc.restore_version`, `doc.delete_version`.
+  Animation and output on `native` (branch native/motion): `see` and
+  `GET /api/compose/resolved?t=` draw the master timeline at `t` (the window's
+  timeline goes there for the read and back); `GET /api/timeline` reads it
+  (position, the drawing's position, keyframe positions) and `PUT /api/timeline
+  {t}` moves it (`null` for rest), never an edit; `GET
+  /api/animation/sheet_info` answers in the engine's shape. The document's own
+  methods, through `call_api` POSTs: `/api/native/sheet {spec, page}` (a grid
+  sheet page's passes, or a tray sheet's with `group_id`),
+  `/api/native/sheet_request` (its plot handover body; nothing moves),
+  `/api/native/export {kind, path, …}` (`drawing_svg`, `drawing_png`,
+  `sheet_svg`, `sheets_zip`, `contact_png`, `tray_svg`, `tray_zip`,
+  `web_folder`; `wait: false` runs it off the window's thread) and
+  `/api/native/animation {action}` (the Animation dialog: `grid` with
+  `frames`, `t_from`, `t_to`, `fps`, `palindrome`; `export` with `kind` gif,
+  mp4 or frames and `path`, answered at once, progress and outcome in its
+  `exporting` and `last_export`; `cancel`; `open`, `close`). Manual tweens go
+  through the engine's own routes: `POST /api/layers/tween {a, b}`, `POST
+  /api/layers/{id}/explode`. The control channel names them `doc.timeline`,
+  `doc.sheet`, `doc.sheet_request`, `doc.export`, `doc.animation`.
   Not on `native`: `try_generator` / `try_effects` (they need the engine's
-  preview endpoints), the timeline `t`, and everything that moves the machine
+  preview endpoints), and everything that moves the machine
   (refused, and there is no route to one: the native document has no
   machine).
 

@@ -68,8 +68,9 @@ def test_the_mcp_finds_its_endpoints():
 
 
 def test_every_endpoint_the_mcp_calls_still_exists():
+    from axibridge_mcp.native import NATIVE_ONLY_PATHS  # the native document's own methods: no engine route by design
     routes = {path for _, path in app_routes()}
-    missing = {p: sorted(files) for p, files in used_paths().items() if p not in routes}
+    missing = {p: sorted(files) for p, files in used_paths().items() if p not in routes and p not in NATIVE_ONLY_PATHS}
     assert not missing, (
         "the MCP calls endpoints the app no longer has — fix the tool in the same change:\n"
         + "\n".join(f"  {p}  (used in {', '.join(files)})" for p, files in sorted(missing.items())))

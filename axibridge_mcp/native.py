@@ -33,6 +33,19 @@ from typing import Any
 from mcp.server.mcpserver.exceptions import ToolError
 
 DEFAULT_PORT = 2943
+
+# `call_api` paths for the native document's animation and output methods (control-channel names): the grid
+# sheet's layout and its plot handover body (nothing moves), the exports to a path on this Mac, the Animation
+# dialog's grid, preview and exports. GET /api/timeline and PUT /api/timeline {t} read and move the master timeline.
+NATIVE_METHODS = {
+    "/api/native/sheet": "doc.sheet",
+    "/api/native/sheet_request": "doc.sheet_request",
+    "/api/native/export": "doc.export",
+    "/api/native/animation": "doc.animation",
+}
+
+# Paths only the native target answers (the engine has no such route); the MCP freshness test exempts exactly these.
+NATIVE_ONLY_PATHS = {"/api/timeline", *NATIVE_METHODS}
 DEFAULT_TOKEN_FILE = "~/.axibridge/native-control-token"
 
 
@@ -139,6 +152,32 @@ class NativeClient:
                            "stats": {"paths": len(paths), "points": sum(len(p["points"]) for p in paths)}})
         return {"layers": layers, "bed": r["bed"], "rev": r["rev"], "exact": r["exact"]}
 
+    def _resolved_at(self, t: float, wait: float = 60.0) -> dict:
+        """The drawing at master `t` (the web app's `?t=` read): the window's timeline goes there for the read and
+        back to where it was, so Ian's view is left as it was."""
+        before = self.call("doc.timeline")["master_t"]
+        try:
+            self.call("doc.timeline", {"t": t})
+            deadline = time.monotonic() + wait
+            while True:
+                tl = self.call("doc.timeline")
+                if tl["drawn_t"] is not None and abs(tl["drawn_t"] - t) < 1e-9 and tl["drawing"] and tl["drawing"]["rev"] == tl["rev"]:
+                    break
+                if time.monotonic() > deadline:
+                    raise ToolError(f"native: the drawing at t={t} did not resolve in time")
+                time.sleep(0.05)
+            return {**self._resolved(wait), "master_t": t}
+        finally:
+            self.call("doc.timeline", {"t": before})
+
+    def _sheet_info(self, q: dict) -> dict:
+        """`/api/animation/sheet_info`'s shape from `doc.sheet`: sheets, the page, its cells and passes."""
+        spec = {k: q[k] for k in ("cols", "rows", "frames", "t_from", "t_to", "margin_mm", "crop", "marks") if k in q}
+        page = int(q.get("page", 0))
+        r = self.call("doc.sheet", {"spec": spec, "page": page})
+        return {"sheets": r["pages"], "page": page, "cells": r["cells"],
+                "passes": [{"pen_id": p.get("pen_id", ""), "name": p.get("name"), "color": p.get("color")} for p in r["passes"]]}
+
     def _file(self) -> dict:
         return self.call("doc.file")
 
@@ -162,9 +201,14 @@ class NativeClient:
             if path == "/api/state":
                 return NativeResponse(self._state())
             if path == "/api/compose/resolved":
-                if (params or {}).get("t") is not None:
-                    raise ToolError("native: scrubbing the master timeline is not in this build")
+                t = (params or {}).get("t")
+                if t is not None:
+                    return NativeResponse(self._resolved_at(float(t)))
                 return NativeResponse(self._resolved())
+            if path == "/api/timeline":
+                return NativeResponse(self.call("doc.timeline"))
+            if path == "/api/animation/sheet_info":
+                return NativeResponse(self._sheet_info(params or {}))
             if path == "/api/projects":
                 names = sorted({d["name"] for d in self._file().get("documents", [])})
                 return NativeResponse(names)
@@ -174,6 +218,11 @@ class NativeClient:
         body = body if body is not None else {}
         if m == "POST" and path in ("/api/project/save", "/api/project/load", "/api/project/new"):
             return NativeResponse(self._project_call(path, body))
+        # The native document's own animation and output methods (no engine route has their shape).
+        if m == "PUT" and path == "/api/timeline":
+            return NativeResponse(self.call("doc.timeline", {"t": body.get("t")}))
+        if m == "POST" and path in NATIVE_METHODS:
+            return NativeResponse(self.call(NATIVE_METHODS[path], body))
         return NativeResponse(self.call("doc.request", {"method": m, "path": path, "body": body}))
 
     def _project_call(self, path: str, body: dict) -> Any:

@@ -3388,7 +3388,7 @@ def bar_texts(state):
     rest = [t for t in state["texts"] if t["text"] == "Rest"]
     check(rest, "the timeline bar is not on screen (no Rest)")
     top = rest[0]["y"] - 8
-    return [t for t in state["texts"] if t["y"] >= top and t["y"] < top + 70]
+    return [t for t in state["texts"] if t["y"] >= top and t["y"] < top + 100]
 
 
 def bar_text(state, words):
@@ -3641,8 +3641,9 @@ def step_sheets(run):
     rev = run.engine.rev()
     run.call("app.command", {"id": "axibridge.sheets"})
     w = ws_shown(run, "the first page laid out", lambda w: w["view"] == "live")
-    check(w["pages"] == 1 and w["spec"]["cols"] == 2, f"the opening layout: {w['spec']}")
-    run.settled(lambda s: any(t["text"].startswith("Showing: Live sheet · page 1 of 1") for t in s["texts"]), "the label on the stage")
+    # Frames, From and To follow the frame grid the timeline bar shares (8 frames by default): two pages of 2 x 2.
+    check(w["pages"] == 2 and w["spec"]["cols"] == 2 and w["spec"]["frames"] == 8, f"the opening layout: {w['spec']}")
+    run.settled(lambda s: any(t["text"].startswith("Showing: Live sheet · page 1 of 2") for t in s["texts"]), "the label on the stage")
     run.shot("sheets-live")
     ws_click(run, "16")
     w = ws_shown(run, "16 frames a page", lambda w: w["spec"]["cols"] == 4 and w["spec"]["rows"] == 4)
@@ -3940,6 +3941,232 @@ def step_tools(run):
     return check_tools.step_tools(run, globals())
 
 
+# -- motion (timeline.rs, motion.rs, tween_ops.rs; native/app/RESULTS-motion.md): manual tweens, keys dragged, the
+# frame grid shared by the bar, Sheets and the Plot dialog, the Animation dialog's preview and exports ---------------
+
+MOTION_A, MOTION_B = "Motion A", "Motion B"
+
+MOTION_VERIFY = r"""
+import json, sys, zipfile
+from PIL import Image
+from axibridge import svg_io
+out = {}
+gif = Image.open(sys.argv[1])
+out["gif"] = {"frames": getattr(gif, "n_frames", 1), "size": list(gif.size), "duration": gif.info.get("duration"), "loop": gif.info.get("loop")}
+colours = set()
+for i in range(out["gif"]["frames"]):
+    gif.seek(i)
+    colours.update(c for _, c in (gif.convert("RGB").getcolors(1 << 20) or []))
+out["gif"]["colours"] = len(colours)
+with zipfile.ZipFile(sys.argv[2]) as z:
+    names = sorted(z.namelist())
+    docs = [svg_io.doc_from_svg(z.read(n).decode()) for n in names]
+    out["zip"] = {"names": names, "layers": [len(d.layers) for d in docs], "points": [sum(len(p.points) for l in d.layers for p in l.paths) for d in docs]}
+if len(sys.argv) > 3:
+    data = open(sys.argv[3], "rb").read()
+    out["mp4"] = {"bytes": len(data), "ftyp": data[4:8].decode("latin-1")}
+print(json.dumps(out))
+"""
+
+
+def layers_to_top(run):
+    """Scrolls the Layers panel to its top (new layers are at the top of the drawing order)."""
+    state = run.inspect()
+    lay = heading(state, "Layers")
+    run.call("ui.wheel", {"x": lay["x"] + 60, "y": lay["y"] + 60, "dx": 0, "dy": 3000})
+    return run.settled(lambda s: True, "the Layers panel scrolled")
+
+
+def right_of(texts, is_anchor, words):
+    """The text `words` nearest right of the anchor on its line."""
+    anchor = next((t for t in texts if is_anchor(t)), None)
+    check(anchor is not None, "no anchor text")
+    found = sorted((t for t in texts if t["text"] == words and abs(centre(t)[1] - centre(anchor)[1]) < 6 and t["x"] > anchor["x"]), key=lambda t: t["x"])
+    check(found, f"no `{words}` right of `{anchor['text']}`")
+    return found[0]
+
+
+def dialog_click(run, words):
+    state = run.settled(lambda s: dialog_texts(s, words), f"`{words}` in a dialog")
+    run.click(*centre(dialog_texts(state, words)[0]))
+
+
+def anim_report(run):
+    return run.call("doc.animation")
+
+
+def step_motion(run):
+    """Two layers made for the step: Interpolate Between Layers (one step, `A ⇄ B` selected, the bar's t and sweep),
+    Explode (three baked layers, the tween hidden, undone); Animate with three keys and a key chip dragged to the end
+    (one step, the chain reordered, undone); the frame grid set to 5 frames over 0.2..0.8 (the bar's readout, its
+    first frame, the Plot dialog's label, Sheets opening on 5 frames); the Animation dialog's preview drawn and played;
+    the GIF, the frames zip and (with ffmpeg) the MP4 written off the window's thread and read back by PIL and
+    `svg_io`; an export cancelled writes nothing; the dialog's own Export GIF button through the save panel. All of it
+    removed at the end, the grid back to 8 frames."""
+    made = []
+    for name, dx in ((MOTION_A, 0.0), (MOTION_B, 90.0)):
+        layer = run.engine.request("POST", "/api/layers/generate", {"module": "rectangle", "params": {"width": 50, "height": 30, "filled": False}})
+        run.engine.request("PATCH", f"/api/layers/{layer['id']}", {"name": name, "transform": {"a": 1, "b": 0, "c": 0, "d": 1, "e": 20.0 + dx, "f": 140.0}})
+        made.append(layer["id"])
+    a_id, b_id = made
+    run.ids[MOTION_A], run.ids[MOTION_B] = a_id, b_id
+    try:
+        layers_to_top(run)
+        select_layer(run, MOTION_A)
+        run.click(*centre(row_of(run.inspect(), "Layers", MOTION_B)), command=True)
+        run.settled(lambda s: sorted(s["selected"]) == sorted(made), "both layers selected")
+        rev = run.engine.rev()
+        run.call("app.command", {"id": "axibridge.interpolate"})
+        tween_name = f"{MOTION_A} ⇄ {MOTION_B}"
+        state = run.settled(lambda s: find(s, "Layers", tween_name) is not None and any(t["text"] == "Rest" for t in s["texts"]), "the interpolation layer and the bar")
+        check(run.engine.rev() == rev + 1, f"Interpolate took {run.engine.rev() - rev} steps")
+        tween = next(l for l in run.engine.project()["layers"] if l["name"] == tween_name)
+        check(tween["source"]["params"]["a"] == a_id and tween["source"]["params"]["b"] == b_id and state["selected"] == [tween["id"]], "not a tween from A to B, selected")
+        run.ids[tween_name] = tween["id"]
+        # Half way: the tween draws between A and B (centroid 45 mm right of A's).
+        ca = centroid_of(run, a_id)
+        ct = centroid_of(run, tween["id"])
+        check(abs(ct[0] - ca[0] - 45.0) < 0.05 and abs(ct[1] - ca[1]) < 0.05, f"the tween at t=0.5 is not half way: {ct} vs {ca}")
+        # Sweep + twice from the bar: two steps.
+        for want in (2, 3):
+            run.click(*centre(right_of(bar_texts(run.inspect()), lambda t: re.fullmatch(r"sweep \d+", t["text"]) is not None, "+")))
+            wait(f"sweep {want}", lambda: run.engine.layer(tween["id"])["source"]["params"]["sweep"] == want)
+        bar_text(run.settled(lambda s: any(t["text"] == "sweep 3" for t in bar_texts(s)), "sweep 3 in the bar"), "sweep 3")
+        run.shot("motion-tween")
+        # Explode: three baked layers t=0.25, 0.50, 0.75, the tween hidden, one step; undone.
+        rev = run.engine.rev()
+        run.click(*centre(bar_text(run.inspect(), "Explode")))
+        wait("the tween exploded", lambda: sum(1 for l in run.engine.project()["layers"] if l["name"].startswith(tween_name + " t=")) == 3)
+        names = sorted(l["name"] for l in run.engine.project()["layers"] if l["name"].startswith(tween_name + " t="))
+        check(names == [f"{tween_name} t=0.25", f"{tween_name} t=0.50", f"{tween_name} t=0.75"], f"exploded: {names}")
+        check(run.engine.rev() == rev + 1 and not run.engine.layer(tween["id"])["visible"], "Explode was not one step hiding the tween")
+        baked = {l["name"]: l["id"] for l in run.engine.project()["layers"] if l["name"].startswith(tween_name + " t=")}
+        cq = centroid_of(run, baked[f"{tween_name} t=0.25"])
+        check(abs(cq[0] - ca[0] - 22.5) < 0.05, f"the t=0.25 step is not a quarter of the way: {cq}")
+        run.shot("motion-exploded")
+        run.call("app.command", {"id": "edit.undo"})
+        wait("the explode undone", lambda: not any(l["name"].startswith(tween_name + " t=") for l in run.engine.project()["layers"]))
+        # Animate A, a third key, the A chip dragged after C: one step, the chain B, C, A; undone.
+        run.engine.request("POST", "/api/layers/delete", {"ids": [tween["id"]]})
+        layers_to_top(run)
+        select_layer(run, MOTION_A)
+        run.call("app.command", {"id": "axibridge.animate"})
+        state = run.settled(lambda s: find(s, "Layers", MOTION_A + " ▸ A") is not None, "Motion A animated")
+        master = next(l for l in run.engine.project()["layers"] if l["source"]["type"] == "tween" and l["name"] == MOTION_A)
+        run.ids["motion master"] = master["id"]
+        run.click(*centre(bar_text(state, "Add key")))
+        state = run.settled(lambda s: any(t["text"] == "C" for t in bar_texts(s)), "key C in the bar")
+        keys = run.engine.layer(master["id"])["source"]["params"]["keys"]
+        rev = run.engine.rev()
+        chip_a, chip_c = bar_text(state, "A"), bar_text(state, "C")
+        run.drag(*centre(chip_a), centre(chip_c)[0] + 14, centre(chip_c)[1], steps=12)
+        wait("the chain reordered", lambda: run.engine.layer(master["id"])["source"]["params"]["keys"] == [keys[1], keys[2], keys[0]])
+        check(run.engine.rev() == rev + 1, f"the key drag took {run.engine.rev() - rev} steps")
+        run.shot("motion-keys-dragged")
+        run.call("app.command", {"id": "edit.undo"})
+        wait("the reorder undone", lambda: run.engine.layer(master["id"])["source"]["params"]["keys"] == keys)
+        # The frame grid: 5 frames over 0.2..0.8; the bar reads it, its first-frame button goes to 0.2.
+        run.call("doc.animation", {"action": "grid", "frames": 5, "t_from": 0.2, "t_to": 0.8, "fps": 6})
+        state = run.settled(lambda s: any(t["text"] == "5 frames" for t in bar_texts(s)), "the bar on 5 frames")
+        run.click(*bar_icon(state, 0))
+        timeline_at(run, 0.2, "the first frame of the grid")
+        run.click(*bar_icon(run.inspect(), 3))
+        timeline_at(run, 0.35, "the second frame of the grid")
+        run.settled(lambda s: any(t["text"].endswith("frame 2/5") for t in bar_texts(s)), "the readout at frame 2/5")
+        run.shot("motion-grid")
+        # The Plot dialog says which frame it plots; nothing moves.
+        run.call("app.command", {"id": "axibridge.plot"})
+        state = run.settled(lambda s: any(t["text"] == "Plotting: the drawing on the canvas, frame 2 of 5 (t 0.350)" for t in s["texts"]), "the Plot dialog's frame")
+        wait_plot(run, "the estimate of the frame", lambda p: p["plan"] is not None, timeout=90)
+        run.shot("motion-plot-label")
+        run.click(*centre(dialog_button(run.inspect(), "Close")))
+        wait("the Plot dialog closed", lambda: plot_state(run) is None, timeout=5)
+        # Sheets follows the grid.
+        run.call("app.command", {"id": "axibridge.sheets"})
+        w = ws_shown(run, "Sheets on the grid", lambda w: w["view"] == "live")
+        check(w["spec"]["frames"] == 5 and abs(w["spec"]["t_from"] - 0.2) < 1e-9 and abs(w["spec"]["t_to"] - 0.8) < 1e-9, f"Sheets does not follow the grid: {w['spec']}")
+        ws_click(run, "Close")
+        run.settled(lambda s: not (s.get("sheets") or {}).get("open"), "Sheets closed")
+        # The Animation dialog: every picture drawn, played, paused.
+        run.click(*centre(bar_text(run.inspect(), "Animation…")))
+        rep = wait("the preview drawn", lambda: (lambda r: r if r["open"] and r["preview"] and r["preview"]["done"] else None)(anim_report(run)), timeout=90)
+        check(rep["preview"]["frames"] == 5 and sorted(rep["preview"]["size"]) == [654, 900], f"the preview: {rep['preview']}")
+        run.shot("motion-preview")
+        dialog_click(run, "Play")
+        seen = set()
+        deadline = time.monotonic() + 5
+        while len(seen) < 3 and time.monotonic() < deadline:
+            seen.add(anim_report(run)["preview"]["at"])
+            time.sleep(0.05)
+        dialog_click(run, "Pause")
+        check(len(seen) >= 3, f"Play showed {len(seen)} pictures")
+        # Exports, off the window's thread: GIF, frames, MP4 when the machine has ffmpeg.
+        out = os.path.join(run.home, "motion-exports")
+        os.makedirs(out, exist_ok=True)
+        files = {"gif": os.path.join(out, "anim.gif"), "frames": os.path.join(out, "frames.zip"), "mp4": os.path.join(out, "anim.mp4")}
+        kinds = ["gif", "frames"] + (["mp4"] if rep["ffmpeg"] else [])
+        for kind in kinds:
+            run.call("doc.animation", {"action": "export", "kind": kind, "path": files[kind]})
+            last = wait(f"the {kind} export", lambda: (lambda r: r["last_export"] if r["exporting"] is None and r["last_export"] and kind_of(r["last_export"]) == kind else None)(anim_report(run)), timeout=120)
+            check(last["ok"], f"the {kind} export: {last}")
+        refused = run.try_call("doc.animation", {"action": "export", "kind": "gif", "path": files["gif"]})
+        check(not refused.get("ok") and "exists" in str(refused.get("error")), f"an export over a file was not refused: {refused}")
+        repo = os.path.abspath(os.path.join(os.path.dirname(APP), "..", "..", "..", ".."))
+        verify = subprocess.run([os.path.join(repo, ".venv", "bin", "python"), "-c", MOTION_VERIFY, files["gif"], files["frames"]] + ([files["mp4"]] if rep["ffmpeg"] else []),
+                                capture_output=True, text=True, cwd=repo, env=dict(os.environ, AXIBRIDGE_CONFIG_DIR=run.config, AXIBRIDGE_NO_AUTOCONNECT="1"), timeout=300)
+        check(verify.returncode == 0, f"the exports do not read back: {verify.stderr[-800:]}")
+        got = json.loads(verify.stdout)
+        check(got["gif"]["frames"] == 5 and got["gif"]["size"] == rep["preview"]["size"] and got["gif"]["loop"] == 0 and got["gif"]["colours"] > 2, f"the GIF: {got['gif']}")
+        check(got["zip"]["names"] == [f"frame_{i:04d}.svg" for i in range(5)] and all(n > 0 for n in got["zip"]["points"]), f"the frames zip: {got['zip']}")
+        if rep["ffmpeg"]:
+            check(got["mp4"]["ftyp"] == "ftyp" and got["mp4"]["bytes"] > 1000, f"the MP4: {got['mp4']}")
+        # Cancelled: 240 frames, stopped at once, nothing written.
+        run.call("doc.animation", {"action": "grid", "frames": 240})
+        big = os.path.join(out, "cancelled.zip")
+        run.call("doc.animation", {"action": "export", "kind": "frames", "path": big})
+        run.call("doc.animation", {"action": "cancel"})
+        last = wait("the cancelled export", lambda: (lambda r: r["last_export"] if r["exporting"] is None and r["last_export"] and not r["last_export"]["ok"] else None)(anim_report(run)), timeout=60)
+        check(last["error"] == "cancelled" and not os.path.exists(big), f"cancel: {last}, written {os.path.exists(big)}")
+        run.call("doc.animation", {"action": "grid", "frames": 5})
+        wait("the preview back on 5 frames", lambda: (lambda p: p and p["frames"] == 5 and p["done"])(anim_report(run)["preview"]), timeout=60)
+        time.sleep(0.5)
+        run.settled(lambda s: dialog_texts(s, "Export GIF…"), "the dialog laid out again")
+        # The dialog's own button through the save panel.
+        panel = os.path.join(run.home, "exports-panel")
+        os.makedirs(panel, exist_ok=True)
+        dialog_click(run, "Export GIF…")
+        def panel_gif():
+            r = anim_report(run)
+            return r["exporting"] is None and any(f.endswith("fps.gif") for f in os.listdir(panel))
+        try:
+            wait("the GIF from the dialog", panel_gif, timeout=120)
+        except Failed:
+            run.shot("motion-panel-gif-missing")
+            raise Failed(f"no GIF from the dialog's button (a click that missed reads panels asked 0): status `{run.inspect()['status']}`, {anim_report(run)}, panel {os.listdir(panel)}")
+        run.shot("motion-exported")
+        run.call("doc.animation", {"action": "close"})
+        return (f"Interpolate one step (A ⇄ B half way, 45 mm), sweep 3 from the bar, Explode three steps (t=0.25 at 22.5 mm), undone; "
+                f"key A dragged after C (one step, B C A), undone; grid 5 frames 0.2..0.8: bar, first frame 0.2, Plot label frame 2 of 5, "
+                f"Sheets on it; preview 5 pictures {rep['preview']['size']}, Play showed {len(seen)}; exports {', '.join(kinds)} read back "
+                f"(GIF {got['gif']['frames']} frames, {got['gif']['colours']} colours), over a file refused, cancel wrote nothing, the dialog's button wrote a GIF")
+    finally:
+        # Cleanup never hides the step's own failure.
+        try:
+            run.try_call("doc.animation", {"action": "close"})
+            run.try_call("doc.animation", {"action": "grid", "frames": 8, "t_from": 0.0, "t_to": 1.0, "fps": 8, "palindrome": False})
+            run.try_call("doc.timeline", {"t": None})
+            ids = [l["id"] for l in run.engine.project()["layers"] if l["name"].startswith(MOTION_A) or l["name"].startswith(MOTION_B) or l["id"] in made]
+            if ids:
+                run.try_call("doc.request", {"method": "POST", "path": "/api/layers/delete", "body": {"ids": ids}})
+        except Exception as e:  # noqa: BLE001
+            print(f"14v cleanup: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def kind_of(last):
+    words = last.get("kind", "")
+    return "gif" if "GIF" in words else "mp4" if "MP4" in words else "frames"
+
+
 DOCUMENT_STEPS = {
     "14 file basics and live sync": [("14 document: agent edit, unkept", step_document_file),
                                      ("14b agents through the MCP native target", step_agent),
@@ -3951,7 +4178,8 @@ DOCUMENT_STEPS = {
                                      ("14h library and gallery: stars, presets, apply, save, preview, insert", step_library),
                                      ("14i animation: animate, scrub, keys, play, a group, save, un-animate", step_animation),
                                      ("14j tools: fill, occlusion, versions, pen modes, brushes, Finder", step_tools),
-                                     ("14k benches for every generator: generic, a time axis, Magnetic field, Synthesis", step_benches_every_generator)],
+                                     ("14k benches for every generator: generic, a time axis, Magnetic field, Synthesis", step_benches_every_generator),
+                                     ("14v motion: manual tweens, keys dragged, the frame grid, the Animation dialog and its exports", step_motion)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
                                 ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets)],

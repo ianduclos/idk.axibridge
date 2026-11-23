@@ -45,6 +45,9 @@ pub mod pens;
 // Animation families and keyframe chains: Animate, Un-animate, keyframes added, removed, reordered, tween params.
 #[path = "animate.rs"]
 mod animate;
+// Manual tweens: an interpolation layer between two layers, a tween exploded into baked layers (tween_ops.rs).
+#[path = "tween_ops.rs"]
+mod tween_ops;
 // The tray: capture, rename, delete, duplicate, reorder, re-bake, insert as layers (staging.rs).
 #[path = "staging.rs"]
 pub mod staging;

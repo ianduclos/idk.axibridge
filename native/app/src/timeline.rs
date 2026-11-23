@@ -29,26 +29,128 @@ use std::time::{Duration, Instant};
 /// The bar's height in points (two rows).
 pub const HEIGHT: f32 = 62.0;
 
+/// The frame grid: how many frames, over which part of the timeline, at what speed. One setting shared by the bar
+/// (ticks, snapping, Play), the Sheets workspace (its Frames, From and To), the Animation dialog (preview, exports) and
+/// the Plot dialog's label, as the web app's Plot tab shares `frameGrid()` with its bar. Window state, not document
+/// state: it is never saved and never makes the document dirty.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Grid {
+    pub frames: usize,
+    pub t_from: f64,
+    pub t_to: f64,
+    pub fps: f64,
+    /// Play and the exports run A to the end and back without doubling either end.
+    pub palindrome: bool,
+}
+
+impl Default for Grid {
+    fn default() -> Self {
+        // The web app's Plot tab defaults: 8 frames over the whole timeline, 8 fps.
+        Grid { frames: 8, t_from: 0.0, t_to: 1.0, fps: 8.0, palindrome: false }
+    }
+}
+
+impl Grid {
+    /// Frame `k`'s position (`t_from + (t_to - t_from) k / (n - 1)`).
+    pub fn t(&self, k: usize) -> f64 {
+        if self.frames <= 1 { self.t_from } else { self.t_from + (self.t_to - self.t_from) * k as f64 / (self.frames - 1) as f64 }
+    }
+
+    /// `snapToGrid`: a raw value onto the grid's lattice, phase-locked to `t_from`; the frame index only when it is
+    /// one of the grid's own frames.
+    pub fn snap(&self, v: f64) -> (f64, Option<usize>) {
+        let clamp = |x: f64| x.clamp(0.0, 1.0);
+        if self.frames <= 1 || self.t_to == self.t_from {
+            return (clamp(v), None);
+        }
+        let step = (self.t_to - self.t_from) / (self.frames - 1) as f64;
+        let k = ((v - self.t_from) / step).round();
+        let t = clamp(self.t_from + k * step);
+        (t, (k >= 0.0 && k <= (self.frames - 1) as f64).then_some(k as usize))
+    }
+
+    /// The grid frame at exactly `t`, if any.
+    pub fn frame_of(&self, t: f64) -> Option<usize> {
+        (0..self.frames).find(|&k| (self.t(k) - t).abs() < 1e-9)
+    }
+
+    /// The nearest grid frame to `t`.
+    pub fn nearest(&self, t: f64) -> usize {
+        (0..self.frames).min_by(|a, b| (self.t(*a) - t).abs().total_cmp(&(self.t(*b) - t).abs())).unwrap_or(0)
+    }
+
+    /// `_frame_times`: every frame's position, with the palindrome's way back (its middle, reversed) when asked.
+    pub fn times(&self) -> Vec<f64> {
+        let mut ts: Vec<f64> = (0..self.frames).map(|k| self.t(k)).collect();
+        if self.palindrome && self.frames > 2 {
+            let back: Vec<f64> = ts[1..ts.len() - 1].iter().rev().copied().collect();
+            ts.extend(back);
+        }
+        ts
+    }
+
+    /// The bounds the web app's controls hold.
+    pub fn clamped(mut self) -> Grid {
+        self.frames = self.frames.clamp(2, 240);
+        self.t_from = self.t_from.clamp(0.0, 1.0);
+        self.t_to = self.t_to.clamp(0.0, 1.0);
+        self.fps = self.fps.clamp(1.0, 24.0).round();
+        self
+    }
+}
+
+fn grid_id() -> egui::Id {
+    egui::Id::unique("axibridge-frame-grid")
+}
+
+/// The window's frame grid.
+pub fn grid(ctx: &egui::Context) -> Grid {
+    ctx.data(|d| d.get_temp::<Grid>(grid_id())).unwrap_or_default()
+}
+
+/// Sets the window's frame grid (clamped to its bounds).
+pub fn set_grid(ctx: &egui::Context, g: Grid) {
+    ctx.data_mut(|d| d.insert_temp(grid_id(), g.clamped()));
+}
+
+/// What the Plot dialog says it plots when it plots the canvas: the frame or position the canvas shows, or "at rest"
+/// when something follows the timeline.
+pub fn plot_label(ctx: &egui::Context, scene: &Scene) -> String {
+    let base = "the drawing on the canvas";
+    let Some(remote) = scene.worker.remote() else { return base.into() };
+    let animating = scene.layers.iter().any(|l| follows_master(l) || l.frame_follow);
+    match remote.master_t().0 {
+        None if animating => format!("{base}, at rest (each animation at its own stored position)"),
+        None => base.into(),
+        Some(t) => {
+            let g = grid(ctx);
+            match g.frame_of(t) {
+                Some(k) => format!("{base}, frame {} of {} (t {t:.3})", k + 1, g.frames),
+                None => format!("{base}, at t {t:.3}"),
+            }
+        }
+    }
+}
+
 /// The bar's own state, kept in egui's memory: none of it is document state.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Bar {
-    frames: usize,
-    fps: f64,
     playing: bool,
     /// When Play last stepped, and the frames shown since Play started with the time it took (for the rate shown).
     stepped: Option<Instant>,
     played: (u32, Option<Instant>),
+    /// Where Play is in the grid's `times()` (the palindrome's way back included).
+    play_at: usize,
     /// When the position now drawing was sent.
     sent: Option<(f64, Instant)>,
     /// The lead layer last seen, to jump to a keyframe once when it becomes selected.
     lead: Option<String>,
-}
-
-impl Default for Bar {
-    fn default() -> Self {
-        // The web app's Plot tab defaults: 8 frames, 8 fps.
-        Bar { frames: 8, fps: 8.0, playing: false, stepped: None, played: (0, None), sent: None, lead: None }
-    }
+    /// Frames drawn at this revision and grid, lit on the track (a hint, as the web app's S5 ticks).
+    lit: (u64, Option<Grid>, std::collections::BTreeSet<usize>),
+    /// A keyframe chip being dragged: (key index, pointer x when pressed).
+    dragging: Option<(usize, f32)>,
+    /// A manual tween's t or window value while its field is dragged (committed on release).
+    editing: Option<(String, f64)>,
 }
 
 fn params(l: &ProjectLayer) -> serde_json::Map<String, Value> {
@@ -138,25 +240,6 @@ fn toggle(ui: &mut Ui, label: &str, salt: &str, on: bool, tip: &str) -> bool {
     ToggleButton::new(label.to_owned(), Bind::given(on)).id_salt(salt.to_owned()).tooltip(tip.to_owned()).show(ui).value().is_some()
 }
 
-fn frame_t(i: usize, n: usize) -> f64 {
-    if n <= 1 { 0.0 } else { i as f64 / (n - 1) as f64 }
-}
-
-/// `snapToGrid` over the whole timeline: (t, frame index).
-fn snap(v: f64, n: usize) -> (f64, usize) {
-    let v = v.clamp(0.0, 1.0);
-    if n <= 1 {
-        return (v, 0);
-    }
-    let k = (v * (n - 1) as f64).round() as usize;
-    (frame_t(k, n), k)
-}
-
-fn frame_of(t: f64, n: usize) -> Option<usize> {
-    let (s, k) = snap(t, n);
-    ((s - t).abs() < 1e-9).then_some(k)
-}
-
 fn set_t(scene: &Scene, bar: &mut Bar, t: Option<f64>) {
     if let Some(remote) = scene.worker.remote() {
         remote.set_master_t(t);
@@ -168,6 +251,7 @@ fn set_t(scene: &Scene, bar: &mut Bar, t: Option<f64>) {
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let id = egui::Id::unique("axibridge-timeline");
     let mut bar: Bar = ui.ctx().data_mut(|d| d.get_temp::<Bar>(id)).unwrap_or_default();
+    let mut g = grid(ui.ctx());
     let Some(remote) = scene.worker.remote() else { return };
     let (set, drawn) = remote.master_t();
     let now = Instant::now();
@@ -180,6 +264,18 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     if waiting.is_none() {
         bar.sent = None;
     }
+    // Lit ticks: the grid frames drawn at this revision (cleared by an edit or a new grid).
+    let published = remote.published();
+    if bar.lit.0 != published.rev || bar.lit.1.as_ref() != Some(&g) {
+        bar.lit = (published.rev, Some(g.clone()), Default::default());
+    }
+    if let (Some(t), Some((rev, _, _))) = (published.drawn_t, published.drawing.as_ref())
+        && *rev == published.rev
+        && let Some(k) = g.frame_of(t)
+    {
+        bar.lit.2.insert(k);
+    }
+    drop(published);
 
     // Selecting a keyframe of a following animation jumps there, once per selection.
     let lead_id = lead(scene).map(|l| l.id.clone());
@@ -194,14 +290,16 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         }
     }
 
-    // Play: one frame at a time, the next once this one is drawn and its time is up.
+    // Play: one frame at a time over the grid (and back, as a palindrome), the next once this one is drawn and its
+    // time is up.
     if bar.playing {
-        let step = Duration::from_secs_f64(1.0 / bar.fps.max(0.5));
+        let step = Duration::from_secs_f64(1.0 / g.fps.max(0.5));
         let due = bar.stepped.is_none_or(|s| now.duration_since(s) >= step);
         if due && waiting.is_none() {
-            let n = bar.frames.max(2);
-            let i = set.and_then(|t| frame_of(t, n)).map_or(0, |i| (i + 1) % n);
-            set_t(scene, &mut bar, Some(frame_t(i, n)));
+            let times = g.times();
+            let i = if bar.stepped.is_none() { set.map_or(0, |t| g.nearest(t)) } else { (bar.play_at + 1) % times.len() };
+            bar.play_at = i;
+            set_t(scene, &mut bar, Some(times[i]));
             bar.stepped = Some(now);
             bar.played.0 += 1;
             bar.played.1.get_or_insert(now);
@@ -212,13 +310,13 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         ui.ctx().request_repaint_after(Duration::from_millis(100));
     }
 
-    let n = bar.frames.max(2);
-    let t_shown = set.unwrap_or(0.0);
+    let n = g.frames;
     let rect = ui.max_rect();
     ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill);
     ui.painter().hline(rect.x_range(), rect.top(), Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color));
     let mut jump: Option<Option<f64>> = None;
     let mut select_key: Option<String> = None;
+    let mut open_dialog = false;
     let row1 = Rect::from_min_size(rect.min + vec2(8.0, 4.0), vec2(rect.width() - 16.0, 26.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(row1).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         if toggle(ui, "Rest", "tl-rest", set.is_none(), "Each animation at its own stored position: what Save keeps as the drawing") {
@@ -226,12 +324,12 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             bar.playing = false;
         }
         let icon = |ui: &mut Ui, name: &'static str, label: &str| IconButton::new(IconId::new(name)).label(label.to_owned()).show(ui).clicked();
-        if icon(ui, "chevrons_left", "To the start") {
-            jump = Some(Some(0.0));
+        if icon(ui, "chevrons_left", "To the first frame") {
+            jump = Some(Some(g.t(0)));
         }
         if icon(ui, "step_back", "A frame back") {
-            let i = set.map_or(0, |t| snap(t, n).1);
-            jump = Some(Some(frame_t(i.saturating_sub(1), n)));
+            let k = set.map_or(0, |t| g.frame_of(t).map_or_else(|| g.nearest(t), |k| k.saturating_sub(1)));
+            jump = Some(Some(g.t(k)));
         }
         let playing = bar.playing;
         if icon(ui, if playing { "pause" } else { "play" }, if playing { "Pause" } else { "Play" }) {
@@ -240,25 +338,29 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             bar.played = (0, None);
         }
         if icon(ui, "step_forward", "A frame forward") {
-            let i = set.map_or(0, |t| snap(t, n).1 + usize::from(frame_of(t, n).is_some()));
-            jump = Some(Some(frame_t(i.min(n - 1), n)));
+            let k = set.map_or(0, |t| g.frame_of(t).map_or_else(|| g.nearest(t), |k| (k + 1).min(n - 1)));
+            jump = Some(Some(g.t(k)));
         }
-        if icon(ui, "chevrons_right", "To the end") {
-            jump = Some(Some(1.0));
+        if icon(ui, "chevrons_right", "To the last frame") {
+            jump = Some(Some(g.t(n - 1)));
         }
-        // The track: frames as ticks, keyframes as diamonds, the playhead; a press or drag positions it.
+        // The track spans the whole timeline; the grid's range is shaded, its frames are ticks (filled once drawn at
+        // this revision), keyframes are diamonds, the playhead a line; a press or drag positions it.
         Text::new("0").shade(Shade::Faint).show(ui);
-        let width = (ui.available_width() - 260.0).max(120.0);
+        let width = (ui.available_width() - 420.0).max(120.0);
         let (track, response) = ui.allocate_exact_size(vec2(width, 22.0), Sense::click_and_drag());
         let painter = ui.painter_at(track.expand(4.0));
         let line_y = track.center().y;
         let x_of = |t: f64| track.left() + track.width() * t.clamp(0.0, 1.0) as f32;
         let faint = ui.visuals().weak_text_color();
         let accent = ui.visuals().selection.stroke.color;
+        let (lo, hi) = (g.t_from.min(g.t_to), g.t_from.max(g.t_to));
+        painter.rect_filled(Rect::from_x_y_ranges(x_of(lo)..=x_of(hi), (line_y - 7.0)..=(line_y + 7.0)), 2.0, faint.gamma_multiply(0.18));
         painter.hline(track.x_range(), line_y, Stroke::new(2.0, faint));
         for k in 0..n {
-            let x = x_of(frame_t(k, n));
-            painter.vline(x, (line_y - 5.0)..=(line_y + 5.0), Stroke::new(1.0, faint));
+            let x = x_of(g.t(k));
+            let lit = bar.lit.2.contains(&k);
+            painter.vline(x, (line_y - 5.0)..=(line_y + 5.0), Stroke::new(if lit { 2.0 } else { 1.0 }, if lit { accent.gamma_multiply(0.7) } else { faint }));
         }
         let lead_anim = lead(scene).and_then(|l| animation_of(scene, l)).map(|a| a.id.clone());
         let mut diamonds: Vec<(Pos2, String, f64)> = Vec::new();
@@ -288,7 +390,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 } else {
                     let v = ((pos.x - track.left()) / track.width()).clamp(0.0, 1.0) as f64;
                     let free = ui.input(|i| i.modifiers.shift);
-                    let t = if free { v } else { snap(v, n).0 };
+                    let t = if free { v } else { g.snap(v).0 };
                     if set != Some(t) {
                         jump = Some(Some(t));
                     }
@@ -297,7 +399,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             }
         }
         Text::new("1").shade(Shade::Faint).show(ui);
-        let frame = set.and_then(|t| frame_of(t, n));
+        let frame = set.and_then(|t| g.frame_of(t));
         let readout = match (set, frame) {
             (None, _) => "at rest".to_owned(),
             (Some(t), Some(i)) => format!("t {t:.3} · frame {}/{n}", i + 1),
@@ -305,26 +407,28 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         };
         Text::new(readout).show(ui);
         if Button::new("−").id_salt("tl-fewer").tooltip("Fewer frames on the grid").enabled(n > 2).show(ui).clicked() {
-            bar.frames = n - 1;
+            g.frames = n - 1;
         }
         Text::new(format!("{n} frames")).shade(Shade::Faint).show(ui);
         if Button::new("+").id_salt("tl-more").tooltip("More frames on the grid").enabled(n < 240).show(ui).clicked() {
-            bar.frames = n + 1;
+            g.frames = n + 1;
+        }
+        if Button::new("Animation…").id_salt("tl-animation").tooltip("The frame range and speed, a preview that plays, and the GIF, MP4 and frame exports").show(ui).clicked() {
+            open_dialog = true;
         }
     });
-    let _ = t_shown;
 
     // Row two: what is drawing, and the selected animation's controls.
     let row2 = Rect::from_min_size(rect.min + vec2(8.0, 32.0), vec2(rect.width() - 16.0, 26.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(row2).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         if let Some(elapsed) = waiting {
-            let what = set.and_then(|t| frame_of(t, n)).map_or_else(|| "this position".to_owned(), |i| format!("frame {}/{n}", i + 1));
+            let what = set.and_then(|t| g.frame_of(t)).map_or_else(|| "this position".to_owned(), |i| format!("frame {}/{n}", i + 1));
             Text::new(format!("drawing {what}… {:.1} s", elapsed.as_secs_f64())).show(ui);
         } else if bar.playing {
             let rate = match bar.played {
                 (k, Some(start)) if k > 2 => {
                     let s = start.elapsed().as_secs_f64();
-                    if s > 0.0 { format!("playing {:.1} fps of {:.0}", (k - 1) as f64 / s, bar.fps) } else { "playing".to_owned() }
+                    if s > 0.0 { format!("playing {:.1} fps of {:.0}", (k - 1) as f64 / s, g.fps) } else { "playing".to_owned() }
                 }
                 _ => "playing".to_owned(),
             };
@@ -335,9 +439,14 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             Text::new("drawn").shade(Shade::Faint).show(ui);
         }
         ui.add_space(12.0);
-        controls(ui, scene, &mut select_key, &mut jump);
+        controls(ui, scene, &mut bar, &mut select_key, &mut jump);
     });
 
+    // Row three: the selected tween's numbers and Explode.
+    let row3 = Rect::from_min_size(rect.min + vec2(8.0, 62.0), vec2(rect.width() - 16.0, 26.0));
+    if rect.height() > HEIGHT + 10.0 {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(row3).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| tween_row(ui, scene, &mut bar));
+    }
     if let Some(key) = select_key {
         scene.select_ids(&[key.clone()]);
         bar.lead = Some(key);
@@ -345,11 +454,17 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     if let Some(t) = jump {
         set_t(scene, &mut bar, t);
     }
+    if open_dialog {
+        crate::motion::set_open(ui.ctx(), true);
+    }
+    if g != grid(ui.ctx()) {
+        set_grid(ui.ctx(), g);
+    }
     ui.ctx().data_mut(|d| d.insert_temp(id, bar));
 }
 
 /// The lead layer's animation controls.
-fn controls(ui: &mut Ui, scene: &mut Scene, select_key: &mut Option<String>, jump: &mut Option<Option<f64>>) {
+fn controls(ui: &mut Ui, scene: &mut Scene, bar: &mut Bar, select_key: &mut Option<String>, jump: &mut Option<Option<f64>>) {
     let Some(l) = lead(scene).cloned() else { return };
     let anim = animation_of(scene, &l).cloned();
     let call = |scene: &mut Scene, method: &'static str, path: String, body: Value, what: &'static str, pick: Pick| scene.call(method, path, body, what, pick);
@@ -376,14 +491,13 @@ fn controls(ui: &mut Ui, scene: &mut Scene, select_key: &mut Option<String>, jum
             Text::new(tw.name.clone()).show(ui);
             let keys = keys_of(&tw);
             let positions = key_positions(&tw);
-            for (k, key) in keys.iter().enumerate() {
-                let letter = char::from_u32('A' as u32 + k as u32).unwrap_or('?').to_string();
-                if toggle(ui, &letter, &format!("tl-key-{k}"), *key == l.id, "Select this keyframe and show it") {
-                    *select_key = Some(key.clone());
-                    if let Some((_, _, t)) = positions.iter().find(|(id, _, _)| id == key) {
-                        *jump = Some(Some(*t));
-                    }
-                }
+            if let Some(order) = key_chips(ui, bar, &keys, &l.id, select_key) {
+                call(scene, "PUT", format!("/api/layers/{}/chain/order", tw.id), json!({ "order": order }), "keyframes reordered", Pick::Keep);
+            }
+            if let Some(key) = select_key.as_ref()
+                && let Some((_, _, t)) = positions.iter().find(|(id, _, _)| id == key)
+            {
+                *jump = Some(Some(*t));
             }
             if Button::new("Add key").id_salt("tl-add-key").tooltip("A new last keyframe, a copy of the last one").show(ui).clicked() {
                 call(scene, "POST", format!("/api/layers/{}/chain/keyframe", tw.id), json!({}), "keyframe added", Pick::Layer);
@@ -414,6 +528,117 @@ fn controls(ui: &mut Ui, scene: &mut Scene, select_key: &mut Option<String>, jum
     }
 }
 
+/// The third row, for a tween: its own numbers (its window on the timeline while it follows, else its position and its
+/// sweep) and Explode.
+fn tween_row(ui: &mut Ui, scene: &mut Scene, bar: &mut Bar) {
+    let Some(tw) = lead(scene).and_then(|l| animation_of(scene, l)).filter(|t| is_tween(t)).cloned() else { return };
+    let call = |scene: &mut Scene, method: &'static str, path: String, body: Value, what: &'static str, pick: Pick| scene.call(method, path, body, what, pick);
+    let p = params(&tw);
+    let follow = follows_master(&tw);
+    Text::new(if follow { "Window on the timeline" } else { "Position" }).shade(Shade::Faint).show(ui);
+    let num = |k: &str, d: f64| p.get(k).and_then(Value::as_f64).unwrap_or(d);
+    let fields: Vec<(&str, &str, f64, f64, f64)> = if follow {
+        vec![("window_from", "from", num("window_from", 0.0), 0.0, 1.0), ("window_to", "to", num("window_to", 1.0), 0.0, 1.0)]
+    } else {
+        vec![("t", "t", num("t", 0.5), 0.0, 1.0)]
+    };
+    for (key, label, stored, lo, hi) in fields {
+        if let Some(v) = number(ui, bar, &tw.id, key, label, stored, lo, hi) {
+            call(scene, "PUT", format!("/api/layers/{}/tween", tw.id), json!({ key: v }), "animation", Pick::Keep);
+        }
+    }
+    if !follow {
+        let sweep = p.get("sweep").and_then(Value::as_i64).unwrap_or(1);
+        Text::new(format!("sweep {sweep}")).shade(Shade::Faint).show(ui);
+        for (label, d) in [("−", -1i64), ("+", 1)] {
+            let v = (sweep + d).clamp(1, 60);
+            if Button::new(label).id_salt(format!("tl-sweep{label}")).enabled(v != sweep).tooltip("Sweep copies: the tween drawn this many times between A and B").show(ui).clicked() {
+                call(scene, "PUT", format!("/api/layers/{}/tween", tw.id), json!({ "sweep": v }), "sweep", Pick::Keep);
+            }
+        }
+    }
+    if Button::new("Explode").id_salt("tl-explode").tooltip("One baked layer per sweep step (or at t); the tween stays, hidden").show(ui).clicked() {
+        call(scene, "POST", format!("/api/layers/{}/explode", tw.id), json!({}), "exploded", Pick::Keep);
+    }
+}
+
+/// The bar's height: a third row while a tween is the lead's animation.
+pub fn height(scene: &Scene) -> f32 {
+    if lead(scene).and_then(|l| animation_of(scene, l)).is_some() { HEIGHT + 30.0 } else { HEIGHT }
+}
+
+/// The keyframes as letter chips: a click selects one, a drag along the row moves it to a new place in the chain.
+/// The new order when a drag ended somewhere else.
+fn key_chips(ui: &mut Ui, bar: &mut Bar, keys: &[String], selected: &str, select_key: &mut Option<String>) -> Option<Vec<String>> {
+    let mut rects = Vec::new();
+    let mut ended: Option<(usize, f32)> = None;
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let accent = ui.visuals().selection.bg_fill;
+    let idle = ui.visuals().widgets.inactive.weak_bg_fill;
+    let ink = ui.visuals().text_color();
+    for (k, key) in keys.iter().enumerate() {
+        let (rect, r) = ui.allocate_exact_size(vec2(22.0, 20.0), Sense::click_and_drag());
+        let r = r.on_hover_text("Select this keyframe and show it; drag along the row to move it in the chain");
+        rects.push(rect);
+        if r.drag_started() {
+            bar.dragging = Some((k, r.interact_pointer_pos().map_or(rect.center().x, |p| p.x)));
+        }
+        let dragging_this = bar.dragging.is_some_and(|(d, _)| d == k);
+        if r.drag_stopped() && dragging_this {
+            let x = ui.input(|i| i.pointer.latest_pos()).map_or(rect.center().x, |p| p.x);
+            ended = Some((k, x));
+        } else if r.clicked() {
+            *select_key = Some(key.clone());
+        }
+        let offset = if dragging_this && r.dragged() { ui.input(|i| i.pointer.latest_pos()).map_or(0.0, |p| p.x - bar.dragging.map_or(p.x, |(_, x)| x)) } else { 0.0 };
+        let shown = rect.translate(vec2(offset, 0.0));
+        let on = *key == selected;
+        ui.painter().rect_filled(shown, 4.0, if on { accent } else { idle });
+        if dragging_this && offset != 0.0 {
+            ui.painter().rect_stroke(shown, 4.0, Stroke::new(1.0, ink), egui::StrokeKind::Inside);
+        }
+        let letter = char::from_u32('A' as u32 + k as u32).unwrap_or('?').to_string();
+        ui.painter().text(shown.center(), egui::Align2::CENTER_CENTER, letter, font.clone(), ink);
+    }
+    if !ui.input(|i| i.pointer.any_down()) && ended.is_none() {
+        bar.dragging = None;
+    }
+    let (from, x) = ended?;
+    bar.dragging = None;
+    let to = rects.iter().enumerate().filter(|(i, r)| *i != from && r.center().x < x).count();
+    if to == from {
+        return None;
+    }
+    let mut order = keys.to_vec();
+    let moved = order.remove(from);
+    order.insert(to, moved);
+    Some(order)
+}
+
+/// A number of the tween, dragged or typed; committed once, on release or Enter (one undo step).
+#[allow(clippy::too_many_arguments)]
+fn number(ui: &mut Ui, bar: &mut Bar, tween: &str, key: &str, label: &str, stored: f64, lo: f64, hi: f64) -> Option<f64> {
+    let tag = format!("{tween}/{key}");
+    Text::new(label.to_owned()).shade(Shade::Faint).show(ui);
+    let mut v = match &bar.editing {
+        Some((t, v)) if *t == tag => *v,
+        _ => stored,
+    };
+    let r = ui.add_sized(vec2(52.0, 20.0), egui::DragValue::new(&mut v).range(lo..=hi).speed(0.005).max_decimals(3));
+    let live = r.dragged() || r.has_focus();
+    if live {
+        bar.editing = Some((tag.clone(), v));
+    }
+    let done = r.drag_stopped() || r.lost_focus() || (!live && bar.editing.as_ref().is_some_and(|(t, _)| *t == tag));
+    if done {
+        bar.editing = None;
+        if (v - stored).abs() > 1e-12 {
+            return Some(v);
+        }
+    }
+    None
+}
+
 
 /// Whether Animate, Add Keyframe and Un-animate apply to the lead layer.
 pub fn commands(scene: &Scene) -> [bool; 3] {
@@ -425,6 +650,26 @@ pub fn commands(scene: &Scene) -> [bool; 3] {
             [false, true, owned]
         }
     }
+}
+
+/// Whether Interpolate Between Layers (exactly two plain layers selected) and Explode Tween (the lead is a tween)
+/// apply.
+pub fn tween_commands(scene: &Scene) -> [bool; 2] {
+    let picked = pair(scene).is_some();
+    let explode = lead(scene).is_some_and(is_tween);
+    [picked, explode]
+}
+
+/// The two selected layers, in drawing order, when exactly two layers (no group) are selected.
+fn pair(scene: &Scene) -> Option<(String, String)> {
+    if scene.group_lead || scene.selected.len() != 2 {
+        return None;
+    }
+    let mut at = scene.selected.clone();
+    at.sort_unstable();
+    let a = scene.layers.get(at[0])?;
+    let b = scene.layers.get(at[1])?;
+    (a.animation_owner_id.is_none() && b.animation_owner_id.is_none()).then(|| (a.id.clone(), b.id.clone()))
 }
 
 impl Scene {
@@ -439,6 +684,23 @@ impl Scene {
     pub fn add_keyframe_lead(&mut self) {
         if let Some(tw) = lead(self).and_then(|l| animation_of(self, l)).map(|t| t.id.clone()) {
             self.call("POST", format!("/api/layers/{tw}/chain/keyframe"), json!({}), "keyframe added", Pick::Layer);
+        }
+    }
+
+    /// Layer › Interpolate Between Layers: a manual tween from the lower selected layer to the upper (`POST
+    /// /layers/tween`), one undo step; the engine's reason when the two cannot tween.
+    pub fn interpolate_selection(&mut self) {
+        if let Some((a, b)) = pair(self) {
+            self.call("POST", "/api/layers/tween", json!({ "a": a, "b": b }), "interpolation layer", Pick::Layer);
+        } else {
+            self.status = "Interpolate Between Layers takes exactly two plain layers".into();
+        }
+    }
+
+    /// Layer › Explode Tween on the lead tween: one baked layer per sweep step, the tween hidden, one undo step.
+    pub fn explode_lead(&mut self) {
+        if let Some(tw) = lead(self).filter(|l| is_tween(l)).map(|t| t.id.clone()) {
+            self.call("POST", format!("/api/layers/{tw}/explode"), json!({}), "exploded", Pick::Keep);
         }
     }
 

@@ -511,6 +511,48 @@ fn compatible(sc: &Scene, la: &Value, lb: &Value, ga: &[Path], gb: &[Path]) -> R
     Ok(!ga.is_empty() && !gb.is_empty() && structures_match(ga, gb))
 }
 
+/// `check_compatible(la, lb, geo_a, geo_b, project)` with Python's reasons: `Ok(None)` when A and B can tween, else
+/// the sentence `create_tween_layer` refuses with. An endpoint whose reduction raises in Python is an `Err`.
+pub fn check_compatible(json: &Value, project: &Project, a: &str, b: &str, ga: &[Path], gb: &[Path]) -> Result<Option<String>, String> {
+    if a == b {
+        return Ok(Some("pick two different layers".into()));
+    }
+    let sc = Scene { json, project };
+    let (Some(la), Some(lb)) = (sc.layer_json(a), sc.layer_json(b)) else { return Err(format!("unknown layer: {a} or {b}")) };
+    let fail = |f: Fail| match f {
+        Fail::Py => "the interpolation endpoints could not be evaluated".to_string(),
+        Fail::Unsupported(what) => what,
+    };
+    let ega = effective_generator(&sc, la, None, 0).map_err(fail)?;
+    let egb = effective_generator(&sc, lb, None, 0).map_err(fail)?;
+    if let (Some(x), Some(y)) = (&ega, &egb) {
+        if x.0 == y.0 {
+            return Ok(None);
+        }
+    }
+    if !ga.is_empty() && !gb.is_empty() && structures_match(ga, gb) {
+        return Ok(None);
+    }
+    let is_tween = |l: &Value| l["source"]["type"].as_str() == Some("tween");
+    if is_tween(la) || is_tween(lb) {
+        return Ok(Some("interpolation layers can only nest when both sides reduce to the same generator".into()));
+    }
+    Ok(Some("layers are not interpolatable: need the same generator on both, or identical path structure (use 'duplicate layer')".into()))
+}
+
+/// `tween.materialize(layer, project, source_geometry)` for the tween `id` of `json` (its params as `json` holds them,
+/// at its own stored position): every tween is materialised in dependency order over `geo`, and `id`'s paths come
+/// back. A module or effect Rust lacks is an `Err` naming it.
+pub fn materialize_layer(json: &Value, project: &Project, id: &str, geo: &HashMap<String, Vec<Path>>, diameters: &HashMap<String, f64>) -> Result<Vec<Path>, String> {
+    let sc = Scene { json, project };
+    let mut geo = geo.clone();
+    let blocked = materialize_all(&sc, &mut geo, None, diameters);
+    if let Some((_, what)) = blocked.into_iter().next() {
+        return Err(what);
+    }
+    Ok(geo.remove(id).unwrap_or_default())
+}
+
 /// `_geometry_param_fields` is non-empty exactly for these ports
 /// (`json_schema_extra={"hidden": True}`): their captured-geometry morph
 /// (`_blend_geometry`) is not ported.

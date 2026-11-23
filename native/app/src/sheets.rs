@@ -90,6 +90,8 @@ pub struct Workspace {
     grid_open: bool,
     rename: Option<(String, String)>,
     said: String,
+    /// A tray group's title being dragged to a new place (its index).
+    drag_group: Option<usize>,
 }
 
 /// The Scene's part: the workspace when open, and the exports (which also serve File > Export).
@@ -157,7 +159,7 @@ impl Workspace {
     fn new() -> Workspace {
         let spec = Spec::default();
         let (rows, fields) = params(&spec);
-        Workspace { spec, page: 0, view: View::Live, rows, fields, shown: None, job: None, error: None, pending: None, tray_open: true, grid_open: true, rename: None, said: String::new() }
+        Workspace { spec, page: 0, view: View::Live, rows, fields, shown: None, job: None, error: None, pending: None, tray_open: true, grid_open: true, rename: None, said: String::new(), drag_group: None }
     }
 
     fn set_spec(&mut self, spec: Spec) {
@@ -440,6 +442,13 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     // Escape belongs to the Plot dialog while it is open over the workspace.
     let dialog_open = scene.plot_dialog.is_some();
     let Some(ws) = scene.sheets.ws.as_mut() else { return };
+    // Frames, From and To are the frame grid the timeline bar and the Animation dialog share (timeline::Grid).
+    let g = crate::timeline::grid(&ctx);
+    if (g.frames as u32, g.t_from, g.t_to) != (ws.spec.frames, ws.spec.t_from, ws.spec.t_to) {
+        let mut s = ws.spec.clone();
+        (s.frames, s.t_from, s.t_to) = (g.frames as u32, g.t_from, g.t_to);
+        ws.set_spec(s);
+    }
     ws.receive();
     ws.want(&remote, &ctx, &pens);
     let mut said: Option<String> = None;
@@ -573,6 +582,9 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             if changed {
                 let s = read(&ws.fields, &ws.spec);
                 if s != ws.spec {
+                    let mut g = crate::timeline::grid(ui.ctx());
+                    (g.frames, g.t_from, g.t_to) = (s.frames as usize, s.t_from, s.t_to);
+                    crate::timeline::set_grid(ui.ctx(), g);
                     ws.spec = s;
                     ws.page = ws.page.min(ws.spec.pages().saturating_sub(1));
                     ws.view = View::Live;
@@ -631,9 +643,12 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 }
             });
             if groups.is_empty() {
+                ws.drag_group = None;
                 Text::new("Nothing captured yet. Capture keeps a sheet frozen, as it is now, to plot or export later.").shade(Shade::Faint).show(ui);
             }
             let n = groups.len();
+            let mut titles: Vec<egui::Rect> = Vec::new();
+            let mut dropped: Option<(usize, f32)> = None;
             for (gi, g) in groups.iter().enumerate() {
                 let gid = g.get("id").and_then(Value::as_str).unwrap_or("").to_string();
                 let name = g.get("name").and_then(Value::as_str).unwrap_or("capture").to_string();
@@ -641,7 +656,17 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 let list = g.get("sheets").and_then(Value::as_array).cloned().unwrap_or_default();
                 let selected_group = matches!(&ws.view, View::Tray { group, .. } if *group == gid);
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(format!("{name}  ·  {kind}, {} sheet(s){}", list.len(), if staging::compensated(g) { " · from the web app" } else { "" })).strong());
+                // The title line drags the group to a new place in the tray (Up and Down do it a step at a time).
+                let title = ui
+                    .add(egui::Label::new(egui::RichText::new(format!("{name}  ·  {kind}, {} sheet(s){}", list.len(), if staging::compensated(g) { " · from the web app" } else { "" })).strong()).sense(egui::Sense::drag()))
+                    .on_hover_cursor(egui::CursorIcon::Grab);
+                titles.push(title.rect);
+                if title.drag_started() {
+                    ws.drag_group = Some(gi);
+                }
+                if title.drag_stopped() && ws.drag_group == Some(gi) {
+                    dropped = Some((gi, ui.input(|i| i.pointer.latest_pos()).map_or(title.rect.center().y, |p| p.y)));
+                }
                 ui.horizontal_wrapped(|ui| {
                     for (si, s) in list.iter().enumerate() {
                         let sid = s.get("id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -692,10 +717,12 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                     });
                     if let Some((rid, text)) = ws.rename.as_mut().filter(|(r, _)| *r == gid) {
                         let _ = TextField::new("New name", Bind::bound(text)).show(ui);
+                        // Enter commits, as the Rename button does (the field does not pass Enter on itself).
+                        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let rid = rid.clone();
                         let text = text.clone();
                         ui.horizontal(|ui| {
-                            if Button::new("Rename").id_salt(("sheets-rename-ok", gi)).show(ui).clicked() {
+                            if Button::new("Rename").id_salt(("sheets-rename-ok", gi)).show(ui).clicked() || (enter && !text.trim().is_empty()) {
                                 op = Some(("rename", json!({"op": "rename_capture_group", "group_id": rid, "name": text})));
                             }
                             if Button::new("Cancel").id_salt(("sheets-rename-cancel", gi)).show(ui).clicked() {
@@ -704,6 +731,31 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                         });
                     }
                 }
+            }
+            // While a title is dragged, a line shows where it lands; released elsewhere, one reorder (one undo step).
+            if let (Some(from), Some(pos)) = (ws.drag_group, ui.input(|i| i.pointer.latest_pos()))
+                && dropped.is_none()
+                && let Some(first) = titles.first()
+            {
+                let to = titles.iter().filter(|r| r.center().y < pos.y).count();
+                let y = titles.get(to).map_or_else(|| titles.last().map_or(first.bottom(), |r| r.bottom() + 4.0), |r| r.top() - 2.0);
+                if to != from && to != from + 1 {
+                    ui.painter().hline(first.left()..=first.left() + 260.0, y, Stroke::new(2.0, ui.visuals().selection.stroke.color));
+                }
+            }
+            if let Some((from, y)) = dropped {
+                ws.drag_group = None;
+                let mut to = titles.iter().enumerate().filter(|(i, r)| *i != from && r.center().y < y).count();
+                to = to.min(n.saturating_sub(1));
+                if to != from && ws.pending.is_none() {
+                    let mut ids: Vec<String> = groups.iter().filter_map(|g| g.get("id").and_then(Value::as_str).map(String::from)).collect();
+                    let moved = ids.remove(from);
+                    ids.insert(to, moved);
+                    op = Some(("move", json!({"op": "reorder_capture_groups", "ids": ids})));
+                }
+            }
+            if !ui.input(|i| i.pointer.any_down()) && dropped.is_none() {
+                ws.drag_group = None;
             }
         });
         ws.tray_open = tray_open;
