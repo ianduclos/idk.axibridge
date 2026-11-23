@@ -12,6 +12,7 @@ use crate::context::EffectContext;
 use rayon::prelude::*;
 
 use super::arcpoly;
+use super::offset_anchor;
 use crate::geom::poly::{self, Buffer, Cap, Geom, GeomLike, GeomOps, Join, ReadOnly, POLYGON};
 use crate::geom::{is_closed, Path, Pt};
 use crate::params::{ge_le, FromParams, Params};
@@ -158,14 +159,16 @@ fn erode_any(g: &impl GeomOps, d: f64, p: &P) -> Result<Geom, String> {
     if p.engine == Engine::Arc { arc_erode(g, d, p) } else { erode(g, d, p) }
 }
 
-/// `_level(region, depth)`
-fn level(region: &impl GeomOps, depth: f64, p: &P) -> Result<Vec<Geom>, String> {
+/// `_level(region, depth)`, with the region's erosion `er(x)` given
+/// (`erode_any(region, x)` on the reference route, an anchor's erosion on
+/// the anchored one)
+fn level(er: &dyn Fn(f64) -> Result<Geom, String>, depth: f64, p: &P) -> Result<Vec<Geom>, String> {
     if p.round_center <= 0.0 {
-        return Ok(polygons(&erode_any(region, depth, p)?));
+        return Ok(polygons(&er(depth)?));
     }
     let mut r = p.round_center * depth;
     while r > MIN_ROUND_R {
-        let eroded = erode_any(region, depth + r, p)?;
+        let eroded = er(depth + r)?;
         if !eroded.is_empty() {
             if p.engine == Engine::Arc {
                 return Ok(polygons(&arc_erode(&eroded, -r, p)?));
@@ -175,7 +178,7 @@ fn level(region: &impl GeomOps, depth: f64, p: &P) -> Result<Vec<Geom>, String> 
         }
         r /= 2.0;
     }
-    Ok(polygons(&erode_any(region, depth, p)?))
+    Ok(polygons(&er(depth)?))
 }
 
 /// `_rings(poly)`
@@ -276,19 +279,50 @@ fn forest(region: &Geom, p: &P) -> Result<(Vec<Node>, Vec<Vec<usize>>), String> 
     // are consumed in order; levels past the first empty one are discarded
     // with their errors. `_monotone` stays sequential (it reads the level
     // above).
+    //
+    // rsoff: the shapely engine erodes from anchors unless
+    // `AXENGINE_OFFSET=geos` (`offset_anchor`); the arc engine keeps its own
+    // offsetter from the region.
     let nt = rayon::current_num_threads().max(1) as i64;
     let region_ro = region.read_only();
+    let anchors = if p.engine == Engine::Shapely && offset_anchor::anchored_on()
+        && offset_anchor::composes(p.join, offset_anchor::ROUND_MIN_SEGS) {
+        let max_depth = p.max_rings as f64 * p.spacing * (1.0 + p.round_center);
+        let eps = offset_anchor::ANCHOR_EPS_MM.min(p.tolerance / 4.0);
+        let tag = format!("offset_fill_v2/{}/{:?}/{}", p.tolerance.to_bits(), p.join as i32, MITRE_LIMIT);
+        Some(offset_anchor::anchors_for(&tag, region, max_depth, eps, |g, d| erode(g, d, p))?)
+    } else {
+        None
+    };
+    let er = |x: f64| -> Result<Geom, String> {
+        match &anchors {
+            Some(a) => a.erode_at(x, |g, d| erode(g, d, p)),
+            None => erode_any(&region_ro.get(), x, p),
+        }
+    };
     let mut pending: std::collections::VecDeque<Result<Vec<Geom>, String>> = Default::default();
     let mut next_k = 1i64;
+    // rsoff (both routes, identical): unless `_monotone` reads the links'
+    // level (the arc engine, sharp), linking does not feed back into the
+    // levels, so the links are made after the loop, in parallel
+    let defer = p.engine != Engine::Arc || p.round_center > 0.0;
+    let mut jobs: Vec<(usize, usize, usize)> = Vec::new();
     for _k in 1..=p.max_rings {
         if pending.is_empty() {
             let k1 = (next_k + nt - 1).min(p.max_rings);
             let batch: Vec<Result<Vec<Geom>, String>> = (next_k..=k1).into_par_iter()
-                .map(|k| level(&region_ro.get(), k as f64 * p.spacing, p)).collect();
+                .map(|k| level(&er, k as f64 * p.spacing, p)).collect();
             pending.extend(batch);
             next_k = k1 + 1;
         }
-        let deeper = pending.pop_front().unwrap()?;
+        let deeper = match pending.pop_front().unwrap() {
+            Ok(d) => d,
+            Err(e) => {
+                // the sequential order: the links of the levels above first
+                link(&mut nodes, &jobs)?;
+                return Err(e);
+            }
+        };
         let above = levels.last().unwrap().clone();
         let deeper = monotone(deeper, &above, &nodes, p)?;
         let start = nodes.len();
@@ -297,21 +331,43 @@ fn forest(region: &Geom, p: &P) -> Result<(Vec<Node>, Vec<Vec<usize>>), String> 
         }
         let new: Vec<usize> = (start..nodes.len()).collect();
         for &parent in &above {
-            let mut ch = Vec::new();
-            for &n in &new {
-                // `n.poly.intersects(parent.poly)`: neither is prepared
-                if nodes[n].poly.intersects(&nodes[parent].poly)? {
-                    ch.push(n);
-                }
-            }
-            nodes[parent].children = ch;
+            jobs.push((parent, start, nodes.len()));
+        }
+        if !defer {
+            link(&mut nodes, &jobs)?;
+            jobs.clear();
         }
         if new.is_empty() {
             break;
         }
         levels.push(new);
     }
+    link(&mut nodes, &jobs)?;
     Ok((nodes, levels))
+}
+
+/// The parent -> children links (`n.poly.intersects(parent.poly)`, neither
+/// prepared: the plain call) of `jobs` = (parent, first new node, end), in
+/// parallel, assigned in job order (the first error is the sequential one).
+fn link(nodes: &mut [Node], jobs: &[(usize, usize, usize)]) -> Result<(), String> {
+    if jobs.is_empty() {
+        return Ok(());
+    }
+    let ro: Vec<ReadOnly> = nodes.iter().map(|n| n.poly.read_only()).collect();
+    let res: Vec<Result<Vec<usize>, String>> = jobs.par_iter().map(|&(parent, a, b)| {
+        let mut ch = Vec::new();
+        for n in a..b {
+            if ro[n].get().intersects_plain(&ro[parent].get())? {
+                ch.push(n);
+            }
+        }
+        Ok(ch)
+    }).collect();
+    drop(ro);
+    for (&(parent, _, _), r) in jobs.iter().zip(res) {
+        nodes[parent].children = r?;
+    }
+    Ok(())
 }
 
 fn chain(node: usize, nodes: &[Node]) -> Vec<usize> {
@@ -340,6 +396,277 @@ fn xy(g: &Geom) -> Pt {
 fn nearest(ring: &impl GeomOps, pt: Pt) -> Result<Pt, String> {
     let d = ring.project(&Geom::point(pt.0, pt.1))?;
     Ok(xy(&ring.interpolate(d)?))
+}
+
+/// GEOS 3.13.1's `GEOSProject` (`LengthIndexOfPoint::indexOfFromStart(pt,
+/// -1)`) on one ring, operation for operation: the FIRST segment at the
+/// strictly smallest `Distance::pointToSegment` wins, and its measure is the
+/// running sum of segment lengths (accumulated in order) plus the clamped
+/// `projectionFactor` times the length. rsoff: the spiral's easing projects
+/// every sample onto the next ring, which was most of offset_fill_v2's time
+/// once the erosions were cheap; GEOS walks the whole ring per call through
+/// its `LinearIterator`. Here the segments are bucketed in a grid: a query
+/// visits cells outward until no unvisited segment can be as near as the
+/// best found (with a relative margin far above the formula's rounding), then
+/// takes the minimum over every visited segment with GEOS's tie rule (lowest
+/// index), so the answer is GEOS's.
+struct Projector {
+    pts: Vec<Pt>,
+    /// segment i's start measure (GEOS's running `segmentStartMeasure`)
+    start: Vec<f64>,
+    len: Vec<f64>,
+    x0: f64,
+    y0: f64,
+    cw: f64,
+    ch: f64,
+    nx: usize,
+    ny: usize,
+    cells: Vec<Vec<u32>>,
+}
+
+#[inline]
+fn pdist(a: Pt, b: Pt) -> f64 {
+    let (dx, dy) = (a.0 - b.0, a.1 - b.1);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// `Distance::pointToSegment(p, A, B)`
+#[inline]
+fn seg_dist(q: Pt, a: Pt, b: Pt) -> f64 {
+    let (px, py) = q;
+    if a == b {
+        return pdist(q, a);
+    }
+    let r = ((px - a.0) * (b.0 - a.0) + (py - a.1) * (b.1 - a.1))
+        / ((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1));
+    if r <= 0.0 {
+        pdist(q, a)
+    } else if r >= 1.0 {
+        pdist(q, b)
+    } else {
+        let s = ((a.1 - py) * (b.0 - a.0) - (a.0 - px) * (b.1 - a.1))
+            / ((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1));
+        s.abs() * ((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)).sqrt()
+    }
+}
+
+impl Projector {
+    fn new(pts: Vec<Pt>) -> Projector {
+        let n = pts.len().saturating_sub(1);
+        let mut start = Vec::with_capacity(n);
+        let mut len = Vec::with_capacity(n);
+        let mut acc = 0.0f64;
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for w in pts.windows(2) {
+            let l = pdist(w[0], w[1]); // LineSegment::getLength: p0.distance(p1)
+            start.push(acc);
+            len.push(l);
+            acc += l;
+        }
+        for &(x, y) in &pts {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        let finite = x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite();
+        let side = if finite && n >= 64 { ((n as f64).sqrt() as usize).clamp(1, 256) } else { 1 };
+        let cw = if x1 > x0 { (x1 - x0) / side as f64 } else { 1.0 };
+        let ch = if y1 > y0 { (y1 - y0) / side as f64 } else { 1.0 };
+        let mut pr = Projector { pts, start, len, x0, y0, cw, ch, nx: side, ny: side, cells: vec![Vec::new(); side * side] };
+        if side > 1 {
+            for i in 0..n {
+                let (a, b) = (pr.pts[i], pr.pts[i + 1]);
+                let (ca, ra) = pr.cell(a.0.min(b.0), a.1.min(b.1));
+                let (cb, rb) = pr.cell(a.0.max(b.0), a.1.max(b.1));
+                for r in ra..=rb {
+                    for c in ca..=cb {
+                        pr.cells[r * pr.nx + c].push(i as u32);
+                    }
+                }
+            }
+        }
+        pr
+    }
+
+    fn cell(&self, x: f64, y: f64) -> (usize, usize) {
+        let c = (((x - self.x0) / self.cw) as isize).clamp(0, self.nx as isize - 1) as usize;
+        let r = (((y - self.y0) / self.ch) as isize).clamp(0, self.ny as isize - 1) as usize;
+        (c, r)
+    }
+
+    /// GEOS's measure of segment `i` for `q` (`segmentNearestMeasure`).
+    fn measure(&self, i: usize, q: Pt) -> f64 {
+        let (a, b) = (self.pts[i], self.pts[i + 1]);
+        let pf = if q == a {
+            0.0
+        } else if q == b {
+            1.0
+        } else if a == b {
+            0.0
+        } else {
+            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+            ((q.0 - a.0) * dx + (q.1 - a.1) * dy) / (dx * dx + dy * dy)
+        };
+        let (st, l) = (self.start[i], self.len[i]);
+        if pf <= 0.0 { st } else if pf <= 1.0 { st + pf * l } else { st + l }
+    }
+
+    /// The linear scan, as GEOS runs it.
+    fn project_scan(&self, q: Pt) -> f64 {
+        let mut min_distance = f64::INFINITY;
+        let mut pt_measure = -1.0f64;
+        for i in 0..self.len.len() {
+            let d = seg_dist(q, self.pts[i], self.pts[i + 1]);
+            if d < min_distance {
+                let m = self.measure(i, q);
+                if m > -1.0 {
+                    pt_measure = m;
+                    min_distance = d;
+                }
+            }
+        }
+        pt_measure
+    }
+
+    fn project(&self, q: Pt) -> f64 {
+        if self.nx == 1 || !(q.0.is_finite() && q.1.is_finite()) {
+            return self.project_scan(q);
+        }
+        let (qc, qr) = self.cell(q.0, q.1);
+        let mut seen: Vec<u32> = Vec::new();
+        let mut best = f64::INFINITY;
+        let mut rad = 0usize;
+        loop {
+            let (c0, c1) = (qc.saturating_sub(rad), (qc + rad).min(self.nx - 1));
+            let (r0, r1) = (qr.saturating_sub(rad), (qr + rad).min(self.ny - 1));
+            for r in r0..=r1 {
+                for c in c0..=c1 {
+                    // only the new ring of cells (at a clamped edge an old
+                    // row may come round again: `seen` is deduplicated)
+                    if rad > 0 && !(r == qr.saturating_sub(rad) || r == qr + rad || c == qc.saturating_sub(rad) || c == qc + rad) {
+                        continue;
+                    }
+                    for &i in &self.cells[r * self.nx + c] {
+                        seen.push(i);
+                        let i = i as usize;
+                        let d = seg_dist(q, self.pts[i], self.pts[i + 1]);
+                        if d < best {
+                            best = d;
+                        }
+                    }
+                }
+            }
+            let whole = c0 == 0 && r0 == 0 && c1 == self.nx - 1 && r1 == self.ny - 1;
+            if whole {
+                break;
+            }
+            // nearest the unvisited cells can be: every one lies beyond an
+            // open side of the block, so the least distance from q to the
+            // half-planes past those sides (q may lie outside the grid)
+            let (bx0, by0) = (self.x0 + c0 as f64 * self.cw, self.y0 + r0 as f64 * self.ch);
+            let (bx1, by1) = (self.x0 + (c1 + 1) as f64 * self.cw, self.y0 + (r1 + 1) as f64 * self.ch);
+            let mut lb = f64::INFINITY;
+            if c0 > 0 { lb = lb.min((q.0 - bx0).max(0.0)); }
+            if c1 < self.nx - 1 { lb = lb.min((bx1 - q.0).max(0.0)); }
+            if r0 > 0 { lb = lb.min((q.1 - by0).max(0.0)); }
+            if r1 < self.ny - 1 { lb = lb.min((by1 - q.1).max(0.0)); }
+            if best < lb * (1.0 - 1e-9) - 1e-9 {
+                break;
+            }
+            rad += 1;
+        }
+        // GEOS's rule over the candidates: lowest index at the smallest distance
+        // (`AXENGINE_PROJECT_CHECK=1`: also run the full scan and panic on a
+        // difference; a test switch)
+        seen.sort_unstable();
+        seen.dedup();
+        let mut min_distance = f64::INFINITY;
+        let mut pt_measure = -1.0f64;
+        for &i in &seen {
+            let i = i as usize;
+            let d = seg_dist(q, self.pts[i], self.pts[i + 1]);
+            if d < min_distance {
+                let m = self.measure(i, q);
+                if m > -1.0 {
+                    pt_measure = m;
+                    min_distance = d;
+                }
+            }
+        }
+        if project_check() {
+            let full = self.project_scan(q);
+            assert!(full.to_bits() == pt_measure.to_bits(), "Projector: {} != scan {} at {:?}", pt_measure, full, q);
+        }
+        pt_measure
+    }
+}
+
+impl Projector {
+    /// GEOS 3.13.1's `GEOSInterpolate` (`LengthLocationMap::getLocation`,
+    /// then `LinearLocation::getCoordinate`) on this ring: the first segment
+    /// whose running end `total + segLen` passes the length, at fraction
+    /// `(length - total) / segLen` (`pointAlongSegmentByFraction`); a
+    /// negative length counts back from the end (`getLength() + length`);
+    /// none passing gives the last point. The running ends only grow, so the
+    /// first one is found by bisection.
+    fn interpolate(&self, d: f64) -> Pt {
+        let n = self.len.len();
+        let length = if d < 0.0 {
+            // Geometry::getLength (Length::ofLine): the same running sum
+            let total = if n == 0 { 0.0 } else { self.start[n - 1] + self.len[n - 1] };
+            total + d
+        } else {
+            d
+        };
+        if !(length > 0.0) {
+            // `length <= 0.0`: LinearLocation() is the first point (a NaN
+            // length is not <= 0 and falls through to the end below)
+            if length <= 0.0 {
+                return self.pts[0];
+            }
+        }
+        let (mut lo, mut hi) = (0usize, n);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.start[mid] + self.len[mid] > length {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        let i = lo;
+        if i >= n {
+            return *self.pts.last().unwrap();
+        }
+        let frac = (length - self.start[i]) / self.len[i];
+        let (p0, p1) = (self.pts[i], self.pts[i + 1]);
+        if frac <= 0.0 {
+            return p0;
+        }
+        if frac >= 1.0 {
+            return p1;
+        }
+        ((p1.0 - p0.0) * frac + p0.0, (p1.1 - p0.1) * frac + p0.1)
+    }
+}
+
+impl Projector {
+    /// `interpolate`, cross-checked against GEOS under `AXENGINE_PROJECT_CHECK=1`.
+    fn interpolate_checked(&self, d: f64, line: &Geom) -> Result<Pt, String> {
+        let q = self.interpolate(d);
+        if project_check() {
+            let g = xy(&line.interpolate(d)?);
+            assert!(g.0.to_bits() == q.0.to_bits() && g.1.to_bits() == q.1.to_bits(),
+                    "Projector::interpolate {:?} != GEOS {:?} at {}", q, g, d);
+        }
+        Ok(q)
+    }
+}
+
+fn project_check() -> bool {
+    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *F.get_or_init(|| std::env::var("AXENGINE_PROJECT_CHECK").map(|v| v == "1").unwrap_or(false))
 }
 
 /// `_blend_steps(rings)`
@@ -382,10 +709,13 @@ fn ring_samples(ring: &Geom, start: Pt, extra_from: f64, step: f64) -> Result<Ve
     if step > 0.0 {
         let n = pyfloat::int((length - EPS_U - extra_from) / step);
         if n > 0 {
+            // GEOS's interpolate, bisected (`Projector::interpolate`)
+            let pj = if coords.len() >= 2 && ring.coords().len() >= 2 { Some(Projector::new(ring.coords())) } else { None };
             for i in 1..=n {
                 let u = extra_from + step * i as f64;
-                let q = ring.interpolate(pyfloat::fmod(origin + u, length))?;
-                out.push((u, xy(&q)));
+                let at = pyfloat::fmod(origin + u, length);
+                let q = match &pj { Some(pj) => pj.interpolate_checked(at, ring)?, None => xy(&ring.interpolate(at)?) };
+                out.push((u, q));
             }
         }
     }
@@ -414,23 +744,37 @@ fn turn(ring: &Geom, start: Pt, nxt: Option<&Geom>, pg: &Geom, p: &P, step: f64)
     }
     let mut moved = Vec::with_capacity(easing.len());
     let mut info = Vec::with_capacity(easing.len());
+    let nxt_pts = nxt.coords();
+    let proj = if nxt_pts.len() >= 2 { Some(Projector::new(nxt_pts)) } else { None };
     for &(u, src) in &easing {
         let w = blend * (u - start_at) / (length - start_at);
-        let d = nxt.project(&Geom::point(src.0, src.1))?;
-        let dst = xy(&nxt.interpolate(d)?);
+        let d = match &proj {
+            Some(pj) => {
+                let d = pj.project(src);
+                if project_check() {
+                    let g = nxt.project(&Geom::point(src.0, src.1))?;
+                    assert!(g.to_bits() == d.to_bits(), "Projector::project {} != GEOS {} at {:?}", d, g, src);
+                }
+                d
+            }
+            None => nxt.project(&Geom::point(src.0, src.1))?,
+        };
+        let dst = match &proj { Some(pj) => pj.interpolate_checked(d, nxt)?, None => xy(&nxt.interpolate(d)?) };
         moved.push((src.0 + (dst.0 - src.0) * w, src.1 + (dst.1 - src.1) * w));
         info.push((src, dst, w));
     }
     // `~shapely.covers(poly, points(moved))` (plain), then `prep(poly)` for
     // the scalar back-off of the points that failed
+    // (rsoff: one prepared form for both; GEOS's plain and prepared point
+    // covers decide with the same RayCrossingCounter)
+    let cover = pg.prepared_ref();
     let mut outside = Vec::new();
     for (i, m) in moved.iter().enumerate() {
-        if !pg.covers_plain(&Geom::point(m.0, m.1))? {
+        if !cover.covers(&Geom::point(m.0, m.1))? {
             outside.push(i);
         }
     }
     if !outside.is_empty() {
-        let cover = pg.prepared_ref();
         for i in outside {
             let (src, dst, w0) = info[i];
             let mut w = w0;
@@ -487,10 +831,21 @@ fn spiral(polys: &[&Geom], p: &P) -> Result<Vec<Pt>, String> {
         starts.push(s);
     }
     let steps = blend_steps(&rings, p);
+    // rsoff (both routes, identical): once the starts are fixed every lap's
+    // turn is independent of the others, so the laps run in parallel (each
+    // on its own copies of its ring, the next ring and its polygon) and are
+    // joined in lap order; the first error is the sequential one.
+    let ro_r: Vec<ReadOnly> = rings.iter().map(|g| g.read_only()).collect();
+    let ro_p: Vec<ReadOnly> = polys.iter().map(|g| g.read_only()).collect();
+    let laps: Vec<Result<Vec<Pt>, String>> = (0..rings.len()).into_par_iter().map(|k| {
+        let ring = ro_r[k].get().to_owned_geom();
+        let nxt = ro_r.get(k + 1).map(|g| g.get().to_owned_geom());
+        let pg = ro_p[k].get().to_owned_geom();
+        turn(&ring, starts[k], nxt.as_ref(), &pg, p, steps[k])
+    }).collect();
     let mut pts = Vec::new();
-    for (k, ring) in rings.iter().enumerate() {
-        let nxt = rings.get(k + 1);
-        pts.extend(turn(ring, starts[k], nxt, polys[k], p, steps[k])?);
+    for lap in laps {
+        pts.extend(lap?);
     }
     clean(pts, p)
 }
@@ -599,6 +954,32 @@ impl EffectModule for OffsetFillV2 {
 
     fn try_apply(paths: &[Path], p: &P, _ctx: &EffectContext) -> Result<Vec<Path>, String> {
         let mut out = Vec::new();
+        // rsoff: contours that never touch give their even-odd region by
+        // containment (`offset_anchor::nested_region`), shapely engine only
+        if p.engine == Engine::Shapely && offset_anchor::anchored_on()
+            && offset_anchor::composes(p.join, offset_anchor::ROUND_MIN_SEGS) {
+            let rings: Vec<&[Pt]> = paths.iter().filter(|q| q.filled && is_closed(&q.points))
+                .map(|q| q.points.as_slice()).collect();
+            if let Some(lvl) = offset_anchor::nested_region(&rings)? {
+                for path in paths {
+                    if !(path.filled && is_closed(&path.points)) || p.outline {
+                        out.push(path.clone());
+                    }
+                }
+                let t0 = std::time::Instant::now();
+                let (nodes, levels) = forest(&poly::unary_union(&lvl)?, p)?;
+                let t1 = t0.elapsed().as_secs_f64() * 1e3;
+                if p.spiral {
+                    emit_spirals(&nodes, &levels, p, &mut out)?;
+                } else {
+                    emit_rings(&nodes, &levels, p, &mut out)?;
+                }
+                if crate::geom::rpoly::prof_on() {
+                    eprintln!("offset_fill_v2: forest {:.1} emit {:.1} ms", t1, t0.elapsed().as_secs_f64() * 1e3 - t1);
+                }
+                return Ok(out);
+            }
+        }
         let mut shapes: Vec<Geom> = Vec::new();
         for path in paths {
             let pts = &path.points;
@@ -629,11 +1010,16 @@ impl EffectModule for OffsetFillV2 {
         if lvl.is_empty() {
             return Ok(out);
         }
+        let t0 = std::time::Instant::now();
         let (nodes, levels) = forest(&poly::unary_union(&lvl)?, p)?;
+        let t1 = t0.elapsed().as_secs_f64() * 1e3;
         if p.spiral {
             emit_spirals(&nodes, &levels, p, &mut out)?;
         } else {
             emit_rings(&nodes, &levels, p, &mut out)?;
+        }
+        if crate::geom::rpoly::prof_on() {
+            eprintln!("offset_fill_v2: forest {:.1} emit {:.1} ms", t1, t0.elapsed().as_secs_f64() * 1e3 - t1);
         }
         Ok(out)
     }

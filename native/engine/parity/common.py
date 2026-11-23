@@ -27,6 +27,13 @@ BIN = ENGINE / "target" / ("app" if APP_BUILD else "release") / "axengine"
 #: ports. Fast marching is registered by default but is NOT bit-identical (RESULTS-rsfm.md); every
 #: axengine these harnesses start leaves it to Python. `rsfm.py` measures it, passing "1" itself.
 os.environ["AXENGINE_RSFM"] = "0"
+#: rsoff: the offset fills erode from anchors by default (src/modules/
+#: offset_anchor.rs), which is not bit-identical to Python. The harness pins
+#: the reference route so every bit-identity check keeps its meaning; the
+#: anchored route is checked in its own terms by offset_check.py (which sets
+#: the variable per run). An explicit AXENGINE_OFFSET in the caller's
+#: environment wins.
+os.environ.setdefault("AXENGINE_OFFSET", "geos")
 
 _cfg = tempfile.mkdtemp(prefix="axb-engine-parity-cfg-")
 os.environ["AXIBRIDGE_CONFIG_DIR"] = _cfg
