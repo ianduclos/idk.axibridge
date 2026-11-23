@@ -19,6 +19,7 @@ pub mod handdrift;
 pub mod kit;
 pub mod kitchorus;
 pub mod kitcorpus;
+pub mod kitmeasure;
 pub mod kitmods;
 pub mod kitnib;
 pub mod kitpen;
@@ -100,7 +101,7 @@ fn default_study(data: &Data) -> Result<Value, String> {
 /// `engine._simplify` + `engine._tagged`: kit inks as app paths, simplified at 0.01 mm (a result
 /// under 2 points keeps the original), closed rings closed exactly, `filled` only on a closed ring
 /// of at least 4 points; inks under 2 points dropped.
-fn tagged(inks: &[kit::Ink]) -> Result<Vec<(usize, crate::geom::Path)>, String> {
+fn tagged(inks: &[kit::Ink]) -> Result<Vec<(usize, Option<&'static str>, crate::geom::Path)>, String> {
     use crate::geom::poly::{Geom, GeomLike, GeomOps};
     let mut out = Vec::new();
     for ink in inks {
@@ -121,9 +122,9 @@ fn tagged(inks: &[kit::Ink]) -> Result<Vec<(usize, crate::geom::Path)>, String> 
             let n = pts.len();
             pts[n - 1] = pts[0];
             let filled = ink.filled && n >= 4;
-            out.push((ink.part, crate::geom::Path::new(pts, filled)));
+            out.push((ink.part, ink.role, crate::geom::Path::new(pts, filled)));
         } else {
-            out.push((ink.part, crate::geom::Path::open(a)));
+            out.push((ink.part, ink.role, crate::geom::Path::open(a)));
         }
     }
     Ok(out)
@@ -262,11 +263,12 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     }
     let measurement = role.as_deref().is_some_and(|r| r != "drawing");
     let paths = if st.engine == "kit" {
-        // engine.render_styled: the whole sheet is run and fitted, then one kind of ink kept. No
-        // ported kit module draws a measurement (`role_of` is None for every ink), so a
-        // measurement role keeps nothing and `drawing` keeps everything.
+        // engine.render_styled: the whole sheet is run and fitted, then one kind of ink kept
+        // (`_role_keeps`: no role keeps everything, `drawing` the inks `role_of` gives None)
         let inks = kit::run(&recipe, &lib)?;
-        let (parts, paths): (Vec<usize>, Vec<crate::geom::Path>) = tagged(&inks)?.into_iter().unzip();
+        let tg = tagged(&inks)?;
+        let roles: Vec<Option<&'static str>> = tg.iter().map(|t| t.1).collect();
+        let (parts, paths): (Vec<usize>, Vec<crate::geom::Path>) = tg.into_iter().map(|t| (t.0, t.2)).unzip();
         let fitted = handdrift::fit_inside(paths, w, h);
         if !voices.is_empty() && !measurement {
             // engine.render_voices_styled: the sheet fitted whole, then one layer per voice sung
@@ -285,7 +287,13 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
             }
             return Ok(Outcome::Drawn(PathDocument { layers, width: Some(w), height: Some(h), source: tag }));
         }
-        if measurement { Vec::new() } else { fitted }
+        if measurement && !voices.is_empty() {
+            // a voices study's measurement (render_voices_styled): no ported voices study measures
+            Vec::new()
+        } else {
+            let want = match role.as_deref() { None => None, Some("drawing") => Some(None), Some(r) => Some(Some(r)) };
+            fitted.into_iter().zip(&roles).filter(|(_, r)| want.is_none_or(|w| **r == w)).map(|(p, _)| p).collect()
+        }
     } else if measurement {
         Vec::new()
     } else {
@@ -300,6 +308,9 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     } else {
         st.label.clone()
     };
-    let layers = if paths.is_empty() { Vec::new() } else { vec![Layer::new(1, &name, INK, paths)] };
+    // a measurement layer takes `measure_colour(styles)`: the pen most of its inks name, and every
+    // ported measurement ink names none, so Flexoki's black as `flexoki()` spells it
+    let colour = if measurement { kitchorus::flexoki("black").to_string() } else { INK.to_string() };
+    let layers = if paths.is_empty() { Vec::new() } else { vec![Layer::new(1, &name, &colour, paths)] };
     Ok(Outcome::Drawn(PathDocument { layers, width: Some(w), height: Some(h), source: tag }))
 }

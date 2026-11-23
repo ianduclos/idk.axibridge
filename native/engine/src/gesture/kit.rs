@@ -35,8 +35,8 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 const PORTED: &[(&str, &[&str])] = &[
     ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus"]),
     ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance"]),
-    ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody"]),
-    ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads"]),
+    ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody", "measure_pair"]),
+    ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire"]),
 ];
 
 // ---------------------------------------------------------------------------
@@ -435,7 +435,8 @@ pub fn unported(recipe: &Value) -> Option<String> {
         if let Some(Value::Array(ms)) = p.get("modulators") {
             for m in ms {
                 if let Some(id) = id_of(m) {
-                    if let Some(why) = m.as_object().and_then(|o| super::kitnib::unported_params(&id, o)) {
+                    if let Some(why) = m.as_object().and_then(|o| super::kitnib::unported_params(&id, o)
+                        .or_else(|| super::kitmeasure::unported_params(&id, o))) {
                         return Some(why);
                     }
                     named.push(("modulator", id));
@@ -509,6 +510,21 @@ pub struct Mark {
     pub ch: std::collections::BTreeMap<String, Vec<f64>>,
     /// meta "prosody" (the `prosody` modulator's events and params, for `answer_mark`)
     pub prosody: Option<Arc<super::kitpros::ProsodyMeta>>,
+    /// the meta the measure family reads
+    pub meta: Meta,
+}
+
+/// Mark meta beyond the fields above: what `voices_machine_diagram.measure` and `engine.role_of` read.
+#[derive(Clone, Debug, Default)]
+pub struct Meta {
+    /// meta "voices" (the hands a voice line speaks, by its `voice` channel's index), None = absent
+    pub voices: Option<Arc<Vec<String>>>,
+    /// meta "machines" (the machine grammars a handover spoke)
+    pub machines: Vec<String>,
+    /// meta "measure_role" (measure_pairs / measure_next marks)
+    pub mrole: Option<&'static str>,
+    /// the role meta "voice_id" names (`measure:<role>`, or "annotate" -> chart), for `role_of`
+    pub vrole: Option<&'static str>,
 }
 
 /// `core.DEFAULT_CHANNELS`.
@@ -524,7 +540,7 @@ pub fn default_channel(name: &str) -> Option<f64> {
 
 impl Mark {
     pub fn new(points: Vec<Pt>) -> Mark {
-        Mark { points, age: None, role: None, part: 0, fit: None, ch: Default::default(), prosody: None }
+        Mark { points, age: None, role: None, part: 0, fit: None, ch: Default::default(), prosody: None, meta: Meta::default() }
     }
 
     /// `Mark.transformed(scale, offset)`: points * scale + offset, a recorded fit composed.
@@ -569,6 +585,8 @@ pub struct Ink {
     pub filled: bool,
     pub pen: f64,
     pub part: usize,
+    /// `engine.role_of(ink)`: the measurement this ink draws (None = the drawing)
+    pub role: Option<&'static str>,
 }
 
 /// What a stage knows (`core.Ctx`).
@@ -635,7 +653,7 @@ pub fn fitted(lines: Vec<(Vec<Pt>, Option<Vec<f64>>, Option<&'static str>)>, b: 
     let refs: Vec<&[Pt]> = lines.iter().map(|(p, _, _)| p.as_slice()).filter(|p| !p.is_empty()).collect();
     let (s, off) = fit(&refs, b);
     lines.into_iter().map(|(p, age, role)| Mark { points: place(&p, s, off), age, role, part: 0, fit: Some((s, off)),
-                                                 ch: Default::default(), prosody: None })
+                                                 ch: Default::default(), prosody: None, meta: Meta::default() })
         .collect()
 }
 
@@ -649,6 +667,9 @@ fn obj(v: &Value) -> &Map<String, Value> {
 
 /// `Module.reach_mm(params)` for the ported modules (0 for a module without a reach).
 fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
+    if let Some(r) = super::kitmeasure::reach(kind, p) {
+        return r;
+    }
     let f = |k: &str| p[k].as_f64().unwrap();
     match (kind, p["id"].as_str().unwrap()) {
         ("renderer", "wire") | ("renderer", "nib") => 0.5 * f("pen"),

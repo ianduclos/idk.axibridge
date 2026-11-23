@@ -8,6 +8,7 @@
     .venv/bin/python native/engine/parity/gesture.py --kit       # the kit studies only (slice 3 on)
     .venv/bin/python native/engine/parity/gesture.py --nib       # the nib / regime studies only (slice 4)
     .venv/bin/python native/engine/parity/gesture.py --pros      # the prosody family and voices (slice 4c)
+    .venv/bin/python native/engine/parity/gesture.py --measure   # the measure family (slice 5)
     .venv/bin/python native/engine/parity/gesture.py --pildraw   # Pillow's ImageDraw vs pildraw.rs, pixels
 
 The Python side is exactly what the bench and a kept layer run:
@@ -350,10 +351,10 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
                                               lambda cs: cs + [{"path": "parts.0.voice.id", "label": "x", "type": "choice", "choices": ["hand"]}]))
     add("raises: belt read_box degenerate", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(read_box=[0, 0, 0, 10])))
     # not ported here: later slices; Rust must say so and never draw
-    for sid in ("merged_shadow", "sampler", "river_zoom", "shape_atlas", "numbered_atlas"):
+    for sid in ("merged_shadow", "sampler", "river_zoom", "shape_atlas", "specimen_plate"):
         add(f"not ported: {sid}", builtin_study(sid))
     add("not ported: leaf_miner with a device", "leaf_miner", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
-    return out + nib_cases(quick)
+    return out + nib_cases(quick) + measure_cases(quick)
 
 
 def library_ids(kind: str) -> list[str]:
@@ -694,6 +695,103 @@ def pros_cases(quick: bool) -> list[tuple[str, dict]]:
     return out
 
 
+#: slice 5: the measure family
+MEASURE_STUDIES = ("numbered_atlas", "margin_chart", "dance_atlas")
+
+
+def study_grid(sid: str, st: dict, add, rnd: random.Random, n_random: int = 8, seeds=(0, 1, 12345, 2_147_483_647)) -> None:
+    """A study's defaults-derived grid: seeds, every numeric control at its bounds and middle, every
+    choice, 6 sampled library values per library control, n_random random settings."""
+    from axibridge.sources._gesture_studies import studies as ST, frozen_library as FL
+    ctrls = ST.check_study(ST.Study(**st), FL.FrozenLibrary()).controls
+    keys = {c.get("key") or c["path"] for c in st["controls"]}
+    for seed in seeds:
+        if "seed" in keys:
+            add(f"{sid} seed {seed}", sid, {"seed": seed})
+    for c in st["controls"]:
+        k = c.get("key") or c["path"]
+        if c["type"] in ("int", "float") and k != "seed":
+            lo, hi = c["min"], c["max"]
+            mid = (lo + hi) / 2 if c["type"] == "float" else int((lo + hi) // 2)
+            for v in (lo, hi, mid):
+                add(f"{sid} {k} {v}", sid, {k: v})
+        elif c["type"] in ("choice", "toggles", "bool"):
+            chs = next(x for x in ctrls if x.key == k).choices if c["type"] != "bool" else [False, True]
+            for v in chs:
+                add(f"{sid} {k} {v}", sid, {k: v})
+        elif c["type"] in ("hand", "hands", "trail", "tempo"):
+            for i in range(6):
+                v = control_value(c, rnd)
+                add(f"{sid} {k} {v}", sid, {k: v, **({"seed": 43 + i} if "seed" in keys else {})})
+    for i in range(n_random):
+        v = {}
+        for c in st["controls"]:
+            k = c.get("key") or c["path"]
+            ch = next(x for x in ctrls if x.key == k).choices if c["type"] in ("choice", "toggles") else None
+            v[k] = control_value(c, rnd, ch)
+        add(f"{sid} random {i}", sid, v)
+
+
+def measure_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice 5: `measure_pair` (every chart and layout it runs, the index modes), `measure_wire`, the
+    measurement roles as layers."""
+    out: list[tuple[str, dict]] = []
+    studies = {sid: builtin_study(sid) for sid in MEASURE_STUDIES}
+
+    def add(label, st, values=None, **extra):
+        st = studies[st] if isinstance(st, str) else st
+        p = {"study": st, "values": values or {}}
+        p.update(extra)
+        out.append((label, p))
+
+    def fork(sid, edit, controls=None):
+        st = json.loads(json.dumps(studies[sid]))
+        st.update({"id": f"my_{sid}", "label": f"My {sid}", "version": 2, "parent": {"id": sid, "version": 1}})
+        edit(st["recipe"])
+        if controls is not None:
+            st["controls"] = controls(st["controls"])
+        return st
+
+    for sid in MEASURE_STUDIES:
+        add(f"{sid} defaults", sid)
+    if quick:
+        return out
+    rnd = random.Random(55)
+    for sid in MEASURE_STUDIES:
+        study_grid(sid, studies[sid], add, rnd)
+    for sid in MEASURE_STUDIES:
+        for role in ("drawing", "chart", "index"):
+            add(f"{sid} measure_role {role}", sid, measure_role=role)
+    mp = lambda sid, **kw: fork(sid, lambda r: r["parts"][0]["modulators"][0].update(**kw),
+                                lambda cs: [c for c in cs if "modulators" not in c["path"]])
+    for chart in ("kappa", "route", "atlas", "ledger"):
+        for layout in ("margin", "diptych", "under"):
+            add(f"fork: measure_pair {chart} {layout}", mp("margin_chart", chart=chart, layout=layout))
+    for by in ("even", "seams", "peaks"):
+        for n in (0, 1, 3, 40):
+            add(f"fork: measure_pair index {n} by {by}", mp("margin_chart", index=n, index_by=by))
+    for order in ("turning", "time", "hand", "length", "sign"):
+        add(f"fork: measure_pair atlas order {order}", mp("numbered_atlas", order=order))
+    add("fork: measure_pair atlas cells 4", mp("numbered_atlas", cells=4))
+    add("fork: measure_pair atlas cells 80", mp("numbered_atlas", cells=80))
+    add("fork: measure_pair kappa rows 12, label 8, index_h 6", mp("margin_chart", rows=12, label_h=8.0, index_h=6.0))
+    add("fork: measure_pair split 0.1", mp("margin_chart", split=0.1))
+    add("fork: measure_pair split 0.8 diptych", mp("margin_chart", split=0.8, layout="diptych"))
+    add("fork: measure_pair route on a dance", mp("dance_atlas", chart="route", index_by="seams"))
+    add("fork: measure_pair ledger on a dance", mp("dance_atlas", chart="ledger"))
+    add("fork: measure_pair kappa on a hand", fork("margin_chart", lambda r: r["parts"][0].update(
+        voice={"id": "hand", "hand": "shikasta", "length": 4.0, "joins": "smooth"}),
+        lambda cs: [c for c in cs if not c["path"].startswith("parts.0.voice")]))
+    add("fork: measure_wire pens 0.05 / 3", fork("margin_chart", lambda r: r["renderer"].update(pen=0.05, chart_pen=3.0)))
+    add("fork: measure_pair margin null (reach)", fork("margin_chart", lambda r: r.update(margin=None)))
+    add("fork: measure_pair then wire renderer", fork("margin_chart", lambda r: r.update(renderer={"id": "wire", "pen": 0.3})))
+    add("fork: measure_pair drawing role on wire", fork("margin_chart", lambda r: r.update(renderer={"id": "wire", "pen": 0.3})),
+        measure_role="chart")
+    add("raises: measure_pair chart bad", mp("margin_chart", chart="nope"))
+    add("raises: measure_pair cells 3", mp("numbered_atlas", cells=3))
+    return out
+
+
 def cases(quick: bool) -> list[tuple[str, dict]]:
     st = hand_drift_study()
     lib = library_hands()
@@ -869,8 +967,8 @@ def compare(doc, rust) -> str | None:
 
 
 def run_cases(quick: bool, verbose: bool, only: str | None = None, kit_only: bool = False) -> bool:
-    cs = (pros_cases(quick) if kit_only == "pros" else kit_cases(quick) if kit_only else nib_cases(quick)
-          if kit_only is None else cases(quick))
+    cs = (pros_cases(quick) if kit_only == "pros" else measure_cases(quick) if kit_only == "measure"
+          else kit_cases(quick) if kit_only else nib_cases(quick) if kit_only is None else cases(quick))
     if only:
         cs = [c for c in cs if only in c[0]]
     path_in = common.SCRATCH / "gesture-cases.json"
@@ -1068,6 +1166,24 @@ def check_linalg(verbose: bool) -> bool:
     return bad == 0
 
 
+def check_tanh(verbose: bool) -> bool:
+    """numpy's own SIMD `np.tanh` against `npmath::np_tanh`, bit for bit (normal draws at several
+    scales, uniforms to +-30, zeros, the 2^511 edge, infinities, NaN)."""
+    rnd = np.random.default_rng(1)
+    xs = np.concatenate([rnd.normal(size=100000) * s for s in (0.05, 0.5, 2, 8)]
+                        + [rnd.uniform(-30, 30, 50000),
+                           [0.0, -0.0, 1e-300, 20.0, 19.06, -19.06, 700.0, 2.0**511, -(2.0**511), 2.0**510, np.inf, -np.inf, np.nan]])
+    path_in = common.SCRATCH / "gesture-tanh.in"
+    path_out = common.SCRATCH / "gesture-tanh.out"
+    path_in.write_bytes(xs.astype("<f8").tobytes())
+    subprocess.run([str(BIN), "--tanh", str(path_in), str(path_out)], check=True)
+    got = np.frombuffer(path_out.read_bytes(), dtype="<f8")
+    want = np.tanh(xs)
+    bad = int(np.sum(got.view("<u8") != want.view("<u8")))
+    print(f"tanh: {len(xs) - bad} of {len(xs)} identical (np.tanh, numpy's own SIMD loop)")
+    return bad == 0
+
+
 def main(argv) -> int:
     import export_kit_specs
     if export_kit_specs.main(["--check"]):
@@ -1081,11 +1197,14 @@ def main(argv) -> int:
         return 0 if ok else 1
     if "--linalg" in argv:
         return 0 if check_linalg(verbose) else 1
-    ok = check_rng(verbose) and check_linalg(verbose)
+    if "--tanh" in argv:
+        return 0 if check_tanh(verbose) else 1
+    ok = check_rng(verbose) and check_linalg(verbose) and check_tanh(verbose)
     n_known = 0
     if "--rng" not in argv:
         only = argv[argv.index("--only") + 1] if "--only" in argv else None
-        which = "pros" if "--pros" in argv else None if "--nib" in argv else "--kit" in argv
+        which = ("pros" if "--pros" in argv else "measure" if "--measure" in argv else None if "--nib" in argv
+                 else "--kit" in argv)
         ok_cases, n_known = run_cases("--quick" in argv, verbose, only, which)
         ok = ok_cases and ok
     if not ok:

@@ -89,6 +89,16 @@ fn linalg(specs: &Value, out: &mut impl Write) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 4 && args[1] == "--tanh" {
+        // raw little-endian f64 in, np.tanh's port out
+        let b = std::fs::read(&args[2]).expect("in");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        for c in b.chunks_exact(8) {
+            let x = f64::from_le_bytes(c.try_into().unwrap());
+            out.write_all(&gesture::npmath::np_tanh(x).to_le_bytes()).unwrap();
+        }
+        return;
+    }
     if args.len() >= 4 && args[1] == "--linalg" {
         let specs: Value = serde_json::from_str(&std::fs::read_to_string(&args[2]).expect("specs")).expect("JSON");
         let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));

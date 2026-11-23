@@ -163,11 +163,12 @@ fn token_channels(dl: &handdrift::DriftLine) -> (Vec<f64>, Vec<f64>) {
     (j.iter().map(|&k| k as f64).collect(), j.iter().map(|&k| turns[k]).collect())
 }
 
-fn drift_marks(ctx: &Ctx, dl: handdrift::DriftLine, tokens: bool) -> Vec<Mark> {
+fn drift_marks(ctx: &Ctx, dl: handdrift::DriftLine, tokens: bool, hands: &[&str]) -> Vec<Mark> {
     let vc = voice_channel(&dl);
     let tk = if tokens { Some(token_channels(&dl)) } else { None };
     let mut ms = fitted(vec![(dl.points, None, None)], ctx.box_);
     ms[0].ch.insert("voice".into(), vc);
+    ms[0].meta.voices = Some(Arc::new(hands.iter().map(|h| h.to_string()).collect()));
     if let Some((t, tt)) = tk {
         ms[0].ch.insert("token".into(), t);
         ms[0].ch.insert("tok_turn".into(), tt);
@@ -180,13 +181,13 @@ pub fn voice(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
     match s(v, "id") {
         "hand" => {
             let dl = grow(ctx, &[s(v, "hand")], f(v, "length"), false, s(v, "joins") == "chain", 0.12)?;
-            Ok(drift_marks(ctx, dl, false))
+            Ok(drift_marks(ctx, dl, false, &[s(v, "hand")]))
         }
         id @ ("drift" | "drift_tokens") => {
             let hands: Vec<&str> = v["hands"].as_array().unwrap().iter().map(|h| h.as_str().unwrap()).collect();
             let dl = grow(ctx, &hands, f(v, "length"), s(v, "blend") == "interp", s(v, "joins") == "chain",
                           f(v, "plateau"))?;
-            Ok(drift_marks(ctx, dl, id == "drift_tokens"))
+            Ok(drift_marks(ctx, dl, id == "drift_tokens", &hands))
         }
         "belt" => belt(ctx, v),
         "dance" => super::kitcorpus::dance(ctx, v),
@@ -339,7 +340,7 @@ pub fn render(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<
         "wire" => {
             let pen = f(r, "pen");
             Ok(marks.iter().filter(|m| m.points.len() >= 2)
-                .map(|m| Ink { points: m.points.clone(), closed: false, filled: false, pen, part: 0 }).collect())
+                .map(|m| Ink { points: m.points.clone(), closed: false, filled: false, pen, part: 0, role: m.meta.vrole }).collect())
         }
         "trail_gallery" => trail_gallery(ctx, r, marks),
         "nib" => super::kitnib::nib(r, marks),
@@ -347,6 +348,7 @@ pub fn render(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<
         "swell_dots" => super::kitswell::swell_dots(ctx, r, marks),
         "restate" => super::kitchorus::restate(ctx, r, marks),
         "dev_beads" => super::kitchorus::dev_beads(ctx, r, marks),
+        "measure_wire" => Ok(super::kitmeasure::measure_wire(r, marks)),
         other => Err(format!("kit renderer {other:?} is not ported")),
     }
 }
@@ -456,7 +458,7 @@ pub fn solid(g: &Geom, pen: f64, pitch: f64) -> Result<Vec<(Vec<Pt>, bool, bool)
 fn trail_gallery(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<Ink>, String> {
     let (pen, w0, w1, grow, chamber, ramp) = (f(r, "pen"), f(r, "w0"), f(r, "w1"), f(r, "grow"), f(r, "chamber"), f(r, "ramp"));
     let (fill, solid_from, frass, mother_w, pitch) = (s(r, "fill"), f(r, "solid_from"), s(r, "frass"), f(r, "mother_w"), f(r, "pitch"));
-    let ink = |points: Vec<Pt>, closed: bool, filled: bool| Ink { points, closed, filled, pen, part: 0 };
+    let ink = |points: Vec<Pt>, closed: bool, filled: bool| Ink { points, closed, filled, pen, part: 0, role: None };
     // each mark is inked on its own (its frass stream is tagged by its index): in parallel, in order
     let per: Vec<Result<Vec<Ink>, String>> = marks.par_iter().enumerate().map(|(mi, m)| {
     let mut out = Vec::new();

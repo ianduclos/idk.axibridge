@@ -52,7 +52,7 @@ fn interp_channel(name: &str, s_new: &[f64], s_old: &[f64], v: &[f64]) -> Vec<f6
             let u: Vec<f64> = unwrap(&v.iter().map(|x| 2.0 * x).collect::<Vec<_>>()).into_iter().map(|x| x / 2.0).collect();
             interp(s_new, s_old, &u).into_iter().map(|x| pymod(x, PI)).collect()
         }
-        "voice" | "token" | "tok_turn" => {
+        "voice" | "token" | "tok_turn" | "machine" | "mn_specimen" | "neg" | "glyph" | "bold" | "catch" | "acc_rel" => {
             // searchsorted(side="right") - 1, clipped; the nearer of j and j + 1
             let n = v.len();
             s_new.iter().map(|&s| {
@@ -74,7 +74,7 @@ pub fn remap(m: &Mark, s_new: &[f64]) -> Mark {
     let points: Vec<Pt> = interp(s_new, &s_old, &xs).into_iter().zip(interp(s_new, &s_old, &ys)).collect();
     let ch = m.ch.iter().map(|(k, v)| (k.clone(), interp_channel(k, s_new, &s_old, v))).collect();
     let age = m.age.as_ref().map(|a| interp_channel("age", s_new, &s_old, a));
-    Mark { points, age, role: m.role, part: m.part, fit: m.fit, ch, prosody: m.prosody.clone() }
+    Mark { points, age, role: m.role, part: m.part, fit: m.fit, ch, prosody: m.prosody.clone(), meta: m.meta.clone() }
 }
 
 /// `Mark.resampled(step)`.
@@ -139,6 +139,7 @@ pub fn modulate(ctx: &Ctx, spec: &Map<String, Value>, marks: Vec<Mark>) -> Resul
         "field" => field(ctx, spec, marks),
         "own_tempo" => super::kitcorpus::own_tempo(spec, marks),
         "prosody" => super::kitpros::prosody(spec, marks),
+        "measure_pair" => super::kitmeasure::measure_pair(ctx, spec, marks),
         other => Err(format!("kit modulator {other:?} is not ported")),
     }
 }
@@ -256,7 +257,7 @@ pub fn nib(r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<Ink>, String> 
             }
             let closed = p.len() >= 4 && allclose9(p[0], p[p.len() - 1]);
             let filled = closed && outline.get_or_insert_with(|| kitpen::Outline::new(&parts.g, pen)).on_outline(&p);
-            out.push(Ink { points: p, closed, filled, pen, part: 0 });
+            out.push(Ink { points: p, closed, filled, pen, part: 0, role: m.meta.vrole });
         }
         kitpen::tick("closed / on_outline", t0);
         Ok(out)
