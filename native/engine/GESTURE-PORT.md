@@ -1253,8 +1253,10 @@ the app never has: both raise).
 | # | command | result |
 |---|---|---|
 | 1 | `parity/gesture.py --slice6` | **168 identical bit for bit, 5 raise in both, 1 not ported (expected), 0 FAIL, of 174 cases** |
-| 2 | `parity/gesture.py` (every slice) | FULL_RUN_6A |
+| 2 | `parity/gesture.py` (every slice) | **1,775 identical, 75 raise in both, 5 not ported (expected), 1 known divergent, 0 FAIL, of 1,856 cases**; Python 2,927 s, Rust 879 s over the identical cases (median 8×) |
 | 3 | `cargo test --release --lib` | 82 passed, 0 failed, 1 ignored |
+
+One earlier full run stopped with `gesture-run` exiting 101 (a Rust panic; stderr was not kept). It did not come back in two direct reruns of the same 1,856 cases or in the full run above. The likeliest cause is a rayon thread-spawn failure on the shared, loaded machine, but that is not proven. If it comes back, rerun `target/release/gesture-run` on the saved cases with `RUST_BACKTRACE=1` and keep stderr.
 
 The cases: each study's defaults, 4 seeds (river_zoom), every control at its bounds and middle, every choice,
 6 sampled trails, 8 random settings; river_zoom forks: every schedule x free / steer, step headings,
@@ -1286,3 +1288,26 @@ accents, so the layer colour table needs them), **arch** (`arrangers_arch.py` 46
 river_zoom's relay mode (`voices_hdist`, `renderers_lcorp`). Trace each first (`sys.monitoring`, the method in
 "How the survey was measured"), measure every new numpy / scipy facility against the wheel before porting on it,
 and add each study to `SLICE6_STUDIES`.
+
+**found_ground, mapped (2026-11-23, not started).** Three parts: a hand with `measure_next` (taxonomy plate:
+ported), the `oehlen_found_river` voice (the frozen stem, `kitrzoom::stem` / `rotate` are ported), and a made
+hand line, under the `oehlen_found` arranger (`arrangers_oehlen_found.py` 722-953) and the `oehlen_found_ink`
+renderer. What it needs, in order:
+
+1. `frac_boxes`, `rect_polygon`, `clip_rect` (shapely: the found parts clipped to their tilted boxes, stubs under
+   `min_stub` dropped), `rotate`, `resample`, `tangents`, `bridge` (a cubic Bezier, `(1 - t) ** 3` etc. on arrays:
+   rule 38's fast powers apply to `** 2`, not `** 3`), `join`.
+2. `Ground` (each found line resampled at `step`, its tangents, a cKDTree over all points) and `negotiate`: the
+   made line re-walked in alternating listen / ignore windows (lognormal lengths from `rng.normal`), riding a
+   found contour when one is near and aligned, then easing back (`disp`); `grow` first moves / turns / scales
+   the made line onto a found contour's end. **Trap:** `best_contact` scans `tree.query_ball_point(p, r)`, which
+   for one point returns the indices UNSORTED, in cKDTree's traversal order, and keeps the first strict minimum
+   of `dist - 2 |cos|`: an exact score tie would need scipy's tree order (slice 2, trap 5). Sorted index order is
+   the same answer except on exact ties; record any that parity finds.
+3. The covers: explicit `cover_boxes` (`cover_polygon`: cut / sheet / torn with `rng`), or searched ones (160
+   tries each, `LineString` intersections with the content), then `split_by_covers` / `boundary_runs` (each line
+   cut at the cover boundaries, cut or tinted inside) and the late part's borrowing (`late_borrow`,
+   `late_capture`). GEOS calls must be made in Python's order (PORTING rule 30 for set-ordered inputs).
+4. `make_mark` (role, ink, pen, neg channel), the `oehlen_found_ink` renderer (ink per mark meta), and the
+   study's own `inks` (`blue`, `green-400`, `black`, `green`): `kitchorus::flexoki` lacks the 400 accents, so
+   the layer colour table needs `arrangers_oehlen_found.FLEXOKI`'s.
