@@ -27,7 +27,7 @@ pub(super) fn refused(label: &str, error: String) -> String {
 }
 
 /// `Session._fit_frame_placement(frame, view)`: one affine for a declared physical frame.
-fn fit_frame_placement(frame: (f64, f64), view: &str) -> Affine {
+pub(super) fn fit_frame_placement(frame: (f64, f64), view: &str) -> Affine {
     let (width, height) = frame;
     let (bw, bh) = BED;
     let pymin = |vals: [f64; 3]| vals.into_iter().reduce(|m, v| if v < m { v } else { m }).unwrap();
@@ -47,7 +47,10 @@ impl Document {
         let gen = crate::model::generator(l).unwrap_or("");
         let label = SourceInfo::get(gen).map(|i| i.label().to_string()).unwrap_or_else(|| gen.to_string());
         let params = Value::Object(source(l).get("params").and_then(Value::as_object).cloned().unwrap_or_default());
-        let frame = door::placement_frame(gen, &params).map_err(|e| refused(&label, e))?;
+        let frame = match crate::gesture_route::placement_frame(gen, &params) {
+            Some(f) => Some(f),
+            None => door::placement_frame(gen, &params).map_err(|e| refused(&label, e))?,
+        };
         match frame {
             Some(frame) => Ok(mul(&fit_frame_placement(frame, view), &invert(&fit_frame_placement(frame, old))?)),
             None => {

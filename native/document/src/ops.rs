@@ -32,6 +32,9 @@ use crate::model::{
 mod door_layer;
 #[path = "door_synthesis.rs"]
 mod door_synthesis;
+// Gesture Studies and Hand Drift in Rust when the engine draws the study, else the door (gesture_route.rs).
+#[path = "gesture_layer.rs"]
+mod gesture_layer;
 pub use door_layer::made_with_python;
 
 // The Fill tool: a found face frozen as a styled pen layer (`add_fill_layer`).
@@ -446,6 +449,9 @@ impl Document {
         let Some(gen) = crate::model::generator(&layer).map(String::from).filter(|_| ty == "generator" || ty == "baked") else {
             return Err("layer was not generated; nothing to regenerate".into());
         };
+        if crate::gesture_route::handles(&gen) {
+            return self.regenerate_gesture(id, params, coalesce);
+        }
         if !source_ported(&gen) {
             return self.regenerate_door(id, params, coalesce);
         }
@@ -548,6 +554,9 @@ impl Document {
 
     /// `add_generated_layer(module, params)`.
     pub fn add_generator_layer(&mut self, module: &str, params: &Obj) -> Result<Applied, String> {
+        if crate::gesture_route::handles(module) {
+            return self.add_gesture_layer(module, params);
+        }
         if !source_ported(module) {
             return self.add_door_layer(module, params);
         }

@@ -1,0 +1,324 @@
+//! Gesture Studies and Hand Drift on the Rust engine, decided per request (native/engine/GESTURE-PORT.md).
+//!
+//! The engine's Gesture Studies port answers [`gesture::Outcome::Drawn`] for what its slices cover and
+//! [`gesture::Outcome::NotPorted`] for the rest. [`draw`] asks it first and says [`Route::Door`] when it cannot, so
+//! every caller (the document's add and regenerate, the bench's preview) falls back to the Python door for that one
+//! request and nothing else changes. A request Rust refuses also goes to the door: Python is the reference, and a
+//! refusal it shares is then Python's own words.
+//!
+//! The engine is reached only through its public entry, `gesture::generate`, and the frozen library's reader (for
+//! `complete_params`'s pins). Nothing here edits or reaches into `native/engine/src/gesture/`.
+//!
+//! - `gesture_studies`: the params as the source takes them (`{study, values, library?, pins?, ...}`).
+//! - `hand_drift`: the standalone generator is the Hand Drift study's engine with its own params as the recipe
+//!   (Python's `HandDriftSource` and the study draw the same lines: `studies/hand_drift/study.json` says so, and the
+//!   parity check proves it). Its params become a one-control study whose recipe is the layer's params; hands and
+//!   tempos outside the generator's own sets (which the study would take from the library) go to the door, which
+//!   refuses them as Python does.
+
+use axibridge_engine::PathDocument;
+use axibridge_engine::gesture::{self, Data, Outcome};
+use serde_json::{Map, Value, json};
+use std::sync::OnceLock;
+use std::time::Instant;
+
+/// The two generators this module routes.
+pub const MODULES: [&str; 2] = ["gesture_studies", "hand_drift"];
+
+/// Whether `module` is one this module routes.
+pub fn handles(module: &str) -> bool {
+    MODULES.contains(&module)
+}
+
+/// What one request comes to.
+pub enum Route {
+    /// Rust drew it, in this many milliseconds.
+    Drawn(PathDocument, f64),
+    /// Rust does not draw this (the reason): ask the Python door.
+    Door(String),
+}
+
+fn data() -> &'static Data {
+    static D: OnceLock<Data> = OnceLock::new();
+    D.get_or_init(Data::locate)
+}
+
+const HD_HANDS: [&str; 8] = ["matisse", "hokusai", "ingres", "shikasta", "nastaliq", "marden", "lichtenberg", "bubble"];
+const HD_TEMPI: [&str; 6] = ["staccato", "levitation", "fluidity", "particles", "cmu_49_10", "cmu_55_mantis"];
+
+/// `hand_drift`'s params as the Gesture Studies params that draw the same lines, or why not.
+fn hand_drift_params(params: &Value) -> Result<Value, String> {
+    let p = match params {
+        Value::Object(m) => m.clone(),
+        Value::Null => Map::new(),
+        _ => return Err("params are not an object".into()),
+    };
+    // The generator's own hands and tempos only: the study would also take the library's, the generator refuses them.
+    for (k, none) in [("hand_1", false), ("hand_2", false), ("hand_3", true), ("hand_4", true)] {
+        if let Some(v) = p.get(k) {
+            let ok = v.as_str().is_some_and(|h| HD_HANDS.contains(&h) || (none && h == "none"));
+            if !ok {
+                return Err(format!("{k} is not one of the generator's hands"));
+            }
+        }
+    }
+    if p.get("timing").is_some_and(|v| !v.as_str().is_some_and(|t| HD_TEMPI.contains(&t))) {
+        return Err("timing is not one of the generator's tempos".into());
+    }
+    let study = json!({
+        "id": "hand_drift_generator",
+        "label": "Hand drift",
+        "version": 1,
+        "engine": "hand_drift",
+        "recipe": Value::Object(p),
+        "controls": [{"path": "seed", "label": "Seed", "type": "int", "min": 0, "max": 2_147_483_647}],
+    });
+    Ok(json!({"study": study, "values": {}}))
+}
+
+/// A kit study the engine draws but whose measurement roles (which the bench keeps on layers of their own) it does not
+/// report yet: such a study goes to the door, so the bench's Keep as group stays right.
+fn draws_its_own_measure(params: &Value) -> bool {
+    // The kit modules that draw a measurement (`measure_pair`, `measure_next`, ..., `handover`, `annotate`), named by
+    // their `id` anywhere in the recipe (a mode's recipe included).
+    fn walk(v: &Value) -> bool {
+        match v {
+            Value::Object(m) => {
+                m.get("id").and_then(Value::as_str).is_some_and(|id| id.starts_with("measure") || id == "handover" || id == "annotate")
+                    || m.values().any(walk)
+            }
+            Value::Array(a) => a.iter().any(walk),
+            _ => false,
+        }
+    }
+    params.get("study").is_some_and(walk)
+}
+
+/// The drawing of `module` at `params` by the Rust engine, or [`Route::Door`] with the reason it cannot.
+pub fn draw(module: &str, params: &Value) -> Route {
+    let t0 = Instant::now();
+    let p = match module {
+        "gesture_studies" => {
+            if draws_its_own_measure(params) {
+                return Route::Door("a study that draws its own measurement".into());
+            }
+            params.clone()
+        }
+        "hand_drift" => match hand_drift_params(params) {
+            Ok(p) => p,
+            Err(why) => return Route::Door(why),
+        },
+        other => return Route::Door(format!("{other} is not a gesture generator")),
+    };
+    match gesture::generate(&p, data()) {
+        Ok(Outcome::Drawn(doc)) => Route::Drawn(doc, t0.elapsed().as_secs_f64() * 1000.0),
+        Ok(Outcome::NotPorted(why)) => Route::Door(format!("not in Rust yet: {why}")),
+        Err(e) => Route::Door(format!("Rust refused ({e})")),
+    }
+}
+
+/// The built-in default study (`studies/index.json`'s first).
+fn default_study() -> Result<Value, String> {
+    let dir = data().sources.join("_gesture_studies").join("studies");
+    let read = |p: std::path::PathBuf| -> Result<Value, String> {
+        serde_json::from_str(&std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?).map_err(|e| e.to_string())
+    };
+    let index = read(dir.join("index.json"))?;
+    let first = index["order"][0].as_str().ok_or("studies index: empty")?;
+    read(dir.join(first).join("study.json"))
+}
+
+/// The layer's placement frame (`placement_frame(params)`, which `set_view` refits), when Rust knows it: Hand Drift's
+/// own width and height, or the frame of a study the engine draws. `None`: ask the door.
+pub fn placement_frame(module: &str, params: &Value) -> Option<(f64, f64)> {
+    match module {
+        "hand_drift" => {
+            let f = |k: &str, d: f64| params.get(k).map_or(Some(d), Value::as_f64);
+            Some((f("width", 267.0)?, f("height", 180.0)?))
+        }
+        "gesture_studies" if params.get("devices").and_then(Value::as_array).is_none_or(|d| d.is_empty()) => match draw(module, params) {
+            Route::Drawn(doc, _) => Some((doc.width?, doc.height?)),
+            Route::Door(_) => None,
+        },
+        _ => None,
+    }
+}
+
+/// `GestureStudiesSource.complete_params(params)` for a study Rust draws (no modes, no Sampler, no devices: those go
+/// to the door): the library pinned at Keep, the snapshot the layer resolves against and the version and content hash
+/// of every library entry its controls name. A layer that already carries a snapshot keeps it and the hashes it
+/// pinned; pins of entries no control names any more are dropped. `Err` means the door should complete it.
+pub fn complete_gesture_params(params: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+    // No study: the source's default (the first built-in), which Python does not write into the params either.
+    let default;
+    let study = match params.get("study") {
+        Some(s) => s,
+        None => {
+            default = default_study()?;
+            &default
+        }
+    };
+    if study.get("modes").is_some_and(|m| !m.is_null()) || study.get("engine").and_then(Value::as_str) == Some("sampler") {
+        return Err("modes and the Sampler complete in Python".into());
+    }
+    if params.get("devices").and_then(Value::as_array).is_some_and(|d| !d.is_empty()) {
+        return Err("measuring devices complete in Python".into());
+    }
+    let snapshot = params.get("library").and_then(Value::as_str);
+    let mut given: Vec<(String, String, String)> = Vec::new();
+    let mut have: Vec<((String, String), Value)> = Vec::new();
+    for p in params.get("pins").and_then(Value::as_array).into_iter().flatten() {
+        let s = |k: &str| p.get(k).and_then(Value::as_str).map(String::from);
+        let (Some(kind), Some(id), Some(hash)) = (s("kind"), s("id"), s("hash")) else { return Err("a malformed pin".into()) };
+        let version = p.get("version").and_then(|v| v.as_i64().or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))).ok_or("a malformed pin")?;
+        given.push((kind.clone(), id.clone(), hash.clone()));
+        have.push(((kind.clone(), id.clone()), json!({"kind": kind, "id": id, "version": version, "hash": hash})));
+    }
+    let lib = gesture::library::FrozenLibrary::open(data(), snapshot, &given)?;
+    let recipe = study.get("recipe").cloned().unwrap_or(Value::Null);
+    let values = params.get("values").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut named: Vec<(String, String)> = Vec::new();
+    for c in study.get("controls").and_then(Value::as_array).into_iter().flatten() {
+        let ty = c.get("type").and_then(Value::as_str).unwrap_or("");
+        let kind = match ty {
+            "hand" | "hands" => "hand",
+            "tempo" => "tempo",
+            "trail" => "dance_trail",
+            _ => continue,
+        };
+        let targets: Vec<String> = match c.get("path").and_then(Value::as_str) {
+            Some(p) => vec![p.to_string()],
+            None => c.get("paths").and_then(Value::as_array).into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect(),
+        };
+        let Some(first) = targets.first() else { continue };
+        let key = c.get("key").and_then(Value::as_str).map(String::from).unwrap_or_else(|| first.clone());
+        let v = match values.get(&key) {
+            Some(v) => v.clone(),
+            None => get_at(&recipe, first).ok_or_else(|| format!("path {first:?} does not exist in the recipe"))?,
+        };
+        let joined = c.get("join").is_some_and(|j| !j.is_null());
+        let items: Vec<Value> = if ty == "hands" {
+            match &v {
+                Value::String(s) if joined => s.split_whitespace().map(|x| json!(x)).collect(),
+                Value::String(s) => s.chars().map(|x| json!(x.to_string())).collect(),
+                Value::Array(a) => a.clone(),
+                Value::Null => Vec::new(),
+                _ => return Err("a hands control's value is not a list".into()),
+            }
+        } else {
+            vec![v.clone()]
+        };
+        let allow_none = c.get("allow_none").and_then(Value::as_bool).unwrap_or(false);
+        let none_value = c.get("none_value").cloned().unwrap_or(Value::Null);
+        let ids = lib.ids(kind);
+        for x in items {
+            let Some(s) = x.as_str() else { continue };
+            if allow_none && x == none_value {
+                continue;
+            }
+            if ids.iter().any(|i| i == s) {
+                named.push((kind.to_string(), s.to_string()));
+            }
+        }
+    }
+    named.sort();
+    named.dedup();
+    let mut pins = Vec::new();
+    for (kind, id) in named {
+        if let Some((_, pin)) = have.iter().find(|(k, _)| k.0 == kind && k.1 == id) {
+            pins.push(pin.clone());
+            continue;
+        }
+        let e = lib.entry(&kind, &id)?;
+        let version = e.get("version").and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))).unwrap_or(1);
+        let hash = lib.hash_of(&kind, &id).ok_or_else(|| format!("no hash for {kind} {id}"))?;
+        pins.push(json!({"kind": kind, "id": id, "version": version, "hash": hash}));
+    }
+    let mut out = params.clone();
+    out.insert("library".into(), json!(lib.snapshot_id));
+    out.insert("pins".into(), Value::Array(pins));
+    Ok(out)
+}
+
+/// `studies.get_at(recipe, path)`: dotted steps, a number indexing a list.
+fn get_at(v: &Value, path: &str) -> Option<Value> {
+    let mut cur = v;
+    for step in path.split('.') {
+        cur = match cur {
+            Value::Array(a) => a.get(step.parse::<usize>().ok()?)?,
+            Value::Object(m) => m.get(step)?,
+            _ => return None,
+        };
+    }
+    Some(cur.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn builtin(id: &str) -> Value {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../axibridge/sources/_gesture_studies/studies/{id}/study.json"));
+        serde_json::from_str(&std::fs::read_to_string(p).expect("study")).expect("json")
+    }
+
+    #[test]
+    fn hand_drift_draws_in_rust() {
+        let study = builtin("hand_drift");
+        match draw("gesture_studies", &json!({"study": study, "values": {"seed": 12}})) {
+            Route::Drawn(doc, _) => assert!(!doc.layers.is_empty()),
+            Route::Door(why) => panic!("went to the door: {why}"),
+        }
+        match draw("hand_drift", &json!({"seed": 12, "lines": 2})) {
+            Route::Drawn(doc, _) => assert!(!doc.layers.is_empty()),
+            Route::Door(why) => panic!("went to the door: {why}"),
+        }
+        assert!(matches!(draw("hand_drift", &json!({"hand_1": "fly_fru"})), Route::Door(_)));
+        assert!(matches!(draw("hand_drift", &json!({"seed": -1})), Route::Door(_)));
+    }
+
+    #[test]
+    fn unported_studies_go_to_the_door() {
+        let study = builtin("shape_atlas");
+        assert!(matches!(draw("gesture_studies", &json!({"study": study, "values": {}})), Route::Door(_)));
+        let study = builtin("drawing_and_measure");
+        assert!(matches!(draw("gesture_studies", &json!({"study": study, "values": {}})), Route::Door(_)));
+    }
+
+    /// Every built-in study at its defaults: which engine draws it (printed with `--nocapture`), and the studies
+    /// slices 1 to 4 port draw in Rust.
+    #[test]
+    fn builtin_studies_route() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../axibridge/sources/_gesture_studies/studies");
+        let index: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("index.json")).unwrap()).unwrap();
+        let mut rust = Vec::new();
+        for id in index["order"].as_array().unwrap().iter().filter_map(Value::as_str) {
+            let route = draw("gesture_studies", &json!({"study": builtin(id), "values": {}}));
+            match route {
+                Route::Drawn(doc, ms) => {
+                    let n: usize = doc.layers.iter().map(|l| l.paths.len()).sum();
+                    println!("{id:28} rust   {ms:8.1} ms  {} layer(s), {n} paths", doc.layers.len());
+                    rust.push(id.to_string());
+                }
+                Route::Door(why) => println!("{id:28} door   {why}"),
+            }
+        }
+        for id in ["hand_drift", "danced_chain", "two_voices", "conversation", "three_voices", "chorus", "leaf_miner", "brood_gallery", "morphing_belt"] {
+            assert!(rust.iter().any(|r| r == id), "{id} should draw in Rust");
+        }
+    }
+
+    #[test]
+    fn complete_params_pins_named_hands() {
+        let study = builtin("danced_chain");
+        let p = json!({"study": study, "values": {}});
+        let done = complete_gesture_params(p.as_object().unwrap()).expect("completes");
+        assert!(done["library"].as_str().is_some_and(|s| s.len() == 12));
+        let pins = done["pins"].as_array().unwrap();
+        assert!(!pins.is_empty());
+        assert!(pins.iter().all(|x| x["hash"].as_str().is_some_and(|h| h.len() == 12) && x["version"].is_i64()));
+        // A completed layer completes to itself.
+        let again = complete_gesture_params(&done).expect("again");
+        assert_eq!(again, done);
+    }
+}
