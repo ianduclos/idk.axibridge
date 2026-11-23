@@ -411,3 +411,68 @@ fn any_touch(rings: &[&[Pt]], bbox: &[[f64; 4]]) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::poly::{Buffer, Join};
+
+    fn sq(x0: f64, y0: f64, s: f64) -> Vec<Pt> {
+        vec![(x0, y0), (x0 + s, y0), (x0 + s, y0 + s), (x0, y0 + s), (x0, y0)]
+    }
+
+    fn erode(g: &GeomRef, d: f64) -> Result<Geom, String> {
+        g.buffer(-d, &Buffer { quad_segs: 8, join: Join::Mitre, mitre_limit: 3.0, ..Buffer::METHOD })
+    }
+
+    #[test]
+    fn nested_region_by_containment() {
+        let (a, b, c, d) = (sq(0.0, 0.0, 100.0), sq(10.0, 10.0, 80.0), sq(20.0, 20.0, 60.0), sq(200.0, 0.0, 10.0));
+        let rings: Vec<&[Pt]> = vec![&a, &b, &c, &d];
+        let polys = nested_region(&rings).unwrap().expect("disjoint contours");
+        // a with hole b, c (an island in b), d
+        assert_eq!(polys.len(), 3);
+        assert_eq!(polys[0].interiors().len(), 1);
+        let area: f64 = polys.iter().map(|g| g.area()).sum();
+        assert_eq!(area, 100.0 * 100.0 - 80.0 * 80.0 + 60.0 * 60.0 + 100.0);
+        // a contour touching another (a shared edge) is the fold's job
+        let e = sq(100.0, 0.0, 50.0);
+        assert!(nested_region(&[&a, &e]).unwrap().is_none());
+        // crossing contours too
+        let f = sq(50.0, 50.0, 100.0);
+        assert!(nested_region(&[&a, &f]).unwrap().is_none());
+    }
+
+    #[test]
+    fn erosion_from_anchors_ends_where_the_shape_does() {
+        let region = Geom::polygon(&sq(0.0, 0.0, 30.0)).unwrap();
+        let a = Anchors::build(&region, 100.0, ANCHOR_EPS_MM, erode).unwrap();
+        assert!(a.died, "a 30 mm square dies at 15 mm");
+        for k in 1..40 {
+            let x = k as f64 * 0.5;
+            let g = a.erode_at(x, erode).unwrap();
+            let direct = erode(&region.view(), x).unwrap();
+            assert_eq!(g.is_empty(), direct.is_empty(), "depth {x}");
+            if !g.is_empty() {
+                // a square erodes to a square: the same one either way
+                assert!((g.area() - direct.area()).abs() < 1e-9, "depth {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn memo_hit_is_the_cold_build() {
+        let region = Geom::polygon(&sq(3.0, 7.0, 41.0)).unwrap();
+        let cold = Anchors::build(&region, 30.0, ANCHOR_EPS_MM, erode).unwrap();
+        let first = anchors_for("test", &region, 12.0, ANCHOR_EPS_MM, erode).unwrap(); // shallow
+        let deeper = anchors_for("test", &region, 30.0, ANCHOR_EPS_MM, erode).unwrap(); // grown from the memo
+        assert!(first.list.len() <= deeper.list.len());
+        assert_eq!(cold.list.len(), deeper.list.len());
+        for (c, w) in cold.list.iter().zip(&deeper.list) {
+            let (mut hc, mut hw) = (crate::cache::Hasher128::new(), crate::cache::Hasher128::new());
+            hash_geom(&mut hc, &c.get().view());
+            hash_geom(&mut hw, &w.get().view());
+            assert!(hc.finish() == hw.finish());
+        }
+    }
+}
