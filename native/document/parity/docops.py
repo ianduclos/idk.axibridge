@@ -237,6 +237,10 @@ def py_apply(s, op):
         return s.keep_gesture_study_group(op["params"])
     if name == "append_shape_op":
         return s.append_shape_op(op["id"], op["shape"])
+    if name == "insert_gallery_asset":
+        from axibridge.model import Path
+        paths = [Path(points=[tuple(pt) for pt in q["points"]], filled=q.get("filled", False)) for q in op["paths"]]
+        return s.insert_gallery_asset(op["name"], paths)
     if name == "update_project":
         from axibridge.api import ProjectPatch
         return s.update_project(ProjectPatch.model_validate(op["patch"]).model_dump(exclude_none=True))
@@ -587,6 +591,17 @@ SCRIPTS: dict[str, tuple[str, list]] = {
         {"op": "append_shape_op", "id": "@0", "shape": {"kind": "pen", "mode": "add", "anchors": [], "closed": True}},   # not a pen/brush/shape layer: refused
         {"op": "append_shape_op", "id": "@-1", "shape": {"kind": "pen", "mode": "nibble", "anchors": []}},             # refused before anything
         {"op": "undo"}, {"op": "redo"},
+    ]),
+    # the gallery's Add as layer (native/app/src/gallery.rs): a baked copy centred on the guide, one undo step
+    "gallery-insert": ("family", [
+        {"op": "insert_gallery_asset", "name": "leaf", "paths": [
+            {"points": [[0.5, 0.25], [40.75, 3.5], [22.125, 31.0], [0.5, 0.25]], "filled": True},
+            {"points": [[-12.0, 7.5], [61.0, 19.25]], "filled": False}]},
+        {"op": "insert_gallery_asset", "name": "dot only", "paths": [{"points": [[3.0, 4.0]]}]},  # nothing drawable: refused
+        {"op": "insert_gallery_asset", "name": "stroke", "paths": [{"points": [[100.0, 100.0], [180.5, 140.25], [210.0, 90.0]]}]},
+        {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
+        {"op": "patch_layer", "id": "@-1", "patch": {"transform": MOVE}},
+        {"op": "undo"},
     ]),
     # the synthetic family: animation keys, nested groups, an occluder, a region
     "family-patch": ("family", [

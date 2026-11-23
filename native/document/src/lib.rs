@@ -34,6 +34,7 @@ pub mod history;
 pub mod host;
 pub mod http;
 pub mod import;
+pub mod library;
 pub mod model;
 pub mod ops;
 pub mod package;

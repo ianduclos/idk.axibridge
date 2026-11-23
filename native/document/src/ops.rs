@@ -36,6 +36,10 @@ pub use door_layer::made_with_python;
 #[path = "pens.rs"]
 pub mod pens;
 
+// The line-asset gallery: its folder of records, a layer captured, an asset inserted as a layer (ASSET-GALLERY.md).
+#[path = "gallery.rs"]
+pub mod gallery;
+
 /// `BED_WIDTH`, `BED_HEIGHT`.
 pub const BED: (f64, f64) = (300.0, 218.0);
 /// `tween.MAX_CHAIN_KEYS`
