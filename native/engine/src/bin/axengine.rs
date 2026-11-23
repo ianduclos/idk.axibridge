@@ -15,6 +15,8 @@
 //!   axengine stress DIR N [--fast] [--threads N]   resolve N times uncached; are the bytes always the same?
 //!   axengine tolcmp REF GOT REPORT PICS  compare two resolved files as drawn linework (parity --fast)
 //!   axengine svg FILE OUT              the snapshot SVG reader alone (parity/svgread.py)
+//!   axengine process ID PARAMS_FILE [ITERS]  a time-axis source's step report (the door's
+//!                                      `extra.process`); prints {"report": ..., "min_s": x}
 //!
 //!   axengine fmfield SPEC OUT          the fast marching experiment's solver alone (parity/rsfm.py):
 //!                                      SPEC JSON {speed, w, h, seeds, queue, iters, levels?}; speed is
@@ -71,6 +73,10 @@ fn main() {
         Some("tolcmp") if args.len() >= 6 => tolcmp_cmd(&args[2], &args[3], &args[4], &args[5]),
         Some("svg") if args.len() >= 4 => svg_cmd(&args[2], &args[3]),
         Some("fmfield") if args.len() >= 4 => fmfield_cmd(&args[2], &args[3]),
+        Some("process") if args.len() >= 4 => {
+            let iters: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
+            process_cmd(&args[2], &args[3], iters)
+        }
         _ => Err("usage: axengine list | schema | run REQ OUT [ITERS] | image SPEC OUT | poly SPEC OUT | compose REQ OUT [ITERS] | resolve DIR [--t T] --out FILE | svg FILE OUT".to_string()),
     };
     if let Err(e) = res {
@@ -78,6 +84,20 @@ fn main() {
         // exit 2 = the module rejected its params (Python would raise ValidationError)
         std::process::exit(if e.starts_with("params:") { 2 } else { 1 });
     }
+}
+
+fn process_cmd(id: &str, params_path: &str, iters: usize) -> Result<(), String> {
+    let text = std::fs::read_to_string(params_path).map_err(|e| e.to_string())?;
+    let params: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let mut best = f64::INFINITY;
+    let mut report = Value::Null;
+    for _ in 0..iters {
+        let t = Instant::now();
+        report = registry::process_report(id, &params).ok_or_else(|| format!("no process report for {id:?}"))??;
+        best = best.min(t.elapsed().as_secs_f64());
+    }
+    println!("{}", json!({"report": report, "min_s": best}));
+    Ok(())
 }
 
 fn run(req_path: &str, out_path: &str, iters: usize) -> Result<(), String> {

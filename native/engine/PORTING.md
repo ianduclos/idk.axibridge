@@ -352,6 +352,7 @@ All bit-identical on every case. Times are min of 5, single thread, module body 
 | | | | | | largest real call | 1.04 ms | 0.40 ms | 3x |
 | 39 | `ribbon` | effect | 163 (2) | 17,794,900 | synthetic 200k, steps 1 | 5271 ms | 1234 ms | 4x |
 | 40 | `glyphgram` | source | 715 (102) | 2,306,410 | soup, defaults | 6.4 ms | 0.37 ms | 18x |
+| 41 | `homeostat` | source | 39 | 35,282 | steps 1200 (Python runs 1201 steps for any `steps`; Rust `steps + 1`), 2026-11-23, `RESULTS-rshomeo.md` | 31.6 ms | 0.23 ms | 136x |
 | | | | | | 200 glyphs, size 5, 4 echoes | 190 ms | 13.4 ms | 14x |
 | 41 | `magnetic_field` | source | 429 (312) | 8,744,478 | defaults (2 bars) | 113 ms | 6.4 ms | 18x |
 | | | | | | 16 magnets, chains | 1336 ms | 21.7 ms | 62x |
@@ -437,7 +438,7 @@ too; it is not used by the modules themselves.
 | 48 | `second_reading` | source | image | 1 | 261/2189 | PIL, fontTools, shapely +random |  |
 | 49 | `dots` | source | image | 0 | 59/954 | PIL, fontTools +random | ported, bit-identical, 24x |
 | 50 | `halftone` | source | image | 0 | 60/955 | PIL, fontTools | ported, bit-identical, 58x |
-| 51 | `homeostat` | source | image | 0 | 374/1384 | PIL, fontTools, numpy |  |
+| 51 | `homeostat` | source | image | 0 | 374/1384 | PIL, fontTools, numpy | ported, bit-identical, 136x (`RESULTS-rshomeo.md`) |
 | 52 | `lineart_edges` | source | image | 0 | 186/1807 | PIL, fontTools, numpy, scipy |  |
 | 53 | `linedraw` | source | image | 0 | 284/1179 | PIL, fontTools +random | ported, bit-identical, 107x |
 | 54 | `linescan` | source | image | 0 | 71/966 | PIL, fontTools | ported, bit-identical, 130x |

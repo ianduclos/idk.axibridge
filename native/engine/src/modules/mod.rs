@@ -18,6 +18,7 @@ pub mod frozen;
 pub mod glyphgram;
 pub mod grammar;
 pub mod hatch_fill;
+pub mod homeostat;
 pub mod image_threshold;
 pub mod invert;
 pub mod linedraw;
@@ -55,6 +56,13 @@ pub fn effects() -> Vec<DynEffect> {
         erase_effect::<hatch_fill::HatchFill>(),
         erase_effect::<ribbon::Ribbon>(),
     ]
+}
+
+/// `AXENGINE_RSHOMEO=0`: the homeostat is not registered, so every caller
+/// (documents, the bench, the resolver) falls back to the Python door.
+pub fn homeostat_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("AXENGINE_RSHOMEO").map_or(true, |v| v.trim() != "0"))
 }
 
 pub fn sources() -> Vec<DynSource> {
@@ -96,5 +104,21 @@ pub fn sources() -> Vec<DynSource> {
     if magnetic_field::enabled() {
         v.push(erase_source::<magnetic_field::MagneticField>());
     }
+    if homeostat_enabled() {
+        v.push(erase_source::<homeostat::Homeostat>());
+    }
     v
+}
+
+/// A time-axis source's step report (`door.py`'s `extra.process`: `turn`,
+/// `telemetry`, `trace`), for the sources the engine draws that have one.
+/// `None`: the source has no report here (not ported, or not a process).
+pub fn process_report(id: &str, params: &serde_json::Value) -> Option<Result<serde_json::Value, String>> {
+    use crate::params::FromParams;
+    match id {
+        "homeostat" if homeostat_enabled() => {
+            Some(homeostat::HomeostatParams::from_json(params).map(|p| homeostat::process(&p)))
+        }
+        _ => None,
+    }
 }
