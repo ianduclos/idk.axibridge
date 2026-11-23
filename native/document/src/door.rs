@@ -106,6 +106,7 @@ pub const INTERRUPTED: &str = "interrupted";
 /// next request starts the worker again (about a second). Returns whether a request was stopped.
 pub fn interrupt(thread: ThreadId) -> bool {
     let d = door();
+    // Held until the kill is sent: `exchange` takes the request off the wire under the same lock (see there).
     let running = d.running.lock().unwrap_or_else(PoisonError::into_inner);
     let Some((owner, pid)) = *running else { return false };
     if owner != thread {
@@ -250,7 +251,6 @@ fn put_str(out: &mut Vec<u8>, s: &str) {
 fn exchange(io: &mut Option<Io>, command: &str, header: &Value, payload: &[u8]) -> Result<(Value, Vec<u8>), String> {
     let Some(pipe) = io.as_mut() else { return Err("the Python door is not running".into()) };
     let d = door();
-    d.interrupted.store(false, Ordering::SeqCst);
     let me = std::thread::current().id();
     *d.running.lock().unwrap_or_else(PoisonError::into_inner) = Some((me, pipe.child.id()));
     set_progress(me, None);
@@ -277,18 +277,27 @@ fn exchange(io: &mut Option<Io>, command: &str, header: &Value, payload: &[u8]) 
         }
     });
     set_progress(me, None);
-    *d.running.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    // Off the wire, and whether [`interrupt`] ended the worker meanwhile: one step under the lock `interrupt` kills
+    // under, so a kill is either seen here or never sent. A kill can land after the reply was read (a slow machine:
+    // the request ended just as it was stopped). The worker is dead all the same: it is dropped now and the request
+    // answers INTERRUPTED, as stopped. Kept, the dead worker failed the NEXT request ("the Python door stopped").
+    let killed = {
+        let mut running = d.running.lock().unwrap_or_else(PoisonError::into_inner);
+        *running = None;
+        d.interrupted.swap(false, Ordering::SeqCst)
+    };
     let buf = match reply {
-        Ok(buf) => buf,
-        Err(e) => {
+        Ok(buf) if !killed => buf,
+        reply => {
             if let Some(mut gone) = io.take() {
                 let _ = gone.child.kill();
                 let _ = gone.child.wait();
             }
-            if d.interrupted.swap(false, Ordering::SeqCst) {
+            if killed {
                 set_status(Status::Off, None, None);
                 return Err(INTERRUPTED.into());
             }
+            let e = reply.err().map(|e| e.to_string()).unwrap_or_default();
             let why = format!("the Python door stopped ({e})");
             set_status(Status::Down(why.clone()), None, None);
             return Err(why);

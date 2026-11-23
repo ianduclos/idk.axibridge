@@ -322,6 +322,8 @@ class Run:
         self.retried = 0
         # Pointer, wheel and focus events from the OS during the run, read from the app's log when it stops.
         self.os_pointer = 0
+        # Seconds from launching the app to its document open, at each reopen (`reopen`).
+        self.reopens = []
         self.home = tempfile.mkdtemp(prefix="axibridge-native-check-")
         self.config = os.path.join(self.home, "config")
         self.projects = os.path.join(self.home, "projects")
@@ -1926,6 +1928,28 @@ def doc_file(run):
     return run.call("doc.file")["file"]
 
 
+def reopen(run, name, layer, extra=lambda s: True):
+    """Quits the app, starts it again on the package `name` and waits until that document is open: the window's file
+    is the package (not untitled), `layer` is in the Layers panel, nothing is unkept or in flight and no recovery offer
+    stands. Not the status line's "opened": it is a passing message that any later one replaces (a real click on the
+    tool rail of the window in the back says "shape tool"), so it says nothing about the document. Records how long
+    the start took, from launch to the document open (`run.reopens`, printed at the end)."""
+    package = os.path.join(run.projects, f"{name}.axibridge")
+    run.call("app.quit")
+    run.app.wait(20)
+    t0 = time.monotonic()
+    run.start(open_name=name)
+
+    def is_open(s):
+        if s["dirty"] or not find(s, "Layers", layer) or in_dialog(s, "Restore unsaved work?") or not extra(s):
+            return False
+        f = doc_file(run) or {}
+        return f.get("path") == package and not f.get("untitled")
+    state = run.settled(is_open, f"the document {name} reopened", timeout=60)
+    run.reopens.append(time.monotonic() - t0)
+    return state
+
+
 def offer_dialog(run, timeout=30.0):
     return run.settled(lambda s: in_dialog(s, "Restore unsaved work?"), "the recovery offer", timeout=timeout)
 
@@ -1971,10 +1995,7 @@ def step_document_save_reopen(run):
     with open(os.path.join(old_folder, "project.json"), encoding="utf-8") as handle:
         check(handle.read() == folder_before, "the save wrote into the old folder")
     # Quit, start again on the document.
-    run.call("app.quit")
-    run.app.wait(20)
-    run.start(open_name="check-doc")
-    run.settled(lambda s: s["project"] == "check-doc" and find(s, "Layers", POLYGON) and s["status"].startswith("opened"), "the document reopened")
+    reopen(run, "check-doc", POLYGON, lambda s: s["project"] == "check-doc")
     project, drawing, state = doc_view(run)
     check(project == saved_project, f"the reopened project differs: {first_difference(saved_project, project)}")
     check(drawing == saved_drawing, "the reopened exact drawing differs from the saved one")
@@ -2553,11 +2574,8 @@ def step_pen_tools(run):
             resolved = json.load(handle).get("resolved") or {}
         return resolved.get("exactness") == "exact" and not resolved.get("stale")
     wait("the package's exact drawing", drawing_settled, timeout=30)
-    run.call("app.quit")
-    run.app.wait(20)
-    run.start(open_name="check-doc")
     # The window's title is the package's; the project inside keeps the name 14d saved it with.
-    run.settled(lambda s: s["status"].startswith("opened") and find(s, "Layers", "Drawing (pointer)"), "the document reopened")
+    reopen(run, "check-doc", "Drawing (pointer)")
     project, drawing_now, state = doc_view(run)
     check(project == saved_project, f"the reopened project differs: {first_difference(saved_project, project)}")
     check(drawing_now == saved_drawing, "the reopened exact drawing differs from the saved one")
@@ -3693,10 +3711,7 @@ def step_pens(run):
     # Saved, quit, reopened on a library without the pen: it opens, draws in the pen's colour, and the picker has it.
     run.call("app.command", {"id": "axibridge.save"})
     run.settled(lambda s: s["status"].startswith("saved") and not s["dirty"], "saved")
-    run.call("app.quit")
-    run.app.wait(20)
-    run.start(open_name="check-doc")
-    run.settled(lambda s: s["status"].startswith("opened") and find(s, "Layers", CURVE), "the document reopened")
+    reopen(run, "check-doc", CURVE)
     check(library_pen(run, INK) is None, "the pen came back into the library")
     doc = run.call("doc.state")["project"]
     layers = {l["id"]: l for l in doc["layers"]}
@@ -3897,10 +3912,7 @@ def step_animation(run):
     timeline_at(run, 0.5, "a frame before saving")
     run.call("app.command", {"id": "axibridge.save"})
     run.settled(lambda s: s["status"].startswith("saved") and not s["dirty"], "saved")
-    run.call("app.quit")
-    run.app.wait(20)
-    run.start(open_name="check-doc")
-    run.settled(lambda s: s["status"].startswith("opened") and find(s, "Layers", "Check anim group"), "the document reopened")
+    reopen(run, "check-doc", "Check anim group")
     layers = run.engine.project()["layers"]
     check(sum(1 for l in layers if l.get("animation_owner_id") == master["id"]) == 3, "the reopened family lost keys")
     tl = timeline_at(run, None, "the reopened document at rest")
@@ -5705,7 +5717,8 @@ def main():
     counts = {status: sum(1 for r in results if r[0] == status) for status in ("PASS", "FAIL", "SKIPPED")}
     mode = ("deep" if args.deep else "path") + (", document" if run.document else ", engine")
     window = "front" if args.front else "background"
-    print(f"{mode}, {window}: {counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIPPED']} skipped in {time.monotonic() - started:.0f} s; inputs sent again after a focus change: {run.retried}; pointer events from the OS: {run.os_pointer}")
+    print(f"{mode}, {window}: {counts['PASS']} passed, {counts['FAIL']} failed, {counts['SKIPPED']} skipped in {time.monotonic() - started:.0f} s; inputs sent again after a focus change: {run.retried}; pointer events from the OS: {run.os_pointer}; "
+          f"reopens: {', '.join(f'{x:.1f}' for x in run.reopens) or 'none'} s")
     print(f"screenshots: {shots}" + (f"; run folder kept: {run.home}" if args.keep else ""))
     return 1 if counts["FAIL"] else 0
 
