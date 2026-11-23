@@ -35,6 +35,7 @@ pub mod shape;
 pub mod shapes;
 pub mod smoothen;
 pub mod two_hands;
+pub mod venation;
 
 pub fn effects() -> Vec<DynEffect> {
     vec![
@@ -83,5 +84,6 @@ pub fn sources() -> Vec<DynSource> {
         erase_source::<misremembered::Misremembered>(),
         erase_source::<brush::Brush>(),
         erase_source::<shape::Shape>(),
+        erase_source::<venation::Venation>(),
     ]
 }

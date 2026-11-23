@@ -41,6 +41,7 @@ pub mod jsmath;
 pub mod marching;
 pub mod modules;
 pub mod noise;
+pub mod npblas;
 pub mod params;
 pub mod project;
 pub mod pyfloat;

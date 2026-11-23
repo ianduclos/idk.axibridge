@@ -287,6 +287,9 @@ def bases(mid: str) -> list[tuple[str, dict]]:
                                                               {"x": 10, "y": 10, "in_handle": [0, 0]}]}]}),
                 ("with an empty subpath (raises)", {"subpaths": _pen_subpaths(rng, 3, empty=True)}),
                 ("2001 anchors (raises)", {"subpaths": [{"anchors": [{"x": i % 300, "y": 5} for i in range(2001)]}]})]
+    if mid == "venation":
+        # the grid over several seeds (a seed setting in the grid overrides its base)
+        return [(f"seed {s}", {"seed": s}) for s in (0, 1, 7, 42, 2026, 99999)]
     if mid == "glyphgram":
         texts = [("a sentence", "the quick brown fox jumps over the lazy dog, twice over"),
                  ("lines + blank line", "first line\n\nthird line is a good deal longer than the block is wide"),
