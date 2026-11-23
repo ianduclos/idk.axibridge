@@ -56,6 +56,9 @@ pub mod gallery;
 pub mod asset_ops;
 #[path = "separation.rs"]
 pub mod separation;
+// Several layers' eyes in one undo step: Show only this layer, and back (`set_visibility`).
+#[path = "visibility_ops.rs"]
+mod visibility_ops;
 
 /// `BED_WIDTH`, `BED_HEIGHT`.
 pub const BED: (f64, f64) = (300.0, 218.0);

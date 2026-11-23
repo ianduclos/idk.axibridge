@@ -451,7 +451,9 @@ pub fn uses_of(op: &Value, before: Option<&axibridge_document::model::State>) ->
     let generator_of = |id: &str| layer(id).and_then(|l| l.get("source").and_then(|src| src.get("generator")).and_then(Value::as_str).map(str::to_owned));
     match s(op, "op").as_str() {
         "add_generator_layer" => vec![(SOURCE, s(op, "module"))],
-        "regenerate" | "append_shape_op" => generator_of(&s(op, "id")).map(|m| vec![(SOURCE, m)]).unwrap_or_default(),
+        "regenerate" => generator_of(&s(op, "id")).map(|m| vec![(SOURCE, m)]).unwrap_or_default(),
+        // `api.py` records the layer's generator after the op: a pen or brush layer has become a shape layer.
+        "append_shape_op" => generator_of(&s(op, "id")).map(|_| vec![(SOURCE, "shape".to_owned())]).unwrap_or_default(),
         "patch_layer" => {
             let Some(new) = op.get("patch").and_then(|p| p.get("effects")).and_then(Value::as_array) else { return Vec::new() };
             let old = layer(&s(op, "id")).and_then(|l| l.get("effects").and_then(Value::as_array).cloned()).unwrap_or_default();
@@ -596,6 +598,10 @@ fn lead_of(scene: &Scene, kind: Kind, module: &str) -> Option<Lead> {
 
 /// Shows the Module Library while it is open.
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
+    // The inspector's Add effect picked "All effects…" (`quick.rs`).
+    if crate::quick::take_all_effects() {
+        scene.modlib.wanted = Some(EFFECT);
+    }
     if let Some(kind) = scene.modlib.wanted.take() {
         if scene.worker.remote().is_none() {
             scene.status = "the module library is for documents; in engine mode the web app's browsers edit it".into();
@@ -619,7 +625,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let kind = scene.modlib.kind;
     let st = scene.modlib.state().clone();
     let list = rows(&scene.modlib.lib, kind, &st);
-    let selected = st.selected.clone().filter(|id| list.iter().any(|r| r.id == *id)).or_else(|| list.first().map(|r| r.id.clone()));
+    let mut selected = st.selected.clone().filter(|id| list.iter().any(|r| r.id == *id)).or_else(|| list.first().map(|r| r.id.clone()));
+    let keyed = crate::library_keys::step(ui, &list.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), &mut selected);
     let lead = selected.as_deref().and_then(|m| lead_of(scene, kind, m));
     let mut acts: Vec<Act> = Vec::new();
     let mut open = scene.modlib.open;
@@ -638,7 +645,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         v
     };
     let modlib = &mut scene.modlib;
-    let scroll = std::mem::take(&mut modlib.scroll);
+    let scroll = std::mem::take(&mut modlib.scroll) || keyed;
     let _ = Dialog::new("Module Library")
         .opened(Bind::bound(&mut open))
         .close_on_enter(false)
@@ -1152,7 +1159,8 @@ mod tests {
 ///   id}`, `{change: "use", kind, module}` -> the record made
 /// * `library.resolve {kind, module, preset_id?, current_params?}` -> `{params}`
 /// * `gallery.list {q?, tag?, generator?, geometry_type?}` -> `{items, tag_counts, generators, warnings, dir}`
-/// * `gallery.save {layer_id, name?, tags?, note?}` -> the new asset's metadata (a capture and a save in one)
+/// * `gallery.save {layer_id | group_id, master_t?, name?, tags?, note?}` -> the new asset's metadata (a capture and a
+///   save in one; `master_t` captures that frame of an animation, `group_id` a group's visible layers as one asset)
 /// * `gallery.update {id, name, tags, note}`, `gallery.delete {id}`, `gallery.insert {id}` -> the new layer
 pub fn control(method: &str, params: &Value, doc: Option<&axibridge_document::host::Remote>) -> Result<Value, String> {
     use axibridge_document::ops::gallery as store;
@@ -1217,7 +1225,12 @@ pub fn control(method: &str, params: &Value, doc: Option<&axibridge_document::ho
             let doc = doc.ok_or("the gallery saves a document's layer: the window is in engine mode")?;
             let state = doc.published().state.clone();
             let pens = axibridge_document::import::read_pen_library(&config.join("pens.json"));
-            let (paths, name, origin) = store::capture(&state, &pens, &need("layer_id")?)?;
+            // `master_t`: the frame of an animation (`Session.gallery_capture`); `group_id`: a kept group as one asset.
+            let master_t = params.get("master_t").and_then(Value::as_f64);
+            let (paths, name, origin) = match text("group_id") {
+                Some(group) => store::capture_group(&state, &pens, &group, master_t)?,
+                None => store::capture_at(&state, &pens, &need("layer_id")?, master_t)?,
+            };
             let name = text("name").unwrap_or(name);
             let record = store::new_record(&lib::new_id32(), &name, &strings("tags").unwrap_or_default(), &text("note").unwrap_or_default(), &origin, &paths, &lib::now_iso())?;
             store::save(&dir, &record)

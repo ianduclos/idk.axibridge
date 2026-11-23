@@ -82,3 +82,59 @@ def test_fill_and_versions_go_through_doc_request():
     c.post("/api/versions/list", {})
     assert c.calls == [("doc.request", {"method": "POST", "path": "/api/layers/fill", "body": {"point": [10, 20], "fill_effect": "hatch_fill"}}),
                        ("doc.request", {"method": "POST", "path": "/api/versions/list", "body": {}})]
+
+
+class StoreRecorder(Recorder):
+    """The library and gallery control methods answered as the app answers them."""
+
+    def call(self, method, params=None):
+        self.calls.append((method, params or {}))
+        if method == "library.list":
+            return {"presets": [{"id": "p1", "name": "kept"}], "preferences": [], "warnings": [], "path": "/c/library.json"}
+        if method == "gallery.list":
+            return {"items": [{"id": "g1", "name": "shape"}], "tag_counts": [], "generators": [], "warnings": [], "dir": "/c/gallery"}
+        return {"ok": True}
+
+
+def test_the_module_library_maps_onto_the_library_methods():
+    c = StoreRecorder()
+    assert c.get("/api/module-library") == {"presets": [{"id": "p1", "name": "kept"}], "preferences": [], "warnings": []}
+    assert c.get("/api/module-library/presets/p1")["name"] == "kept"
+    c.calls.clear()
+    c.post("/api/module-library/presets", {"kind": "source", "module": "polygon", "name": "hex", "params": {"sides": 6}})
+    c.patch("/api/module-library/presets/p1", {"name": "renamed"})
+    c.delete("/api/module-library/presets/p1")
+    c.post("/api/module-library/resolve", {"kind": "source", "module": "polygon", "preset_id": "p1"})
+    c.put("/api/module-library/preferences/effect/hatch_fill", {"starred": True})
+    c.put("/api/module-library/preferences/source/polygon", {"rating": None})
+    assert c.calls == [
+        ("library.change", {"change": "create", "kind": "source", "module": "polygon", "name": "hex", "params": {"sides": 6}}),
+        ("library.change", {"change": "update", "id": "p1", "name": "renamed"}),
+        ("library.change", {"change": "delete", "id": "p1"}),
+        ("library.resolve", {"kind": "source", "module": "polygon", "preset_id": "p1"}),
+        ("library.change", {"change": "preference", "kind": "effect", "module": "hatch_fill", "starred": True}),
+        ("library.change", {"change": "preference", "kind": "source", "module": "polygon", "rating": None}),
+    ]
+
+
+def test_the_gallery_maps_onto_the_gallery_methods_with_its_two_step_save():
+    from mcp.server.mcpserver.exceptions import ToolError
+    c = StoreRecorder()
+    assert c.get("/api/gallery", q="sha")["items"][0]["id"] == "g1"
+    assert c.calls[-1] == ("gallery.list", {"q": "sha"})
+    prepared = c.post("/api/gallery/prepare", {"kind": "layer", "layer_id": "x", "master_t": 0.25})
+    c.calls.clear()
+    c.post("/api/gallery", {"capture_id": prepared["capture_id"], "name": "frame", "tags": ["a"], "note": ""})
+    assert c.calls == [("gallery.save", {"layer_id": "x", "master_t": 0.25, "name": "frame", "tags": ["a"], "note": ""})]
+    with pytest.raises(ToolError, match="expired"):
+        c.post("/api/gallery", {"capture_id": prepared["capture_id"], "name": "again"})
+    with pytest.raises(ToolError, match="captures layers"):
+        c.post("/api/gallery/prepare", {"kind": "generator", "module": "polygon"})
+    c.calls.clear()
+    c.patch("/api/gallery/g1", {"name": "n", "tags": [], "note": "x"})
+    c.post("/api/gallery/g1/insert", {})
+    c.delete("/api/gallery/g1")
+    assert c.calls == [("gallery.update", {"id": "g1", "name": "n", "tags": [], "note": "x"}),
+                       ("gallery.insert", {"id": "g1"}), ("gallery.delete", {"id": "g1"})]
+    with pytest.raises(ToolError, match="not available"):
+        c.get("/api/gallery/g1/thumbnail")

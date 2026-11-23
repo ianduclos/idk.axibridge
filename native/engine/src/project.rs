@@ -265,6 +265,21 @@ impl LoadedProject {
 }
 
 impl LoadedProject {
+    /// The source geometry a resolve at `master_t` starts from, as `Session.gallery_capture` reads it: clip-follow
+    /// generators regenerated at `master_t` (when given), then every tween materialised at it (at its stored `t`
+    /// with none). Also (layer id, what is not ported) for each layer that could not be made; its stored geometry
+    /// stays (a tween's is left empty). Additive, for the gallery's capture of an animation frame.
+    pub fn geometry_at(&self, master_t: Option<f64>) -> (HashMap<String, Vec<Path>>, Vec<(String, String)>) {
+        let mut geo = self.geometry.clone();
+        let mut missing = Vec::new();
+        if let Some(mt) = master_t {
+            missing.extend(self.clip_overrides(mt, &mut geo));
+        }
+        let sc = crate::tween::Scene { json: &self.json, project: &self.project };
+        missing.extend(crate::tween::materialize_all(&sc, &mut geo, master_t, &self.diameters));
+        (geo, missing)
+    }
+
     /// `Session.resolved(master_t)`: clip-follow generators regenerated at
     /// `master_t`, then tweens (`follow_master`) materialised at it.
     pub fn resolve_at(&self, master_t: f64) -> Result<Resolve, String> {

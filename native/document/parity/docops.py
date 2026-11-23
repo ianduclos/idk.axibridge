@@ -340,6 +340,22 @@ def py_apply(s, op):
             plates = ([{"name": n, "params": p} for n, p in TONE_BANDS] if mode == "tone"
                       else [{"name": n, "params": {"channel": c}} for n, c in SEPARATION_MODES[mode]])
         return s.add_separation_stack(op["module"], op.get("params") or {}, plates, op.get("misregistration_mm", 0.0), op.get("seed", 0))
+    if name == "set_visibility":
+        # No Session method: the web sends update_layer(id, {visible}) per layer. The reference is update_layer's
+        # writes for `visible` (inherited_visible set true with it) under ONE checkpoint, validated first.
+        wanted = [(py_bind(s, k), v) for k, v in op["visible"].items()]
+        with s._lock:
+            layers = [(s.project.layer(k), v) for k, v in wanted]
+            if any(v and l.animation_owner_id for l, v in layers):
+                raise RuntimeError("visibility and occlusion belong to the animation master")
+            todo = [(l, v) for l, v in layers if not (l.visible == v and l.inherited_visible)]
+            if not todo:
+                raise ValueError("those layers are already shown that way")
+            s._checkpoint()
+            for l, v in todo:
+                l.visible = v
+                l.inherited_visible = True
+        return None
     if name == "undo":
         if not s.undo():
             raise RuntimeError("nothing to undo")
@@ -702,6 +718,17 @@ SCRIPTS: dict[str, tuple[str, list]] = {
         {"op": "undo"}, {"op": "redo"},
     ]),
     # the gallery's Add as layer (native/app/src/gallery.rs): a baked copy centred on the guide, one undo step
+    "show-only": ("family", [
+        {"op": "set_visibility", "visible": {"@0": True, "@1": False, "@4": False, "@5": False, "@6": False}},  # @2, @3 keys: untouched
+        {"op": "set_visibility", "visible": {"@0": True}},  # nothing changes: refused on both sides
+        {"op": "set_visibility", "visible": {"@2": True}},  # an animation key: refused
+        {"op": "undo"},
+        {"op": "redo"},
+        {"op": "set_visibility", "visible": {"@1": True, "@4": True, "@5": True, "@6": True}},
+        {"op": "patch_layer", "id": "@1", "patch": {"visible": False}},
+        {"op": "set_visibility", "visible": {"@1": True, "@0": False}},
+        {"op": "undo"},
+    ]),
     "gallery-insert": ("family", [
         {"op": "insert_gallery_asset", "name": "leaf", "paths": [
             {"points": [[0.5, 0.25], [40.75, 3.5], [22.125, 31.0], [0.5, 0.25]], "filled": True},

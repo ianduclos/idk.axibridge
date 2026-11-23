@@ -21,6 +21,8 @@ pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
         ("POST", ["layers", "pen"]) => json!({ "op": "assign_pen", "ids": get("ids"), "pen_id": get("pen_id") }),
         // Document mode only: the gallery's asset as a layer, its paths in the body (the app reads the record).
         ("POST", ["gallery", "insert"]) => json!({ "op": "insert_gallery_asset", "name": get("name"), "paths": get("paths") }),
+        // Document mode only: several layers' eyes in one undo step (Show only this layer; the engine has no route).
+        ("POST", ["layers", "visibility"]) => json!({ "op": "set_visibility", "visible": get("visible") }),
         ("POST", ["layers", "order"]) => json!({ "op": "reorder_layers", "ids": get("ids") }),
         // The Fill tool (the engine's route, its body as is) and versions (the native document's own routes).
         ("POST", ["layers", "fill"]) => {

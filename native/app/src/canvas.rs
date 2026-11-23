@@ -26,7 +26,7 @@ use crate::server::{Affine as Placement, ProjectLayer, Resolved};
 use craft::behavior::{EditEvent, Mixed};
 use craft::draw::ui::transform::{RotateZone, TransformBox};
 use craft::layers::ui::panel::Groups;
-use craft::ui::canvas::{Canvas, CanvasTool, RulerText, ToolAction, ToolContext, ToolHost, ToolKey, ToolPath, ToolPointer, ViewTarget, canvas_space, tool_pass};
+use craft::ui::canvas::{Canvas, CanvasTool, RulerText, ToolAction, ToolContext, ToolHost, ToolKey, ToolPath, ToolPointer, canvas_space, tool_pass};
 use craft::ui::canvas_controls::{HoverOutline, HoverShape, Marquee, MarqueeLook};
 use craft::ui::contract::{Bind, Show as _, ShowContainer as _};
 use craft_behavior::canvas::zoom::fit_up_to;
@@ -780,7 +780,8 @@ fn box_rules() -> BoxRules {
 }
 
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
-    let target = ViewTarget::new(scene.plot.bed).fit_ceiling(FIT_CEILING).ppi(25.4);
+    // Print Size at the screen's real size (`real_size.rs`); otherwise as before.
+    let target = crate::real_size::target(scene.plot.bed, ui.ctx().pixels_per_point());
     let view = scene.view;
     let mut reported = None;
     // The document is millimetres: the selection box's readout (W, H, the move) says so.

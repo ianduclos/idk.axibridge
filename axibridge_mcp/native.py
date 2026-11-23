@@ -11,8 +11,10 @@ document's file commands (stage 2): `/api/project/save` to `doc.save` (with a na
 `doc.save_as` into the projects folder, replacing a document of that name as the engine
 replaces a folder), `/api/project/load` to `doc.open`, `/api/project/new` to `doc.new` (both
 with the engine's `recovery_action` rule for unsaved work), `/api/projects` and
-`/api/recovery` to `doc.file`. Anything else, motion above all, is refused here: the native
-app has no machine and no route to one.
+`/api/recovery` to `doc.file`. The module library and the gallery (`/api/module-library*`,
+`/api/gallery*`) map onto the app's `library.*` and `gallery.*` methods, which share the web
+app's files. Anything else, motion above all, is refused here: the native app has no machine
+and no route to one.
 
 The app listens only when started with `--control-port N --control-token-file F`. The port
 and token file come from AXIBRIDGE_MCP_NATIVE_PORT (default 2943) and
@@ -62,6 +64,8 @@ class NativeClient:
         self._lines = None
         self._next = 1
         self._lock = threading.RLock()
+        # gallery captures prepared and not yet saved: capture id -> what to capture (`_gallery`)
+        self._captures: dict[str, dict] = {}
 
     # -- the channel ---------------------------------------------------------------------
 
@@ -156,6 +160,9 @@ class NativeClient:
 
     def request(self, method: str, path: str, body: Any = None, params: dict[str, Any] | None = None) -> NativeResponse:
         m = method.upper()
+        stores = self._stores(m, path, body if body is not None else {}, params or {})
+        if stores is not None:
+            return NativeResponse(stores)
         if m == "GET":
             if path == "/api/project":
                 return NativeResponse(self._project())
@@ -175,6 +182,87 @@ class NativeClient:
         if m == "POST" and path in ("/api/project/save", "/api/project/load", "/api/project/new"):
             return NativeResponse(self._project_call(path, body))
         return NativeResponse(self.call("doc.request", {"method": m, "path": path, "body": body}))
+
+    # -- the machine-level stores: the module library and the gallery -------------------------------
+    #
+    # The engine's `/api/module-library*` and `/api/gallery*` routes onto the app's `library.*` and `gallery.*`
+    # control methods (`native/app/src/library.rs` `control`), which read and write the same files the web app
+    # does (CONFIG_DIR/module-library/library.json, CONFIG_DIR/gallery/). The gallery's two-step save (prepare a
+    # capture, then save it with its name) is kept here: prepare remembers what to capture under a capture id, save
+    # captures and saves in one `gallery.save`. Thumbnails and previews are pictures the native target does not draw.
+
+    def _stores(self, m: str, path: str, body: dict, params: dict) -> Any:
+        seg = path.strip("/").split("/")
+        if len(seg) < 2 or seg[0] != "api" or seg[1] not in ("module-library", "gallery"):
+            return None
+        rest = seg[2:]
+        if seg[1] == "module-library":
+            return self._library(m, rest, body)
+        return self._gallery(m, rest, body, params)
+
+    def _library(self, m: str, rest: list[str], body: dict) -> Any:
+        if m == "GET" and not rest:
+            listed = self.call("library.list")
+            return {k: listed[k] for k in ("presets", "preferences", "warnings")}
+        if rest[:1] == ["presets"]:
+            if m == "POST" and len(rest) == 1:
+                return self.call("library.change", {"change": "create", **{k: body.get(k) for k in ("kind", "module", "name")},
+                                                    "params": body.get("params") or {}})
+            if len(rest) == 2:
+                pid = rest[1]
+                if m == "GET":
+                    found = [p for p in self.call("library.list")["presets"] if p.get("id") == pid]
+                    if not found:
+                        raise ToolError("native: Preset not found")
+                    return found[0]
+                if m == "PATCH":
+                    return self.call("library.change", {"change": "update", "id": pid,
+                                                        **{k: body[k] for k in ("name", "params") if body.get(k) is not None}})
+                if m == "DELETE":
+                    self.call("library.change", {"change": "delete", "id": pid})
+                    return {"ok": True}
+        if m == "POST" and rest == ["resolve"]:
+            return self.call("library.resolve", {k: body[k] for k in ("kind", "module", "preset_id", "current_params") if body.get(k) is not None})
+        if m == "PUT" and len(rest) == 3 and rest[0] == "preferences":
+            # Python's PUT sets only the fields it was given (exclude_unset); a given null rating clears it.
+            change = {"change": "preference", "kind": rest[1], "module": rest[2]}
+            change.update({k: body[k] for k in ("starred", "tags", "rating") if k in body})
+            return self.call("library.change", change)
+        raise ToolError(f"native: {m} /api/module-library/{'/'.join(rest)} is not available on the native document")
+
+    def _gallery(self, m: str, rest: list[str], body: dict, params: dict) -> Any:
+        if m == "GET" and not rest:
+            listed = self.call("gallery.list", {k: v for k, v in params.items() if v})
+            return {k: listed[k] for k in ("items", "tag_counts", "generators", "warnings") if k in listed}
+        if m == "POST" and rest == ["prepare"]:
+            if body.get("kind") != "layer":
+                raise ToolError("native: the native target captures layers (kind 'layer'); a generator's drawing is "
+                                "saved from its bench")
+            import uuid
+            capture = uuid.uuid4().hex
+            self._captures[capture] = {"layer_id": body.get("layer_id"), "master_t": body.get("master_t")}
+            return {"capture_id": capture, "layer_id": body.get("layer_id"), "master_t": body.get("master_t")}
+        if m == "POST" and not rest:
+            wanted = self._captures.pop(body.get("capture_id"), None)
+            if wanted is None:
+                raise ToolError("native: Capture expired; prepare the drawing again")
+            meta = {k: body[k] for k in ("name", "tags", "note") if body.get(k) is not None}
+            return self.call("gallery.save", {**{k: v for k, v in wanted.items() if v is not None}, **meta})
+        if len(rest) == 1 and m in ("GET", "PATCH", "DELETE"):
+            aid = rest[0]
+            if m == "GET":
+                found = [i for i in self.call("gallery.list")["items"] if i.get("id") == aid]
+                if not found:
+                    raise ToolError("native: Gallery asset not found")
+                return found[0]
+            if m == "PATCH":
+                return self.call("gallery.update", {"id": aid, "name": body.get("name"), "tags": body.get("tags") or [],
+                                                    "note": body.get("note") or ""})
+            self.call("gallery.delete", {"id": aid})
+            return {"ok": True}
+        if m == "POST" and len(rest) == 2 and rest[1] == "insert":
+            return self.call("gallery.insert", {"id": rest[0]})
+        raise ToolError(f"native: {m} /api/gallery/{'/'.join(rest)} is not available on the native document")
 
     def _project_call(self, path: str, body: dict) -> Any:
         """The engine's project endpoints as the document's file commands."""

@@ -58,6 +58,20 @@ Every tool takes `target`:
   /api/versions/{id}/restore` restores one (one undo step), `DELETE
   /api/versions/{id}` deletes a named one. The control channel names them
   `doc.versions`, `doc.keep_version`, `doc.restore_version`, `doc.delete_version`.
+  The module library and the gallery (branch native/toolsmore) answer the
+  engine's own routes on `native` through `call_api`: `GET /api/module-library`,
+  `POST /api/module-library/presets`, `GET|PATCH|DELETE
+  /api/module-library/presets/{id}`, `POST /api/module-library/resolve`, `PUT
+  /api/module-library/preferences/{kind}/{module}` (only the fields given, as
+  the engine), `GET /api/gallery` (`q`, `tag`, `generator`, `geometry_type`),
+  `POST /api/gallery/prepare` then `POST /api/gallery {capture_id, name, tags,
+  note}` (layers only, `master_t` for an animation frame; a generator's drawing
+  is saved from its bench), `GET|PATCH|DELETE /api/gallery/{id}` and `POST
+  /api/gallery/{id}/insert` (one undo step). They map onto the control
+  channel's `library.list`, `library.change`, `library.resolve`,
+  `gallery.list`, `gallery.save` (also `group_id`: a kept group as one asset),
+  `gallery.update`, `gallery.delete` and `gallery.insert`, which read and write
+  the web app's own files. Thumbnails and previews are not drawn on `native`.
   Not on `native`: `try_generator` / `try_effects` (they need the engine's
   preview endpoints), the timeline `t`, and everything that moves the machine
   (refused, and there is no route to one: the native document has no

@@ -57,6 +57,10 @@ type Strokes = Arc<Vec<Vec<P2>>>;
 
 /// Whether New Layer lists `module` under Benches: an instrument of this app, or a bench of the web app's module
 /// library (each opens here, in its own instrument or the generic bench).
+/// Presets offered in the bench (`bench_presets.rs`), a child module so it reaches the bench's own state.
+#[path = "bench_presets.rs"]
+mod presets;
+
 pub fn listed_as_bench(module: &str) -> bool {
     Kind::of(module).is_some()
         || axibridge_document::catalog::SourceInfo::get(module)
@@ -1495,6 +1499,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         }
     }
     // ---- the column: title, seed and dice, the controls, locks, Keep
+    scene.modlib.watch();
+    let presets_lib = scene.modlib.lib.clone();
     let mut ui_side = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(vec2(12.0, 10.0))));
     egui::ScrollArea::vertical().id_salt("bench-column").show(&mut ui_side, |ui| {
         ui.label(egui::RichText::new(bench.title()).strong().size(16.0));
@@ -1535,6 +1541,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             }
         });
         ui.add_space(4.0);
+        presets::row(ui, bench, &presets_lib);
         if bench.kind == Kind::Synthesis {
             let played = bench.shown.as_ref().filter(|d| d.recipe == bench.recipe).and_then(|d| d.extra.as_ref()).and_then(|e| e.get("synthesis")).cloned();
             let recipe = bench.recipe.clone();

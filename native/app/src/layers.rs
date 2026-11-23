@@ -129,7 +129,7 @@ fn srgba(color: Color32) -> Srgba {
 }
 
 /// The row menu where it was opened: on a group, on a layer, or on the empty space.
-fn row_menu(target: &MenuTarget<String>, groups: &[Group]) -> Vec<Entry<String>> {
+fn row_menu(target: &MenuTarget<String>, groups: &[Group], pens: &[crate::server::Pen]) -> Vec<Entry<String>> {
     let entry = |id: &str, label: &str| Entry::new(id.to_owned(), label.to_owned());
     match &target.row {
         Some(LayerRowKey::Layer(id)) => {
@@ -137,6 +137,8 @@ fn row_menu(target: &MenuTarget<String>, groups: &[Group]) -> Vec<Entry<String>>
             let mut rows = vec![entry(RENAME, "Rename…"), entry(DUPLICATE, "Duplicate"), entry(DELETE, "Delete"), Entry::separator(), entry(GROUP, "Group")];
             if group {
                 rows.push(entry(UNGROUP, "Ungroup"));
+            } else {
+                rows.extend(crate::layer_pens::entries(pens));
             }
             rows
         }
@@ -160,6 +162,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             groups_open: &scene.groups_open,
         };
         let (layers, pens, groups) = (&scene.layers, &scene.pens, &scene.groups);
+        let library_pens = &scene.catalog.pens;
         // Each layer row ends with its pen colour; a group's with its layers' pen when they share one, else a dash.
         let pen = |id: &String, _: &LayerInfo| {
             let colors: Vec<Color32> = layers
@@ -179,7 +182,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             .blend_rows(false)
             .filter_bar(false)
             .trailing(pen, |_, _| {})
-            .row_menu(move |target| row_menu(target, groups));
+            .row_menu(move |target| row_menu(target, groups, library_pens));
         let panel = match reveal {
             Some((id, groups)) => panel.reveal(id, groups),
             None => panel,
@@ -206,7 +209,9 @@ pub fn run_menu(scene: &mut Scene, command: &str) {
         GROUP => scene.group_ids(&selection),
         UNGROUP => scene.ungroup_selection(),
         NEW_LAYER => scene.open_browser(),
-        _ => {}
+        _ => {
+            let _ = crate::layer_pens::run(scene, command);
+        }
     }
 }
 
@@ -288,7 +293,9 @@ fn apply(scene: &mut Scene, event: LayersEvent<String>) {
             }
         }
         LayersEvent::Menu { command, .. } => run_menu(scene, &command),
-        LayersEvent::ShowOnly(_) => scene.status = "Show only this layer is not available yet".to_owned(),
+        LayersEvent::ShowOnly(LayerRowKey::Layer(id)) => scene.show_only(&id),
+        LayersEvent::UndoShowOnly(LayerRowKey::Layer(id)) => scene.undo_show_only(&id),
+        LayersEvent::ShowOnly(_) => scene.status = "Show only works on a layer's eye, not a group's".to_owned(),
         _ => {}
     }
 }

@@ -265,6 +265,11 @@ impl Scene {
         let body = json!({"point": [key.point.0, key.point.1], "revision": rev, "gap_mm": key.gap, "detail": key.detail,
                           "fill_effect": self.fill.fill_effect(), "outline": self.fill.outline || self.fill.fill_effect().is_none(),
                           "subpaths": subpaths});
+        // The face was found on the drawing shown: at the timeline's position when one is drawn (`master_t`), which is
+        // what the document resolves at when it has to find the face itself (Python's `preview_fill_face`).
+        let mut body = body;
+        let drawn_t = self.worker.remote().and_then(|r| r.master_t().1);
+        body["master_t"] = json!(drawn_t);
         let before: HashSet<String> = self.layers.iter().map(|l| l.id.clone()).collect();
         self.fill.landing = Some((before, face, key.point));
         self.fill.latest = None;
@@ -273,6 +278,9 @@ impl Scene {
         self.worker.change(Change::Call { method: "POST", path: "/api/layers/fill".into(), body, what: "face filled", pick: Pick::Layer });
         self.fill.stored += 1;
         self.fill.message = if self.fill.fill_effect().is_some() { "Face created".into() } else { "Boundary created — choose a fill".into() };
+        if let Some(t) = drawn_t {
+            self.fill.message = format!("{} (from the frame at t = {t:.3})", self.fill.message);
+        }
     }
 
     /// The face just made: its Detail refit (off the UI thread), then one coalesced regenerate per slider gesture.

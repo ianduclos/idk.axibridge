@@ -14,6 +14,7 @@
 //! while the window runs (`control.rs`); with `--background` the window opens below every other window, so a
 //! scripted check can drive it without taking the screen.
 
+mod agent_uses;
 mod assets;
 mod backend;
 mod bench;
@@ -30,8 +31,10 @@ mod form;
 mod gallery;
 mod inspector;
 mod layer_form;
+mod layer_pens;
 mod layers;
 mod library;
+mod library_keys;
 mod lines;
 mod local;
 mod occlusion;
@@ -41,16 +44,19 @@ mod pen_modes;
 mod pens;
 mod plotting;
 mod prompt;
+mod real_size;
+mod quick;
 mod server;
 mod timeline;
 mod output;
 mod sheets;
+mod show_only;
 mod tool_options;
 mod versions;
 
 use craft::layers::ui::options::LayersSettings;
 use craft::theme::ModeChoice;
-use craft::ui::bars::{Bar, BarKind, StatusItem, StatusReadout, StatusValues};
+use craft::ui::bars::{Bar, BarKind, StatusItem, StatusValues};
 use craft::ui::canvas::{Momentary, NavigationOptions, ViewCommands};
 use craft::ui::contract::{Bind, BodyCx, CommandSet, Show as _, ShowContainer as _, SizeLimits};
 use craft::ui::display::{Divider, Text};
@@ -202,8 +208,9 @@ pub enum AppCmd {
     /// The knife: a straight cut across the selected pen layer.
     #[command(label = "Knife", icon = "scissors", kind = "tool", default = "K")]
     ToolKnife,
-    /// Rectangles and ellipses bite out of the selected pen, brush or shape layer instead of adding (E in the tool).
-    #[command(label = "Shapes Subtract", icon = "minus", kind = "toggle")]
+    /// Pen paths, rectangles and ellipses bite out of the selected pen, brush or shape layer instead of adding (E in
+    /// the Pen and the Shape tool).
+    #[command(label = "Subtract", icon = "minus", kind = "toggle", default = "E")]
     ToolSubtract,
     /// The Fill tool: a click inside a face bounded by the visible lines makes it a filled pen layer (`fill.rs`).
     #[command(label = "Fill", icon = "paint_bucket", kind = "tool", default = "G")]
@@ -483,6 +490,8 @@ impl Scene {
         let tool = json!({ "name": self.tool.word(), "shape": shape, "subtract": self.subtract, "repeat": self.repeat, "pen": self.pen.report(),
                            "draft": self.pen.draft_len(), "strokes": self.draw.stored, "shapes": self.shape.stored, "cuts": self.knife.cuts,
                            "fill": self.fill.report(), "versions": self.versions.as_ref().map(versions::VersionsDialog::report), "occlusion": self.occlusion_report(), "finder": finder_report(), "assets": self.assets_ui.report() });
+        let mut tool = tool;
+        tool["sketch"] = self.modes.sketch.report();
         json!({ "view": view, "box": corners, "hover": hover, "moving": edit.moving(), "hit_us": edit.hit_micros, "lines": lines, "tool": tool })
     }
 
@@ -766,10 +775,7 @@ impl ShellApp for App {
                 Some(AppCmd::ToolClosePath) => {
                     let _ = scene.close_draft();
                 }
-                Some(AppCmd::ToolSubtract) => {
-                    scene.subtract = !scene.subtract;
-                    scene.status = if scene.subtract { "shapes subtract".to_owned() } else { "shapes add".to_owned() };
-                }
+                Some(AppCmd::ToolSubtract) => scene.flip_subtract(),
                 Some(AppCmd::ToolRepeat) => {
                     scene.repeat = !scene.repeat;
                     scene.status = if scene.repeat { "the Pen stays after a path".to_owned() } else { "back to Select after a path".to_owned() };
@@ -1050,7 +1056,10 @@ fn status_bar(ui: &mut Ui, state: &mut State) {
             // the hidden canvas's zoom, in device pixels per millimetre).
             Text::new("Fit").show(ui);
         } else {
-            picked = StatusReadout::new(Bind::bound(&mut scene.view), bed, scene.status_item, &values).show(ui).item;
+            // 100 % is the real size on this screen, Fit the fitted bed (`real_size.rs`; Craft's readout read device
+            // pixels per millimetre, and its info items had nothing to show here).
+            real_size::zoom_field(ui, &mut scene.view, bed);
+            let _ = (&values, &mut picked);
         }
         Divider::vertical().show(ui);
         Text::new(format!("{:.0} × {:.0} mm", bed.width, bed.height)).show(ui);
@@ -1232,6 +1241,8 @@ fn tool_rail(ui: &mut Ui, scene: &mut Scene) {
 /// The inspector over the lead selected layer; what it changed goes to `Scene::take`.
 fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
     let lead = scene.selected.last().copied().filter(|at| *at < scene.layers.len() && !scene.group_lead);
+    // The stars of Add effect's quick list as the file says now (the web app or an agent may have changed them).
+    scene.modlib.watch();
     let input = inspector::Input {
         modules: &scene.modules,
         catalog: &scene.catalog,
@@ -1245,6 +1256,7 @@ fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
             layer.visible && !layer.region && scene.plot.layer_vertices.get(at).copied().unwrap_or(0) > 0
         })
         .and_then(|at| scene.plot.layer_filled.get(at).copied()),
+        starred: quick::starred(&scene.modlib.lib, "effect"),
     };
     let layer = lead.map(|at| &mut scene.layers[at]);
     let edits = inspector::show(ui, &mut scene.inspector, layer, &input);
