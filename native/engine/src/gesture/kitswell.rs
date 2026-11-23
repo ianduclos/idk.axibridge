@@ -177,6 +177,9 @@ pub fn sweep(c: &[Pt], r: &[f64]) -> Result<Geom, String> {
     if c.len() == 1 {
         return Geom::point(c[0].0, c[0].1).buffer(r[0], &b);
     }
+    if super::gfast::on() {
+        return super::gfast::sweep(c, r);
+    }
     let d: Vec<Geom> = c.iter().zip(r).map(|(p, &rr)| Geom::point(p.0, p.1).buffer(rr, &b)).collect::<Result<_, _>>()?;
     let hulls: Vec<Geom> = d.windows(2).map(|w| w[0].union(&w[1])?.convex_hull()).collect::<Result<_, _>>()?;
     poly::unary_union(hulls.iter())

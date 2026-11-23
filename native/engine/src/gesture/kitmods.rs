@@ -518,9 +518,12 @@ fn trail_gallery(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<V
         let cy = npmath::interp(&xs_, &sl, &ys(pts));
         let half = 0.5 * pen;
         let rr: Vec<f64> = npmath::interp(&xs_, &sl, &h).into_iter().map(|v| if v >= half || v.is_nan() { v } else { half }).collect();
-        let discs: Vec<Geom> = (0..xs_.len()).map(|i| Geom::point(cx[i], cy[i]).buffer(rr[i], &buf(10)))
-            .collect::<Result<_, _>>()?;
-        let geom = poly::unary_union(discs.iter().map(|d| d.view()))?.buffer(0.15, &buf(6))?.buffer(-0.15, &buf(6))?;
+        let fast = super::gfast::on();
+        let discs: Vec<Geom> = if fast && fill != "late" { Vec::new() } else {
+            (0..xs_.len()).map(|i| Geom::point(cx[i], cy[i]).buffer(rr[i], &buf(10))).collect::<Result<_, _>>()?
+        };
+        let tube = if fast { super::gfast::disc_union(&cx, &cy, &rr, 10)? } else { poly::unary_union(discs.iter().map(|d| d.view()))? };
+        let geom = tube.buffer(0.15, &buf(6))?.buffer(-0.15, &buf(6))?;
         let polys = polys_of(&geom);
         let mut solid_geom: Option<Geom> = None;
         if fill == "chamber" && chamber > 0.0 {

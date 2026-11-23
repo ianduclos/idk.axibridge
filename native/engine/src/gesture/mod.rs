@@ -16,6 +16,7 @@
 
 pub mod accel;
 pub mod clothoid;
+pub mod gfast;
 pub mod handdrift;
 pub mod kit;
 pub mod kdtree;

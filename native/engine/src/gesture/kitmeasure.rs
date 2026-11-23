@@ -1197,8 +1197,8 @@ pub(super) fn merged_rings(pairs: &[(Poly, Poly)], close: f64, shape: &str) -> R
         return Ok((Vec::new(), pairs.iter().map(|(p, _)| p.clone()).collect()));
     }
     let eps_buf = Buffer { quad_segs: 2, ..Buffer::FUNCTION };
-    let bufd = geoms.iter().map(|g| g.buffer(0.02, &eps_buf)).collect::<Result<Vec<_>, _>>()?;
-    let mut g = poly::unary_union(bufd)?;
+    let bufd = super::gfast::buffer_each(&geoms, 0.02, &eps_buf)?;
+    let mut g = super::gfast::unary_union(&bufd)?;
     if close > 0.0 {
         let b4 = Buffer { quad_segs: 4, ..Buffer::METHOD };
         g = g.buffer(close, &b4)?.buffer(-close, &b4)?;
