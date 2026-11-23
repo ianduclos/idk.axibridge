@@ -26,15 +26,16 @@ use crate::geom::{PathDocument, Pt};
 use crate::gesture::accel;
 use crate::gesture::npmath::{hypot as np_hypot, np_tanh};
 use crate::gesture::nprandom::Rng;
-use crate::gesture::scipy::{distance_transform_edt, gaussian_filter1d, gaussian_filter2d, Mode};
+use crate::gesture::scipy::{gaussian_filter1d, gaussian_filter2d, Mode};
 use crate::image::tone::{apply_value, Tone};
 use crate::modules::image_threshold::read_tone_tail;
 use crate::modules::pixelgen::{luma_grid, pixel_doc, PixelGen};
 use crate::params::{ge_le, FromParams, Params};
-use crate::pyfloat::{cos, degrees, floordiv, hypot, max, min, radians, sin, sum};
+use crate::pyfloat::{cos, degrees, hypot, max, min, radians, sin, sum};
 use crate::registry::SourceModule;
 
 type Line = Vec<Pt>;
+
 
 /// `AXENGINE_RSLINE=0`: neither id is registered, so every caller falls back to
 /// the Python door.
@@ -96,7 +97,81 @@ fn gradient(f: &[f64], h: usize, w: usize) -> (Vec<f64>, Vec<f64>) {
 }
 
 fn gauss(a: &[f64], h: usize, w: usize, sigma: f64) -> Vec<f64> {
-    gaussian_filter2d(a, h, w, sigma, Mode::Reflect)
+    gauss_fast(a, h, w, sigma).unwrap_or_else(|| gaussian_filter2d(a, h, w, sigma, Mode::Reflect))
+}
+
+/// `extend`'s `reflect` index (repeated symmetric reflection) for i in [-lw, n + lw).
+#[inline]
+fn reflect(i: i64, n: i64) -> usize {
+    let mut j = i;
+    while j < 0 || j >= n {
+        j = if j < 0 { -j - 1 } else { 2 * n - j - 1 };
+    }
+    j as usize
+}
+
+/// One output line of `NI_Correlate1D`'s symmetric branch, laid out for the
+/// vectoriser: `acc[k] = c[k] * w0`, then per tap pair from the outside in
+/// `acc[k] += (l[k] + r[k]) * w` (unfused for the first `nv` taps, fused after),
+/// i.e. exactly `scipy::gaussian_filter1d`'s per-element operations.
+#[inline]
+fn taps(acc: &mut [f64], centre: &[f64], pair: impl Fn(usize) -> (usize, usize), lines: &dyn Fn(usize) -> *const f64,
+        wts: &[f64], lw: usize, nv: usize) {
+    let n = acc.len();
+    let w0 = wts[lw];
+    for k in 0..n {
+        acc[k] = centre[k] * w0;
+    }
+    for (i, jj) in (1..=lw).rev().enumerate() {
+        let (lo, hi) = pair(jj);
+        // SAFETY: both pointers address `n` doubles of the input (callers' contract)
+        let (l, r) = unsafe { (std::slice::from_raw_parts(lines(lo), n), std::slice::from_raw_parts(lines(hi), n)) };
+        let wt = wts[lw - jj];
+        if i < nv {
+            for k in 0..n {
+                acc[k] += (l[k] + r[k]) * wt;
+            }
+        } else {
+            for k in 0..n {
+                acc[k] = (l[k] + r[k]).mul_add(wt, acc[k]);
+            }
+        }
+    }
+}
+
+/// `gaussian_filter(a, sigma)` (mode `reflect`, truncate 4) of a C-order (h, w)
+/// grid, bit for bit `scipy::gaussian_filter2d` (axis 0, then axis 1), but row
+/// by row over contiguous memory and in parallel. `None` when the kernel is not
+/// symmetric (never for a Gaussian), so the caller takes the reference model.
+fn gauss_fast(a: &[f64], h: usize, w: usize, sigma: f64) -> Option<Vec<f64>> {
+    use rayon::prelude::*;
+    if h == 0 || w == 0 {
+        return Some(Vec::new());
+    }
+    let (wts, lw) = crate::gesture::scipy::kernel(sigma, 4.0);
+    if !(1..=lw).all(|i| (wts[lw + i] - wts[lw - i]).abs() <= f64::EPSILON) {
+        return None;
+    }
+    let nv = if lw >= 10 { lw - lw % 8 } else { 0 };
+    // axis 0: output row y reads input rows reflect(y -+ jj)
+    let mut t = vec![0.0; h * w];
+    let (hi, base) = (h as i64, a.as_ptr() as usize);
+    let row_ptr = move |r: usize| (base as *const f64).wrapping_add(r * w);
+    t.par_chunks_mut(w).enumerate().for_each(|(y, out)| {
+        let yi = y as i64;
+        taps(out, &a[y * w..(y + 1) * w], |jj| (reflect(yi - jj as i64, hi), reflect(yi + jj as i64, hi)),
+             &row_ptr, &wts, lw, nv);
+    });
+    // axis 1: each row extended once, then the same taps over shifted windows
+    let mut out = vec![0.0; h * w];
+    let wi = w as i64;
+    out.par_chunks_mut(w).zip(t.par_chunks(w)).for_each(|(o, row)| {
+        let e: Vec<f64> = (-(lw as i64)..wi + lw as i64).map(|i| row[reflect(i, wi)]).collect();
+        let eb = e.as_ptr() as usize;
+        let at = move |start: usize| (eb as *const f64).wrapping_add(start);
+        taps(o, &e[lw..lw + w], |jj| (lw - jj, lw + jj), &at, &wts, lw, nv);
+    });
+    Some(out)
 }
 
 /// `distance_transform_edt(m)`, including scipy's answer for a mask with no zero.
@@ -111,7 +186,40 @@ fn edt(m: &[bool], h: usize, w: usize) -> Vec<f64> {
         }
         return out;
     }
-    distance_transform_edt(m, h, w)
+    edt_par(m, h, w)
+}
+
+/// The same exact EDT as `scipy::distance_transform_edt` (squared distances are
+/// integers, so any exact transform gives scipy's bits), faster: the column pass
+/// is the binary 1-D distance (two scans over rows, nearest false above / below),
+/// the row pass is `scipy::edt_1d` (Felzenszwalb-Huttenlocher) per row, in parallel.
+fn edt_par(m: &[bool], h: usize, w: usize) -> Vec<f64> {
+    use rayon::prelude::*;
+    const INF: i64 = i64::MAX / 4;
+    let mut up = vec![INF; h * w];
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            up[i] = if !m[i] { 0 } else if y > 0 && up[i - w] < INF { up[i - w] + 1 } else { INF };
+        }
+    }
+    let mut dn = vec![INF; h * w];
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let i = y * w + x;
+            dn[i] = if !m[i] { 0 } else if y + 1 < h && dn[i + w] < INF { dn[i + w] + 1 } else { INF };
+        }
+    }
+    let g: Vec<i64> = up.iter().zip(&dn).map(|(&a, &b)| { let d = a.min(b); if d < INF { d * d } else { INF } }).collect();
+    let mut out = vec![0.0; h * w];
+    out.par_chunks_mut(w).zip(g.par_chunks(w)).for_each(|(o, row)| {
+        let mut r = vec![0i64; w];
+        crate::gesture::scipy::edt_1d(row, &mut r);
+        for (oo, v) in o.iter_mut().zip(r) {
+            *oo = (v as f64).sqrt();
+        }
+    });
+    out
 }
 
 // -- 1. flow_field ---------------------------------------------------------
@@ -127,7 +235,9 @@ pub fn flow_field(luma: &[f64], h: usize, w: usize, smooth_px: f64) -> Vec<f64> 
     let yy: Vec<f64> = gy.iter().map(|g| g * g).collect();
     let (jxx, (jxy, jyy)) = rayon::join(|| gauss(&xx, h, w, smooth_px),
                                         || rayon::join(|| gauss(&xy, h, w, smooth_px), || gauss(&yy, h, w, smooth_px)));
+    use rayon::prelude::*;
     (0..h * w)
+        .into_par_iter()
         .map(|i| {
             let grad = 0.5 * (2.0 * jxy[i]).atan2(jxx[i] - jyy[i]);
             let t = wrap_half_pi(grad + FRAC_PI_2);
@@ -177,47 +287,55 @@ pub fn dark_mass(luma: &[f64], h: usize, w: usize, cut: f64, soften_px: f64) -> 
     gauss(luma, h, w, soften_px).iter().map(|&v| v < cut).collect()
 }
 
-/// `thin_mask(mask)`: Zhang-Suen thinning, both subpasses per iteration.
+/// `thin_mask(mask)`: Zhang-Suen thinning, both subpasses per iteration. Each
+/// subpass tests every standing pixel against the image as it was when the
+/// subpass began (numpy's whole-array evaluation), so the test runs in parallel
+/// over a padded copy and the deletions are applied after.
 pub fn thin_mask(mask: &[bool], h: usize, w: usize) -> Vec<bool> {
-    let mut img = mask.to_vec();
-    if !img.iter().any(|&b| b) {
-        return img;
+    use rayon::prelude::*;
+    if !mask.iter().any(|&b| b) {
+        return mask.to_vec();
     }
-    // the ink pixels still standing (thinning only ever removes)
-    let mut live: Vec<usize> = (0..h * w).filter(|&i| img[i]).collect();
-    let mut doomed: Vec<usize> = Vec::new();
+    let pw = w + 2;
+    let mut img = vec![false; (h + 2) * pw];
+    for y in 0..h {
+        img[(y + 1) * pw + 1..(y + 1) * pw + 1 + w].copy_from_slice(&mask[y * w..(y + 1) * w]);
+    }
+    // padded indices of the ink pixels still standing (thinning only ever removes)
+    let mut live: Vec<usize> = (0..h * w).filter(|&i| mask[i]).map(|i| (i / w + 1) * pw + i % w + 1).collect();
     loop {
         let mut changed = false;
         for step in 0..2 {
-            doomed.clear();
-            let at = |img: &[bool], y: i64, x: i64| -> bool {
-                y >= 0 && x >= 0 && (y as usize) < h && (x as usize) < w && img[y as usize * w + x as usize]
-            };
-            for &i in &live {
-                if !img[i] {
-                    continue;
-                }
-                let (y, x) = ((i / w) as i64, (i % w) as i64);
-                let p2 = at(&img, y - 1, x);
-                let p3 = at(&img, y - 1, x + 1);
-                let p4 = at(&img, y, x + 1);
-                let p5 = at(&img, y + 1, x + 1);
-                let p6 = at(&img, y + 1, x);
-                let p7 = at(&img, y + 1, x - 1);
-                let p8 = at(&img, y, x - 1);
-                let p9 = at(&img, y - 1, x - 1);
-                let ring = [p2, p3, p4, p5, p6, p7, p8, p9];
-                let b = ring.iter().filter(|&&v| v).count();
-                let a = (0..8).filter(|&k| !ring[k] && ring[(k + 1) % 8]).count();
-                let corners = if step == 0 {
-                    !(p2 && p4 && p6) && !(p4 && p6 && p8)
-                } else {
-                    !(p2 && p4 && p8) && !(p2 && p6 && p8)
-                };
-                if (2..=6).contains(&b) && a == 1 && corners {
-                    doomed.push(i);
-                }
-            }
+            let im = &img;
+            let doomed: Vec<usize> = live
+                .par_iter()
+                .copied()
+                .filter(|&i| {
+                    if !im[i] {
+                        return false;
+                    }
+                    let p2 = im[i - pw];
+                    let p3 = im[i - pw + 1];
+                    let p4 = im[i + 1];
+                    let p5 = im[i + pw + 1];
+                    let p6 = im[i + pw];
+                    let p7 = im[i + pw - 1];
+                    let p8 = im[i - 1];
+                    let p9 = im[i - pw - 1];
+                    let ring = [p2, p3, p4, p5, p6, p7, p8, p9];
+                    let b = ring.iter().filter(|&&v| v).count();
+                    if !(2..=6).contains(&b) {
+                        return false;
+                    }
+                    let a = (0..8).filter(|&k| !ring[k] && ring[(k + 1) % 8]).count();
+                    let corners = if step == 0 {
+                        !(p2 && p4 && p6) && !(p4 && p6 && p8)
+                    } else {
+                        !(p2 && p4 && p8) && !(p2 && p6 && p8)
+                    };
+                    a == 1 && corners
+                })
+                .collect();
             if !doomed.is_empty() {
                 for &i in &doomed {
                     img[i] = false;
@@ -226,7 +344,7 @@ pub fn thin_mask(mask: &[bool], h: usize, w: usize) -> Vec<bool> {
             }
         }
         if !changed {
-            return img;
+            return (0..h * w).map(|i| img[(i / w + 1) * pw + i % w + 1]).collect();
         }
         live.retain(|&i| img[i]);
     }
@@ -321,7 +439,16 @@ fn dedupe_v_against_h(h_lines: &[Line], v_lines: Vec<Line>, w: usize, h: usize) 
     if !any {
         return v_lines;
     }
-    let dist = edt(&free, h, w);
+    // `dist[yi, xi] <= 1.5` with integer squared distances means 0, 1 or 2: an
+    // occupied pixel in the 3 x 3 neighbourhood (exact, no transform needed)
+    let occupied = |xi: i64, yi: i64| -> bool {
+        (-1..=1).any(|dy: i64| {
+            (-1..=1).any(|dx: i64| {
+                let (x, y) = (xi + dx, yi + dy);
+                0 <= x && (x as usize) < w && 0 <= y && (y as usize) < h && !free[y as usize * w + x as usize]
+            })
+        })
+    };
     v_lines
         .into_iter()
         .filter(|line| {
@@ -332,7 +459,7 @@ fn dedupe_v_against_h(h_lines: &[Line], v_lines: Vec<Line>, w: usize, h: usize) 
                 .iter()
                 .filter(|&&(x, y)| {
                     let (xi, yi) = (iround(x), iround(y));
-                    0 <= xi && (xi as usize) < w && 0 <= yi && (yi as usize) < h && dist[yi as usize * w + xi as usize] <= 1.5
+                    0 <= xi && (xi as usize) < w && 0 <= yi && (yi as usize) < h && occupied(xi, yi)
                 })
                 .count();
             (near as f64 / line.len() as f64) < 0.6
@@ -472,10 +599,14 @@ pub fn trace(m: &[bool], h: usize, w: usize, join_angle_deg: f64, min_len_px: f6
 
 // -- 4. streamlines --------------------------------------------------------------
 
-/// `_Occupancy(cell)`: points bucketed by `int(x // cell)`. The callers only ever
-/// ask `near(x, y, r) < r`, so `near_lt` answers that, stopping at the first
-/// point closer than `r` (the minimum is below `r` then); a point `r` or more
-/// away on either axis is never closer, so its `hypot` is skipped.
+/// `_Occupancy(cell)`. The callers only ever ask `near(x, y, r) < r`, and the
+/// answer (is any stamped point closer than r?) does not depend on how points are
+/// bucketed, so the key here is `floor(x / cell)`, not Python's `int(x // cell)`
+/// (float `//` is a `fmod` and a fix-up, four per query: measured the larger cost).
+/// `near_lt` visits the buckets meeting the box `x -+ (r + 1e-6)` (a point
+/// outside it is `r` or more away on an axis and could never pass), skips a point
+/// `r` or more away on either axis before its `hypot`, and stops at the first
+/// point closer than `r`.
 struct Occupancy {
     cell: f64,
     gw: i64,
@@ -485,22 +616,25 @@ struct Occupancy {
 
 impl Occupancy {
     fn new(cell: f64, w: usize, h: usize) -> Occupancy {
-        let cell = max(cell, 1e-3);
-        let gw = floordiv(w as f64, cell) as i64 + 1;
-        let gh = floordiv(h as f64, cell) as i64 + 1;
+        let gw = (w as f64 / cell).floor() as i64 + 1;
+        let gh = (h as f64 / cell).floor() as i64 + 1;
         Occupancy { cell, gw, gh, buckets: vec![Vec::new(); (gw * gh) as usize] }
     }
 
     #[inline]
-    fn key(&self, x: f64, y: f64) -> (i64, i64) {
-        (floordiv(x, self.cell) as i64, floordiv(y, self.cell) as i64)
+    fn kx(&self, x: f64) -> i64 {
+        ((x / self.cell).floor() as i64).clamp(0, self.gw - 1)
+    }
+
+    #[inline]
+    fn ky(&self, y: f64) -> i64 {
+        ((y / self.cell).floor() as i64).clamp(0, self.gh - 1)
     }
 
     fn near_lt(&self, x: f64, y: f64, radius: f64) -> bool {
-        let (kx, ky) = self.key(x, y);
-        let r = (radius / self.cell).ceil() as i64 + 1;
-        for bx in (kx - r).max(0)..=(kx + r).min(self.gw - 1) {
-            for by in (ky - r).max(0)..=(ky + r).min(self.gh - 1) {
+        let rb = radius + 1e-6;
+        for by in self.ky(y - rb)..=self.ky(y + rb) {
+            for bx in self.kx(x - rb)..=self.kx(x + rb) {
                 for &(px, py) in &self.buckets[(by * self.gw + bx) as usize] {
                     let (dx, dy) = (px - x, py - y);
                     if dx.abs() >= radius || dy.abs() >= radius {
@@ -517,9 +651,8 @@ impl Occupancy {
 
     /// Every stamped point is on the canvas (`grow` checks before it keeps one).
     fn add(&mut self, x: f64, y: f64) {
-        let (kx, ky) = self.key(x, y);
-        assert!(0 <= kx && kx < self.gw && 0 <= ky && ky < self.gh, "lineart occupancy: a point off the canvas");
-        self.buckets[(ky * self.gw + kx) as usize].push((x, y));
+        let i = (self.ky(y) * self.gw + self.kx(x)) as usize;
+        self.buckets[i].push((x, y));
     }
 }
 
@@ -550,6 +683,9 @@ struct Pass<'a> {
     spacing_px: f64,
     max_len_px: f64,
     fixed_angle: f64,
+    /// `(cos, sin)` of the field value at a pixel, filled on first use (NaN = not
+    /// yet): `_sample` floors, so every step at that pixel asks the same libm calls.
+    trig: std::cell::RefCell<Vec<[f64; 2]>>,
 }
 
 impl Pass<'_> {
@@ -563,11 +699,24 @@ impl Pass<'_> {
         if self.hi <= self.lo { 0.0 } else { max(0.0, min(1.0, (v - self.lo) / (self.hi - self.lo))) }
     }
 
+    /// `(math.cos(ang), math.sin(ang))` of the step's angle, None outside the field.
     #[inline]
-    fn angle(&self, x: f64, y: f64) -> Option<f64> {
+    fn dir(&self, x: f64, y: f64) -> Option<[f64; 2]> {
         match &self.field {
-            None => Some(self.fixed_angle),
-            Some(f) => f.sample(x, y),
+            None => Some([cos(self.fixed_angle), sin(self.fixed_angle)]),
+            Some(f) => {
+                let (xi, yi) = (x.floor(), y.floor());
+                if !(0.0 <= xi && xi < f.w as f64 && 0.0 <= yi && yi < f.h as f64) {
+                    return None;
+                }
+                let i = yi as usize * f.w + xi as usize;
+                let mut t = self.trig.borrow_mut();
+                if t[i][0].is_nan() {
+                    let a = f.v[i];
+                    t[i] = [cos(a), sin(a)];
+                }
+                Some(t[i])
+            }
         }
     }
 
@@ -592,8 +741,7 @@ impl Pass<'_> {
                 break;
             }
             pts.push((x, y));
-            let Some(ang) = self.angle(x, y) else { break };
-            let raw = [cos(ang), sin(ang)];
+            let Some(raw) = self.dir(x, y) else { break };
             let vdir = match prev_dir {
                 None => [raw[0] * sign, raw[1] * sign],
                 Some(p) => {
@@ -601,11 +749,10 @@ impl Pass<'_> {
                 }
             };
             let (mx, my) = (x + 0.5 * step * vdir[0], y + 0.5 * step * vdir[1]);
-            let ang2 = if 0.0 <= mx && mx < w && 0.0 <= my && my < h { self.angle(mx, my) } else { None };
-            let vdir2 = match ang2 {
+            let dir2 = if 0.0 <= mx && mx < w && 0.0 <= my && my < h { self.dir(mx, my) } else { None };
+            let vdir2 = match dir2 {
                 None => vdir,
-                Some(a2) => {
-                    let raw2 = [cos(a2), sin(a2)];
+                Some(raw2) => {
                     if accel::dot(&raw2, &vdir) >= 0.0 { raw2 } else { [-raw2[0], -raw2[1]] }
                 }
             };
@@ -707,11 +854,13 @@ pub fn streamlines(darkness: &[f64], h: usize, w: usize, band: (f64, f64), spaci
     if is_flow && o.field.is_empty() {
         return Vec::new();
     }
-    let cell = max(spacing_px / 2.0, 1.0);
+    // Python buckets at max(spacing_px / 2, 1); any bucketing answers the same (see Occupancy)
+    let cell = max(spacing_px * 0.7, 1.0);
     fn mk<'a>(norm: &'a [f64], field: Option<&'a [f64]>, w: usize, h: usize, lo: f64, hi: f64, spacing_px: f64,
               max_len_px: f64, fixed_angle: f64) -> Pass<'a> {
+        let trig = std::cell::RefCell::new(if field.is_some() { vec![[f64::NAN; 2]; w * h] } else { Vec::new() });
         Pass { norm: Grid { v: norm, w, h }, field: field.map(|v| Grid { v, w, h }), lo, hi, spacing_px, max_len_px,
-               fixed_angle }
+               fixed_angle, trig }
     }
     let pass = |field, fixed_angle| mk(&norm, field, w, h, lo, hi, spacing_px, max_len_px, fixed_angle);
     let mut occ = Occupancy::new(cell, w, h);
@@ -749,18 +898,29 @@ pub fn hand(lines: Vec<Line>, edge: &[bool], h: usize, w: usize, tight: f64, loo
     } else {
         None
     };
+    use rayon::prelude::*;
     let mut rng = Rng::from_int(seed as u128);
+    // one generator drives every line in order: draw first, then filter in parallel
+    let noise: Vec<Option<(Vec<f64>, Vec<f64>)>> = lines
+        .iter()
+        .map(|l| {
+            (l.len() >= 2).then(|| {
+                let zx: Vec<f64> = (0..l.len()).map(|_| rng.standard_normal()).collect();
+                let zy: Vec<f64> = (0..l.len()).map(|_| rng.standard_normal()).collect();
+                (zx, zy)
+            })
+        })
+        .collect();
     let peak_norm = |a: Vec<f64>| -> Vec<f64> {
         let m = a.iter().map(|v| v.abs()).fold(f64::NEG_INFINITY, f64::max);
         if m > 1e-9 { a.iter().map(|v| v / m).collect() } else { a }
     };
     lines
-        .into_iter()
-        .map(|line| {
+        .into_par_iter()
+        .zip(noise)
+        .map(|(line, noise)| {
             let n = line.len();
-            if n < 2 {
-                return line;
-            }
+            let Some((zx, zy)) = noise else { return line };
             let amp: Vec<f64> = match &dist {
                 Some(d) => line
                     .iter()
@@ -774,8 +934,6 @@ pub fn hand(lines: Vec<Line>, edge: &[bool], h: usize, w: usize, tight: f64, loo
                 None => vec![loose * wobble; n],
             };
             let sigma = max(n as f64 / 8.0, 2.0);
-            let zx: Vec<f64> = (0..n).map(|_| rng.standard_normal()).collect();
-            let zy: Vec<f64> = (0..n).map(|_| rng.standard_normal()).collect();
             let nx = peak_norm(gaussian_filter1d(&zx, sigma, Mode::Reflect));
             let ny = peak_norm(gaussian_filter1d(&zy, sigma, Mode::Reflect));
             (0..n).map(|i| (line[i].0 + nx[i] * amp[i], line[i].1 + ny[i] * amp[i])).collect()
@@ -998,6 +1156,7 @@ impl SourceModule for LineartHatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gesture::scipy::distance_transform_edt;
 
     #[test]
     fn np_mod_signs() {
@@ -1014,6 +1173,31 @@ mod tests {
         let t = thin_mask(&m, h, w);
         assert!(t.iter().filter(|&&b| b).count() >= 6);
         assert!(t.iter().filter(|&&b| b).count() < 12);
+    }
+
+    #[test]
+    fn gauss_fast_is_the_model() {
+        let mut rng = Rng::from_int(7);
+        for &(h, w) in &[(1usize, 1usize), (2, 3), (5, 40), (37, 23), (120, 97)] {
+            let a: Vec<f64> = (0..h * w).map(|_| rng.random() * 255.0).collect();
+            for &s in &[0.5, 1.5, 2.0, 3.2, 6.0, 8.0, 9.6, 12.8, 32.0] {
+                let f = gauss_fast(&a, h, w, s).unwrap();
+                let m = gaussian_filter2d(&a, h, w, s, Mode::Reflect);
+                assert!(f.iter().zip(&m).all(|(x, y)| x.to_bits() == y.to_bits()), "{h}x{w} sigma {s}");
+            }
+        }
+    }
+
+    #[test]
+    fn edt_par_is_the_model() {
+        let mut rng = Rng::from_int(3);
+        for &(h, w, p) in &[(1usize, 1usize, 0.5), (1, 9, 0.8), (9, 1, 0.8), (31, 47, 0.97), (64, 50, 0.5), (40, 40, 0.999)] {
+            let mut m: Vec<bool> = (0..h * w).map(|_| rng.random() < p).collect();
+            m[(h * w) / 2] = false;
+            let a = edt_par(&m, h, w);
+            let b = distance_transform_edt(&m, h, w);
+            assert!(a.iter().zip(&b).all(|(x, y)| x.to_bits() == y.to_bits()), "{h}x{w}");
+        }
     }
 
     #[test]

@@ -29,7 +29,7 @@ pub enum Mode {
 }
 
 /// `_gaussian_kernel1d(sigma, 0, radius)` reversed (what `correlate1d` receives) and the radius.
-fn kernel(sigma: f64, truncate: f64) -> (Vec<f64>, usize) {
+pub(crate) fn kernel(sigma: f64, truncate: f64) -> (Vec<f64>, usize) {
     let lw = (truncate * sigma + 0.5) as i64;
     let lw = lw.max(0) as usize;
     let s2 = sigma * sigma;
@@ -205,7 +205,7 @@ pub fn binary_dilation_cross(m: &[bool], h: usize, w: usize, iterations: usize) 
 }
 
 /// One squared-distance pass of Felzenszwalb-Huttenlocher over f (exact i64; `INF` = no site).
-fn edt_1d(f: &[i64], out: &mut [i64]) {
+pub(crate) fn edt_1d(f: &[i64], out: &mut [i64]) {
     const INF: i64 = i64::MAX / 4;
     let n = f.len();
     let mut v = vec![0usize; n];
