@@ -31,6 +31,7 @@ pub mod kitmods;
 pub mod kitnext;
 pub mod kitnib;
 pub mod kitpen;
+pub mod kitplay;
 pub mod kitpoly;
 pub mod kitpros;
 pub mod kitrevisit;

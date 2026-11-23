@@ -33,7 +33,7 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 
 /// The modules this slice runs, by kind.
 const PORTED: &[(&str, &[&str])] = &[
-    ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus", "grid", "oehlen_found", "listen"]),
+    ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus", "grid", "oehlen_found", "listen", "found_play"]),
     ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance", "diagram", "river_zoom", "revisit_glyph", "oehlen_found_river", "machine", "accrue_walk"]),
     ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody", "measure_pair", "measure_shadow", "measure_next", "measure_next_rechain", "handover", "annotate"]),
     ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire", "revisit_nib", "oehlen_found_ink"]),
@@ -537,6 +537,9 @@ pub struct Meta {
     /// meta "ink" (a Flexoki pen name) and "pen" (mm), as oehlen_found writes them
     pub ink: Option<&'static str>,
     pub pen: Option<f64>,
+    /// meta "text" (found_play: a found piece short enough to be lettering) and "line" (its made line)
+    pub text: bool,
+    pub line: Option<usize>,
 }
 
 /// `core.DEFAULT_CHANNELS`.
@@ -911,6 +914,7 @@ pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, St
         "grid" => grid(&actx, &parts, arr)?,
         "oehlen_found" => super::kitfound::oehlen_found(&actx, &parts, arr)?,
         "listen" => super::kitlisten::listen(&actx, &parts, arr)?,
+        "found_play" => super::kitplay::found_play(&actx, &parts, arr)?.0,
         other => return Err(format!("kit arranger {other:?} is not ported")),
     };
     let mut inks = Vec::new();

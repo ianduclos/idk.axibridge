@@ -1114,6 +1114,26 @@ def slice6_cases(quick: bool) -> list[tuple[str, dict]]:
             st = single({"id": "accrue_walk", "hand": "river_belt", **kw})
             st["recipe"]["seed"] = seed
             add(f"fork: accrue_walk {kw} seed {seed}", st)
+    river = {"id": "oehlen_found_river", "tile": "SB19", "rank": 0, "start": 0.3, "span_w": 1300, "angle": 0.0, "stems": "grwl_far_sb19"}
+    hands = ["dance_thrusting", "river_bend", "hokusai", "mime_mantis", "fly_fru", "trail_miner"]
+    def fp(found_parts, n_hands, seed, **arr):
+        parts = [{"voice": v} for v in found_parts] + [{"voice": {"id": "hand", "hand": hands[k % 6], "length": 2.5, "joins": "smooth"}}
+                                                       for k in range(n_hands)]
+        a = {"id": "found_play", "found": len(found_parts), "lines": n_hands, **arr}
+        return fork("found_ground", lambda r: r.update(arranger=a, parts=parts, seed=seed))
+    machine = {"id": "machine", "grammar": "stair", "hand": "matisse", "length": 3.0}
+    for seed in (1, 7, 15002, 99):
+        add(f"fork: found_play river + 3 hands seed {seed}", fp([river], 3, seed))
+        add(f"fork: found_play river + machine + 5 hands seed {seed}", fp([river, machine], 5, seed, found_boxes=[0.45, 0.5, 0.8, 0.3, 4.0, 0.5, 0.6, 0.5, 0.3, -10.0],
+                                                                            made_boxes=[0.5, 0.5, 0.4, 0.4, 0.3, 0.4, 0.3, 0.3], cover_after=2, answers=3))
+    for kw in ({"rules": "R1,R2,R3"}, {"rules": "R4,R5", "cover_after": 0}, {"breaks": False}, {"catches": 0}, {"answers": 0},
+               {"answer_p": 1.0, "call_reach": 300.0}, {"answer_p": 0.0}, {"cover_after": -1}, {"cover_after": 5, "made_share": 0.0},
+               {"cover_edge": "none", "cover_after": 1}, {"ride": 60.0, "catches": 12, "immune_mm": 0.0}, {"capture": 20.0, "align": 0.2},
+               {"motif_len": 150.0, "lead": 0.0}, {"sigma": 0.0, "motif_scale": 4.0}, {"hand_amp": 30.0, "hand_scale": 1.5, "full_hand": 200.0},
+               {"step": 0.6}, {"listen_k": 2.0, "straight_k": 1.0}):
+        add(f"fork: found_play {kw}", fp([river], 4, 15002, **kw))
+    add("fork: found_play hands only", fp([], 4, 3))
+    add("fork: found_play machine only", fp([machine], 3, 3))
     add("fork: machine voice source_part 3", single({"id": "machine", "grammar": "stair", "hand": "meander69", "source_part": 3, "unit": 0.08}))
     add("raises: river_zoom rank 3 (not frozen)", rz(rank=3))
     add("raises: river_zoom tile SB18 (not frozen)", rz(tile="SB18"))

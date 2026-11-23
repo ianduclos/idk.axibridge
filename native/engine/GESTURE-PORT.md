@@ -1386,14 +1386,13 @@ Done and checked so far (each bit-identical):
 | `np.linalg.eigvalsh` = `dsyevd('N', 'L')` | `accel::eigvalsh2` | `--eigh` (now 12 values per case) 1,500 of 1,500 |
 | the `machine` voice | `kitmachine::machine` | 19 forks (every grammar x 3 hands, `source_part`) |
 | the `accrue_walk` voice and `free_opening` (its walk at the 3966 recipe) | `kitaccrue.rs` | 14 forks (habits, routes, recall off, exhaust, c_rate 0) |
+| the `found_play` arranger: rules R1 to R5 (entry with the edge stair or grown from a found end, exit motif / `become`, weight with the carry break, the torn cover on the densest passage, `_emit` with cut tags), contagion's walk (listening windows, rides, river and caught-hand infections in whole bends, the carrier), `river_grammar` with its 3-round calibration, `gen_meander` (`multivariate_normal`), `hand_gen`, calls answered and refused | `kitplay.rs` (registered as a kit arranger for its own checks) | 27 forks: 46 river and 72 hand infections, 13 answers, covers cutting made lines, both R2 exits, both R3 kinds |
 
 Measured, not yet used: `Generator.multivariate_normal(mean, cov)` (contagion's river bends) is
 `z @ (u * sqrt(s)).T + mean` with `u, s = svd(cov)` (numpy's full `dgesdd`), z two standard normals, the
 product plain (20,000 of 20,000; both fused forms miss).
 
-Next, in order: `found_play` with `rules` (entry, exit motif / become, R1 weight, R5 cover, `_emit`) and
-`contagion_walk` (river grammar with its calibration, `gen_meander`, `hand_gen`, the carrier and
-infections); then ccolour (`decide`, `pen_plan`, `act_core`, `act_counter`, `colour` with
+Next, in order: ccolour (`decide`, `pen_plan`, `act_core`, `act_counter`, `colour` with
 `nearest_other` in tree order, `_settle`, `_split`); then arch itself (`plan_arch`, `steer` / `tokens`,
 the danced traverse under `timing`, the swell intruder with its duet via `answer_mark`, the passer,
 `figures` / the flicker) and the `arch_ink` renderer.
