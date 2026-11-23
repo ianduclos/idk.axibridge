@@ -34,6 +34,7 @@ pub mod kitlisten;
 pub mod kitmachine;
 pub mod kitmeasure;
 pub mod kitmods;
+pub mod kitmorph;
 pub mod kitnext;
 pub mod kitnib;
 pub mod kitpen;

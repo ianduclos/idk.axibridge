@@ -290,7 +290,7 @@ def raise_cases(quick: bool) -> list[tuple[str, dict]]:
     ]
 
 
-def writer_scores(writer: str, seeds) -> list[tuple[str, dict]]:
+def writer_scores(writer: str, seeds, params: dict | None = None) -> list[tuple[str, dict]]:
     """Scores a writer composes (Python: writers stay behind the door), at these seeds."""
     from axibridge.sources._synthesis import engine as EN
     from axibridge.sources._synthesis import frozen_library as FL
@@ -298,12 +298,13 @@ def writer_scores(writer: str, seeds) -> list[tuple[str, dict]]:
     out = []
     for sd in seeds:
         try:
-            score = EN.compose(writer, lib=lib, frame=FRAME, seed=sd, params={})
+            score = EN.compose(writer, lib=lib, frame=FRAME, seed=sd, params=dict(params or {}))
         except Exception as e:  # noqa: BLE001 — a writer that raises is Python's (GESTURE-PORT.md (a))
             print(f"  note: writer {writer} seed {sd} raises in Python: {type(e).__name__}: {str(e)[:80]}")
             continue
         score.setdefault("label", writer)
-        out.append((f"writer {writer} seed {sd}", {"score": score}))
+        extra = "".join(f" {k}={v}" for k, v in (params or {}).items())
+        out.append((f"writer {writer} seed {sd}{extra}", {"score": score}))
     return out
 
 
@@ -375,8 +376,8 @@ def ccolour_cases(quick: bool) -> list[tuple[str, dict]]:
         out += ws
         # without catch (slice C, part 1): paste, answer, cover, cover_cut, steer, flicker and the pens
         for label, p in ws:
-            # (ccolour's writer also speaks the gmorph, passage and morph_handover voices: not ported yet)
-            tag = " [draw]" if w == "arch" else ""
+            # (slice C2: ccolour's writer's gmorph, passage and morph_handover voices draw in Rust too)
+            tag = " [draw]"
             out.append((f"{label} nocatch{tag}", {"score": _drop(p["score"], {"catch"})}))
     out += [(f"fixture {n}", {"score": fixture(n)}) for n in ("arch-15045", "ccolour-4545")]
     base = {"version": 2, "frame": FRAME, "seed": 4242, "label": "ccolour relations",
@@ -451,8 +452,72 @@ def ccolour_cases(quick: bool) -> list[tuple[str, dict]]:
     return out
 
 
+def _voice_score(seed: int, voice: dict, region=(10, 10, 230, 150), renderer=None, label="morph") -> dict:
+    layer = {"id": "V", "role": "made", "pen": "black", "region": list(region), "part": {"voice": voice}}
+    if renderer:
+        layer["part"]["renderer"] = renderer
+    return {"version": 2, "frame": FRAME, "seed": seed, "label": label, "layers": [layer], "relations": []}
+
+
+def morph_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice C2: the ccolour writer's voices on their own (gmorph, morph_handover, passage), every dial
+    forked. Each must draw in Rust."""
+    writer_g = {"sign": [0.0, 0.0, 0.35, -1.0, 0.5, 0.6, 0.8, 1.0, 1.0, -0.5],
+                "gain": [0.0, 1.0, 0.4, 2.2, 0.7, 0.8, 1.0, 2.6]}
+    gm = [("gmorph default", {}),
+          ("gmorph writer", {**writer_g}),
+          ("gmorph writer meander69", {**writer_g, "hand": "meander69"}),
+          ("gmorph span turn", {"span": [0.0, 0.1, 1.0, 0.9], "turn": [0.0, 0.9, 0.6, 0.2], "length": 6.0}),
+          ("gmorph corners sharp", {"corners": [0.0, 0.0, 0.5, 6.0], "sharp": [0.0, 0.0, 1.0, 1.0], "hand": "fly_open"}),
+          ("gmorph coil loops", {"sign": [0.0, -1.0], "turn": [0.0, 0.8], "loop_rad": 4.0, "hand": "hokusai"}),
+          ("gmorph zigzag corners", {"sign": [0.0, 1.0], "corners": [0.0, 3.0], "hand": "meander69", "knn": 8}),
+          ("gmorph pull r", {"pull": [0.0, 0.0, 1.0, 0.6], "r": [0.0, 0.0, 0.5, 2.0, 1.0, 1.0], "hold": 0.1,
+                             "focus": 0.05, "scale_mm": 60.0, "step": 0.5}),
+          ("gmorph one knot", {"gain": [0.5, 1.8], "span": [0.3, 0.2], "length": 3.0, "hand": "dance_staccato"}),
+          ]
+    out = []
+    for i, (label, kw) in enumerate(gm[:3] if quick else gm):
+        out.append((f"{label} [draw]", {"score": _voice_score(100 + i, {"id": "gmorph", **kw})}))
+    out.append(("gmorph nib [draw]", {"score": _voice_score(7, {"id": "gmorph", **writer_g}, renderer={"id": "nib"})}))
+    ho = [("handover default", {}),
+          ("handover writer river_belt", {"hands": ["river_belt", "fly_open"], "rows": 1}),
+          ("handover order windows", {"order": "corner,length", "windows": [0.1, 0.4, 0.5, 0.9], "ease": 3.0,
+                                      "hands": ["hokusai", "meander69"]}),
+          ("handover route rows", {"route": [0.1, 0.1, 0.9, 0.3, 0.2, 0.8, 0.9, 0.9], "ahead": 15.0, "band": 8.0,
+                                   "chunk": 4, "K": 6, "pull": 6.0, "clear": 2.0, "step": 0.5}),
+          ("handover rows 3", {"rows": 3, "R_mm": 60.0, "run": 8.0, "max_mm": 1500.0}),
+          ("handover tokens", {"mode": "tokens", "rows": 2}),
+          ("handover average", {"mode": "average", "rows": 2}),
+          ]
+    for i, (label, kw) in enumerate(ho[:2] if quick else ho):
+        out.append((f"{label} [draw]", {"score": _voice_score(200 + i, {"id": "morph_handover", **kw})}))
+    pa = [("passage writer", {"opening": "none", "rows": 1, "max_mm": 400.0}),
+          ("passage rows 2", {"opening": "none", "max_mm": 900.0}),
+          ("passage erratic many", {"opening": "none", "erratic": 0.9, "many": 0.9, "specimen": 0.0, "section_length": 6.0,
+                                    "max_mm": 700.0}),
+          ("passage specimen split", {"opening": "none", "specimen": 1.0, "many": 0.0, "erratic": 0.1, "asym": 0.0,
+                                      "max_mm": 700.0}),
+          ("passage malleable", {"opening": "none", "malleable": 1.0, "section_length": 10.0, "max_mm": 700.0}),
+          ("passage recall", {"opening": "none", "rows": 4, "recall": 30.0, "recall_gap": 40.0, "aware": 1.0,
+                              "band": 6.0, "max_mm": 1500.0}),
+          ("passage unaware small K", {"opening": "none", "aware": 0.0, "K": 3, "chunk": 2, "step": 0.6, "max_mm": 600.0}),
+          ("passage three hands", {"opening": "none", "hands": ["hokusai", "river_bend", "matisse"], "max_mm": 600.0}),
+          ]
+    for i, (label, kw) in enumerate(pa[:2] if quick else pa):
+        out.append((f"{label} [draw]", {"score": _voice_score(300 + i, {"id": "passage", **kw})}))
+    # catch with legend: the ccolour writer's dud colouring (every code in its fixed pen)
+    out += [(f"{lb} [draw]", p) for lb, p in writer_scores("ccolour", (1, 2, 5) if quick else (1, 2, 5, 77, 4545),
+                                                           {"colouring": "legend"})]
+    big = _voice_score(3, {"id": "passage", "max_mm": 500.0}, region=(5, 5, 290, 205))
+    big["frame"] = [300.0, 218.0]
+    out.append(("passage free opening [draw]", {"score": big}))
+    out.append(("passage free opening small box", {"score": _voice_score(4, {"id": "passage", "max_mm": 300.0})}))
+    return out
+
+
 GROUPS = {"fixtures": fixture_cases, "aware": aware_cases, "score": score_cases, "pins": pin_cases,
-          "sealed": sealed_cases, "raise": raise_cases, "listen": listen_cases, "ccolour": ccolour_cases}
+          "sealed": sealed_cases, "raise": raise_cases, "listen": listen_cases, "ccolour": ccolour_cases,
+          "morph": morph_cases}
 
 
 def all_cases(quick: bool, group: str | None) -> list[tuple[str, dict]]:

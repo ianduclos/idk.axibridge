@@ -59,7 +59,7 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 | 6, part 2c. arch (ccolour's composer, the found_play core with rules and contagion, the danced traverse, the swell intruder and its duet, limb-sign flicker, the passer, `arch_ink`); scipy's cKDTree order, `eigvalsh`, `multivariate_normal`, numpy's `convolve` end windows | **done**, bit-identical (109 cases; 9 raise in both, as Python) | `parity/gesture.py --slice6 --only arch`, `--kdtree` |
 | 6, part 2d. the sampler (with `poly_scatter`, `coil`, field `bands` / `radial`); river_zoom's relay mode (`hdist_zoom`, `lcorp_ink`) | **done**, bit-identical: all 31 built-in studies draw in Rust | `parity/gesture.py --slice6`, `--sampler` |
 | 7 to 10 | not started | see (e) |
-| 9. Synthesis play (branch native/rssyn): the executor, pins, the aware relations, `place`, listen's relations | **slices A and B done**, bit-identical (227 cases); ccolour / arch writers' relations next. See "Synthesis (slice 9)" at the end and RESULTS-rssyn.md | `parity/rssyn.py`, `parity/rssyn_gfast.py` |
+| 9. Synthesis play (branch native/rssyn): the executor, pins, every relation the listen / arch / ccolour writers write, the ccolour writer's voices (`gmorph`, `morph_handover`, `passage`) | **slices A, B, C, C2 done**, bit-identical; devices (slice D) next. See "Synthesis (slice 9)" at the end and RESULTS-rssyn.md | `parity/rssyn.py`, `parity/rssyn_gfast.py` |
 | fast mode (branch native/gspeed) | **the default since 2026-11-23** (Ian approved the contact sheets); `AXENGINE_GFAST=0` restores the exact path. Hairs on nib / union studies (p95 <= 0.11 mm), identical elsewhere; 3 to 10x on the slow studies. See `RESULTS-gspeed.md` | `parity/gspeed_check.py` (drift limits), `parity/gspeed_sheets.py` (sheets) |
 
 **Two paths since 2026-11-23.** Gesture Studies draw in the fast mode by default (`src/gesture/gfast.rs`,
@@ -1547,7 +1547,10 @@ fit, slice 5 part 3b) and nib inks, as in the studies they come from.
 
 ## Synthesis (slice 9, branch native/rssyn, 2026-11-23): handoff
 
-**State.** `src/gesture/synth.rs` plays a v2 score exactly as `SynthesisSource().generate(SynthesisParams(**p))`
+**State (slice C2 done, 2026-11-23).** Every listen, arch and ccolour writer score draws in Rust, bit-identical;
+devices (slice D) are next. Below, as before:
+
+`src/gesture/synth.rs` plays a v2 score exactly as `SynthesisSource().generate(SynthesisParams(**p))`
 does, with its preview styles and extra; `synrel.rs` and `synlisten.rs` hold the relations. Bit-identical on every
 case drawn (227; 31 raise in both), the fast mode pinned off. Results, speed, the fast mode and the app change:
 `RESULTS-rssyn.md`.
@@ -1557,7 +1560,7 @@ case drawn (227; 31 raise in both), the fast mode pinned off. Results, speed, th
 | A | `_synth.validate` / `run` / pins / `_keep_meta` / own-pen jobs, sealed composer layers (`kit::run_sheet`), `engine.layer_paths` / `clip_to_frame` / `played_summary`, `relations_base`, `relations_aware`, `relations_aware_more`, `modulators_place` | **done**, bit-identical |
 | B | `relations_listen` (all nine), on `kitlisten`'s helpers (made `pub(crate)`) | **done**, bit-identical, 20 listen-writer scores among the cases |
 | C | `relations_ccolour` (all thirteen, `synccolour.rs`), `catch`'s walk with the chart's plate regime (`kitplay.rs`), cKDTree's `query` tie order (`synrel::Grid`) | **done**, bit-identical: every arch writer score, the ccolour writer's voice-free ones |
-| C2 | the ccolour writer's voices `gmorph`, `morph_handover`, `passage` (Synthesis kit; `passage` is in the Gesture Studies kit too but no study reaches it); `voices_rivers` (no writer uses them); `catch` with `legend` | **next**: 12 of the ccolour writer's 17 seeds and ccolour-4545 answer "not ported" |
+| C2 | the ccolour writer's voices `gmorph`, `morph_handover`, `passage` (`kitmorph.rs`; identical in both kits, so in `kit::PORTED`), `Grammar.draw`'s `knn` / `weights` path (`handdrift::Grammar::draw_knn`), each library hand's training strokes (`Grammar::strokes`), `catch` with `legend` | **done**, bit-identical: every ccolour writer seed (17) and ccolour-4545 draw in Rust. `voices_rivers` (no writer uses them) still "not ported" |
 | D | devices (slice 7 of Gesture Studies, then the `mdoc_*` process documents), `relations_dig`, `mdoc_outcomes`, `complete_params` | not started |
 
 **How a fresh helper continues.**
@@ -1566,13 +1569,25 @@ case drawn (227; 31 raise in both), the fast mode pinned off. Results, speed, th
    for one of fixtures, aware, score, pins, sealed, raise, listen, ccolour; `-v` per case; `--only TEXT`). It must
    end `NO FAILURES`. A label holding `[draw]` must draw in Rust ("not ported" is a FAIL there): when a ccolour
    voice lands, give the ccolour writer's `nocatch` cases the tag too (`ccolour_cases`, `tag = ...`).
-2. Slice C2: `gmorph` first (5 seeds): `voices_gmorph.morph_tokens` calls `Grammar.draw(..., knn=, weights=)`,
-   whose `weights` branch (`grammar.py` around lines 800 and 820: an accept test per candidate, then a
-   re-weighted k-NN pick) `handdrift::Grammar::draw` does not have; add it there (shared by every hand: rerun
-   `parity/gesture.py --quick` after). Then `voices_handover.morph_handover` (its own token stream, `segments` /
-   `compose` / `average`), then `voices_passage.passage` (uses both and `voices_accrue`). Dispatch in
-   `kitmods::voice`, list them in `synth::PORTED_MODULES` (Synthesis-only) or `kit::PORTED`.
-3. Slice D as before (devices, `mdoc_*`, `relations_dig`, `complete_params`).
+   `--group morph` holds slice C2's cases (each voice with every dial forked, the legend colouring).
+2. Slice D: the devices. What a port needs, read while scoping (not started):
+   - **Framework**: `kit/_devices.py` `apply_devices` (placement over / under / margin / beside / stacked
+     beside, the frame growing, `DCtx.rng`, seed `recipe.seed + 1000 * (i + 1)`, every ink tagged
+     `layer: device`), the app side `_gesture_studies/devices.py` (`check_specs`, `grown_frame`, `apply` with
+     a note per device, `MAX_DEVICES` 13) and `_synthesis/devices.py` (adds the six `mdoc_*` to the catalogue),
+     `engine.layer_paths`' Measure group (`MEASURE`, first when every device sits under) and
+     `synthesis.measure_colour`, `show: measure`. Rust today answers "measuring devices" not ported in
+     `synth::generate_inner` and in the Gesture Studies route.
+   - **Order**: the six general devices first (`devices_measg1`: `scale_ruler`, `density_isoline` (scipy
+     `gaussian_filter` + `map_coordinates` + marching squares), `heading_rose`; `devices_measg2`: `arc_ticks`,
+     `survey_marks`, `misfit_grid` (through `eigh` / `svd`: rule 40, Accelerate)). They read sheet geometry only
+     and use `voices_machine_diagram.text` (ported in `kitmachine`).
+   - **Then the process devices** (`meas_*`, on `devices_meas_read.units` / who-spoke-each-line): they read
+     mark meta the Rust `Meta` does not carry yet (the ccolour plan's obj -> hand, the cimpro log, river_zoom's
+     stem, `u_km`, `dance_t`, `notes.score`), so `Meta` / the sheet meta must grow first. Then `mdoc_*`
+     (`mdoc_unheard` replays the score without relations), `relations_dig`, `mdoc_outcomes`, `complete_params`.
+3. Speed: `morph_handover` is only about 4x (its proposals regrow two hands' chains each time: the chain's
+   draw, a distance over the whole pool and numpy's introselect per token, shared by every hand voice).
 
 **Traps found.**
 
@@ -1604,6 +1619,21 @@ case drawn (227; 31 raise in both), the fast mode pinned off. Results, speed, th
    ones), so `catch`'s rule log is ported as outcome names only (`R3_fire`, `R2_break`, `R1_fire` per run after the
    first, ...); exit_motif now also returns its R2 event and the found part it plays (`motif_from`, which `carry`
    reads for code 5).
+
+10. (slice C2) `Grammar.draw(weights=)`: a followed record (p_follow) is accepted by one more `random() <
+   weight`, and when every neighbour weighs under 0.2 the k-NN pool is widened ONCE to 4k (a second
+   argpartition of the full distances) before the weighted `choice`. `gmorph` passes the weights callback on
+   every draw, even with no dial set (all weights 1): the choice still goes through `choice(k, p=)`, not
+   `integers(k)`, so it draws differently from the plain chain.
+11. (slice C2) `hand_tables` and `character_distances` read `Grammar.strokes` (the training strokes as token
+   lists): library hands now keep them (`_strokes` verbatim, else the even-sid records grouped by stroke).
+12. (slice C2) passage's route goes box -> fractions -> `_dense` (fractions * w + x0 again): not an identity in
+   floating point, reproduced as written; its `chunk_start` is `(arc_done + L) - L`, not the old `arc_done`.
+13. (slice C2) the channels `src_corner`, `src_bend`, `src_turn`, `src_length`, `stage`, `section`, `n_sources`
+   (and `thread`, voices_rivers) are "nearest" (`kitnib::interp_channel`); every kit registers them at import.
+14. (slice C2) handover / passage query cKDTree for an INDEX twice (`near.query(pos)`, the recall's
+   `memory.query`): `kitmorph::Nearest` scans exactly and, only on an exact distance tie, builds the tree's
+   `indices` order (trap 7's rule).
 
 **Not reproduced, recorded.** cKDTree's k = 1 index on an exact tie between DISTINCT points in different leaves
 (taken by tree rank, trap 7); never seen.

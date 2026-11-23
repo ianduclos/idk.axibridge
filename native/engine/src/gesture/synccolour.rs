@@ -222,6 +222,20 @@ fn piece(m: &M, s: &[f64], a: f64, b: f64, meta: Option<&Map<String, Value>>) ->
     Arc::new(with_meta(remap(m, &sn), &kv))
 }
 
+/// `arrangers_ccolour.LEGEND`: the round-13 diagnostic map's pen per code.
+fn legend_pen(c: i64) -> &'static str {
+    match c {
+        1 => "orange",
+        5 => "green",
+        6 => "cyan",
+        7 => "blue",
+        8 => "red",
+        9 => "purple",
+        10 => "magenta",
+        _ => "black",
+    }
+}
+
 /// `_apply_spans(m, spans)`: m split at arc-length spans, the spans' pieces taking their meta.
 fn apply_spans(m: &M, spans: &[(f64, f64, Map<String, Value>)]) -> Vec<M> {
     if spans.is_empty() {
@@ -1285,9 +1299,7 @@ fn catch(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
     if dst.is_empty() {
         return Ok(RelOut::default());
     }
-    if bp(p, "legend") {
-        return Err(format!("{}catch legend (the round-13 diagnostic map)", super::synth::NOT_PORTED));
-    }
+    let legend = bp(p, "legend");
     let a = found_play_defaults()?;
     let f = |k: &str| a[k].as_f64().unwrap();
     let step = f("step");
@@ -1550,7 +1562,26 @@ fn catch(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
         if v {
             kv.push(("own_pen", Some(json!({"colour": colour, "renderer": {"id": "wire", "pen": bold_pen}}))));
         }
-        out.push(Arc::new(with_meta(mk, &kv)));
+        let mk: M = Arc::new(with_meta(mk, &kv));
+        if legend {
+            // every code in its fixed pen (`LEGEND`), the run split where the pen changes
+            let col: Vec<&str> = tags[a0..e].iter().map(|&c| legend_pen(c as i64)).collect();
+            let mut cuts = vec![0usize];
+            cuts.extend((1..col.len()).filter(|&i| col[i] != col[i - 1]));
+            cuts.push(col.len());
+            let s = arclength(&mk.points);
+            let own = sget(&mk, "own_pen").and_then(Value::as_object).cloned().unwrap_or_default();
+            let spans: Vec<(f64, f64, Map<String, Value>)> = cuts.windows(2).map(|w| {
+                let mut o = own.clone();
+                o.insert("colour".into(), Value::from(col[w[0]]));
+                let mut md = Map::new();
+                md.insert("own_pen".into(), Value::Object(o));
+                (s[w[0]], s[w[1].min(s.len() - 1)], md)
+            }).collect();
+            out.extend(apply_spans(&mk, &spans));
+        } else {
+            out.push(mk);
+        }
     }
     out.extend(dst[1..].iter().cloned());
     Ok(RelOut { dst: Some(out), src: None, events })

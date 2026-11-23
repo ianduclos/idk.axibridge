@@ -34,7 +34,7 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 /// The modules this slice runs, by kind.
 const PORTED: &[(&str, &[&str])] = &[
     ("arranger", &["single", "poly_scatter", "poly_converse", "poly_page", "dev_chorus", "grid", "oehlen_found", "listen", "found_play", "arch"]),
-    ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance", "diagram", "river_zoom", "revisit_glyph", "oehlen_found_river", "machine", "accrue_walk", "hdist_zoom"]),
+    ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance", "diagram", "river_zoom", "revisit_glyph", "oehlen_found_river", "machine", "accrue_walk", "hdist_zoom", "gmorph", "morph_handover", "passage"]),
     ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody", "measure_pair", "measure_shadow", "measure_next", "measure_next_rechain", "handover", "annotate"]),
     ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire", "revisit_nib", "oehlen_found_ink", "arch_ink", "lcorp_ink", "coil"]),
 ];

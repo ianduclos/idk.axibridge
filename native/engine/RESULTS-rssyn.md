@@ -1,5 +1,11 @@
 # Synthesis's player in Rust: results (branch `native/rssyn`, 2026-11-23)
 
+**State (slice C2, 2026-11-23).** The ccolour writer's own voices, `gmorph`, `morph_handover` and `passage`
+(`src/gesture/kitmorph.rs`), and `catch` with `legend` now run in Rust, **bit-identical**: every score the listen,
+arch and ccolour writers compose draws in Rust. Full run: **299 identical, 32 raise in both, 1 not ported (the
+`listen-devices` fixture: devices), 0 FAIL of 332** (Python 487 s, Rust 114 s; median 7x). What is left is slice D,
+the measuring devices. Earlier states:
+
 **State (slice C, 2026-11-23).** The score executor, the relations of the **listen**, **arch** and **ccolour**
 writers (every relation in `relations_ccolour` and `catch`'s walk with the chart's plate regime) run in Rust,
 **bit-identical** to Python on every case drawn. Every **arch** writer score draws in Rust; a **ccolour** writer score
@@ -34,7 +40,12 @@ Code: `src/gesture/synth.rs` (the executor and the app side), `synrel.rs` (relat
 | `relations_ccolour` (slice C): `paste` (clip / whole / keep), `answer` (call, and stress: the chorus), `cover`, `cover_cut`, `carry`, `ride`, `reverse`, `contain`, `spill`, `touch`, `steer` (one source, the zone passer with its pen, a tempo), `flicker` | `synccolour` | yes | none | 7x |
 | `relations_ccolour.catch`: found_play's entry (R3), contagion walk (river, chart plate: ruled runs, ticks, the linger; earlier lines' hands), `chart_grammar`, `chart_needles`, exit motif (R2), R1 weight and its breaks | `synccolour::catch` on `kitplay` (the walk opened `pub(crate)`, the plate regime added) | yes | none | (writer scores 3 to 8x) |
 | the arch writer's scores (17 seeds) and the ccolour writer's that speak no ccolour-only voice (5 of 17) | all of the above | yes, 22 of 22 | none | 2 to 14x |
-| `voices_gmorph.gmorph`, `voices_passage.passage`, `voices_handover.morph_handover` (the ccolour writer's other 12 seeds), `voices_rivers` (river_loops, river_braid: no writer uses them), `catch` with `legend`, `relations_dig`, `relations_mdoc`, measuring devices, `complete_params` | not ported: "not ported", the door draws | | | |
+| `voices_gmorph` (slice C2): `morph_tokens` (every dial: span, turn, corners, sharp, sign with coils that let go, on `Grammar.draw`'s `knn` / `weights` path), `integrate` (gain, pull, hold), the `r` channel | `kitmorph::gmorph`, `handdrift::Grammar::draw_knn` | yes, 10 of 10 | none | 15x (3 to 61x) |
+| `voices_handover.morph_handover` (slice C2): streams, `compose`, the staggered sticky switches, modes features / tokens / average, route-steered proposals (crowding, stray, the route target) | `kitmorph::morph_handover` | yes, 7 of 7 | none | 4x (the chain's draw is most of it) |
+| `voices_passage.passage` (slice C2): character distances, the stream banks (morphed sections through `morph_tokens`), every section kind (hold, glide, jolt, split, many, recall), boundary search, rejected proposals, recall of old paper, the free opening | `kitmorph::passage` | yes, 9 of 9, 1 raises in both | none | 7x (3.4 to 10x) |
+| `catch` with `legend` (the round-13 map: every code in its fixed pen) | `synccolour::catch` | yes, 5 of 5 writer scores | none | 3 to 8x |
+| the ccolour writer's scores (all 17 seeds, with and without `catch`) and ccolour-4545 | all of the above | yes | none | 2 to 14x |
+| `voices_rivers` (river_loops, river_braid: no writer uses them), `relations_dig`, `relations_mdoc`, measuring devices, `complete_params` | not ported: "not ported", the door draws | | | |
 
 ## Checks run (this Mac, shared and loaded)
 
@@ -49,6 +60,10 @@ Code: `src/gesture/synth.rs` (the executor and the app side), `synrel.rs` (relat
 | 7 | `--group raise` | 30 of 30 raise in both |
 | 7a | `parity/rssyn.py` (every group, after slice C) | **242 identical, 31 raise in both, 27 not ported, 0 FAIL** of 300 (Python 444 s, Rust 107 s; median 8x). `gesture.py --quick` after the shared kitplay / kitarch / synrel edits: all identical |
 | 7b | `--group ccolour` (slice C) | **67 identical, 25 not ported, 0 FAIL** of 92: the arch writer at 17 seeds (2 raise in Python's writer and are skipped) and the ccolour writer's 5 voice-free seeds, each also with `catch` dropped, the two fixtures, and one case per relation with its params forked (paste three modes, answer call / refuse / box / carry of the call, answer by stress in space and time, touch, contain, spill, cover with and without its break, steer plain / timed / zoned, flicker). Every targeted case fires its relation (checked on Python's played log). The 25 not ported are the ccolour writer's gmorph / passage / morph_handover seeds. The plate branch runs: seeds 2, 3, 5 and 99999 carry the chart 4 to 20 times (17 to 61 ruled runs, 10 to 158 ticks) |
+| 7c | `parity/rssyn.py --group morph` (slice C2) | **31 identical, 1 raises in both, 0 FAIL** of 32: gmorph nine ways (each dial, coil loops, zigzag corners, one knot, pull with `r`, a nib renderer), morph_handover seven (order and windows, a route, rows 3, modes tokens / average), passage nine (writer settings, rows 2, erratic and many, specimen splits, malleable dials, recall, aware 0 with small K, three hands, the free opening in a 300 x 218 frame; too small a box raises in both), and the ccolour writer's `colouring: legend` at five seeds. Checked on Python's side that every passage section kind, 13 recalls, morph batches, rejected proposals and the no-in-box stop occur |
+| 7d | `--group ccolour` (after C2) | **92 of 92 identical**: every ccolour writer seed with and without catch, ccolour-4545 |
+| 7e | `parity/rssyn.py` (every group, after C2) | **299 identical, 32 raise in both, 1 not ported (listen-devices), 0 FAIL** of 332 |
+| 7f | `parity/gesture.py --quick` (after the shared `Grammar.draw` change) | rng 51 / 51, 13 identical, 1 raise in both, 1 not ported (expected), 0 FAIL |
 | 8 | `cargo test --lib synthesis_members` (native/document) | passes: a member draws in Rust, `show: all` and devices go to the door |
 | 9 | `parity/rssyn_gfast.py --sheets` | 144 of 174 identical with the fast mode on, 30 sealed-study cases moved (see below), 16 sheets |
 | 10 | `cargo test --release --lib` (engine) | 115 passed, 0 failed, 1 ignored |
@@ -105,10 +120,8 @@ Synthesis drawing is Python's bit for bit.
 
 ## Not done
 
-1. The ccolour writer's own voices: `gmorph` (needs the shared `Grammar.draw`'s `weights` / `knn` path in
-   `handdrift.rs`, which the drift never passes), `morph_handover` and `passage` (built on both and on
-   `voices_accrue`). About 1,200 Python lines. ccolour-4545 and 12 of the writer's 17 seeds go to the door until
-   then. The Synthesis-only river voices (`river_loops`, `river_braid`) are reached by no writer.
+1. (done in C2: the ccolour writer's voices and `legend`.) The Synthesis-only river voices (`river_loops`,
+   `river_braid`) are reached by no writer.
 2. Measuring devices (Gesture Studies slice 7, not ported anywhere) and the round-16 process documents (`mdoc_*`).
 3. `relations_dig`, `mdoc_outcomes`: no writer uses them.
 4. `complete_params` (Keep) and the executor's per-layer cache (Rust plays the whole score each time; fast enough).

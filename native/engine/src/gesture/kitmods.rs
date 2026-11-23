@@ -211,6 +211,9 @@ pub fn voice(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
         "revisit_glyph" => super::kitrevisit::revisit_glyph(ctx, v),
         "oehlen_found_river" => super::kitfound::oehlen_found_river(ctx, v),
         "trail_brood" => trail_brood(ctx, v),
+        "gmorph" => super::kitmorph::gmorph(ctx, v),
+        "morph_handover" => super::kitmorph::morph_handover(ctx, v),
+        "passage" => super::kitmorph::passage(ctx, v),
         other => Err(format!("kit voice {other:?} is not ported")),
     }
 }
