@@ -129,7 +129,8 @@ fn default_study() -> Result<Value, String> {
 }
 
 /// The layer's placement frame (`placement_frame(params)`, which `set_view` refits), when Rust knows it: Hand Drift's
-/// own width and height, the magnetic field's (when the engine draws it: `AXENGINE_RSMAG`), or the frame of a study
+/// own width and height, the magnetic field's and Second Reading's (when the engine draws them: `AXENGINE_RSMAG`,
+/// `AXENGINE_RS2R`), or the frame of a study
 /// the engine draws. `None`: ask the door.
 pub fn placement_frame(module: &str, params: &Value) -> Option<(f64, f64)> {
     match module {
@@ -137,6 +138,12 @@ pub fn placement_frame(module: &str, params: &Value) -> Option<(f64, f64)> {
         "magnetic_field" if crate::catalog::source_ported(module) => {
             let f = |k: &str, d: f64| params.get(k).map_or(Some(d), |v| axibridge_engine::params::coerce_float(k, v).ok());
             Some((f("width", 240.0)?, f("height", 170.0)?))
+        }
+        // `SecondReading.placement_frame`: `float(params.get("width", 280))`, the height likewise (198), when the engine
+        // draws it (`AXENGINE_RS2R`)
+        "second_reading" if crate::catalog::source_ported(module) => {
+            let f = |k: &str, d: f64| params.get(k).map_or(Some(d), |v| axibridge_engine::params::coerce_float(k, v).ok());
+            Some((f("width", 280.0)?, f("height", 198.0)?))
         }
         "hand_drift" => {
             let f = |k: &str, d: f64| params.get(k).map_or(Some(d), Value::as_f64);
@@ -281,6 +288,16 @@ mod tests {
         }
         assert!(matches!(draw("hand_drift", &json!({"hand_1": "fly_fru"})), Route::Door(_)));
         assert!(matches!(draw("hand_drift", &json!({"seed": -1})), Route::Door(_)));
+    }
+
+    /// Second Reading's frame is its own width and height (Python's `placement_frame`), while the engine draws it.
+    #[test]
+    fn second_reading_frame_is_its_sheet() {
+        if !crate::catalog::source_ported("second_reading") {
+            return; // AXENGINE_RS2R=0: the door answers
+        }
+        assert_eq!(placement_frame("second_reading", &serde_json::json!({})), Some((280.0, 198.0)));
+        assert_eq!(placement_frame("second_reading", &serde_json::json!({"width": 120, "height": "90"})), Some((120.0, 90.0)));
     }
 
     #[test]

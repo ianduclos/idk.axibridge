@@ -46,6 +46,7 @@ pub mod noise;
 pub mod params;
 pub mod project;
 pub mod pyfloat;
+pub mod blake2b;
 pub mod pyrandom;
 pub mod registry;
 pub mod sha256;

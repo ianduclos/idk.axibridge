@@ -28,7 +28,8 @@ pub struct Drawing {
     pub inks: Option<Arc<Vec<Color32>>>,
     /// The source's preview report beside its drawing (Gesture Studies' devices, Synthesis' layers and relations).
     pub extra: Option<Value>,
-    /// The process step's report for a time-axis generator (`turn`, `telemetry`, `metadata`), where Python has one.
+    /// The process step's report for a time-axis generator (`turn`, `telemetry`, `trace`, its metadata): the engine's
+    /// (`registry::process_report`) when Rust draws it, else the door's `extra.process`.
     pub process: Option<Value>,
     /// How many layers the source's document has (a voices study has one per voice).
     pub layers: usize,
@@ -96,7 +97,11 @@ pub fn generate(module: &str, params: &Value) -> Result<Drawing, String> {
         let paths: Vec<&axibridge_engine::Path> = doc.layers.iter().flat_map(|l| l.paths.iter()).collect();
         let inks = layer_inks(&doc);
         let place = placement(module, params, doc.width, doc.height);
-        return Ok(finish(&paths, inks, place, None, None, doc.layers.len(), "rust"));
+        // A time-axis source's step report (Homeostat, Second Reading: the "This step" lines and the trace chart), as the
+        // door's `extra.process`. When a switch turns a port off (`AXENGINE_RSHOMEO=0`, `AXENGINE_RS2R=0`) the source is
+        // not ported, so the door draws it and reports it below.
+        let process = axibridge_engine::registry::process_report(module, params).and_then(Result::ok);
+        return Ok(finish(&paths, inks, place, None, process, doc.layers.len(), "rust"));
     }
     // The images the params name go with the request (an image generator's try; `asset_ops::door_files`), and the files
     // the bench holds for its previews (a Mosca recording: `hold_asset`).
@@ -171,7 +176,23 @@ mod tests {
         let d = generate("polygon", &params).expect("polygon draws");
         assert_eq!(d.engine, "rust");
         assert_eq!(engine_of("polygon"), "rust");
-        assert_eq!(engine_of("homeostat"), "python");
+        assert_eq!(engine_of("venation"), "python");
         assert!(!d.strokes.is_empty());
+        assert!(d.process.is_none(), "polygon has no time axis");
+    }
+
+    /// Homeostat and Second Reading draw in Rust and carry their step report (the bench's trace) with the drawing.
+    #[test]
+    fn a_ported_process_reports_its_step() {
+        let d = generate("homeostat", &serde_json::json!({"steps": 40})).expect("homeostat draws");
+        assert_eq!(d.engine, "rust");
+        let p = d.process.expect("homeostat's report");
+        assert_eq!(p["turn"], 40);
+        assert!(p["trace"].as_object().is_some_and(|t| t.values().all(|v| v.as_array().map_or(false, |a| a.len() == 41))));
+        let d = generate("second_reading", &serde_json::json!({"turns": 5})).expect("second_reading draws");
+        assert_eq!(d.engine, "rust");
+        let p = d.process.expect("second_reading's report");
+        assert_eq!(p["turn"], 5);
+        assert!(p["action"].is_string() && p["trace"]["passages"].as_array().is_some_and(|a| a.len() == 6));
     }
 }

@@ -3289,6 +3289,18 @@ def step_gesture_rust(run):
 GENERIC_READY = re.compile(r"^(\w+ [\d.]+ · )?seed \d+ · [\d.]+ m ink · \d+ strokes · \d+ ms · (Rust|Python)$")
 
 
+def sr_report(run, turn):
+    """Second Reading's step report, drawn in Rust (AXENGINE_RS2R=0 is the door's): the turn shown, its action, and a
+    trace from the opening to it (the bench's "This step" lines and trace chart read it). Returns the report."""
+    wb = workbench(run)
+    p = wb.get("process") or {}
+    check(wb.get("drawn_by") == "rust" and wb.get("engine") == "rust", f"Second Reading not drawn in Rust: {wb.get('drawn_by')}, {wb.get('engine')}")
+    check(p.get("turn") == turn and isinstance(p.get("action"), str) and p.get("trace")
+          and all(isinstance(v, list) and len(v) == turn + 1 for v in p["trace"].values()),
+          f"Second Reading's step report at turn {turn}: {str(p)[:300]}")
+    return p
+
+
 def generic_ready(run, what, timeout=60.0, other=None):
     """Waits for the generic bench to show a finished drawing (not `other`); returns the status line."""
     return run.settled(lambda s: GENERIC_READY.match(s["status"]) and s["status"] != other and not (s.get("workbench") or {}).get("waiting"),
@@ -3312,8 +3324,8 @@ def stage_button(run, words):
 def step_benches_every_generator(run):
     """The generic bench on a Rust generator (Flow field): opened from New Layer's Open in Bench, a dial edits the try in
     place, Surprise makes a new try with a new seed, Keep keeps exactly what is shown (one step), Cmd+B reopens the kept
-    layer, undone. A time axis through the door (Homeostat): the transport steps back, plays and pauses, the step's
-    process report shows, Keep keeps the step shown, undone. Synthesis: the catalogue and the default score through
+    layer, undone. A time axis in Rust (Homeostat): the transport steps back, plays and pauses, the step's process
+    report (the engine's, not the door's) shows with its trace chart, Keep keeps the step shown, undone. Synthesis: the catalogue and the default score through
     Python, Seed + draws another sheet, a layer locked through Python, Keep as group (one step), reopened from a member,
     Seed +, Replace group swaps the members in place (same group, one step), undone twice."""
     before = len(run.engine.project()["layers"])
@@ -3358,15 +3370,20 @@ def step_benches_every_generator(run):
     run.call("app.command", {"id": "edit.undo"})
     wait("the generic keep undone", lambda: len(run.engine.project()["layers"]) == before)
     one_step(run, rev, "the undo")
-    # -- a time axis through the door: Homeostat
+    # -- a time axis in Rust: Homeostat (its step report and trace from the engine; AXENGINE_RSHOMEO=0 is the door's)
     run.call("app.command", {"id": "axibridge.open_bench", "params": {"module": "homeostat"}})
-    h0 = generic_ready(run, "Homeostat through Python", timeout=120)
+    h0 = generic_ready(run, "Homeostat in Rust", timeout=120)
     wb = workbench(run)
-    check(wb.get("engine") == "python" and (wb.get("axis") or {}).get("key") == "steps" and wb.get("step") == 300, f"the Homeostat bench: {wb}")
-    check(bench_texts(run.inspect(), "This step"), "the step's process report is not shown")
+    check(wb.get("engine") == "rust" and wb.get("drawn_by") == "rust" and (wb.get("axis") or {}).get("key") == "steps" and wb.get("step") == 300, f"the Homeostat bench: {wb}")
+    hp = wb.get("process") or {}
+    check(hp.get("turn") == 300 and hp.get("trace") and all(isinstance(v, list) and len(v) == 301 for v in hp["trace"].values()),
+          f"Homeostat's step report from the engine: {str(hp)[:300]}")
+    check(bench_texts(run.inspect(), "This step") and bench_texts(run.inspect(), "Trace"), "the step's process report or its trace chart is not shown")
     run.shot("bench-homeostat-open")
     stage_button(run, "Step −")
     h1 = run.settled(lambda s: (s.get("workbench") or {}).get("step") == 299 and GENERIC_READY.match(s["status"]) and not s["workbench"]["waiting"], "step 299", 60)["status"]
+    hp = workbench(run).get("process") or {}
+    check(hp.get("turn") == 299 and all(len(v) == 300 for v in (hp.get("trace") or {"-": []}).values()), f"the report did not follow Step −: {str(hp)[:200]}")
     stage_button(run, "Step −")
     run.settled(lambda s: (s.get("workbench") or {}).get("step") == 298 and not s["workbench"]["waiting"], "step 298", 60)
     # Play runs on by itself from the step shown (300 of 0 to 1200); Pause stops it where it is.
@@ -3462,7 +3479,7 @@ def step_benches_every_generator(run):
         run.call("app.command", {"id": "edit.undo"})
     wait("the synthesis keeps undone", lambda: len(run.engine.project().get("groups", [])) == groups and len(run.engine.project()["layers"]) == before, timeout=20)
     return (f"generic Flow field (Rust): {f0} -> wavelength {w0} -> {w1} in place -> Surprise {f2}, kept (one step), reopened, undone; "
-            f"Homeostat (Python): {h0} -> Step − {h1} -> play/pause at step {step_kept}, kept at it, undone; "
+            f"Homeostat (Rust, its step report and trace): {h0} -> Step − {h1} -> play/pause at step {step_kept}, kept at it, undone; "
             f"Magnetic field: {m0[:40]}… magnet dragged ({x0}, {y0}) -> ({moved['magnetic']['magnets'][0]['x']}, {moved['magnetic']['magnets'][0]['y']}), 4 corners stored, Mix X {mx0} -> {mx1} blended, kept (one step), undone; "
             f"Synthesis: pending at once ({pend['status'][:50]}), {s0} -> Seed + {s1}, {layer0} locked, kept as a group of {len(members)}, "
             f"reopened from a member, replaced in place (one step), undone")
@@ -4440,6 +4457,7 @@ def step_benches_more(run):
     run.call("app.command", {"id": "axibridge.open_bench", "params": {"module": "second_reading"}})
     sr_ready = lambda s, turn: ((s.get("workbench") or {}).get("instrument") or {}).get("turn") == turn and not s["workbench"]["waiting"] and " · seed " in s["status"]  # noqa: E731
     run.settled(lambda s: sr_ready(s, 12), "Second Reading drawn at turn 12", 120)
+    sr_report(run, 12)
     run.shot("bench-second-reading-open")
     bench_dial(run, "Reach", 60)
     inst = run.settled(lambda s: s["workbench"]["instrument"]["staged"], "a staged control change")["workbench"]["instrument"]
@@ -4447,17 +4465,20 @@ def step_benches_more(run):
     bench_click(run, "Continue")
     inst = run.settled(lambda s: sr_ready(s, 13), "turn 13", 120)["workbench"]["instrument"]
     check(inst["branches"][0]["events"] == [{"kind": "controls", "turn": 13}] and not inst["staged"], f"Continue: {inst}")
+    sr_report(run, 13)
     bench_click(run, "Your turn")
     inst = run.settled(lambda s: s["workbench"]["instrument"]["armed"] and s["workbench"]["instrument"]["paper"], "the paper armed")["workbench"]["instrument"]
     x0, y0, x1, y1 = inst["paper"]
     run.drag(x0 + (x1 - x0) * 0.3, y0 + (y1 - y0) * 0.4, x0 + (x1 - x0) * 0.6, y0 + (y1 - y0) * 0.55, steps=14)
     inst = run.settled(lambda s: sr_ready(s, 14), "the stroke drawn at turn 14", 120)["workbench"]["instrument"]
     check({"kind": "stroke", "turn": 14} in inst["branches"][0]["events"] and inst["points"] >= 5 and len(inst["branches"]) == 1, f"the stroke: {inst}")
+    check(sr_report(run, 14).get("action") == "human", "the stroke's turn is not reported as the human's")
     run.shot("bench-second-reading-stroke")
     bench_click(run, "Try another")
     inst = run.settled(lambda s: sr_ready(s, 15), "another continuation at turn 15", 120)["workbench"]["instrument"]
     check(len(inst["branches"]) == 2 and {"kind": "branch", "turn": 15} in inst["branches"][1]["events"] and inst["branches"][0]["turn"] == 14, f"Try another: {inst}")
     check(workbench(run)["tries"] == 2, f"Try another made no new try: {workbench(run)['tries']}")
+    sr_report(run, 15)
     run.shot("bench-second-reading-branch")
     rev = run.engine.rev()
     bench_click(run, "Keep as layer")
@@ -4472,7 +4493,7 @@ def step_benches_more(run):
     one_step(run, rev, "the undo")
     run.call("doc.new", {"recovery_action": "discard"})
     return (f"progress `{seen['line']}`; Mosca: 3 recordings, kept at {stop_at:.3f} with its recording stored, reopened; "
-            f"Second Reading: controls at 13, a stroke at 14, a branch at 15, kept, undone")
+            f"Second Reading (Rust, its step report at every turn): controls at 13, a stroke at 14, a branch at 15, kept, undone")
 
 
 # -- motion (timeline.rs, motion.rs, tween_ops.rs; native/app/RESULTS-motion.md): manual tweens, keys dragged, the

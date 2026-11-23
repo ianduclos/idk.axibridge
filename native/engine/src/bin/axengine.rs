@@ -16,7 +16,7 @@
 //!   axengine tolcmp REF GOT REPORT PICS  compare two resolved files as drawn linework (parity --fast)
 //!   axengine svg FILE OUT              the snapshot SVG reader alone (parity/svgread.py)
 //!   axengine process ID PARAMS_FILE [ITERS]  a time-axis source's step report (the door's
-//!                                      `extra.process`); prints {"report": ..., "min_s": x}
+//!                                      `extra.process`; homeostat, second_reading); prints {"report": ..., "min_s": x}
 //!
 //!   axengine fmfield SPEC OUT          the fast marching experiment's solver alone (parity/rsfm.py):
 //!                                      SPEC JSON {speed, w, h, seeds, queue, iters, levels?}; speed is

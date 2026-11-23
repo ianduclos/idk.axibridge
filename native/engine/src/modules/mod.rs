@@ -31,6 +31,7 @@ pub mod pen;
 pub mod ribbon;
 pub mod ribbon_geometry;
 pub mod ribbon_profile;
+pub mod second_reading;
 pub mod pixelgen;
 pub mod plotterfun;
 pub mod perspective;
@@ -107,6 +108,11 @@ pub fn sources() -> Vec<DynSource> {
     if homeostat_enabled() {
         v.push(erase_source::<homeostat::Homeostat>());
     }
+    // Second Reading: bit-identical (RESULTS-rs2r.md), on by default;
+    // AXENGINE_RS2R=0 leaves it to the Python door.
+    if second_reading::enabled() {
+        v.push(erase_source::<second_reading::SecondReading>());
+    }
     v
 }
 
@@ -119,6 +125,7 @@ pub fn process_report(id: &str, params: &serde_json::Value) -> Option<Result<ser
         "homeostat" if homeostat_enabled() => {
             Some(homeostat::HomeostatParams::from_json(params).map(|p| homeostat::process(&p)))
         }
+        "second_reading" if second_reading::enabled() => Some(second_reading::process_report(params)),
         _ => None,
     }
 }

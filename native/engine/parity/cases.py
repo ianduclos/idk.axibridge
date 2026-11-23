@@ -393,6 +393,23 @@ def bases(mid: str) -> list[tuple[str, dict]]:
         return [("20 strokes", {"strokes": strokes}),
                 ("tube", {"strokes": strokes, "render": "velocity_tube", "keep_centerline": True}),
                 ("too dense (raises)", {"strokes": [[[1, 1, 0]] * 50_001]})]
+    if mid == "second_reading":
+        # the instrument's events: a stroke (Your turn), control changes, a branch (Try another)
+        def stroke(turn, n, smoothing):
+            x, y, h = rng.uniform(40, 200), rng.uniform(40, 150), rng.uniform(-3, 3)
+            pts = []
+            for _ in range(n):
+                h += rng.gauss(0, .12)
+                x = min(279.0, max(1.0, x + math.cos(h) + rng.gauss(0, .05)))
+                y = min(197.0, max(1.0, y + math.sin(h) + rng.gauss(0, .05)))
+                pts.append([x, y])
+            return {"kind": "stroke", "turn": turn, "points": pts, "smoothing": smoothing}
+        session = [{"kind": "controls", "turn": 2, "reach": .9}, stroke(3, 120, .6),
+                   {"kind": "branch", "turn": 6, "seed": 4021}, {"kind": "controls", "turn": 6, "reading": "encounters"},
+                   stroke(6, 300, 1.0), {"kind": "controls", "turn": 9, "attention": .1, "reading": "relations"},
+                   stroke(11, 60, 0)]
+        return [("no events", {}), ("bench session", {"events": session, "turns": 20}),
+                ("unordered events (raises)", {"events": [session[2], session[0]]})]
     return []
 
 

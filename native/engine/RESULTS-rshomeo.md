@@ -81,7 +81,11 @@ Regenerate all of (a) to (d) with `.venv/bin/python native/engine/parity/homeost
   `extra.process` (`{turn, telemetry, trace}`; Homeostat has no metadata) for an engine-drawn
   time-axis source. Only `homeostat` answers so far. CLI: `axengine process ID PARAMS_FILE [ITERS]`.
 
-## What native/app needs (not made here)
+## What native/app needs (made in the main-branch integration, 2026-11-23)
+
+Done with Second Reading's in one place (`bench_engine::generate` attaches `registry::process_report`;
+the test points at `venation`; check.py's Homeostat step expects Rust and its trace). See
+`RESULTS-rs2r.md`, "Integration on main". The original notes:
 
 Without change 1 the bench still draws Homeostat (now in Rust), but the trace chart and the
 "This step" lines disappear, because the bench asks only the door for a process report.
