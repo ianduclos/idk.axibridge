@@ -63,6 +63,14 @@ pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
         ("POST", ["staging", "groups", id, "rebake"]) => json!({ "op": "rebake_capture_group", "group_id": id }),
         ("POST", ["staging", "groups", id, "sheets", sid, "insert"]) => json!({ "op": "insert_staged_sheet", "group_id": id, "sheet_id": sid }),
         ("POST", ["staging", "reorder"]) => json!({ "op": "reorder_capture_groups", "ids": get("ids") }),
+        // Images (asset_ops.rs): the separation stack, the asset table.
+        ("POST", ["layers", "separate"]) => {
+            json!({ "op": "separate", "module": get("module"), "params": get("params"), "plates": get("plates"), "misregistration_mm": get("misregistration_mm"), "seed": get("seed") })
+        }
+        ("GET", ["assets"]) => json!({ "op": "assets" }),
+        ("DELETE", ["assets"]) => json!({ "op": "remove_unused_assets" }),
+        ("DELETE", ["assets", name]) => json!({ "op": "delete_asset", "name": name }),
+        ("POST", ["assets", "rename"]) => json!({ "op": "rename_asset", "name": get("name"), "to": get("to") }),
         ("POST", ["undo"]) => json!({ "op": "undo" }),
         ("POST", ["redo"]) => json!({ "op": "redo" }),
         ("POST", ["project", "save"]) | ("POST", ["project", "new"]) | ("POST", ["recovery", ..]) => {

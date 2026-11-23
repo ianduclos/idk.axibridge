@@ -455,6 +455,22 @@ pub fn placement_frame(module: &str, params: &Value) -> Result<Option<(f64, f64)
     Ok(head.get("frame").and_then(Value::as_array).and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))))
 }
 
+/// `frames {paths, frames, start, every}`: a frame sequence's frames as `POST /api/assets/sequence` makes them (one
+/// video decoded, or several images, the frames chosen, each re-encoded as JPEG), read from files; returns the bytes.
+pub fn frames(paths: &[std::path::PathBuf], frames: Option<i64>, start: i64, every: Option<i64>) -> Result<Vec<Vec<u8>>, String> {
+    let header = json!({"paths": paths, "frames": frames, "start": start, "every": every});
+    let (head, data) = call("frames", &header, &[], START_WAIT)?;
+    let sizes = head.get("sizes").and_then(Value::as_array).ok_or("the Python door gave no frame sizes")?;
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    for s in sizes {
+        let n = s.as_u64().ok_or("a frame size")? as usize;
+        out.push(data.get(at..at + n).ok_or("the Python door's frames are shorter than it said")?.to_vec());
+        at += n;
+    }
+    Ok(out)
+}
+
 /// `complete_effect {effect, params, previous}`: a kept effect step's params as Python completes them.
 pub fn complete_effect(effect: &str, params: &Value, previous: &Value) -> Result<Value, String> {
     let (head, _) = call("complete_effect", &json!({"effect": effect, "params": params, "previous": previous}), &[], START_WAIT)?;

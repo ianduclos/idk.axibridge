@@ -45,6 +45,9 @@ Commands:
   `extra.process`: the step's turn, telemetry and metadata).
 - `placement_frame`: header `{module, params}`: the source's declared frame (`set_view` turns a
   layer placed by its frame through it).
+- `frames`: header `{paths, frames, start, every}`: a frame sequence's JPEG frames from a video or several
+  images, as `POST /api/assets/sequence` makes them (its own helpers); the reply lists their sizes, the payload
+  holds them one after another. Nothing is stored.
 
 `assets` is `{name: path}`; changed files are loaded into this process's store, names no longer
 listed are dropped. The worker exits when stdin closes (its parent went away, however) and
@@ -403,6 +406,38 @@ class Door:
         frame = get_source(h["module"]).placement_frame(h.get("params") or {})
         return {"frame": None if frame is None else [float(frame[0]), float(frame[1])]}
 
+    def frames(self, h: dict) -> tuple[dict, bytes]:
+        """A frame sequence's frames, exactly as ``POST /api/assets/sequence`` makes them (the route's own helpers):
+        one video (by extension) decoded, or several images in file-name order, the frames chosen by ``frames``,
+        ``start`` and ``every``, each re-encoded as a JPEG. Read from files; nothing is stored here (the document
+        keeps them). Returns the frames' sizes and their bytes one after another."""
+        from PIL import Image, ImageOps
+        from fastapi import HTTPException
+        from .api import _MAX_SEQUENCE_FRAMES, _VIDEO_EXTS, _extract_video_frames, _reencode_jpeg, _select_indices
+        paths = [str(p) for p in h.get("paths") or []]
+        if not paths:
+            raise ValueError("no files")
+        frames, start, every = h.get("frames"), int(h.get("start") or 0), h.get("every")
+        ext = os.path.splitext(paths[0])[1].lower()
+        try:
+            if len(paths) == 1 and ext in _VIDEO_EXTS:
+                with open(paths[0], "rb") as f:
+                    jpegs = _extract_video_frames(f.read(), ext, frames, start, every)
+            else:
+                blobs = []
+                for p in sorted(paths, key=os.path.basename):
+                    with open(p, "rb") as f:
+                        if b := f.read():
+                            blobs.append(b)
+                if not blobs:
+                    raise ValueError("no image data")
+                n = min(_MAX_SEQUENCE_FRAMES, frames) if frames else frames
+                blobs = [blobs[i] for i in _select_indices(len(blobs), n, start, every)]
+                jpegs = [_reencode_jpeg(ImageOps.exif_transpose(Image.open(io.BytesIO(b)))) for b in blobs]
+        except HTTPException as e:  # the route's selection refusals, as one line
+            raise ValueError(str(e.detail)) from None
+        return {"sizes": [len(j) for j in jpegs]}, b"".join(jpegs)
+
     def complete_effect(self, h: dict) -> dict:
         from .registry import get_effect
         eff = get_effect(h["effect"])
@@ -500,6 +535,8 @@ def serve(inp, out) -> None:
                 reply, data = door.keep_group(header)
             elif command == "keep_synthesis":
                 reply, data = door.keep_synthesis(header)
+            elif command == "frames":
+                reply, data = door.frames(header)
             elif command == "synthesis":
                 reply, data = door.synthesis(header), b""
             elif command in ("hello", "catalog", "complete_effect", "placement_frame"):

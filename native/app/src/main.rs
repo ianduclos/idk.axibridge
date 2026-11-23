@@ -14,6 +14,7 @@
 //! while the window runs (`control.rs`); with `--background` the window opens below every other window, so a
 //! scripted check can drive it without taking the screen.
 
+mod assets;
 mod backend;
 mod bench;
 mod browser;
@@ -131,6 +132,9 @@ pub enum AppCmd {
     /// Document mode: the Pens dialog (`pens.rs`): the machine pen library, shared with the web app.
     #[command(label = "Pens…")]
     Pens,
+    /// Document mode: the Images dialog (`assets.rs`): the document's images and frame sequences, and Separate.
+    #[command(label = "Images…")]
+    Assets,
     /// Makes the selected layer an animation (keyframes A and B, a master following the timeline), one undo step.
     #[command(label = "Animate Layer")]
     Animate,
@@ -312,6 +316,8 @@ struct Scene {
     modlib: library::LibraryUi,
     /// The line-asset gallery (`CONFIG_DIR/gallery/`) and its dialogs (`gallery.rs`).
     gallery: gallery::GalleryUi,
+    /// File > Images… (`assets.rs`).
+    assets_ui: assets::AssetsUi,
     /// The Fill tool (`fill.rs`), and File > Versions… while it is open (`versions.rs`).
     fill: fill::FillState,
     versions: Option<versions::VersionsDialog>,
@@ -476,7 +482,7 @@ impl Scene {
         };
         let tool = json!({ "name": self.tool.word(), "shape": shape, "subtract": self.subtract, "repeat": self.repeat, "pen": self.pen.report(),
                            "draft": self.pen.draft_len(), "strokes": self.draw.stored, "shapes": self.shape.stored, "cuts": self.knife.cuts,
-                           "fill": self.fill.report(), "versions": self.versions.as_ref().map(versions::VersionsDialog::report), "occlusion": self.occlusion_report(), "finder": finder_report() });
+                           "fill": self.fill.report(), "versions": self.versions.as_ref().map(versions::VersionsDialog::report), "occlusion": self.occlusion_report(), "finder": finder_report(), "assets": self.assets_ui.report() });
         json!({ "view": view, "box": corners, "hover": hover, "moving": edit.moving(), "hit_us": edit.hit_micros, "lines": lines, "tool": tool })
     }
 
@@ -686,7 +692,7 @@ impl ShellApp for App {
         for command in [AppCmd::ModuleLibrary, AppCmd::Gallery, AppCmd::SaveToGallery] {
             commands = commands.state(command, on(document));
         }
-        commands = commands.state(AppCmd::Plot, on(document)).state(AppCmd::Pens, on(document)).state(AppCmd::Versions, on(document));
+        commands = commands.state(AppCmd::Plot, on(document)).state(AppCmd::Pens, on(document)).state(AppCmd::Versions, on(document)).state(AppCmd::Assets, on(document));
         let (tool, repeat, subtract) = match &self.phase {
             Phase::Ready(state) => (state.scene.tool, state.scene.repeat, state.scene.subtract),
             _ => (pen::Tool::Select, false, false),
@@ -732,6 +738,7 @@ impl ShellApp for App {
                 Some(AppCmd::OpenOther) => scene.ask_open_other(),
                 Some(AppCmd::Plot) => scene.plot_wanted = true,
                 Some(AppCmd::Pens) => scene.library.wanted = true,
+                Some(AppCmd::Assets) => scene.assets_ui.wanted = true,
                 Some(AppCmd::Sheets) => scene.sheets.wanted = true,
                 Some(AppCmd::ExportSvg) => scene.sheets.export_wanted = Some(output::Kind::DrawingSvg),
                 Some(AppCmd::ExportPng) => scene.sheets.export_wanted = Some(output::Kind::DrawingPng),
@@ -920,6 +927,7 @@ impl ShellApp for App {
                 library::show(ui, &mut state.scene);
                 gallery::show(ui, &mut state.scene);
                 gallery::show_save(ui, &mut state.scene);
+                assets::show(ui, &mut state.scene);
                 versions::show(ui, &mut state.scene);
                 state.scene.sync_when_idle(ui.ctx());
                 state.scene.store_when_released(ui.ctx());
@@ -1094,6 +1102,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
                 Node::Separator,
                 item(AppCmd::Plot.into()),
                 item(AppCmd::Pens.into()),
+                item(AppCmd::Assets.into()),
                 item(AppCmd::Versions.into()),
                 item(AppCmd::Sheets.into()),
                 Node::submenu(
@@ -1344,6 +1353,7 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             pens_to_store: Vec::new(),
             modlib: library::LibraryUi::new(&local::config_dir()),
             gallery: gallery::GalleryUi::new(&local::config_dir()),
+            assets_ui: Default::default(),
         },
     }
 }

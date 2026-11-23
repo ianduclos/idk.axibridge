@@ -51,6 +51,11 @@ pub mod staging;
 // The line-asset gallery: its folder of records, a layer captured, an asset inserted as a layer (ASSET-GALLERY.md).
 #[path = "gallery.rs"]
 pub mod gallery;
+// Images: the asset table's operations, frame sequences, and colour separation (RESULTS-images.md).
+#[path = "asset_ops.rs"]
+pub mod asset_ops;
+#[path = "separation.rs"]
+pub mod separation;
 
 /// `BED_WIDTH`, `BED_HEIGHT`.
 pub const BED: (f64, f64) = (300.0, 218.0);
