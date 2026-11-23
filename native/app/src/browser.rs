@@ -5,7 +5,7 @@
 use crate::Scene;
 use crate::server::{Module, Modules};
 use craft::behavior::{DisplayOrder, ItemSource, Selection};
-use craft::ui::contract::{Bind, CollectionEvent, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
+use craft::ui::contract::{Bind, CollectionEvent, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::dialog::Dialog;
 use craft::ui::list::{List, ListRow};
 use craft::ui::runtime::overlay::CloseReason;
@@ -20,11 +20,13 @@ pub struct Browser {
     open: bool,
     query: String,
     selection: Selection<String>,
+    /// Only the starred generators (`quick.rs`): on by default when any generator is starred, as the web's quick list.
+    starred_only: bool,
 }
 
 impl Browser {
     pub fn new() -> Self {
-        Browser { open: true, query: String::new(), selection: Selection::default() }
+        Browser { open: true, query: String::new(), selection: Selection::default(), starred_only: true }
     }
 }
 
@@ -98,11 +100,17 @@ fn uses_image(module: &Module) -> bool {
 
 /// The listed generators matching `query` (by label or id, else by description; case folded), under their group
 /// headings.
-fn rows(modules: &Modules, query: &str, python: Option<&axibridge_document::door::Status>) -> Rows {
+fn rows(modules: &Modules, query: &str, python: Option<&axibridge_document::door::Status>, only: Option<&std::collections::HashSet<String>>) -> Rows {
     let query = query.trim().to_lowercase();
     let named = |module: &Module| [&module.label, &module.id].iter().any(|text| text.to_lowercase().contains(&query));
     let described = |module: &Module| module.description.to_lowercase().contains(&query);
-    let all: Vec<&Module> = modules.source_order.iter().filter_map(|id| modules.sources.get(id)).filter(|module| module.listed).collect();
+    let all: Vec<&Module> = modules
+        .source_order
+        .iter()
+        .filter(|id| only.is_none_or(|stars| stars.contains(*id)))
+        .filter_map(|id| modules.sources.get(id))
+        .filter(|module| module.listed)
+        .collect();
     // A match by name hides the matches found only in a description.
     let by_name = all.iter().any(|module| named(module));
     let listed: Vec<&Module> = all.into_iter().filter(|module| query.is_empty() || named(module) || (!by_name && described(module))).collect();
@@ -151,26 +159,42 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     if matches!(python, Some(axibridge_document::door::Status::Starting)) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
     }
-    let rows = rows(&scene.modules, &browser.query, python.as_ref());
+    // Stars narrow the list while Starred is on and anything is starred (`quick.rs`), as the file says now.
+    scene.modlib.watch();
+    let stars = crate::quick::starred(&scene.modlib.lib, "source");
+    let any_starred = scene.modules.source_order.iter().any(|id| stars.contains(id));
+    // A typed search looks through every generator: stars narrow what is browsed, never what is asked for by name.
+    let only = (browser.starred_only && any_starred && browser.query.trim().is_empty()).then_some(&stars);
+    let rows = rows(&scene.modules, &browser.query, python.as_ref(), only);
     // The lead is always a generator that is shown: Enter adds the first match of what was typed.
     let keys: Vec<String> = (0..rows.len()).filter(|at| !rows.is_section(*at)).map(|at| rows.key(at)).collect();
     if browser.selection.lead.as_ref().is_none_or(|lead| !keys.contains(lead)) {
         browser.selection = keys.first().cloned().map(Selection::single).unwrap_or_default();
     }
     let mut chosen = None;
-    let Browser { open, query, selection } = browser;
+    let Browser { open, query, selection, starred_only } = browser;
     let shown = Dialog::new("New Layer")
         .opened(Bind::bound(open))
         .buttons([FooterButton::new("Add", DialogRole::Accept), FooterButton::new("Open in Bench", DialogRole::Other), FooterButton::new("Cancel", DialogRole::Cancel)])
         .show(ui, |ui, _| {
             let _ = TextField::search("Search generators", Bind::bound(&mut *query)).show(ui);
+            if any_starred {
+                ui.horizontal(|ui| {
+                    for (label, on) in [("Starred", true), ("All", false)] {
+                        let tip = if on { "Only the generators starred in the Module Library" } else { "Every generator" };
+                        if craft::ui::buttons::ToggleButton::new(label, Bind::given(*starred_only == on)).id_salt(("new-layer-stars", label)).tooltip(tip).show(ui).value().is_some() {
+                            *starred_only = on;
+                        }
+                    }
+                });
+            }
             // The list takes the height it needs and the dialog's body scrolls (a box of fixed height around the
             // list did not hold it).
             {
                 let out = List::<String>::new("Generators")
                     .select(SelectMode::Single)
                     .selection(Bind::bound(&mut *selection))
-                    .empty("No generator matches")
+                    .empty(if only.is_some() { "No starred generator matches: All lists every one" } else { "No generator matches" })
                     .show_items(ui, &rows, &mut |key, icx| {
                         let at = rows.index_of(key).unwrap_or(0);
                         let row = ListRow::new(rows.label(at).to_owned()).state(icx.row.clone());

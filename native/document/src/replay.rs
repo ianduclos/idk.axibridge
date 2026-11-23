@@ -11,7 +11,7 @@ use crate::model::id_of;
 use crate::ops::{Applied, Coalesce, Document};
 
 /// Every operation name `apply` accepts.
-pub const OPS: [&str; 36] = [
+pub const OPS: [&str; 37] = [
     "add_fill_layer", "keep_gesture_study_group", "keep_synthesis_group", "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets",
     "duplicate_layer", "duplicate_targets", "group_targets", "ungroup_targets", "transform_targets", "patch_group", "reorder_layers",
     "reparent_targets", "update_project", "append_shape_op", "assign_pen", "insert_gallery_asset", "undo", "redo", "noop",
@@ -19,6 +19,8 @@ pub const OPS: [&str; 36] = [
     // the tray (ops::staging)
     "capture_to_staging", "rename_capture_group", "delete_capture_group", "duplicate_capture_group", "reorder_capture_groups",
     "rebake_capture_group", "insert_staged_sheet",
+    // several eyes in one step (ops::visibility_ops)
+    "set_visibility",
 ];
 
 /// `"@N"` / `"@gN"` references replaced by ids, everywhere in `v`.
@@ -112,6 +114,14 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
         "reorder_capture_groups" => doc.reorder_capture_groups(&strings(&op, "ids")?),
         "rebake_capture_group" => doc.rebake_capture_group(s(&op, "group_id")?),
         "insert_staged_sheet" => doc.insert_staged_sheet(s(&op, "group_id")?, op.get("sheet_id").and_then(Value::as_str)),
+        "set_visibility" => {
+            // The keys are layer ids, and may be "@N" references too.
+            let keyed: Map<String, Value> = obj(&op, "visible")?
+                .into_iter()
+                .map(|(k, v)| (bind(doc, &json!(k)).as_str().map(str::to_owned).unwrap_or(k), v))
+                .collect();
+            doc.set_visibility(&keyed)
+        }
         "noop" => Ok(Applied { what: "noop", select: None, answer: Value::Null }),
         other => Err(format!("unknown op `{other}` (ops: {}, keep_version, restore_version, delete_version, versions)", OPS.join(", "))),
     }

@@ -37,6 +37,10 @@ use craft_behavior::{Cursor, CursorIcon};
 use egui::{Pos2, Ui};
 use serde_json::{Map, Value, json};
 
+/// The Pen's Sketch mode (`pen_sketch.rs`), a child module so it shares the pen's private state.
+#[path = "pen_sketch.rs"]
+pub(crate) mod sketch;
+
 /// The canvas tool the window runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tool {
@@ -103,6 +107,19 @@ pub struct PenState {
     snap: Option<egui::Vec2>,
     /// The paths stored by the pen in this session, for `ui.inspect`.
     pub stored: u32,
+    /// A finished draft the document was not given (`Scene::reseed_refused`).
+    refused: Option<EditSubpath>,
+}
+
+/// Where [`Scene::commit_subpath`] stored a subpath.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Committed {
+    /// A new pen layer (its id comes with the document's answer: it is the layer selected then).
+    NewLayer,
+    /// One more subpath of this pen layer, at this index.
+    Appended(String, usize),
+    /// An add or subtract op on this layer (now a shape layer).
+    ShapeOp(String),
 }
 
 #[derive(Clone)]
@@ -132,6 +149,7 @@ impl Default for PenState {
             committed: false,
             snap: None,
             stored: 0,
+            refused: None,
         }
     }
 }
@@ -294,6 +312,7 @@ impl Scene {
             self.pen.resumed = None;
             let _ = self.pen.tool.draft(None);
             self.pen.selection = PathSelection::default();
+            self.modes.sketch.end_refit();
         }
         if self.tool == Tool::Draw {
             self.draw.stroke.clear();
@@ -322,6 +341,10 @@ impl Scene {
         // The host ends the draft itself: the Craft pen drops its run with no event.
         let _ = self.pen.tool.draft(None);
         self.store_draft(draft);
+        if self.pen.refused.is_some() {
+            self.reseed_refused();
+            return false;
+        }
         self.pen.committed = false;
         if !self.repeat {
             self.set_tool(Tool::Select);
@@ -406,20 +429,69 @@ impl Scene {
             self.call("POST", format!("/api/layers/{}/regenerate", layer.id), json!({ "params": params }), "path continued", Pick::Keep);
         } else if draft.knots.len() < 2 {
             return;
-        } else if let Some((id, m)) = self.tool_target("pen") {
-            let at = self.layer_at(&id).expect("the target is a layer");
-            let layer = self.layers[at].clone();
-            let mut subs = self.pen.base.clone();
-            subs.push(draft.clone());
-            let params = self.pen_params(&layer, &m, &subs);
-            self.call("POST", format!("/api/layers/{id}/regenerate"), json!({ "params": params }), "path added", Pick::Keep);
-        } else {
-            let sub = subpath_json(&draft, &Affine::IDENTITY, None);
-            self.call("POST", "/api/layers/generate", json!({ "module": "pen", "params": { "subpaths": [sub] } }), "pen layer", Pick::Layer);
+        } else if self.commit_subpath(&draft, &|inverse| subpath_json(&draft, inverse, None)).is_none() {
+            // Subtract with nothing to bite into: the draft stays the user's (`reseed_refused`).
+            self.pen.refused = Some(draft);
+            return;
         }
         self.pen.stored += 1;
         self.pen.committed = true;
         self.pen.landing = Some(draft);
+    }
+
+    /// A finished subpath on the bed (`bed`), stored as the web pen's `commitPenSubpath` stores it. With Subtract on:
+    /// a `subtract` shape op on the selected pen, shape or brush layer (a pen or brush layer converts to a shape layer
+    /// in the same undo step), or nothing at all when no such layer is selected (the status says so). Else: an `add`
+    /// shape op on a selected shape or brush layer, one more subpath of the selected pen layer (Subtract off, the pen
+    /// layer keeps its subpaths), or a new pen layer, which is selected. One undo step. `local` writes the subpath in a
+    /// layer's frame given the inverse of its placement (the identity for a new layer).
+    pub(crate) fn commit_subpath(&mut self, bed: &EditSubpath, local: &dyn Fn(&Affine) -> Value) -> Option<Committed> {
+        let target = self.tool_target_of(&["pen", "shape", "brush"]);
+        let done = match target {
+            None if self.subtract => {
+                self.status = "subtract: nothing to bite into, select a pen, brush or shape layer".to_owned();
+                return None;
+            }
+            None => {
+                let sub = local(&Affine::IDENTITY);
+                self.call("POST", "/api/layers/generate", json!({ "module": "pen", "params": { "subpaths": [sub] } }), "pen layer", Pick::Layer);
+                Committed::NewLayer
+            }
+            Some((id, m, module)) if module == "pen" && !self.subtract => {
+                let at = self.layer_at(&id).expect("the target is a layer");
+                let layer = self.layers[at].clone();
+                let mut subs = self.pen.base.clone();
+                let index = subs.len();
+                subs.push(bed.clone());
+                let mut params = self.pen_params(&layer, &m, &subs);
+                // The new subpath as `local` writes it (`pen_params` would write the bed's knots back).
+                if let Some(list) = params.get_mut("subpaths").and_then(Value::as_array_mut)
+                    && let Some(last) = list.last_mut()
+                {
+                    *last = local(&m.inverse());
+                }
+                self.call("POST", format!("/api/layers/{id}/regenerate"), json!({ "params": params }), "path added", Pick::Keep);
+                Committed::Appended(id, index)
+            }
+            Some((id, m, _)) => {
+                let sub = local(&m.inverse());
+                let mode = if self.subtract { "subtract" } else { "add" };
+                let op = json!({ "kind": "pen", "mode": mode, "anchors": sub["anchors"], "closed": sub["closed"] });
+                self.call("POST", format!("/api/layers/{id}/shape_op"), json!({ "op": op }), if self.subtract { "pen subtract" } else { "pen add" }, Pick::Keep);
+                Committed::ShapeOp(id)
+            }
+        };
+        Some(done)
+    }
+
+    /// A draft the document was not given (Subtract with no layer to bite into) goes back to the pen, open, so the
+    /// anchors placed are not lost: select a layer and finish it again, or press E to add it instead.
+    pub(crate) fn reseed_refused(&mut self) {
+        let Some(mut draft) = self.pen.refused.take() else { return };
+        draft.closed = false;
+        let kept = draft.knots.len();
+        let _ = self.pen.tool.draft(Some(PenDraft::Own(&draft))).kept(kept);
+        self.pen.draft = Some(draft);
     }
 
     /// The overlay's edit of the target layer's subpaths, as one change of the coalesced run (sent when the document
@@ -576,6 +648,7 @@ impl Scene {
         if back_to_select {
             self.set_tool(Tool::Select);
         }
+        self.reseed_refused();
     }
 
     /// The overlay's report: edits of the layer's subpaths (live, one coalesced run per gesture), of the draft, the
@@ -670,6 +743,9 @@ struct PenHost<'a> {
     shown: Option<EditSubpath>,
     /// The tool's events, drained after each input.
     events: Vec<PenEvent>,
+    /// Subtract is on (the draft is shown dashed over), and E asked to flip it.
+    subtract: bool,
+    flip_subtract: &'a mut bool,
 }
 
 /// The close ring's radius around a draft's first anchor, in screen points: a press inside it closes the path. Craft's
@@ -754,10 +830,15 @@ impl CanvasTool for PenHost<'_> {
     }
 
     fn claims(&self) -> craft::ui::canvas::ToolClaims {
-        self.tool.claims()
+        self.tool.claims().keys(&SHAPE_KEYS)
     }
 
     fn key(&mut self, key: &craft::ui::canvas::ToolKey, cx: &mut ToolContext<'_>) -> bool {
+        // E flips Subtract, as the web pen's E (the Shape tool's key too).
+        if matches!(key, craft::ui::canvas::ToolKey::Kept(chord) if *chord == SHAPE_KEYS[0]) {
+            *self.flip_subtract = true;
+            return true;
+        }
         if matches!(key, craft::ui::canvas::ToolKey::Cancel) {
             *self.escaped = true;
             let _ = self.tool.discard();
@@ -789,6 +870,14 @@ impl CanvasTool for PenHost<'_> {
             } else {
                 draw.stroke(&ring, StrokeWidth::Thin, look.line);
             }
+        }
+        // Subtracting: the draft is dashed over in the guide colour, as the web pen turns a subtracting path rust.
+        if self.subtract
+            && let Some(d) = self.shown.as_ref().filter(|d| d.knots.len() >= 2)
+        {
+            let points: Vec<Pos2> = d.bez_path_points().into_iter().map(|p| space.view.to_screen(p)).collect();
+            let guide = style.color(style.tokens.color.overlay.guide);
+            draw.dashed(&points, craft::ui::primitives::Dashes::new(look.dash, look.gap), StrokeWidth::Medium, guide);
         }
         let Some(last) = self.shown.as_ref().and_then(|d| d.knots.last()) else { return };
         // Over the white arms, between the anchor's square and the handle's circle (which stay as Craft draws them).
@@ -825,6 +914,9 @@ impl CanvasTool for PenHost<'_> {
 
 /// The Pen's pass on the canvas: the selected pen layer's anchors under the overlay, then the draft tool.
 pub fn pen_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Option<&ToolPass>) {
+    if scene.modes.sketch.on {
+        return sketch::sketch_pass(ui, rect, scene, pass);
+    }
     scene.refresh_pen_paths();
     let mods = craft::keymap::Mods::from_egui(&ui.input(|i| i.modifiers), craft::keymap::Platform::current());
     let drawing = scene.pen.draft.is_some();
@@ -869,10 +961,23 @@ pub fn pen_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Option<&
     // Escape cancels the path being drawn and leaves the tool in one press, as the web pen.
     let mut escaped = false;
     let mut close_now = false;
-    let mut host = PenHost { tool: &mut scene.pen.tool, escaped: &mut escaped, snap: &mut scene.pen.snap, close_now: &mut close_now, shown: draft, events: Vec::new() };
+    let mut flip = false;
+    let mut host = PenHost {
+        tool: &mut scene.pen.tool,
+        escaped: &mut escaped,
+        snap: &mut scene.pen.snap,
+        close_now: &mut close_now,
+        shown: draft,
+        events: Vec::new(),
+        subtract: scene.subtract,
+        flip_subtract: &mut flip,
+    };
     let reported = ToolHost::new().momentary(&mut momentary).run(ui, pass, &mut host).view;
     let events = host.events;
     scene.momentary = momentary;
+    if flip {
+        scene.flip_subtract();
+    }
     if let Some(view) = reported {
         scene.view = view;
     }
@@ -1494,6 +1599,12 @@ fn cut_subpaths(subs: &[Value], m: &Affine, a: Point, b: Point) -> Option<Vec<Va
 // -- the shape and knife passes and what they store -----------------------------------------------------------------
 
 impl Scene {
+    /// E, the rail's minus button or Tools › Subtract: the Pen and the Shape tool bite instead of adding.
+    pub fn flip_subtract(&mut self) {
+        self.subtract = !self.subtract;
+        self.status = if self.subtract { "subtract: the next path or shape bites into the selected layer".to_owned() } else { "add".to_owned() };
+    }
+
     /// The lead selected layer when it is a layer of one of `modules` the tools can edit (`tool_target`).
     fn tool_target_of(&self, modules: &[&str]) -> Option<(String, Affine, String)> {
         modules.iter().find_map(|m| self.tool_target(m).map(|(id, a)| (id, a, (*m).to_owned())))
@@ -1585,8 +1696,7 @@ pub fn other_pass(ui: &mut Ui, scene: &mut Scene, pass: Option<&ToolPass>) {
         scene.view = view;
     }
     if std::mem::take(&mut scene.shape.flip_subtract) {
-        scene.subtract = !scene.subtract;
-        scene.status = if scene.subtract { "shapes subtract".to_owned() } else { "shapes add".to_owned() };
+        scene.flip_subtract();
     }
     if let Some(shape) = scene.shape.done.take()
         && scene.store_shape(shape)

@@ -156,16 +156,31 @@ impl Scene {
                 });
                 *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(made.and_then(captured));
             });
+        } else if let Some(group) = self.group_lead.then(|| self.groups_selected.last().cloned()).flatten() {
+            // A group (a kept bench group): its visible layers as one asset, at the frame shown (`capture_group`).
+            what = "the selected group".to_owned();
+            let state = remote.published().state.clone();
+            let pens = self.library.pens.clone();
+            let master_t = remote.master_t().1;
+            std::thread::spawn(move || {
+                let made = store::capture_group(&state, &pens, &group, master_t);
+                *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(made.and_then(captured));
+            });
         } else {
             let Some(layer) = self.selected.last().and_then(|at| self.layers.get(*at)).map(|l| (l.id.clone(), l.name.clone())) else {
-                self.status = "select a layer (or open a bench) to save its drawing to the gallery".into();
+                self.status = "select a layer or a group (or open a bench) to save its drawing to the gallery".into();
                 return;
             };
-            what = format!("layer {}", layer.1);
+            // At the timeline's frame when one is drawn (`Session.gallery_capture(layer_id, master_t)`).
+            let master_t = remote.master_t().1;
+            what = match master_t {
+                Some(t) => format!("layer {} at t = {t:.3}", layer.1),
+                None => format!("layer {}", layer.1),
+            };
             let state = remote.published().state.clone();
             let pens = self.library.pens.clone();
             std::thread::spawn(move || {
-                let made = store::capture(&state, &pens, &layer.0);
+                let made = store::capture_at(&state, &pens, &layer.0, master_t);
                 *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(made.and_then(captured));
             });
         }

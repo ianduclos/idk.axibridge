@@ -22,6 +22,7 @@ name = "axibridge-engine"
 version = "0.1.0"
 dependencies = [
  "i_overlay",
+ "miniz_oxide 0.9.1",
  "png",
  "rayon",
  "serde_json",

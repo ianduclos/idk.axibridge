@@ -536,7 +536,7 @@ fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value
                 .collect();
             Ok(json!({ "ready": true, "rev": rev, "exact": exact, "layers": layers, "bed": { "width": resolved.bed.width, "height": resolved.bed.height } }))
         }
-        "doc.apply" => doc.apply(params.clone()),
+        "doc.apply" => crate::agent_uses::apply(doc, params.clone()),
         // File > Versions… for agents (`version_ops.rs`): the lists, keep (a name), restore and delete (an id).
         "doc.versions" | "doc.keep_version" | "doc.restore_version" | "doc.delete_version" => {
             let mut op = params.as_object().cloned().unwrap_or_default();
@@ -548,7 +548,7 @@ fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value
             let path = params.get("path").and_then(Value::as_str).ok_or("`path` is required")?;
             let body = params.get("body").cloned().unwrap_or(json!({}));
             let op = axibridge_document::http::op_of(&method, path, &body)?;
-            doc.apply(op).map(|done| done.get("answer").cloned().unwrap_or(Value::Null))
+            crate::agent_uses::apply(doc, op).map(|done| done.get("answer").cloned().unwrap_or(Value::Null))
         }
         "doc.catalog" => {
             let c = axibridge_document::catalog::catalog();

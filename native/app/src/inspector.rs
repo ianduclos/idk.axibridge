@@ -164,6 +164,8 @@ pub struct Input<'a> {
     /// Whether the layer's drawing holds a closed, filled path; `None` when that is not known (hidden, not drawn
     /// yet, a region). A fill step on a layer without one has nothing to fill, and its row says so.
     pub drawn_filled: Option<bool>,
+    /// The starred effects of the module library: Add effect lists only those when any is starred (`quick.rs`).
+    pub starred: std::collections::HashSet<String>,
 }
 
 /// The effects that act on closed, filled paths only, passing everything else through unchanged; each keeps the
@@ -619,19 +621,28 @@ fn effect_rows(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inp
 
 /// The Add effect select, after the stack.
 fn add_effect(ui: &mut Ui, input: &Input<'_>, intents: &RefCell<Intents>) {
-    let entries: Vec<Entry<String>> = input
-        .modules
-        .effect_order
-        .iter()
+    // Stars narrow the list (`quick.rs`); "All effects…" opens the Module Library on Effects.
+    let order = crate::quick::narrowed(&input.modules.effect_order, &input.starred, None);
+    let narrowed = order.len() < input.modules.effect_order.len();
+    let mut entries: Vec<Entry<String>> = order
+        .into_iter()
         .filter_map(|id| input.modules.effects.get(id))
         .map(|module| {
             let label = if module.available { module.label.clone() } else { format!("{} (unavailable)", module.label) };
             Entry::new(module.id.clone(), label).enabled(module.available)
         })
         .collect();
-    let picked = Select::new("Add effect", Bind::given(String::new()), &entries).placeholder("Add effect").id_salt("add-effect").show(ui);
+    if narrowed {
+        entries.push(Entry::new(crate::quick::ALL_EFFECTS.to_owned(), "All effects…"));
+    }
+    let placeholder = if narrowed { "Add effect (starred)" } else { "Add effect" };
+    let picked = Select::new("Add effect", Bind::given(String::new()), &entries).placeholder(placeholder).id_salt("add-effect").show(ui);
     if let Some(id) = picked.value() {
-        intents.borrow_mut().added = Some(id.clone());
+        if id == crate::quick::ALL_EFFECTS {
+            crate::quick::want_all_effects();
+        } else {
+            intents.borrow_mut().added = Some(id.clone());
+        }
     }
 }
 

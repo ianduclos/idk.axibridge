@@ -21,7 +21,7 @@ use super::{Applied, Document};
 use crate::model::{Block, Obj, complete_layer};
 use axibridge_engine::Path;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 
@@ -369,6 +369,28 @@ impl Document {
 /// The capture of [`Document::gallery_capture`] on any state (the window's published one, off its thread), with the
 /// machine pen library `pens` for line widths.
 pub fn capture(state: &crate::model::State, pens: &[Value], id: &str) -> Result<(Vec<Path>, String, Value), String> {
+    capture_at(state, pens, id, None)
+}
+
+/// The source geometry of every layer at `master_t` (`Session.gallery_capture`'s `geo`: clip-follow layers at that
+/// time, tweens materialised), or why a layer of `ids` cannot be made here.
+fn geometry_at(state: &crate::model::State, pens: &[Value], ids: &[&str], master_t: Option<f64>) -> Result<HashMap<String, Vec<Path>>, String> {
+    use axibridge_engine::compose;
+    let json = state.to_python_json();
+    let project = compose::Project::from_json(&json)?;
+    let geometry: HashMap<String, Vec<Path>> = state.geometry.iter().map(|(k, g)| (k.clone(), g.paths.clone())).collect();
+    let loaded = axibridge_engine::project::LoadedProject { json, project, geometry, unreadable: Vec::new(), diameters: state.diameters(pens), assets_dir: None };
+    let (geo, missing) = loaded.geometry_at(master_t);
+    if let Some((_, what)) = missing.iter().find(|(id, _)| ids.contains(&id.as_str())) {
+        return Err(format!("this frame needs a module the Rust engine lacks: {what}"));
+    }
+    Ok(geo)
+}
+
+/// [`capture`] at the timeline's position `master_t` (`Session.gallery_capture(layer_id, master_t)`): an animation
+/// layer (a tween) is materialised at it, a clip-follow layer regenerated at it; with `None` a tween is captured at its
+/// stored `t` and every other layer from its stored geometry, as before.
+pub fn capture_at(state: &crate::model::State, pens: &[Value], id: &str, master_t: Option<f64>) -> Result<(Vec<Path>, String, Value), String> {
     use axibridge_engine::compose;
     let layer = state.layer(id)?;
     if layer.get("region").and_then(Value::as_bool).unwrap_or(false) {
@@ -376,8 +398,12 @@ pub fn capture(state: &crate::model::State, pens: &[Value], id: &str) -> Result<
     }
     let source = layer.get("source").cloned().unwrap_or(Value::Null);
     let tween = s(&source, "type") == "tween";
-    let Some(geo) = state.geometry.get(id) else {
-        return Err(if tween { "an animation layer is made while resolving; it cannot be saved from here yet".into() } else { "this layer has no geometry of its own".into() });
+    let made;
+    let geo: &Vec<Path> = if tween || master_t.is_some() {
+        made = geometry_at(state, pens, &[id], master_t)?;
+        made.get(id).ok_or("this layer has no geometry at this frame")?
+    } else {
+        &state.geometry.get(id).ok_or("this layer has no geometry of its own")?.paths
     };
     let project = compose::Project::from_json(&state.to_python_json())?;
     let l = project.layers.iter().find(|l| l.id == id).ok_or("unknown layer")?;
@@ -392,7 +418,7 @@ pub fn capture(state: &crate::model::State, pens: &[Value], id: &str) -> Result<
         exactness: axibridge_engine::context::Exactness::Exact,
     };
     let foreign = crate::door_memo::foreign();
-    let placed = compose::transform_paths(&geo.paths, &l.transform);
+    let placed = compose::transform_paths(geo, &l.transform);
     let paths = compose::apply_effect_stack_with(placed, &l.effects, &ctx, Some(&foreign))?;
     let module = source.get("generator").and_then(Value::as_str).map(str::to_owned);
     let label = match &module {
@@ -401,6 +427,61 @@ pub fn capture(state: &crate::model::State, pens: &[Value], id: &str) -> Result<
         None => "Layer".into(),
     };
     let name = layer.get("name").and_then(Value::as_str).unwrap_or("Collected shape").to_owned();
+    let mut origin = Map::new();
+    origin.insert("kind".into(), json!("layer"));
+    origin.insert("module".into(), json!(module));
+    origin.insert("label".into(), json!(label));
+    Ok((paths, name, Value::Object(origin)))
+}
+
+/// A kept group (a bench's group: a drawing and its measuring devices, a chorus of voices) as one asset: every
+/// visible, drawable layer inside the group (nested groups included), each captured as [`capture_at`] captures it,
+/// in drawing order, as one shape set named after the group. Python's gallery has no group capture; the origin is a
+/// `layer` one (the only other kind is `generator`), its module the members' when they share one.
+pub fn capture_group(state: &crate::model::State, pens: &[Value], group: &str, master_t: Option<f64>) -> Result<(Vec<Path>, String, Value), String> {
+    let g = state.group_index(group).map(|i| state.groups[i].clone()).ok_or("unknown group")?;
+    let parent_of: HashMap<String, Option<String>> = state
+        .groups
+        .iter()
+        .map(|g| (crate::model::id_of(g).to_owned(), g.get("parent_id").and_then(Value::as_str).map(str::to_owned)))
+        .collect();
+    let inside = |mut at: Option<String>| {
+        let mut hops = 0;
+        while let Some(id) = at {
+            if id == group {
+                return true;
+            }
+            hops += 1;
+            if hops > 64 {
+                return false;
+            }
+            at = parent_of.get(&id).cloned().flatten();
+        }
+        false
+    };
+    let members: Vec<String> = state
+        .layers
+        .iter()
+        .filter(|l| inside(l.get("group_id").and_then(Value::as_str).map(str::to_owned)))
+        .filter(|l| l.get("visible").and_then(Value::as_bool).unwrap_or(true) && !l.get("region").and_then(Value::as_bool).unwrap_or(false))
+        .map(|l| crate::model::id_of(l).to_owned())
+        .collect();
+    if members.is_empty() {
+        return Err("this group has no visible layer to save".into());
+    }
+    let mut paths = Vec::new();
+    let mut modules: Vec<Option<String>> = Vec::new();
+    for id in &members {
+        let (p, _, origin) = capture_at(state, pens, id, master_t)?;
+        paths.extend(p);
+        modules.push(origin.get("module").and_then(Value::as_str).map(str::to_owned));
+    }
+    let module = modules.first().cloned().flatten().filter(|m| modules.iter().all(|x| x.as_deref() == Some(m.as_str())));
+    let label = match &module {
+        Some(m) => crate::catalog::SourceInfo::get(m).map(|i| i.label().to_owned()).unwrap_or_else(|| m.clone()),
+        None => "Group".into(),
+    };
+    let name = g.get("name").and_then(Value::as_str).unwrap_or("Collected group").to_owned();
     let mut origin = Map::new();
     origin.insert("kind".into(), json!("layer"));
     origin.insert("module".into(), json!(module));

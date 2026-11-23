@@ -3864,6 +3864,8 @@ def step_library(run):
     used = lib_pref(run, "source", "polygon").get("use_count", 0)
     run.call("doc.apply", {"op": "regenerate", "id": polygon, "params": {"sides": 9, "radius": 30}})
     run.settled(lambda s: run.engine.layer(polygon)["source"]["params"]["sides"] == 9, "the polygon at nine sides")
+    # An agent's change counts as a use too (branch native/toolsmore): the apply's use comes after it.
+    used = run.settled(lambda s: lib_pref(run, "source", "polygon").get("use_count", 0) == used + 1, "the agent's change counted") and used + 1
     rev = run.engine.rev()
     state = run.settled(lambda s: dialog_texts(s, "Apply to selected"), "Apply to selected")
     run.click(*centre(dialog_texts(state, "Apply to selected")[0]))
@@ -3940,6 +3942,14 @@ def step_tools(run):
     return check_tools.step_tools(run, globals())
 
 
+def step_toolsmore(run):
+    """The tools and library left over: pen subtract and sketch, knife on a curve, brushes merged, show only, stars,
+    bench presets, gallery frames and groups, fill on a frame, agent uses, the zoom (`check_toolsmore.py`)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_toolsmore
+    return check_toolsmore.step_toolsmore(run, globals())
+
+
 DOCUMENT_STEPS = {
     "14 file basics and live sync": [("14 document: agent edit, unkept", step_document_file),
                                      ("14b agents through the MCP native target", step_agent),
@@ -3951,6 +3961,7 @@ DOCUMENT_STEPS = {
                                      ("14h library and gallery: stars, presets, apply, save, preview, insert", step_library),
                                      ("14i animation: animate, scrub, keys, play, a group, save, un-animate", step_animation),
                                      ("14j tools: fill, occlusion, versions, pen modes, brushes, Finder", step_tools),
+                                     ("14t toolsmore: subtract, sketch, knife, brushes, show only, stars, presets, gallery frames, zoom", step_toolsmore),
                                      ("14k benches for every generator: generic, a time axis, Magnetic field, Synthesis", step_benches_every_generator)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
