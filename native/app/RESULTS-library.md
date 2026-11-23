@@ -83,6 +83,8 @@ worktree; the main window's layout is untouched: two dialogs, three Layer-menu r
   (`door::tests::interrupt_stops_a_long_request`, door status Down under a machine running ~40 rustc jobs for the
   other worktrees); that test alone then passed. My new tests (library x3, gallery x3) pass. An earlier run failed my
   own `time_is_pydantic_shaped` (a wrong expected string, checked against Python's `datetime`, fixed).
+- `native/document/parity/door.py`: 11 of 11 PASS, "door layers identical to Python's" (door-stateless included: the
+  config dir byte-identical).
 - `native/document/parity/docops.py`: all 20 scripts identical, `gallery-insert` included (8 steps, 1 refused on both
   sides).
 - `cargo test --release` in `native/app`: 22 passed (20 before, plus `pictures_read_the_python_svg` and
