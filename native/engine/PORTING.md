@@ -399,9 +399,9 @@ too; it is not used by the modules themselves.
 | 23 | `fat_tube` | effect | shapely | 2 | 72/72 | shapely | ported, bit-identical, 2x (GEOS-bound) |
 | 24 | `ribbon` | effect | shapely | 2 | 245/1250 | shapely | ported, bit-identical (GEOS-bound) |
 | 25 | `hatch_fill` | effect | shapely | 1 | 348/348 | shapely | ported, bit-identical (GEOS-bound) |
-| 26 | `bitmap` | effect | shapely | 0 | 165/165 | shapely |  |
-| 27 | `contract_expand` | effect | shapely | 0 | 85/85 | shapely |  |
-| 28 | `offset_fill_v2` | effect | shapely | 0 | 762/1245 | numpy, shapely |  |
+| 26 | `bitmap` | effect | shapely | 0 | 165/165 | shapely | ported, bit-identical (RESULTS-rsfx.md) |
+| 27 | `contract_expand` | effect | shapely | 0 | 85/85 | shapely | ported, bit-identical (RESULTS-rsfx.md) |
+| 28 | `offset_fill_v2` | effect | shapely | 0 | 762/1245 | numpy, shapely | ported with the arc engine, bit-identical (RESULTS-rsfx.md) |
 | 29 | `brush` | source | shapely | 1 | 199/199 | shapely | ported, bit-identical, 1.2x (GEOS-bound) |
 | 30 | `shape` | source | shapely | 1 | 162/530 | shapely | ported, bit-identical, 1.6x (GEOS-bound) |
 | 31 | `glyphgram` | source | external | 1 | 281/281 | vpype +random | ported, bit-identical (vpype `text_block` + 10 Hershey fonts embedded) |
@@ -531,7 +531,9 @@ flattening), and the compositor.
 silhouettes, `self_mask` with CPython set order (rule 30), `make_valid`; 163 cases, 17.8 M
 coordinates). `poly` gained `centroid`, `distance`, `boundary`, `make_valid` (GEOSMakeValid,
 shapely's "linework" default), `project_normalized`, `affine`, `rotate_deg`.
-**Not yet**: `bitmap` (`make_valid`, `box` grid, prepared), `contract_expand` (`make_valid`),
+**Since 2026-11-23** (`RESULTS-rsfx.md`): `contract_expand`, `offset_fill_v2` (both engines) and
+`bitmap`, all bit-identical; `poly` gained `offset_curve`, `orient_polygons`, plain `interpolate`.
+Rule 43 below. (The old note follows.) Not yet then: `bitmap` (`make_valid`, `box` grid, prepared), `contract_expand` (`make_valid`),
 `offset_fill_v2` (numpy + `orient` + prepared). `make_valid` is shapely 2.1's
 `GEOSMakeValidWithParams` (method "linework", keep_collapsed): add it to `poly` with the
 same parameters when the first of these is ported. Each is now "port the Python loops, call
@@ -801,6 +803,11 @@ numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in
 42. **Float `np.arange(start, stop, step)` fills `fma(i, (start + step) - start, start)`** from the
     third value on (the first two are `start` and `start + step`); `ceil((stop - start) / step)`
     values (`gesture::kitpros::arange`, 0 of 20,000 differ).
+
+43. **CPython `set` order for tuple keys** (`bitmap` blocks: lit cells reach `unary_union` in set
+    order): `hash((i, j))` is 3.8+'s xxHash `tuplehash` over `long_hash` lanes (mod 2**61 - 1,
+    sign kept, -1 -> -2), then `setobject.c`'s probing as in rule 30
+    (`modules::bitmap::PyTupleSet`, checked against CPython's own `list(set)` order).
 
 **Fast mode only** (`Exactness::Fast`):
 
