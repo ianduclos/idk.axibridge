@@ -1414,8 +1414,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let full = ui.max_rect();
     ui.painter().rect_filled(full, 0.0, ui.visuals().extreme_bg_color);
     let column = 320.0;
-    let stage = Rect::from_min_max(full.min, egui::pos2(full.max.x - column, full.max.y));
-    let side = Rect::from_min_max(egui::pos2(full.max.x - column, full.min.y), full.max);
+    // The column is the Inspector's place; under the Inspector, Layers keeps its foot (`window.rs`).
+    let (stage, side) = crate::window::takeover_split(ui.ctx(), full, column);
     ui.painter().rect_filled(side, 0.0, ui.visuals().panel_fill);
     let mut keep = false;
     let mut replace: Option<String> = None;

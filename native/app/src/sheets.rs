@@ -188,7 +188,7 @@ impl Workspace {
         }
     }
 
-    fn cancel(&mut self) {
+    pub fn cancel(&mut self) {
         if let Some(j) = self.job.take() {
             j.stop.store(true, Ordering::SeqCst);
         }
@@ -482,8 +482,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let portrait = p.state.view() == "portrait";
     let full = ui.max_rect();
     ui.painter().rect_filled(full, 0.0, ui.visuals().extreme_bg_color);
-    let stage = Rect::from_min_max(full.min, egui::pos2(full.max.x - COLUMN, full.max.y));
-    let side = Rect::from_min_max(egui::pos2(full.max.x - COLUMN, full.min.y), full.max);
+    // The column is the Inspector's place; under the Inspector, Layers keeps its foot (`window.rs`).
+    let (stage, side) = crate::window::takeover_split(ui.ctx(), full, COLUMN);
     ui.painter().rect_filled(side, 0.0, ui.visuals().panel_fill);
     // ---- the stage: the label, the paper, the page
     let painter = ui.painter_at(stage);
