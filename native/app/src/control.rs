@@ -502,8 +502,10 @@ fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value
                 .iter()
                 .map(|a| json!({ "name": a.name, "width": a.width, "height": a.height, "frames": a.frames }))
                 .collect();
+            // Which engine made each layer's source geometry (DOCUMENT.md C2), by layer id.
+            let made_with: serde_json::Map<String, Value> = p.state.geometry.iter().map(|(id, g)| (id.clone(), g.made_with.clone().unwrap_or(Value::Null))).collect();
             Ok(json!({ "project": project, "rev": p.rev, "can_undo": p.can_undo, "can_redo": p.can_redo, "dirty": p.dirty,
-                       "backend": "document", "unsupported": unsupported, "assets": assets, "python": python_state() }))
+                       "backend": "document", "unsupported": unsupported, "assets": assets, "python": python_state(), "made_with": made_with }))
         }
         "doc.resolved" => {
             let p = doc.published();

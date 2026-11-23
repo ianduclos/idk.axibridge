@@ -29,6 +29,7 @@ pub mod door;
 pub mod door_memo;
 pub mod file;
 pub mod gc;
+pub mod gesture_route;
 pub mod groups;
 pub mod history;
 pub mod host;
