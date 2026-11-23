@@ -34,6 +34,10 @@ os.environ["AXENGINE_RSFM"] = "0"
 #: the variable per run). An explicit AXENGINE_OFFSET in the caller's
 #: environment wins.
 os.environ.setdefault("AXENGINE_OFFSET", "geos")
+#: rsline: lineart_edges / lineart_hatch are bit-identical (RESULTS-rsline.md), so the harnesses
+#: check the Rust route: pinned on, whatever the caller's environment says (AXENGINE_RSLINE=0 would
+#: leave both ids to the door and parity.py would find no module to compare).
+os.environ["AXENGINE_RSLINE"] = "1"
 
 _cfg = tempfile.mkdtemp(prefix="axb-engine-parity-cfg-")
 os.environ["AXIBRIDGE_CONFIG_DIR"] = _cfg

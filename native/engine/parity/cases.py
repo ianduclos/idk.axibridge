@@ -495,7 +495,7 @@ def bases(mid: str) -> list[tuple[str, dict]]:
 APPROXIMATE = {"text_fill"}
 
 IMAGE_SOURCES = {"image_threshold", "linescan", "subline", "margins", "squiggle_lr", "longwave", "polyspiral",
-                 "waves", "halftone", "dots", "linedraw", "misremembered"}
+                 "waves", "halftone", "dots", "linedraw", "misremembered", "lineart_edges", "lineart_hatch"}
 
 #: effects that read image assets: their grid runs on each image base
 IMAGE_EFFECTS = {"depth_displace"}
