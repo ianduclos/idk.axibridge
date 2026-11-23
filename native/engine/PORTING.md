@@ -51,6 +51,7 @@ native/engine/geos/fetch.sh                                   # once per machine
 .venv/bin/python native/engine/parity/gesture.py            # Gesture Studies (Hand Drift, all controls) + numpy RNG streams (~4 min)
 .venv/bin/python native/engine/parity/gesture.py --kit      # the kit studies alone; --only TEXT filters labels
 .venv/bin/python native/engine/parity/gesture.py --nib      # the nib / regime studies alone (slice 4)
+.venv/bin/python native/engine/parity/gesture.py --linalg   # numpy's svd / matvec / dot vs src/gesture/accel.rs (Accelerate), bit for bit
 .venv/bin/python native/engine/parity/gesture.py --pildraw  # Pillow's ImageDraw vs src/gesture/pildraw.rs, pixel for pixel (--both: also the unfused form)
 .venv/bin/python native/engine/parity/export_kit_specs.py [--check]  # data/kit_specs.json from the frozen kit's kit.describe()
 .venv/bin/python native/engine/parity/gesture_sheets.py NAME VALUES_JSON  # Python vs Rust contact sheet + 50-seed statistics
@@ -93,7 +94,7 @@ the copy is incomplete or the original changed; files are copied with fresh time
 | `src/svg.rs` | the project folder's SVG reader (`svg_io.doc_from_svg` on what the engine writes: snapshot SVGs, line-only uploads) |
 | `src/project.rs` | a project folder: `project_io.load_project` (normalised `project.json`, snapshot geometry, pens, assets) and `Session.resolved()` |
 | `src/tween.rs` | tween layers (`tween.materialize`, `Session._materialize_tweens`) |
-| `src/gesture/` | Gesture Studies, slice by slice (`GESTURE-PORT.md`): `nprandom` (numpy's `default_rng`: SeedSequence, PCG64, `random`/`uniform`/`integers`/`choice`/`normal`/`permutation`), `npmath` (numpy's pairwise sum, `interp`, introselect `argpartition`, `linspace`), `npz` (`.npz` / `.json.gz` read in place), `library` (the frozen library and hands), `study` (a study's controls resolved), `handdrift` (the Hand Drift engine), `regime` / `penrender` / `prosody` (its regimes and nib styles), `scipy` (`gaussian_filter1d` / `gaussian_filter`, `map_coordinates` order 1, binary morphology), `kit` (the gesture kit's core: param specs from `data/kit_specs.json`, `validate`, seeds, `run`, Mark channels), `kitmods` (its ported voices and renderers), `kitnib` (Mark `remap`, the seed modulators, the `nib` renderer), `kitpen` (the kit's penrender: nib styles, `chain`) and `pildraw` (Pillow's `ImageDraw` lines, ellipses and pie slices on an `L` image, from `Draw.c`). Not in the registry yet (GESTURE-PORT.md (f)) |
+| `src/gesture/` | Gesture Studies, slice by slice (`GESTURE-PORT.md`): `nprandom` (numpy's `default_rng`: SeedSequence, PCG64, `random`/`uniform`/`integers`/`choice`/`normal`/`permutation`), `npmath` (numpy's pairwise sum, `interp`, introselect `argpartition`, `linspace`), `npz` (`.npz` / `.json.gz` read in place), `library` (the frozen library and hands), `study` (a study's controls resolved), `handdrift` (the Hand Drift engine), `regime` / `penrender` / `prosody` (its regimes and nib styles), `scipy` (`gaussian_filter1d` / `gaussian_filter`, `map_coordinates` order 1, binary morphology), `kit` (the gesture kit's core: param specs from `data/kit_specs.json`, `validate`, seeds, `run`, Mark channels), `kitmods` (its ported voices and renderers), `kitnib` (Mark `remap`, the seed modulators, the `nib` renderer), `kitpen` (the kit's penrender: nib styles, `chain`), `kitpoly` (the polyphonic arrangers `poly_converse` / `poly_page` and annotation), `kitcorpus` (the `dance` voice and `own_tempo`), `accel` (numpy's BLAS / LAPACK calls made on Accelerate, as numpy makes them) and `pildraw` (Pillow's `ImageDraw` lines, ellipses and pie slices on an `L` image, from `Draw.c`). Not in the registry yet (GESTURE-PORT.md (f)) |
 | `src/sha256.rs` | SHA-256 for `compose._layer_seed` |
 | `build.rs`, `geos/fetch.sh` | fetch (checksum-verified) and build GEOS 3.13.1 statically, cached in `target/geos/` |
 | `src/io.rs`, `src/bin/axengine.rs` | binary request format and the CLI the harness drives |
@@ -782,6 +783,16 @@ numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in
     coordinates cross as `(int)` of a double and angles as `float` (`gesture::pildraw`, checked by
     `parity/gesture.py --pildraw`). Rule 15's blur radius, by contrast, is unfused: measure each
     expression, never assume.
+
+40. **numpy's linear algebra is Accelerate's, so call Accelerate.** The macOS numpy wheel calls
+    `cblas_ddot` / `cblas_dgemv` / `cblas_dgemm` / `dgesdd` / `dsyevd` / `dgesv` / `dgetrf` with the
+    `$NEWLAPACK$ILP64` suffix (`nm -u` on its `.so` files). `gesture::accel` links the system
+    framework and calls the same symbols with numpy's arguments (`matmul`'s matrix-vector case is
+    `dgemv(ColMajor, Trans, n, m, ...)`, `dot` is `0.0 + ddot`, `svd(full_matrices=False)` copies to
+    Fortran order and calls `dgesdd('S')` with the queried workspace): 600 of 600 random SVDs,
+    matvecs and dots identical (`parity/gesture.py --linalg`). Off macOS it falls back to plain loops
+    and a two-column Jacobi SVD (correct, not numpy's bits). Not a crate dependency: a system
+    framework, linked only on macOS.
 
 **Fast mode only** (`Exactness::Fast`):
 

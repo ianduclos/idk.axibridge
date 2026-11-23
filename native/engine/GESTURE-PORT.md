@@ -40,7 +40,7 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
    `eigh` decides whether a part is turned 180°. The first measurement for each new facility
    is its bits against numpy's, before any module uses it.
 
-## Where things stand (read this first; updated 2026-11-22 after slice 4, part 1)
+## Where things stand (read this first; updated 2026-11-23 after slice 4b, part 1)
 
 | slice | state | check |
 |---|---|---|
@@ -48,17 +48,18 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 | 2. Hand Drift regimes (timing, field, inks a / b+ / c / e / c+e) | **done**; bit-identical except a rare `cKDTree` tie (one known case, with a contact sheet) | `parity/gesture.py`, `parity/gesture_sheets.py` |
 | 3. kit core + `hand` / `drift` / `belt` / `trail_brood` voices + `wire` / `trail_gallery` renderers (morphing_belt, leaf_miner, brood_gallery) | **done**, bit-identical (177 drawings) | `parity/gesture.py` (`--kit` for these alone) |
 | 4a. the `nib` renderer (every style), Pillow's raster, the `wire` / `constant` / `timing` / `field` modulators, Mark channels (danced_chain, two_voices) | **done**, bit-identical (106 drawings) | `parity/gesture.py` (`--nib` for these alone, `--pildraw` for the raster) |
-| 4b. the rest of slice 4: poly_converse / poly_page arrangers, the dance voice and own_tempo, the prosody family, dev_chorus and voices studies, merged_shadow | **next**; see "Slice 4b: what to do" | |
+| 4b, part 1. `poly_converse` / `poly_page` arrangers with every annotation mode, the `dance` voice and `own_tempo` (conversation, annotated_page, three_voices); numpy's linear algebra through Accelerate (`accel.rs`) | **done**, bit-identical (SVD included) | `parity/gesture.py --nib`, `--linalg` |
+| 4c. the prosody family: `prosody` modulator, `drift_tokens`, `swell` / `swell_dots` / `restate` renderers, `dev_beads` shapes, `dev_chorus` and the voices glue (bold_swell, swell_sentence, swell_answer, chorus) | **next**; see "Slice 4c: what to do" | |
 | 5 to 10 | not started | see (e) |
 
 **How a fresh agent picks this up:**
 
 1. Read this file, then PORTING.md rules 1 to 38.
-2. Run `.venv/bin/python native/engine/parity/gesture.py`: about 30 minutes under load (Python is most of it). It should
-   end `NO FAILURES (1 known divergent, listed above)`: 474 identical, 56 raise in both, 9 not
-   ported (expected), of 540 cases. `--kit` runs the kit cases
-   (slices 3 and 4), `--nib` the slice-4 cases alone, `--pildraw` the Pillow raster check.
-3. Start slice 4b from the "Slice 4b: what to do" notes at the end.
+2. Run `.venv/bin/python native/engine/parity/gesture.py`: about an hour under load (Python is most
+   of it). It should end `NO FAILURES (1 known divergent, listed above)`; the counts are in "Slice
+   4b, part 1" below. `--kit` runs the kit cases (slices 3 and 4), `--nib` the slice-4 cases alone,
+   `--pildraw` the Pillow raster check, `--linalg` the Accelerate check, `--only TEXT` filters labels.
+3. Start slice 4c from the "Slice 4c: what to do" notes at the end.
 
 The code is in `native/engine/src/gesture/`, one file per Python file or facility. The
 headers name the Python each file ports.
@@ -267,7 +268,7 @@ against the installed wheels on 50,000 to 300,000 inputs.
 | `np.tanh` | **medium** | **(measured)** numpy's own SIMD tanh differs from libm on 51,116 of 300,000; one call site (measure_pairs) |
 | `np.linalg.norm(v)` of a 2-vector, `x.dot(x)` | ported | **(measured)** `sqrt(a*a + b*b)` (no FMA, 0 of 50,000); with `axis=1` the same |
 | `np.dot`, `np.cov`, `np.outer`, `np.einsum` | medium | `cov` goes through BLAS (Accelerate) dgemm, whose summation order needs measuring |
-| `np.linalg.eigh` / `eigvalsh` (2×2 covariance), `svd` (N×2), `solve`, `det` (small) | **hard** | Accelerate's LAPACK is closed. 2×2 cases can use closed forms only if LAPACK's **eigenvector sign** and bits can be matched; otherwise these stay within tolerance and risk branch flips. 9 call sites in 8 files |
+| `np.linalg.eigh` / `eigvalsh` (2×2 covariance), `svd` (N×2), `solve`, `det` (small) | `svd` ported (`accel.rs`, bit-identical by calling Accelerate itself, slice 4b); the others the same way, to be measured | Accelerate's LAPACK is closed, but callable: see slice 4b trap 1. Before that finding: 2×2 cases can use closed forms only if LAPACK's **eigenvector sign** and bits can be matched; otherwise these stay within tolerance and risk branch flips. 9 call sites in 8 files |
 
 ### scipy
 
@@ -824,31 +825,126 @@ on a quiet machine.
 Once native/app calls `gesture::generate`, danced_chain and two_voices (the 2 to 9 s studies)
 and nib recipes on these modules draw without Python.
 
-## Slice 4b: what to do
+## Slice 4b, part 1: the polyphonic arrangers and the dance (done 2026-11-23)
 
-The rest of slice 4. The remaining studies and the modules each needs beyond what is ported:
+Three more kit studies draw in Rust with every control: **conversation** (`poly_converse`: turns
+whose reply hand, length, weight and start derive from the previous unit), **annotated_page**
+(`poly_page`: body words in rows and columns, ltr / rtl, justified, glosses in the margin, and
+annotation by a staccato-danced nib) and **three_voices** (the `dance` voice under `own_tempo`, nib
+e, beside two dry hands). Both arrangers run every annotation mode (`underline`, `bracket`,
+`encircle`, `tether`, `point`, `echo`, `mixed`), with targets drawn by size (`choice` without
+replacement) or by the page's rules. `poly_scatter` is not ported (no built-in study uses it).
+
+### What was built
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/accel.rs` | numpy's `x.dot(y)`, `a @ x` and `np.linalg.svd(full_matrices=False)`, made on Accelerate with numpy's arguments (below) | 150 |
+| `src/gesture/kitpoly.rs` | `poly_sheets.py` (`_variant`, `_bbox`, `native_bbox`, `_native_size`, `_at_native`, `_rotate`, `clip_marks` with `_cross`, `cut_marks`, `band_warp`, `_overlap`, `Unit`, `_annot_route` in every mode, `_bow`, `annotate_units`, `_page_targets`, `poly_page`) and `poly_converse.py` (`line_stats`, `_ends`, `_reply_spec`, the arranger) | 900 |
+| `src/gesture/kitcorpus.rs` | `voices_corpus.py`: the `dance_trail` loader, `phrase_cuts`, `_dedupe`, the `dance` voice, `own_tempo` (`maximum_filter1d` nearest) | 300 |
+| `kit.rs` (+) | `Part` (`voice`, `modulate`, `run`, a seed per variant), arranger dispatch, `Mark.fit` (meta "fit": `fitted`, `transformed`, dropped by `_rotate` / `clip_marks`), the `own_tempo` reach | +90 |
+| `handdrift.rs` (+) | `drift_line_full`: the line with its tokens, hand log and reference length | +25 |
+| `kitmods.rs` (+) | the `voice` channel on `hand` / `drift` (`_voice_channel`), the `drift_tokens` voice (`token`, `tok_turn` channels, nearest interpolation) | +70 |
+| `nprandom.rs` (+) | `gamma` (Marsaglia and Tsang), `integers(low, high)`, `choice(n, size=k, replace=False, p=)` | +80 |
+| `npmath.rs` (+) | `quantile` | +5 |
+| `parity/gesture.py` (+) | conversation, annotated_page, three_voices in `NIB_STUDIES`; 47 forks; `--linalg` | +110 |
+
+The `voice`, `token` and `tok_turn` channels are written but no ported module reads them yet
+(slice 4c's `prosody` does), so the parity run cannot see them; check them first in 4c.
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py --linalg` | **600 of 600** (m, 2) / (m, 3) matrices: SVD u, s, vt, `a @ x` and `x.dot(x)` identical bit for bit |
+| 2 | `parity/gesture.py` | kit specs match; rng 51 of 51; linalg 600 of 600. **641 identical bit for bit, 62 raise in both, 8 not ported (expected), 1 known divergent (slice 2's), 0 FAIL, of 712 cases**; Python 1,604 s, Rust 322 s over the identical cases, under load |
+| 3 | `cargo test --release` | 76 passed, 1 ignored |
+| 4 | `parity.py` | `ALL BIT-IDENTICAL`, exit 0 (the axengine binary now links Accelerate; no registered module changed) |
+
+The new cases: each study's defaults and 4 seeds; every numeric control at its bounds and middle,
+every choice, 6 sampled hands / hand lists / trails per control (the pool control up to every
+library hand), 8 random settings per study; forks: each annotation mode on the converse (targets by
+size) and on the page (12 annotations), annotator 0 of three parts, an empty pool (every generative
+hand), memory 0 and weight keep, length_follow 0 and gap 0, 40 turns of big units, drift voices as
+speakers (routes), a two-hand pool; the page not interlinear and ragged with a right margin, outer
+margin rtl with bleed 1, no gloss, default roles over 4 columns of 40 rows, two body voices, gloss
+share 1, words 2 on one row; own_tempo beads dwell, norm absolute, bead 0, amount 0 and 2, the
+pause thresholds at both ends; the dance cut none, t0 at the window's end, 60 s, every frozen trail
+with hands+head; own_tempo on a hand voice (unchanged), a dance under timing and wire; 4 raising
+cases (an unknown pool hand, bad roles, no body part, annotator out of range).
+
+### Traps found
+
+1. **numpy's linear algebra is Accelerate's, and Accelerate can simply be called** (PORTING rule
+   40). The wheel imports `cblas_ddot$NEWLAPACK$ILP64`, `cblas_dgemv…`, `cblas_dgemm…`,
+   `dgesdd…`, `dsyevd…`, `dgesv…`, `dgetrf…` from the system framework. Linking it and calling the
+   same symbols with numpy's arguments gives numpy's bits: `matmul`'s matrix-vector case is
+   `dgemv(ColMajor, Trans, n, m, 1, a, n, x, 1, 0, y, 1)`, a 1-row matmul and every 1-D `@` / `dot`
+   / `norm` is `0.0 + ddot`, `svd` copies to Fortran order and calls `dgesdd('S')` with the queried
+   workspace and 8k iwork. **This changes the plan's risk 3**: `eigh` (`dsyevd`), `solve`
+   (`dgesv`), `det` (`dgetrf`) and `(n, 2) @ (2, 2)` (`dgemm`) can be made the same way, so slice
+   5's clothoid fitting and `measure_next`'s `eigh` should be bit-identical, not "within
+   tolerance". Measure each with `--linalg`-style specs before use (argument order, `uplo`, the
+   workspace query). `kitmods::rot` (slice 3's measured dgemm rule) was left as it is.
+2. **Reductions along axis 0 are left folds**, not pairwise: `a.mean(axis=0)` of an (N, 2) array is
+   `a[0] + a[1] + ...` per column, / N (0 misses of 6,000 columns; the pairwise model misses 7,060).
+   `np.std(axis=0)` is that mean, the squared deviations folded the same way, / N, `sqrt`.
+3. **`Generator.gamma` fuses `V = 1 + c * X`** (`fma(c, X, 1.0)`; the plain form misses 589 of 600
+   streams). The two acceptance tests never decided differently fused or plain in 180,000 draws.
+4. **Builtin `sum()` over numpy scalars is a plain left fold.** CPython's compensated float path
+   runs only while the items are exact Python floats; the first `np.float64` drops it to
+   `PyNumber_Add` (`poly_converse`'s overlap cost).
+5. **The default `argsort` (quicksort) is not stable on ties** (2,878 of 3,000 tie-heavy arrays
+   differ from `kind="stable"`). None of this slice's sorts reach it; `find_peaks`'s distance rule
+   (slice 4c) does, but only for peaks of exactly equal height within the distance.
+6. **The dance trails are float32**; numpy converts each slice to float64 (exactly) before any
+   arithmetic, so the Rust reader's f64 values are the same numbers.
+
+### Speed (warm, this Mac, under load)
+
+| setting | Python | Rust |
+|---|---|---|
+| conversation defaults | 1.7 s | 0.17 s |
+| annotated_page defaults | 4.1 s | 0.37 s |
+| three_voices, the slowest random setting | 2.6 s | 0.30 s |
+| the 44 three_voices cases | 40 s | 4.8 s |
+
+### What the bench gains
+
+Once native/app calls `gesture::generate`, conversation, annotated_page and three_voices (1 to 4 s
+today) draw in 0.2 to 0.4 s without Python.
+
+## Slice 4c: what to do
+
+The prosody family, then the voices glue. What each study needs beyond what is ported:
 
 | study | arranger | parts (voice, modulators, renderer) | new modules |
 |---|---|---|---|
-| conversation | `poly_converse` | hand+timing+nib, hand | the arranger only (`poly_converse.py`, `poly_sheets.py` helpers) |
-| annotated_page | `poly_page` | drift, hand, hand+timing+nib | the arranger only (`poly_sheets.py`) |
-| three_voices | single | dance+own_tempo+nib, hand, hand | `voices_corpus.dance` (a library `dance_trail`), `own_tempo` |
-| bold_swell | single | hand+prosody, renderer swell | `prosody_modulators.prosody`, `swell_ink.swell` |
-| swell_sentence | single | drift_tokens+prosody, swell_dots | `prosody_voices.drift_tokens`, `swell_dots` |
-| swell_answer | dev_chorus (`keep: voices`) | hand+prosody+wire, hand+prosody+swell | `dev_chorus`, the voices glue |
-| chorus | dev_chorus (`keep: voices`) | drift_tokens+prosody+nib, +restate, hand+prosody+dev_beads x2 | `restate` (`prosody_renderers.py`), `dev_beads` beyond `solid` |
-| merged_shadow | single, renderer measure_wire | drift+measure_shadow | `measure_pairs` (`measure_shadow`, `measure_wire`): slice 5's family, maybe leave it there |
+| bold_swell | single | hand + prosody, renderer `swell` | `prosody_modulators.prosody`, `swell_ink.swell` (with `dev_beads.bead_emphasis` / `runs` / `bead_diameter`; the `dots` controls reach `_swell_dot_inks`) |
+| swell_sentence | single | drift_tokens + prosody, renderer `swell_dots` | `swell_ink.swell_dots` (`dot_plan`, `dot_shapes`, `spiral_disc`, `wound_path`) |
+| swell_answer | `dev_chorus` (`keep: voices`) | hand + prosody + wire, hand + prosody + swell | `dev_chorus`, `prosody_arrangers.answer_mark`, the voices glue |
+| chorus | `dev_chorus` (`keep: voices`) | drift_tokens + prosody + nib, + `restate`, hand + prosody + `dev_beads` (cluster, gather) | `prosody_renderers.restate`, `dev_beads` shapes beyond `solid` |
+| merged_shadow | single, renderer `measure_wire` | drift + measure_shadow | slice 5's `measure_pairs`: leave it there |
 
-Suggested order: conversation and annotated_page (arrangers only, the cheapest wins), then
-three_voices, then the prosody family with dev_chorus and the voices glue (slice 8 in (e)
-lists that glue: `gesture_studies._generate` with `keep: voices`, one layer per voice, the
-`voice` param). Notes:
+Suggested order: `prosody` alone first (a fork of danced_chain with prosody before the nib, or
+bold_swell's recipe with renderer `wire`, so the modulator is checked before any new renderer),
+then `swell` (bold_swell), `swell_dots` (swell_sentence), then `dev_chorus` + the glue (swell_answer,
+chorus) with `restate` and the bead shapes. Notes:
 
-1. Add each study to `NIB_STUDIES` in `parity/gesture.py` (its grid is generic over its
-   controls, including `trail`, `tempo`, `hand`, `hands` controls) and remove it from the
-   not-ported list in `kit_cases` (three_voices is there now).
-2. The control grid's random settings sample hands, tempos and trails from the frozen library;
-   a raising case is "raises in both", never a FAIL, but check new raises are expected.
-3. `np.tanh` (measure_pairs) is numpy's own SIMD, not libm: measure before porting.
-4. Keep `--pildraw` green if `pildraw.rs` grows (e.g. `swell_ink` may draw with Pillow too:
-   check what it calls).
+1. **`prosody` reads the `voice` channel** (the `switch` event: hand changes along a drift line)
+   and `token` / `tok_turn` (`drift_tokens`), which 4b part 1 writes but nothing has checked: a
+   wrong hand log shows first as a different switch event. Its `meta["prosody"]` (events,
+   stresses, length) is what `dev_chorus`'s `answer_mark` re-decides, so add it to `Mark`.
+2. **`scipy.signal.find_peaks(x, height=, distance=)`**: `_local_maxima_1d` (plateau midpoints),
+   `height` as `>=`, then `_select_by_peak_distance` with `distance_ = ceil(distance)` over
+   `np.argsort(heights)` (default quicksort: trap 5 above; a stable order is right unless two peaks
+   tie exactly). Read scipy's `_peak_finding_utils.pyx` before porting.
+3. `relative()` raises the local mean to `contrast` with numpy's fast powers (`kitmods::np_pow`:
+   the default 0.5 is `sqrt`). `_beats` uses `np.arange(ph, L + 1e-9, period)` with `ph != 0`:
+   numpy fills `start + i * ((start + step) - start)`, not `start + i * step`; measure it.
+4. **The voices glue** (`keep: voices`, plan slice 8): `gesture_studies._generate` returns one layer
+   per voice when `voice` is None and the study keeps voices (names, colours from the arranger's
+   `inks`), and only that voice for `voice: N`. Read `gesture_studies.py` and
+   `engine.render_voices_styled`; `mod.rs` refuses `voice` today.
+5. Add each study to `NIB_STUDIES` and remove chorus from the not-ported list in `kit_cases`.
+6. Keep `--pildraw` green if `pildraw.rs` grows (check whether `swell_ink` rasterizes).

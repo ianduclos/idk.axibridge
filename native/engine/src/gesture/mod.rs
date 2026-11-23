@@ -13,11 +13,14 @@
 //! Not in the module registry yet: the registry has no "not ported" answer, and
 //! `parity.py` checks every registered module on its whole schema grid (GESTURE-PORT.md (f)).
 
+pub mod accel;
 pub mod handdrift;
 pub mod kit;
+pub mod kitcorpus;
 pub mod kitmods;
 pub mod kitnib;
 pub mod kitpen;
+pub mod kitpoly;
 pub mod library;
 pub mod npmath;
 pub mod nprandom;

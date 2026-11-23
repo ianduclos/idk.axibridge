@@ -113,27 +113,83 @@ fn np_pow(x: f64, e: f64) -> f64 {
 // voices
 // ---------------------------------------------------------------------------
 
-/// `voices_base.grow(ctx, hands, ...)`: the research drift line in px.
-fn grow(ctx: &Ctx, hands: &[&str], length: f64, interp: bool, chain: bool, plateau: f64) -> Result<Vec<Pt>, String> {
+/// `voices_base.grow(ctx, hands, ...)`: the research drift line in px, with its stroke meta.
+fn grow(ctx: &Ctx, hands: &[&str], length: f64, interp: bool, chain: bool, plateau: f64) -> Result<handdrift::DriftLine, String> {
     let grams = hands.iter().map(|h| ctx.use_hand(h)).collect::<Result<Vec<Arc<Grammar>>, _>>()?;
     let mut rng = Rng::from_int(ctx.seed as u128);
-    Ok(handdrift::drift_line(&grams, &mut rng, length, interp, RESEARCH_SIZE, plateau, chain))
+    Ok(handdrift::drift_line_full(&grams, &mut rng, length, interp, RESEARCH_SIZE, plateau, chain))
+}
+
+/// `np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))] / max(R, 1e-9)`.
+fn seg_r(p: &[Pt], r: f64) -> Vec<f64> {
+    let d = pyfloat::max(r, 1e-9);
+    arclen(p).into_iter().map(|s| s / d).collect()
+}
+
+/// `np.clip(np.searchsorted(a, x, side="right") - 1, 0, n - 1)`.
+fn right_index(a: &[f64], x: f64) -> usize {
+    (a.partition_point(|&v| v <= x) as i64 - 1).clamp(0, a.len() as i64 - 1) as usize
+}
+
+/// `voices_base._voice_channel(points, hand_log, R)`.
+fn voice_channel(dl: &handdrift::DriftLine) -> Vec<f64> {
+    if dl.hand_log.is_empty() {
+        return vec![0.0; dl.points.len()];
+    }
+    let mut log = dl.hand_log.clone();
+    log.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let s: Vec<f64> = log.iter().map(|e| e.0).collect();
+    seg_r(&dl.points, dl.r).into_iter().map(|x| log[right_index(&s, x)].1 as f64).collect()
+}
+
+/// `prosody_voices.token_channels(points, toks, R)`: (token, tok_turn).
+fn token_channels(dl: &handdrift::DriftLine) -> (Vec<f64>, Vec<f64>) {
+    let (mut starts, mut turns, mut pend, mut s) = (Vec::new(), Vec::new(), 0.0, 0.0);
+    for t in &dl.tokens {
+        if t.kind == handdrift::Kind::Corner {
+            pend += t.a.abs();
+            continue;
+        }
+        starts.push(s);
+        turns.push(pend);
+        pend = 0.0;
+        s += t.a;
+    }
+    let n = dl.points.len();
+    if starts.is_empty() {
+        return (vec![0.0; n], vec![0.0; n]);
+    }
+    let j: Vec<usize> = seg_r(&dl.points, dl.r).into_iter().map(|x| right_index(&starts, x)).collect();
+    (j.iter().map(|&k| k as f64).collect(), j.iter().map(|&k| turns[k]).collect())
+}
+
+fn drift_marks(ctx: &Ctx, dl: handdrift::DriftLine, tokens: bool) -> Vec<Mark> {
+    let vc = voice_channel(&dl);
+    let tk = if tokens { Some(token_channels(&dl)) } else { None };
+    let mut ms = fitted(vec![(dl.points, None, None)], ctx.box_);
+    ms[0].ch.insert("voice".into(), vc);
+    if let Some((t, tt)) = tk {
+        ms[0].ch.insert("token".into(), t);
+        ms[0].ch.insert("tok_turn".into(), tt);
+    }
+    ms
 }
 
 /// A registered voice's marks, fitted into `ctx.box_`.
 pub fn voice(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
     match s(v, "id") {
         "hand" => {
-            let pts = grow(ctx, &[s(v, "hand")], f(v, "length"), false, s(v, "joins") == "chain", 0.12)?;
-            Ok(fitted(vec![(pts, None, None)], ctx.box_))
+            let dl = grow(ctx, &[s(v, "hand")], f(v, "length"), false, s(v, "joins") == "chain", 0.12)?;
+            Ok(drift_marks(ctx, dl, false))
         }
-        "drift" => {
+        id @ ("drift" | "drift_tokens") => {
             let hands: Vec<&str> = v["hands"].as_array().unwrap().iter().map(|h| h.as_str().unwrap()).collect();
-            let pts = grow(ctx, &hands, f(v, "length"), s(v, "blend") == "interp", s(v, "joins") == "chain",
-                           f(v, "plateau"))?;
-            Ok(fitted(vec![(pts, None, None)], ctx.box_))
+            let dl = grow(ctx, &hands, f(v, "length"), s(v, "blend") == "interp", s(v, "joins") == "chain",
+                          f(v, "plateau"))?;
+            Ok(drift_marks(ctx, dl, id == "drift_tokens"))
         }
         "belt" => belt(ctx, v),
+        "dance" => super::kitcorpus::dance(ctx, v),
         "trail_brood" => trail_brood(ctx, v),
         other => Err(format!("kit voice {other:?} is not ported")),
     }
@@ -185,7 +241,7 @@ fn belt(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
     if rb.len() != 4 || rb[2] <= 0.0 || rb[3] <= 0.0 {
         return Err("belt: read_box is x0, y0, w, h with w, h > 0".into());
     }
-    let pts = grow(ctx, &[s(v, "hand")], f(v, "length"), false, s(v, "joins") == "chain", 0.12)?;
+    let pts = grow(ctx, &[s(v, "hand")], f(v, "length"), false, s(v, "joins") == "chain", 0.12)?.points;
     let (sc, off) = fit(&[&pts], [rb[0], rb[1], rb[2], rb[3]]);
     let line = place(&pts, sc, off);
     let step = f(v, "step");

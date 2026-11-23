@@ -52,7 +52,7 @@ fn interp_channel(name: &str, s_new: &[f64], s_old: &[f64], v: &[f64]) -> Vec<f6
             let u: Vec<f64> = unwrap(&v.iter().map(|x| 2.0 * x).collect::<Vec<_>>()).into_iter().map(|x| x / 2.0).collect();
             interp(s_new, s_old, &u).into_iter().map(|x| pymod(x, PI)).collect()
         }
-        "voice" => {
+        "voice" | "token" | "tok_turn" => {
             // searchsorted(side="right") - 1, clipped; the nearer of j and j + 1
             let n = v.len();
             s_new.iter().map(|&s| {
@@ -74,7 +74,7 @@ pub fn remap(m: &Mark, s_new: &[f64]) -> Mark {
     let points: Vec<Pt> = interp(s_new, &s_old, &xs).into_iter().zip(interp(s_new, &s_old, &ys)).collect();
     let ch = m.ch.iter().map(|(k, v)| (k.clone(), interp_channel(k, s_new, &s_old, v))).collect();
     let age = m.age.as_ref().map(|a| interp_channel("age", s_new, &s_old, a));
-    Mark { points, age, role: m.role, part: m.part, ch }
+    Mark { points, age, role: m.role, part: m.part, fit: m.fit, ch }
 }
 
 /// `Mark.resampled(step)`.
@@ -137,6 +137,7 @@ pub fn modulate(ctx: &Ctx, spec: &Map<String, Value>, marks: Vec<Mark>) -> Resul
         }
         "timing" => timing(ctx, spec, marks),
         "field" => field(ctx, spec, marks),
+        "own_tempo" => super::kitcorpus::own_tempo(spec, marks),
         other => Err(format!("kit modulator {other:?} is not ported")),
     }
 }

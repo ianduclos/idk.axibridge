@@ -372,10 +372,14 @@ mod tests {
 
 /// `np.percentile(a, q)` (method linear: virtual index `(n - 1) * (q / 100)`, numpy's `_lerp`).
 pub fn percentile(a: &[f64], q: f64) -> f64 {
+    quantile(a, q / 100.0)
+}
+
+/// `np.quantile(a, q)` (method linear): numpy's percentile without the division by 100.
+pub fn quantile(a: &[f64], qq: f64) -> f64 {
     let mut s = a.to_vec();
     s.sort_by(f64::total_cmp);
     let n = s.len();
-    let qq = q / 100.0;
     let vi = (n - 1) as f64 * qq;
     let lo = vi.floor();
     let g = vi - lo;

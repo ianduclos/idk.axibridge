@@ -33,9 +33,9 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 
 /// The modules this slice runs, by kind.
 const PORTED: &[(&str, &[&str])] = &[
-    ("arranger", &["single"]),
-    ("voice", &["hand", "drift", "belt", "trail_brood"]),
-    ("modulator", &["wire", "constant", "timing", "field"]),
+    ("arranger", &["single", "poly_converse", "poly_page"]),
+    ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance"]),
+    ("modulator", &["wire", "constant", "timing", "field", "own_tempo"]),
     ("renderer", &["wire", "trail_gallery", "nib"]),
 ];
 
@@ -117,7 +117,7 @@ impl MSpec {
     }
 
     /// `Module.validate(spec)`: `{"id", every param}` with defaults filled.
-    fn validate(&self, spec: &Map<String, Value>, wh: &str) -> Result<Map<String, Value>, String> {
+    pub fn validate(&self, spec: &Map<String, Value>, wh: &str) -> Result<Map<String, Value>, String> {
         let mut extra: Vec<&String> = spec.keys().filter(|k| *k != "id" && self.param(k).is_none()).collect();
         extra.sort();
         if !extra.is_empty() {
@@ -501,6 +501,9 @@ pub struct Mark {
     /// meta "role" ("mother", "larva"), else None
     pub role: Option<&'static str>,
     pub part: usize,
+    /// meta "fit": (scale, offset) from native units to these points, while the mark is still a
+    /// pure scale + offset of its voice's line (`core.fitted`, `transformed`); None once dropped
+    pub fit: Option<(f64, Pt)>,
     /// every other channel a stage wrote (r, phi, W, M, tremor, ...); a required channel that is
     /// absent holds its default (`DEFAULT_CHANNELS`), see [`Mark::chan`]
     pub ch: std::collections::BTreeMap<String, Vec<f64>>,
@@ -519,7 +522,15 @@ pub fn default_channel(name: &str) -> Option<f64> {
 
 impl Mark {
     pub fn new(points: Vec<Pt>) -> Mark {
-        Mark { points, age: None, role: None, part: 0, ch: Default::default() }
+        Mark { points, age: None, role: None, part: 0, fit: None, ch: Default::default() }
+    }
+
+    /// `Mark.transformed(scale, offset)`: points * scale + offset, a recorded fit composed.
+    pub fn transformed(&self, k: f64, off: Pt) -> Mark {
+        let mut m = self.clone();
+        m.points = place(&self.points, k, off);
+        m.fit = self.fit.map(|(s, o)| (s * k, (o.0 * k + off.0, o.1 * k + off.1)));
+        m
     }
 
     /// `mark[name]` for a required channel (its default when no stage wrote it), or a written one.
@@ -621,7 +632,8 @@ pub fn place(p: &[Pt], s: f64, off: Pt) -> Vec<Pt> {
 pub fn fitted(lines: Vec<(Vec<Pt>, Option<Vec<f64>>, Option<&'static str>)>, b: [f64; 4]) -> Vec<Mark> {
     let refs: Vec<&[Pt]> = lines.iter().map(|(p, _, _)| p.as_slice()).filter(|p| !p.is_empty()).collect();
     let (s, off) = fit(&refs, b);
-    lines.into_iter().map(|(p, age, role)| Mark { points: place(&p, s, off), age, role, part: 0, ch: Default::default() })
+    lines.into_iter().map(|(p, age, role)| Mark { points: place(&p, s, off), age, role, part: 0, fit: Some((s, off)),
+                                                 ch: Default::default() })
         .collect()
 }
 
@@ -647,6 +659,7 @@ fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
         ("modulator", "timing") => {
             if f("amount") > 0.0 { 0.5 * 1.6 * f("mass_width") + 3.5 * f("pen") * f("jitter_gain") } else { 0.0 }
         }
+        ("modulator", "own_tempo") => if f("amount") > 0.0 { 0.5 * 1.25 * f("mass_width") + 0.4 } else { 0.0 },
         ("modulator", "field") => if f("amount") > 0.0 { 0.5 * 1.25 * 9.0 + 0.4 } else { 0.0 },
         ("renderer", "trail_gallery") => {
             0.5 * pyfloat::max(f("w1") * pyfloat::max(f("chamber"), 1.0), f("mother_w")) + 0.5 * f("pen") + 0.5
@@ -655,20 +668,68 @@ fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
     }
 }
 
+/// One voice -> modulators chain, handed to arrangers (`core.Part`).
+#[derive(Clone)]
+pub struct Part<'a> {
+    pub index: usize,
+    /// the validated part spec (`voice`, `modulators`, ...)
+    pub spec: Map<String, Value>,
+    pub seed: i64,
+    pub frame: [f64; 2],
+    pub sheet_seed: i64,
+    pub lib: &'a FrozenLibrary,
+}
+
+impl<'a> Part<'a> {
+    pub fn ctx(&self, stage: &str, module: &str, box_: [f64; 4]) -> Ctx<'a> {
+        Ctx { frame: self.frame, sheet_seed: self.sheet_seed, box_, seed: self.seed, stage: stage.into(), module: module.into(),
+              lib: self.lib }
+    }
+
+    pub fn voice_spec(&self) -> &Map<String, Value> {
+        obj(&self.spec["voice"])
+    }
+
+    /// `Part.voice(box)`: the voice's marks, fitted into box.
+    pub fn voice(&self, box_: [f64; 4]) -> Result<Vec<Mark>, String> {
+        let v = self.voice_spec();
+        let mut ms = super::kitmods::voice(&self.ctx("voice", v["id"].as_str().unwrap(), box_), v)?;
+        for m in &mut ms {
+            m.part = self.index;
+        }
+        Ok(ms)
+    }
+
+    /// `Part.modulate(marks, box)`.
+    pub fn modulate(&self, mut ms: Vec<Mark>, box_: [f64; 4]) -> Result<Vec<Mark>, String> {
+        for (j, m) in self.spec["modulators"].as_array().unwrap().iter().enumerate() {
+            let m = obj(m);
+            ms = super::kitnib::modulate(&self.ctx(&format!("modulator.{j}"), m["id"].as_str().unwrap(), box_), m, ms)?;
+        }
+        Ok(ms)
+    }
+
+    /// `Part.run(box)`.
+    pub fn run(&self, box_: [f64; 4]) -> Result<Vec<Mark>, String> {
+        let ms = self.voice(box_)?;
+        self.modulate(ms, box_)
+    }
+}
+
 /// `core.run(recipe, library=lib)` on a validated recipe: the sheet's inks, in renderer order.
 pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, String> {
     let frame = rec["frame"].as_array().unwrap();
     let (w, h) = (frame[0].as_f64().unwrap(), frame[1].as_f64().unwrap());
     let seed = rec["seed"].as_i64().unwrap();
-    let parts: Vec<&Map<String, Value>> = rec["parts"].as_array().unwrap().iter().map(obj).collect();
-    let renderers: Vec<&Map<String, Value>> = parts.iter().map(|p| p.get("renderer").map(obj).unwrap_or_else(|| obj(&rec["renderer"])))
+    let specs: Vec<&Map<String, Value>> = rec["parts"].as_array().unwrap().iter().map(obj).collect();
+    let renderers: Vec<&Map<String, Value>> = specs.iter().map(|p| p.get("renderer").map(obj).unwrap_or_else(|| obj(&rec["renderer"])))
         .collect();
     // Part.reach: the renderer's, then the voice's, then each modulator's (Python's max keeps the first)
     let inset = match rec["margin"].as_f64() {
         Some(m) => m,
         None => {
             let mut best: Option<f64> = None;
-            for (p, r) in parts.iter().zip(&renderers) {
+            for (p, r) in specs.iter().zip(&renderers) {
                 let mut x = reach("renderer", r);
                 x = pyfloat::max(x, reach("voice", obj(&p["voice"])));
                 for m in p["modulators"].as_array().unwrap() {
@@ -681,35 +742,27 @@ pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, St
     };
     let inset = pyfloat::min(inset, 0.25 * pyfloat::min(w, h));
     let bx = [inset, inset, w - 2.0 * inset, h - 2.0 * inset];
+    let parts: Vec<Part> = specs.iter().enumerate().map(|(i, p)| Part { index: i, spec: (*p).clone(), seed: seed + i as i64,
+                                                                        frame: [w, h], sheet_seed: seed, lib }).collect();
     let arr = obj(&rec["arranger"]);
+    let actx = Ctx { frame: [w, h], sheet_seed: seed, box_: bx, seed, stage: "arranger".into(),
+                     module: arr["id"].as_str().unwrap().into(), lib };
     let marks = match arr["id"].as_str().unwrap() {
         "single" => {
-            // arrangers_base.single: every part fills the box; modulators none here
             let mut out = Vec::new();
-            for (i, p) in parts.iter().enumerate() {
-                let v = obj(&p["voice"]);
-                let ctx = Ctx { frame: [w, h], sheet_seed: seed, box_: bx, seed: seed + i as i64, stage: "voice".into(),
-                                module: v["id"].as_str().unwrap().into(), lib };
-                let mut ms = super::kitmods::voice(&ctx, v)?;
-                for m in &mut ms {
-                    m.part = i;
-                }
-                for (j, m) in p["modulators"].as_array().unwrap().iter().enumerate() {
-                    let m = obj(m);
-                    let mctx = Ctx { frame: [w, h], sheet_seed: seed, box_: bx, seed: seed + i as i64,
-                                     stage: format!("modulator.{j}"), module: m["id"].as_str().unwrap().into(), lib };
-                    ms = super::kitnib::modulate(&mctx, m, ms)?;
-                }
-                out.extend(ms);
+            for p in &parts {
+                out.extend(p.run(bx)?);
             }
             out
         }
+        "poly_converse" => super::kitpoly::poly_converse(&actx, &parts, arr)?,
+        "poly_page" => super::kitpoly::poly_page(&actx, &parts, arr)?,
         other => return Err(format!("kit arranger {other:?} is not ported")),
     };
     let mut inks = Vec::new();
     for (i, r) in renderers.iter().enumerate() {
         let mine: Vec<&Mark> = marks.iter().filter(|m| m.part == i).collect();
-        let ctx = Ctx { frame: [w, h], sheet_seed: seed, box_: bx, seed: seed + i as i64, stage: "renderer".into(), module: r["id"].as_str().unwrap().into(), lib };
+        let ctx = parts[i].ctx("renderer", r["id"].as_str().unwrap(), bx);
         let out = super::kitmods::render(&ctx, r, &mine)?;
         inks.extend(out.into_iter().map(|k| Ink { part: i, ..k }));
     }

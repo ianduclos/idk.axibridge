@@ -66,8 +66,35 @@ fn pildraw(specs: &Value, out: &mut impl Write) {
     }
 }
 
+/// `--linalg`: numpy's BLAS / LAPACK calls (`gesture::accel`) on given matrices; out = per spec
+/// the SVD (u, s, vt), `a @ x` and `x.dot(x)`, as little-endian doubles.
+fn linalg(specs: &Value, out: &mut impl Write) {
+    use axibridge_engine::gesture::accel;
+    let fl = |v: &Value| -> Vec<f64> { v.as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect() };
+    for s in specs.as_array().expect("a list") {
+        let (m, n) = (s["m"].as_u64().unwrap() as usize, s["n"].as_u64().unwrap() as usize);
+        let a = fl(&s["a"]);
+        let x = fl(&s["x"]);
+        let (u, sv, vt) = accel::svd_thin(&a, m, n).expect("svd");
+        let mut vals = u;
+        vals.extend(sv);
+        vals.extend(vt);
+        vals.extend(accel::matvec(&a, m, n, &x));
+        vals.push(accel::dot(&x, &x));
+        for v in vals {
+            out.write_all(&v.to_le_bytes()).unwrap();
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 4 && args[1] == "--linalg" {
+        let specs: Value = serde_json::from_str(&std::fs::read_to_string(&args[2]).expect("specs")).expect("JSON");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        linalg(&specs, &mut out);
+        return;
+    }
     if args.len() >= 4 && args[1] == "--pildraw" {
         let specs: Value = serde_json::from_str(&std::fs::read_to_string(&args[2]).expect("specs")).expect("JSON");
         let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));

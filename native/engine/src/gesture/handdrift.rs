@@ -622,6 +622,23 @@ impl NearGrid {
 /// `drift_line(hands, rng, total=, mode=, size=, plateau=, context=)` -> the line's points.
 pub fn drift_line(hands: &[Arc<Grammar>], rng: &mut Rng, total: f64, interp: bool, size: (f64, f64), plateau: f64,
               chain: bool) -> Vec<Pt> {
+    drift_line_full(hands, rng, total, interp, size, plateau, chain).points
+}
+
+/// A drift line with what the kit's voices read of its stroke meta.
+pub struct DriftLine {
+    pub points: Vec<Pt>,
+    /// `meta["tokens"]`: the chosen chunks' tokens, in order
+    pub tokens: Vec<Tok>,
+    /// `meta["hand_log"]`: (s in R units, hand index) of the chosen chunks
+    pub hand_log: Vec<(f64, usize)>,
+    /// `meta["ref_length"]`
+    pub r: f64,
+}
+
+/// [`drift_line`] with its tokens, hand log and reference length.
+pub fn drift_line_full(hands: &[Arc<Grammar>], rng: &mut Rng, total: f64, interp: bool, size: (f64, f64), plateau: f64,
+              chain: bool) -> DriftLine {
     let k = hands.len();
     let margin = 40.0;
     let kk = 8;
@@ -643,6 +660,7 @@ pub fn drift_line(hands: &[Arc<Grammar>], rng: &mut Rng, total: f64, interp: boo
     let mut heading = rng.uniform(0.0, 2.0 * std::f64::consts::PI);
     let mut toks: Vec<Tok> = Vec::new();
     let mut pts: Vec<Pt> = vec![pos];
+    let mut hand_log: Vec<(f64, usize)> = Vec::new();
     let mut s_done = 0.0;
     let clear = 6.0;
     let mut grid = NearGrid::new(clear);
@@ -663,7 +681,7 @@ pub fn drift_line(hands: &[Arc<Grammar>], rng: &mut Rng, total: f64, interp: boo
         let cut = (4.0 * clear / step) as usize;
         let tree = pts.len() as f64 > 8.0 * clear / step;
         let cutoff = pts.len() - cut;
-        let mut best: Option<(f64, Vec<Tok>, Vec<Pt>)> = None;
+        let mut best: Option<(f64, Vec<Tok>, Vec<Pt>, Vec<(f64, usize)>)> = None;
         for _ in 0..kk {
             hy.s_offset = s_done;
             hy.log.clear();
@@ -692,10 +710,11 @@ pub fn drift_line(hands: &[Arc<Grammar>], rng: &mut Rng, total: f64, interp: boo
             let pull = (dx * dx + dy * dy).sqrt() / r;
             let score = 50.0 * out + 2.0 * crowd + 0.3 * pull + 0.05 * rng.random();
             if best.as_ref().is_none_or(|b| score < b.0) {
-                best = Some((score, c, p));
+                best = Some((score, c, p, hy.log.clone()));
             }
         }
-        let Some((_, c, p)) = best else { break };
+        let Some((_, c, p, lg)) = best else { break };
+        hand_log.extend(lg);
         toks.extend_from_slice(&c);
         for &q in &p[1..] {
             grid.add(pts.len(), q);
@@ -705,7 +724,7 @@ pub fn drift_line(hands: &[Arc<Grammar>], rng: &mut Rng, total: f64, interp: boo
         pos = p[p.len() - 1];
         s_done += stroke_length(&c);
     }
-    pts
+    DriftLine { points: pts, tokens: toks, hand_log, r }
 }
 
 /// `np.clip(x, 0, None)` = `np.maximum(x, 0)` (keeps x on ties, as numpy does).

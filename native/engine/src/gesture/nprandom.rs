@@ -215,6 +215,83 @@ impl Rng {
         (m >> 64) as u64
     }
 
+    /// `Generator.choice(len(p), size=k, replace=False, p=p)`: rounds of `random(k - found)` against
+    /// the cdf of p with the found entries zeroed; each round keeps the first occurrence of each new
+    /// index, in draw order.
+    pub fn choice_noreplace_p(&mut self, p: &[f64], k: usize) -> Result<Vec<usize>, String> {
+        if k > p.len() {
+            return Err("Cannot take a larger sample than population when replace is False".into());
+        }
+        if p.iter().filter(|&&x| x > 0.0).count() < k {
+            return Err("Fewer non-zero entries in p than size".into());
+        }
+        let mut p = p.to_vec();
+        let mut found: Vec<usize> = Vec::new();
+        while found.len() < k {
+            let x: Vec<f64> = (0..k - found.len()).map(|_| self.random()).collect();
+            for &j in &found {
+                p[j] = 0.0;
+            }
+            let mut cdf = Vec::with_capacity(p.len());
+            let mut acc = 0.0;
+            for (i, &v) in p.iter().enumerate() {
+                acc = if i == 0 { v } else { acc + v };
+                cdf.push(acc);
+            }
+            let last = cdf[cdf.len() - 1];
+            for c in &mut cdf {
+                *c /= last;
+            }
+            let mut seen: Vec<usize> = Vec::new();
+            for u in x {
+                let j = cdf.partition_point(|&c| c <= u);
+                if !seen.contains(&j) {
+                    seen.push(j);
+                }
+            }
+            found.extend(seen);
+        }
+        Ok(found)
+    }
+
+    /// `Generator.standard_gamma(shape)` for shape > 1 (Marsaglia and Tsang, numpy's
+    /// `random_standard_gamma`). The wheel fuses `V = 1 + c * X` (measured: the plain form misses 589
+    /// of 600 streams); the two acceptance tests are written as clang contracts them (they never
+    /// changed a decision in 180,000 draws).
+    pub fn standard_gamma(&mut self, shape: f64) -> f64 {
+        assert!(shape > 1.0, "standard_gamma: only shape > 1 is ported");
+        let b = shape - 1.0 / 3.0;
+        let c = 1.0 / (9.0 * b).sqrt();
+        loop {
+            let (x, mut v) = loop {
+                let x = self.standard_normal();
+                let v = c.mul_add(x, 1.0);
+                if v > 0.0 {
+                    break (x, v);
+                }
+            };
+            v = v * v * v;
+            let u = self.random();
+            if u < (-(0.0331 * (x * x))).mul_add(x * x, 1.0) {
+                return b * v;
+            }
+            let lu = if u > 0.0 { u.ln() } else { f64::NEG_INFINITY };
+            if lu < (0.5 * x).mul_add(x, b * (1.0 - v + v.ln())) {
+                return b * v;
+            }
+        }
+    }
+
+    /// `Generator.gamma(shape, scale)`.
+    pub fn gamma(&mut self, shape: f64, scale: f64) -> f64 {
+        scale * self.standard_gamma(shape)
+    }
+
+    /// `Generator.integers(low, high)` = a value in `[low, high)`.
+    pub fn integers_range(&mut self, low: i64, high: i64) -> i64 {
+        low + self.bounded((high - 1 - low) as u64) as i64
+    }
+
     /// `Generator.integers(n)` = a value in `[0, n)`; `n >= 1`.
     pub fn integers(&mut self, n: u64) -> u64 {
         self.bounded(n - 1)

@@ -349,7 +349,7 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
                                               lambda cs: cs + [{"path": "parts.0.voice.id", "label": "x", "type": "choice", "choices": ["hand"]}]))
     add("raises: belt read_box degenerate", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(read_box=[0, 0, 0, 10])))
     # not ported here: later slices; Rust must say so and never draw
-    for sid in ("chorus", "sampler", "river_zoom", "shape_atlas", "numbered_atlas", "three_voices"):
+    for sid in ("chorus", "sampler", "river_zoom", "shape_atlas", "numbered_atlas"):
         add(f"not ported: {sid}", builtin_study(sid))
     add("not ported: leaf_miner with a device", "leaf_miner", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
     return out + nib_cases(quick)
@@ -362,7 +362,7 @@ def library_ids(kind: str) -> list[str]:
 
 
 #: slice 4: the nib / regime studies and what each grid adds
-NIB_STUDIES = ("danced_chain", "two_voices")
+NIB_STUDIES = ("danced_chain", "two_voices", "conversation", "annotated_page", "three_voices")
 
 
 def control_value(c: dict, rnd: random.Random, choices: list | None = None):
@@ -375,7 +375,7 @@ def control_value(c: dict, rnd: random.Random, choices: list | None = None):
     if t == "hand":
         return rnd.choice(library_hands())
     if t == "hands":
-        return rnd.sample(library_hands(), rnd.randint(c.get("min_len", 1), c.get("max_len", 4)))
+        return rnd.sample(library_hands(), rnd.randint(c.get("min_len", 1), min(c.get("max_len", 4), len(library_hands()))))
     if t == "tempo":
         return rnd.choice(library_ids("tempo"))
     if t == "trail":
@@ -473,6 +473,60 @@ def nib_cases(quick: bool) -> list[tuple[str, dict]]:
     add("fork: wire modulator then nib", fork("two_voices", lambda r: r["parts"][0]["modulators"].append({"id": "wire"})))
     add("fork: field on a tall frame", fork("two_voices", lambda r: r.update(frame=[120.0, 300.0])))
     add("fork: margin 5 with nib", fork("danced_chain", lambda r: r.update(margin=5.0)))
+    # slice 4b: poly_converse / poly_page branches
+    arr = lambda sid, **kw: fork(sid, lambda r: r["arranger"].update(**kw))
+    for mode in ("underline", "bracket", "encircle", "tether", "point", "echo", "mixed"):
+        add(f"fork: conversation annotate {mode}", arr("conversation", annotate=mode, n_annot=6))
+    add("fork: conversation annotator 0, 3 parts", fork("conversation", lambda r: (r["parts"].append(
+        {"voice": {"id": "hand", "hand": "ingres", "length": 1.0, "joins": "smooth"}, "modulators": []}),
+        r["arranger"].update(annotate="mixed", annotator=0, n_annot=9))))
+    add("fork: conversation empty pool", arr("conversation", pool=""))
+    add("fork: conversation memory 0, weight keep", arr("conversation", memory=0, weight="keep"))
+    add("fork: conversation length_follow 0, gap 0", arr("conversation", length_follow=0.0, gap=0.0))
+    add("fork: conversation 40 turns, big units", fork("conversation", lambda r: r["arranger"].update(turns=40, size=0.6),
+                                                       lambda cs: [c for c in cs if c["path"] not in ("arranger.turns", "arranger.size")]))
+    add("fork: conversation drift voices (routes)", fork("conversation", lambda r: r["parts"].__setitem__(
+        1, {"voice": {"id": "drift", "hands": ["bubble", "hokusai"], "blend": "mixture", "plateau": 0.12,
+                      "length": 1.4, "joins": "chain"}, "modulators": []})))
+    add("fork: conversation two-hand pool", arr("conversation", pool="matisse marden"))
+    for mode in ("underline", "bracket", "encircle", "tether", "point", "echo"):
+        add(f"fork: annotated_page n_annot 12 {mode}", arr("annotated_page", annotate=mode, n_annot=12))
+    add("fork: annotated_page not interlinear, ragged, right margin", arr(
+        "annotated_page", interlinear=False, justify=False, margin="right", direction="ltr"))
+    add("fork: annotated_page outer margin rtl, bleed 1", arr("annotated_page", margin="outer", bleed=1.0))
+    add("fork: annotated_page no gloss", arr("annotated_page", roles="body body"))
+    add("fork: annotated_page default roles, 4 columns", fork("annotated_page", lambda r: r["arranger"].update(
+        roles="", columns=4, rows=40, words=120), lambda cs: [c for c in cs if c["path"] != "arranger.columns"]))
+    add("fork: annotated_page two body voices", fork("annotated_page", lambda r: (r["parts"].insert(1, {
+        "voice": {"id": "hand", "hand": "bubble", "length": 2.0, "joins": "smooth"}, "modulators": []}),
+        r["arranger"].update(roles="body body gloss")),
+        lambda cs: [dict(c, path=c["path"].replace("parts.2", "parts.3").replace("parts.1", "parts.2")) for c in cs]))
+    add("fork: annotated_page gloss share 1, size 1.5, x_height 2", arr(
+        "annotated_page", gloss_share=1.0, gloss_size=1.5, x_height=2.0, word_gap=0.0))
+    add("fork: annotated_page words 2, rows 1", arr("annotated_page", words=2, rows=1))
+    # the dance voice and own_tempo
+    ot = lambda **kw: fork("three_voices", lambda r: r["parts"][0]["modulators"][0].update(**kw))
+    dv = lambda **kw: fork("three_voices", lambda r: r["parts"][0]["voice"].update(**kw))
+    add("fork: own_tempo beads dwell", ot(beads="dwell"))
+    add("fork: own_tempo norm absolute", ot(norm="absolute", v_ref=0.8, a_ref=3.0))
+    add("fork: own_tempo bead_mm 0, nib 1, amount 2", ot(bead_mm=0.0, nib=1.0, amount=2.0))
+    add("fork: own_tempo amount 0", ot(amount=0.0))
+    add("fork: own_tempo min_pause 0, merge 0, still 0.6", ot(min_pause_s=0.0, merge_s=0.0, still=0.6))
+    add("fork: own_tempo min_pause 5, merge 5, still 0.01", ot(min_pause_s=5.0, merge_s=5.0, still=0.01))
+    add("fork: dance cut none", dv(cut="none"))
+    add("fork: dance t0 59 (clamped to the window end)", dv(t0=59.0, seconds=1.0))
+    add("fork: dance t0 20, 60 s", dv(t0=20.0, seconds=60.0))
+    for tr in library_ids("dance_trail"):
+        add(f"fork: dance trail {tr} hands+head", dv(trail=tr, effectors="hands+head"))
+    add("fork: own_tempo on a hand voice (passes unchanged)", fork("three_voices", lambda r: r["parts"][1]["modulators"].append(
+        {"id": "own_tempo"})))
+    add("fork: dance voice under timing, wire renderer", fork("three_voices", lambda r: r["parts"][0].update(
+        modulators=[{"id": "timing", "tempo": "staccato"}], renderer={"id": "wire", "pen": 0.3}),
+        lambda cs: [c for c in cs if "modulators" not in c["path"]]))
+    add("raises: conversation pool unknown hand", arr("conversation", pool="nope"))
+    add("raises: annotated_page roles bad", arr("annotated_page", roles="body poem"))
+    add("raises: annotated_page no body", arr("annotated_page", roles="gloss gloss"))
+    add("raises: annotator out of range", arr("conversation", annotate="echo", annotator=5))
     add("not ported: field preset radial", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(preset="radial")))
     # raising
     add("raises: tempo unknown", "danced_chain", {"parts.0.modulators.0.tempo": "nope"})
@@ -818,6 +872,43 @@ def check_pildraw(verbose: bool, fused: bool = True) -> bool:
     return bad == 0
 
 
+# ---------------------------------------------------------------------------
+# numpy's BLAS / LAPACK (src/gesture/accel.rs calls Accelerate as numpy does)
+# ---------------------------------------------------------------------------
+
+def check_linalg(verbose: bool) -> bool:
+    """`np.linalg.svd(a, full_matrices=False)`, `a @ x` and `x.dot(x)` against accel.rs, bit for bit,
+    on (m, n) matrices shaped like the kit's (point clouds, centred, n = 2 and 3)."""
+    rnd = np.random.default_rng(7)
+    specs, want = [], []
+    for i in range(600):
+        n = 2 if i % 4 else 3
+        m = int(rnd.integers(1, 2500)) if i % 3 else int(rnd.integers(1, 12))
+        a = rnd.normal(size=(m, n)) * rnd.uniform(0.01, 300.0, size=n) + rnd.uniform(-200, 200, size=n)
+        if i % 2:
+            a = a - a.mean(axis=0)
+        x = rnd.normal(size=n)
+        u, s, vt = np.linalg.svd(a, full_matrices=False)
+        av = (a @ x) if m > 1 else np.array([a[0] @ x])
+        specs.append({"m": m, "n": n, "a": a.ravel().tolist(), "x": x.tolist()})
+        want.append(np.concatenate([u.ravel(), s, vt.ravel(), av, [x.dot(x)]]))
+    path_in = common.SCRATCH / "gesture-linalg.json"
+    path_out = common.SCRATCH / "gesture-linalg.bin"
+    path_in.write_text(json.dumps(specs))
+    subprocess.run([str(BIN), "--linalg", str(path_in), str(path_out)], check=True)
+    got = np.frombuffer(path_out.read_bytes(), dtype="<f8")
+    pos = bad = 0
+    for sp, w in zip(specs, want):
+        g = got[pos:pos + len(w)]
+        pos += len(w)
+        if g.tobytes() != w.tobytes():
+            bad += 1
+            if verbose:
+                print(f"  linalg miss m={sp['m']} n={sp['n']}: max {float(np.max(np.abs(g - w))):.3g}")
+    print(f"linalg: {len(specs) - bad} of {len(specs)} identical (svd u/s/vt, matvec, dot)")
+    return bad == 0
+
+
 def main(argv) -> int:
     import export_kit_specs
     if export_kit_specs.main(["--check"]):
@@ -829,7 +920,9 @@ def main(argv) -> int:
         if "--both" in argv:
             check_pildraw(verbose, False)
         return 0 if ok else 1
-    ok = check_rng(verbose)
+    if "--linalg" in argv:
+        return 0 if check_linalg(verbose) else 1
+    ok = check_rng(verbose) and check_linalg(verbose)
     n_known = 0
     if "--rng" not in argv:
         only = argv[argv.index("--only") + 1] if "--only" in argv else None
