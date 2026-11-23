@@ -300,21 +300,33 @@ mod tests {
         assert_eq!(placement_frame("second_reading", &serde_json::json!({"width": 120, "height": "90"})), Some((120.0, 90.0)));
     }
 
+    /// What the engine still does not draw goes to the door, with the reason: measuring devices (the engine's
+    /// `NotPorted`, slice 7) and a study that draws its own measurement (this router's gate, so the bench's Keep as
+    /// group keeps its roles). Every built-in study is ported (GESTURE-PORT.md), so the devices case is the one
+    /// engine-side refusal a built-in study can still reach.
     #[test]
     fn unported_studies_go_to_the_door() {
-        let study = builtin("shape_atlas");
-        assert!(matches!(draw("gesture_studies", &json!({"study": study, "values": {}})), Route::Door(_)));
         let study = builtin("drawing_and_measure");
-        assert!(matches!(draw("gesture_studies", &json!({"study": study, "values": {}})), Route::Door(_)));
+        match draw("gesture_studies", &json!({"study": study, "values": {}})) {
+            Route::Door(why) => assert!(why.contains("measurement"), "{why}"),
+            Route::Drawn(..) => panic!("drawing_and_measure should go to the door"),
+        }
+        let study = builtin("hand_drift");
+        match draw("gesture_studies", &json!({"study": study, "values": {"seed": 3}, "devices": [{"id": "ruler"}]})) {
+            Route::Door(why) => assert!(why.contains("not in Rust yet") && why.contains("measuring devices"), "{why}"),
+            Route::Drawn(..) => panic!("a study with measuring devices should go to the door"),
+        }
     }
 
-    /// Every built-in study at its defaults: which engine draws it (printed with `--nocapture`), and the studies
-    /// slices 1 to 4 port draw in Rust.
+    /// Every built-in study at its defaults: which engine draws it (printed with `--nocapture`). Every study is in
+    /// Rust (GESTURE-PORT.md, slices 1 to 6), so each one draws there unless it draws its own measurement (this
+    /// router's gate, `draws_its_own_measure`), and none goes to the door for any other reason.
     #[test]
     fn builtin_studies_route() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../axibridge/sources/_gesture_studies/studies");
         let index: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("index.json")).unwrap()).unwrap();
         let mut rust = Vec::new();
+        let mut door: Vec<(String, String)> = Vec::new();
         for id in index["order"].as_array().unwrap().iter().filter_map(Value::as_str) {
             let route = draw("gesture_studies", &json!({"study": builtin(id), "values": {}}));
             match route {
@@ -323,10 +335,17 @@ mod tests {
                     println!("{id:28} rust   {ms:8.1} ms  {} layer(s), {n} paths", doc.layers.len());
                     rust.push(id.to_string());
                 }
-                Route::Door(why) => println!("{id:28} door   {why}"),
+                Route::Door(why) => {
+                    println!("{id:28} door   {why}");
+                    door.push((id.to_string(), why));
+                }
             }
         }
-        for id in ["hand_drift", "danced_chain", "two_voices", "conversation", "three_voices", "chorus", "leaf_miner", "brood_gallery", "morphing_belt"] {
+        for (id, why) in &door {
+            assert!(why == "a study that draws its own measurement", "{id} went to the door: {why}");
+            assert!(draws_its_own_measure(&json!({"study": builtin(id)})), "{id}");
+        }
+        for id in ["hand_drift", "danced_chain", "two_voices", "shape_atlas", "conversation", "three_voices", "chorus", "sampler", "leaf_miner", "brood_gallery", "morphing_belt", "arch", "listen", "river_zoom"] {
             assert!(rust.iter().any(|r| r == id), "{id} should draw in Rust");
         }
     }

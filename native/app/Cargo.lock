@@ -315,6 +315,7 @@ dependencies = [
  "png 0.18.1",
  "rayon",
  "serde_json",
+ "skrifa 0.47.0",
 ]
 
 [[package]]

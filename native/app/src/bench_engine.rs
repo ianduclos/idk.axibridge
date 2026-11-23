@@ -176,7 +176,10 @@ mod tests {
         let d = generate("polygon", &params).expect("polygon draws");
         assert_eq!(d.engine, "rust");
         assert_eq!(engine_of("polygon"), "rust");
-        assert_eq!(engine_of("venation"), "python");
+        // Mosca reads a recording through Python and is not ported (nor being ported): the door draws it.
+        assert_eq!(engine_of("mosca"), "python");
+        // Venation moved to Rust (RESULTS-rsgen.md); a port moves a generator here and nowhere else.
+        assert_eq!(engine_of("venation"), "rust");
         assert!(!d.strokes.is_empty());
         assert!(d.process.is_none(), "polygon has no time axis");
     }

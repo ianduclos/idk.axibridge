@@ -196,19 +196,24 @@ def seed_pens(table: dict) -> None:
 def no_python() -> bool:
     """A project holding layers only Python makes, opened with the door turned off
     (`AXIBRIDGE_NO_DOOR=1`): it opens and resolves, those layers keep their geometry through
-    every edit Rust can make, and an edit that needs Python is refused, saying it waits for it."""
+    every edit Rust can make, and an edit that needs Python is refused, saying it waits for it.
+
+    The Python-only layers: a Gesture Studies layer with measuring devices (the engine answers `NotPorted` for
+    devices, slice 7 of GESTURE-PORT.md; every study itself is in Rust now), and magnetic_field with its Rust port
+    switched off (`AXENGINE_RSMAG=0`, pinned for the Rust side), since every seeded generator this used to name
+    (venation, magnetic_field) is in Rust by default now."""
     s = docops._fresh_session()
-    s.add_generated_layer("gesture_studies", {"study": study("shape_atlas"), "values": {"seed": 5}})
-    s.add_generated_layer("venation", {"seed": 3})  # a seeded generator only Python has (magnetic_field is Rust now)
+    s.add_generated_layer("gesture_studies", {"study": study("hand_drift"), "values": {"seed": 5}, "devices": DEVICES})
+    s.add_generated_layer("magnetic_field", {"seed": 3})  # Python's: the Rust side runs with AXENGINE_RSMAG=0
     s.add_generated_layer("rectangle", {"width": 50, "height": 30})
     folder = docops._save(s, "door-python-layers")
     ops = [
         {"op": "patch_layer", "id": "@0", "patch": {"name": "kept"}},                                       # ok
         {"op": "patch_layer", "id": "@0", "patch": {"transform": {"a": 1, "b": 0, "c": 0, "d": 1, "e": 5, "f": 5}}},  # ok
-        {"op": "regenerate", "id": "@0", "params": {"study": study("shape_atlas"), "values": {"seed": 6}}},  # waits
+        {"op": "regenerate", "id": "@0", "params": {"study": study("hand_drift"), "values": {"seed": 6}, "devices": DEVICES}},  # waits
         {"op": "regenerate", "id": "@1", "params": None},                                                   # waits
         {"op": "patch_layer", "id": "@1", "patch": {"effects": [{"effect": "freehand", "params": {}}]}},    # ok
-        {"op": "add_generator_layer", "module": "gesture_studies", "params": {"study": study("shape_atlas")}},  # waits
+        {"op": "add_generator_layer", "module": "gesture_studies", "params": {"study": study("shape_atlas"), "devices": DEVICES}},  # waits
         {"op": "add_generator_layer", "module": "gesture_studies", "params": {}},                           # ok (Hand Drift, in Rust)
         {"op": "add_generator_layer", "module": "rectangle", "params": {"width": 20, "height": 20}},        # ok (Rust)
         {"op": "delete_layers", "ids": ["@2"]},                                                             # ok
@@ -216,10 +221,16 @@ def no_python() -> bool:
     ]
     want = [True, True, False, False, True, False, True, True, True, True]
     os.environ["AXIBRIDGE_NO_DOOR"] = "1"
+    rsmag = os.environ.get("AXENGINE_RSMAG")
+    os.environ["AXENGINE_RSMAG"] = "0"
     try:
         rs = docops.run_rust(folder, ops, True)
     finally:
         del os.environ["AXIBRIDGE_NO_DOOR"]
+        if rsmag is None:
+            del os.environ["AXENGINE_RSMAG"]
+        else:
+            os.environ["AXENGINE_RSMAG"] = rsmag
     problems = []
     got = [st["ok"] for st in rs[1:]]
     if got != want:
@@ -242,14 +253,21 @@ def no_python() -> bool:
     return not problems
 
 
+#: Measuring devices on a Gesture Studies layer: the part of the bench the engine does not draw yet.
+DEVICES = [{"id": "scale_ruler", "place": "margin", "side": "bottom", "size": 22.0}]
+
+
 # -- effects the Rust engine lacks ----------------------------------------------------------
 
-UNPORTED = ("hand", "bitmap", "eigen_fill")
+#: bitmap is in Rust since rsfx: its layers (one a region) now reopen from Rust without the memo, and their
+#: drawing must still equal the saved one.
+UNPORTED = ("hand", "eigen_fill")
 
 
 def effect_fixture() -> P:
     """Layers carrying hand (then a Rust effect after it), bitmap, eigen_fill, and a region whose
-    stack is bitmap over the layers below it. Built and saved by a Python Session."""
+    stack is bitmap over the layers below it. Built and saved by a Python Session. (hand and eigen_fill
+    are Python's; bitmap is Rust's since rsfx.)"""
     s = docops._fresh_session()
     a = s.add_generated_layer("rectangle", {"width": 120, "height": 80})
     b = s.add_generated_layer("polygon", {"sides": 6, "radius": 30})
