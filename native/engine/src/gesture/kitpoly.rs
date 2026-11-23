@@ -942,6 +942,133 @@ pub fn poly_converse(ctx: &Ctx, parts: &[Part], a: &Map<String, Value>) -> Resul
 }
 
 // ---------------------------------------------------------------------------
+// poly_scatter
+// ---------------------------------------------------------------------------
+
+/// `_fill(lst, n, default)` of numbers.
+fn fill_f(lst: &[f64], n: usize, default: f64) -> Vec<f64> {
+    let l: Vec<f64> = if lst.is_empty() { vec![default] } else { lst.to_vec() };
+    (0..n).map(|j| l[j % l.len()]).collect()
+}
+
+/// `_unit_pieces(part, idx, count, mode, box, rng)`: `count` pieces of the part's voice.
+fn unit_pieces(part: &Part, count: usize, mode: &str, box_: [f64; 4], rng: &mut Rng) -> Result<Vec<Vec<Mark>>, String> {
+    if mode == "restate" || count == 1 {
+        return (0..count).map(|k| grow(part, box_, k as i64)).collect();
+    }
+    let marks = grow(part, box_, 0)?;
+    let total = pyfloat::sum(marks.iter().map(|m| kitnib::length(&m.points)));
+    let w: Vec<f64> = (0..count).map(|_| rng.gamma(2.0, 1.0)).collect();
+    let ws = npmath::sum(&w);
+    let cs = npmath::cumsum(&w.iter().map(|x| x / ws).collect::<Vec<_>>());
+    let cuts: Vec<f64> = cs[..cs.len() - 1].iter().map(|c| c * total).collect();
+    Ok(cut_marks(&marks, &cuts))
+}
+
+/// The `poly_scatter` arranger: units of each voice scattered over the sheet, some bled off an edge.
+pub fn poly_scatter(ctx: &Ctx, parts: &[Part], a: &Map<String, Value>) -> Result<Vec<Mark>, String> {
+    let annotate: &'static str = match st(a, "annotate") {
+        "none" => "none", "underline" => "underline", "bracket" => "bracket", "encircle" => "encircle",
+        "tether" => "tether", "point" => "point", "echo" => "echo", _ => "mixed",
+    };
+    let a_idx = annotator_index(parts.len(), i(a, "annotator"), annotate)?;
+    let [x0, y0, ww, hh] = ctx.box_;
+    let short = pyfloat::min(ww, hh);
+    let mut rng = ctx.rng(&[Tag::Str("scatter")]);
+    let nums = |k: &str| -> Vec<f64> { a[k].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect() };
+    let counts: Vec<usize> = fill_f(&nums("counts"), parts.len(), 1.0).into_iter().map(|c| pyfloat::round(c) as usize).collect();
+    let sizes = fill_f(&nums("sizes"), parts.len(), 0.3);
+    let (mode, bleed, pull, gap, overlap_tol, rot) = (st(a, "mode"), f(a, "bleed"), st(a, "pull"), f(a, "gap"), f(a, "overlap"), st(a, "rotate"));
+    let voice_turn: Vec<i64> = (0..parts.len()).map(|_| rng.integers(4) as i64).collect();
+    let mut pending: Vec<(f64, usize, Vec<Mark>)> = Vec::new();
+    for (pi, p) in parts.iter().enumerate() {
+        if Some(pi) == a_idx {
+            continue;
+        }
+        let mut prng = ctx.rng(&[Tag::Str("pieces"), Tag::Int(pi as u64)]);
+        let pieces = unit_pieces(p, counts[pi], mode, ctx.box_, &mut prng)?;
+        let nat: Vec<Pt> = pieces.iter().map(|pc| native_size(pc)).collect::<Result<_, _>>()?;
+        let med = npmath::median(&nat.iter().map(|n| n.0.max(n.1)).collect::<Vec<_>>());
+        let scale = sizes[pi] * short / pyfloat::max(med, 1e-9);
+        for (pc, n_) in pieces.iter().zip(&nat) {
+            let mut k = scale;
+            let (a_, b_) = (n_.0 * k, n_.1 * k);
+            if a_.max(b_) > 0.98 * pyfloat::max(ww, hh) || a_.min(b_) > 0.98 * short {
+                k = pyfloat::min(0.98 * ww / n_.0, 0.98 * hh / n_.1);
+            }
+            let sz = (n_.0 * k).max(n_.1 * k);
+            pending.push((sz, pi, at_native(pc, k, (0.0, 0.0))?));
+        }
+    }
+    pending.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal));
+    let big = pending.first().map(|t| t.0).unwrap_or(1.0);
+    let npend = pending.len();
+    let mut placed: Vec<[f64; 4]> = Vec::new();
+    let mut units: Vec<Unit> = Vec::new();
+    for (uid, (sz, pi, marks)) in pending.into_iter().enumerate() {
+        let turn = match rot { "voice" => voice_turn[pi], "quarter" => rng.integers(4) as i64, _ => 0 };
+        let marks = rotate(&marks, turn, false);
+        let (lo, hi) = bbox(&marks);
+        let (w, h) = (hi.0 - lo.0, hi.1 - lo.1);
+        let bleeder = rng.random() < bleed && (uid > 0 || npend == 1);
+        let marginal = pull == "edges" && sz < 0.6 * big;
+        let mut best: Option<[f64; 4]> = None;
+        let mut best_cost: Option<f64> = None;
+        for _ in 0..240 {
+            let (cx, cy);
+            if bleeder {
+                let e = rng.integers(4);
+                let d = rng.uniform(0.15, 0.5);
+                match e {
+                    0 => { cx = x0 - w / 2.0 + d * w; cy = rng.uniform(y0, y0 + hh); }
+                    1 => { cx = x0 + ww + w / 2.0 - d * w; cy = rng.uniform(y0, y0 + hh); }
+                    2 => { cx = rng.uniform(x0, x0 + ww); cy = y0 - h / 2.0 + d * h; }
+                    _ => { cx = rng.uniform(x0, x0 + ww); cy = y0 + hh + h / 2.0 - d * h; }
+                }
+            } else {
+                cx = if w < ww { rng.uniform(x0 + w / 2.0, x0 + ww - w / 2.0) } else { x0 + ww / 2.0 };
+                cy = if h < hh { rng.uniform(y0 + h / 2.0, y0 + hh - h / 2.0) } else { y0 + hh / 2.0 };
+            }
+            let bx = [cx - w / 2.0, cy - h / 2.0, w, h];
+            let mut ov = 0.0;
+            for (j, b) in placed.iter().enumerate() {
+                let o = overlap(bx, *b, gap);
+                if j == 0 || o > ov {
+                    ov = o;
+                }
+            }
+            let mut cost = pyfloat::max(ov - overlap_tol, 0.0);
+            if marginal {
+                let edge_d = pyfloat::min(pyfloat::min(pyfloat::min(bx[0] - x0, x0 + ww - bx[0] - w), bx[1] - y0), y0 + hh - bx[1] - h);
+                cost += 0.02 * pyfloat::max(edge_d, 0.0) / short;
+            }
+            if best_cost.is_none_or(|bc| cost < bc - 1e-12) {
+                best = Some(bx);
+                best_cost = Some(cost);
+            }
+            if cost <= 0.0 && !marginal {
+                break;
+            }
+        }
+        let bx = best.unwrap();
+        let moved: Vec<Mark> = marks.iter().map(|m| m.transformed(1.0, (bx[0] - lo.0, bx[1] - lo.1))).collect();
+        placed.push(bx);
+        let moved = clip_marks(moved, ctx.box_);
+        if !moved.is_empty() {
+            units.push(Unit::new(uid, pi, moved, false));
+        }
+    }
+    let mut out = Vec::new();
+    for u in &units {
+        out.extend(parts[u.part].modulate(u.marks.clone(), u.box_())?);
+    }
+    if let Some(ai) = a_idx {
+        out.extend(annotate_units(ctx, parts, &units, ai, annotate, i(a, "n_annot"), f(a, "annot_amp"), None, None)?);
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
 // poly_page
 // ---------------------------------------------------------------------------
 

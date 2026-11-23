@@ -237,6 +237,24 @@ fn main() {
         }
         return;
     }
+    if args.len() >= 4 && args[1] == "--sample" {
+        // [{seed, frame, clean}] in; one JSON line per spec out: the sampled kit recipe, or {"error"}
+        let specs: Value = serde_json::from_str(&std::fs::read_to_string(&args[2]).expect("specs")).expect("JSON");
+        let data = gesture::library::Data::locate();
+        let lib = gesture::library::FrozenLibrary::open(&data, None, &[]).expect("library");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        for s in specs.as_array().unwrap() {
+            let fr = s["frame"].as_array().unwrap();
+            let r = gesture::kitsampler::sample(s["seed"].as_i64().unwrap(), &lib, [fr[0].as_f64().unwrap(), fr[1].as_f64().unwrap()],
+                                                s["clean"].as_bool().unwrap());
+            let line = match r {
+                Ok(v) => v,
+                Err(e) => serde_json::json!({"error": e}),
+            };
+            writeln!(out, "{line}").unwrap();
+        }
+        return;
+    }
     if args.len() >= 4 && args[1] == "--det" {
         // raw little-endian f64 sextuples (a row-major 2 x 2, b) in; det, solve (NaN when singular) out
         let b = std::fs::read(&args[2]).expect("in");

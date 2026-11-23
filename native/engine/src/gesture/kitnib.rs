@@ -106,7 +106,7 @@ fn live(marks: &[Mark]) -> Vec<usize> {
 pub fn unported_params(id: &str, spec: &Map<String, Value>) -> Option<String> {
     if id == "field" {
         if let Some(p) = spec.get("preset").and_then(Value::as_str) {
-            if p != "noise" {
+            if !["noise", "bands", "radial"].contains(&p) {
                 return Some(format!("kit modulator field preset {p:?}"));
             }
         }
@@ -202,11 +202,97 @@ fn timing(ctx: &Ctx, sp: &Map<String, Value>, marks: Vec<Mark>) -> Result<Vec<Ma
     Ok(out)
 }
 
-/// `modulators_base.field` with the `noise` preset (`regime_field.noise_fronts` as a GridField).
+/// `regime_field.smoothstep` (numpy's clip lets NaN through).
+fn smoothstep(x: f64) -> f64 {
+    let x = if x >= 0.0 || x.is_nan() { x } else { 0.0 };
+    let x = if x <= 1.0 || x.is_nan() { x } else { 1.0 };
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// `regime_field._noise_1d(seed, n, sigma)`: smoothed standard normals, zero mean, unit sd.
+fn noise_1d(seed: [i64; 2], n: usize, sigma: f64) -> Vec<f64> {
+    use super::nprandom::{Rng, SeedItem};
+    let mut rng = Rng::from_items(&[SeedItem::Int(seed[0] as u128), SeedItem::Int(seed[1] as u128)]);
+    let k = sigma as usize;
+    let raw: Vec<f64> = (0..n + 6 * k + 4).map(|_| rng.standard_normal()).collect();
+    let x = scipy::gaussian_filter1d(&raw, sigma, Mode::Nearest)[3 * k + 2..3 * k + 2 + n].to_vec();
+    let m = npmath::mean(&x);
+    let sq: Vec<f64> = x.iter().map(|v| (v - m) * (v - m)).collect();
+    let sd = (npmath::sum(&sq) / n as f64).sqrt();
+    let d = pyfloat::max(sd, 1e-12);
+    x.iter().map(|v| (v - m) / d).collect()
+}
+
+/// A field preset, evaluated at unit sheet coordinates (`Field.__call__`: u clipped to [0, 1], the
+/// preset, NaN to 0, clipped to [0, R_MAX]).
+enum Preset {
+    Grid(Vec<f64>, usize, usize),
+    /// `regime_field.bands()` (along y, edges 0.3 / 0.55 / 0.8, values 0 / 1.2 / 0.2 / 1.8, bleed and
+    /// wobble 0.03): each front's wobble
+    Bands(Vec<Vec<f64>>),
+    /// `regime_field.radial()` (centre (0.5, 0.45), radii 0.12 / 0.3, values 2 / 1 / 0, bleed 0.05)
+    Radial(f64),
+}
+
+impl Preset {
+    fn new(preset: &str, seed: i64, aspect: f64, scale: f64) -> Preset {
+        match preset {
+            "bands" => Preset::Bands((0..3).map(|i| noise_1d([seed, i], 256, 20.0).into_iter().map(|v| v * 0.03).collect()).collect()),
+            // radial draws one uniform phase for its lobes (none here) from its own generator
+            "radial" => Preset::Radial(aspect),
+            _ => {
+                let (g, r, c) = prosody::noise_fronts_s(seed, aspect, scale);
+                Preset::Grid(g, r, c)
+            }
+        }
+    }
+
+    /// r at the points (mm) of a sheet fw x fh.
+    fn at(&self, pts: &[Pt], fw: f64, fh: f64) -> Vec<f64> {
+        let fin = |v: f64| clip(if v.is_nan() { 0.0 } else { v }, 0.0, 2.0);
+        match self {
+            Preset::Grid(grid, rows, cols) => {
+                let ys: Vec<f64> = pts.iter().map(|p| p.1 / fh * *rows as f64 - 0.5).collect();
+                let xs: Vec<f64> = pts.iter().map(|p| p.0 / fw * *cols as f64 - 0.5).collect();
+                // GridField: the grid clipped to [0, R_MAX] (noise_fronts already is), then Field.__call__
+                scipy::map_coordinates_linear_nearest(grid, *rows, *cols, &ys, &xs).into_iter().map(fin).collect()
+            }
+            Preset::Bands(wob) => {
+                let t = npmath::linspace(0.0, 1.0, 256);
+                let u: Vec<Pt> = pts.iter().map(|p| (clip(p.0 / fw, 0.0, 1.0), clip(p.1 / fh, 0.0, 1.0))).collect();
+                let o: Vec<f64> = u.iter().map(|p| p.0).collect();
+                let edges = [0.3, 0.55, 0.8];
+                let values = [0.0f64, 1.2, 0.2, 1.8];
+                let mut out = vec![values[0]; u.len()];
+                for i in 0..3 {
+                    let w = npmath::interp(&o, &t, &wob[i]);
+                    let dv = values[i + 1] - values[i];
+                    for (j, x) in out.iter_mut().enumerate() {
+                        let ee = edges[i] + w[j];
+                        *x += dv * smoothstep((u[j].1 - ee) / 0.03 + 0.5);
+                    }
+                }
+                out.into_iter().map(fin).collect()
+            }
+            Preset::Radial(aspect) => pts.iter().map(|p| {
+                let (ux, uy) = (clip(p.0 / fw, 0.0, 1.0), clip(p.1 / fh, 0.0, 1.0));
+                let d = npmath::hypot(ux - 0.5, (uy - 0.45) * aspect);
+                let mut out = 2.0;
+                for (e, dv) in [(0.12, 1.0 - 2.0), (0.3, 0.0 - 1.0)] {
+                    out += dv * smoothstep((d - e) / 0.05 + 0.5);
+                }
+                fin(out)
+            }).collect(),
+        }
+    }
+}
+
+/// `modulators_base.field` with the `noise` (`regime_field.noise_fronts` as a GridField), `bands` and
+/// `radial` presets.
 fn field(ctx: &Ctx, sp: &Map<String, Value>, marks: Vec<Mark>) -> Result<Vec<Mark>, String> {
     let [fw, fh] = ctx.frame;
     let seed = ctx.sheet_seed + sp["seed_offset"].as_i64().unwrap();
-    let (grid, rows, cols) = prosody::noise_fronts_s(seed, fh / fw, f(sp, "scale"));
+    let preset = Preset::new(sp["preset"].as_str().unwrap_or("noise"), seed, fh / fw, f(sp, "scale"));
     let lv = live(&marks);
     if lv.is_empty() {
         return Ok(marks);
@@ -218,11 +304,7 @@ fn field(ctx: &Ctx, sp: &Map<String, Value>, marks: Vec<Mark>) -> Result<Vec<Mar
     let mut out = marks;
     for &i in &lv {
         let mut q = resampled(&out[i], step);
-        let ys: Vec<f64> = q.points.iter().map(|p| p.1 / fh * rows as f64 - 0.5).collect();
-        let xs: Vec<f64> = q.points.iter().map(|p| p.0 / fw * cols as f64 - 0.5).collect();
-        // GridField: the grid clipped to [0, R_MAX] (noise_fronts already is), then Field.__call__
-        let mut r: Vec<f64> = scipy::map_coordinates_linear_nearest(&grid, rows, cols, &ys, &xs).into_iter()
-            .map(|v| clip(if v.is_nan() { 0.0 } else { v }, 0.0, 2.0)).collect();
+        let mut r = preset.at(&q.points, fw, fh);
         if sm > 0.0 && r.len() > 2 {
             r = scipy::gaussian_filter1d(&r, sm / step, Mode::Nearest);
         }

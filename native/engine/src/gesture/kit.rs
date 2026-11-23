@@ -33,10 +33,10 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 
 /// The modules this slice runs, by kind.
 const PORTED: &[(&str, &[&str])] = &[
-    ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus", "grid", "oehlen_found", "listen", "found_play", "arch"]),
-    ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance", "diagram", "river_zoom", "revisit_glyph", "oehlen_found_river", "machine", "accrue_walk"]),
+    ("arranger", &["single", "poly_scatter", "poly_converse", "poly_page", "dev_chorus", "grid", "oehlen_found", "listen", "found_play", "arch"]),
+    ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance", "diagram", "river_zoom", "revisit_glyph", "oehlen_found_river", "machine", "accrue_walk", "hdist_zoom"]),
     ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody", "measure_pair", "measure_shadow", "measure_next", "measure_next_rechain", "handover", "annotate"]),
-    ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire", "revisit_nib", "oehlen_found_ink", "arch_ink"]),
+    ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire", "revisit_nib", "oehlen_found_ink", "arch_ink", "lcorp_ink", "coil"]),
 ];
 
 // ---------------------------------------------------------------------------
@@ -696,7 +696,7 @@ fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
     }
     let f = |k: &str| p[k].as_f64().unwrap();
     match (kind, p["id"].as_str().unwrap()) {
-        ("renderer", "wire") | ("renderer", "nib") | ("renderer", "revisit_nib") => 0.5 * f("pen"),
+        ("renderer", "wire") | ("renderer", "nib") | ("renderer", "revisit_nib") | ("renderer", "lcorp_ink") => 0.5 * f("pen"),
         ("renderer", "oehlen_found_ink") | ("renderer", "arch_ink") => 0.5,
         ("modulator", "constant") => {
             let o = |k: &str| p[k].as_f64().filter(|&v| v != 0.0);
@@ -713,6 +713,7 @@ fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
         ("modulator", "field") => if f("amount") > 0.0 { 0.5 * 1.25 * 9.0 + 0.4 } else { 0.0 },
         ("renderer", "swell") => super::kitswell::swell_reach(p),
         ("renderer", "swell_dots") => super::kitswell::dots_reach(p),
+        ("renderer", "coil") => p["rings"].as_i64().unwrap() as f64 * f("spacing") * (1.0 + f("jitter")) + 0.5 * f("pen"),
         ("renderer", "restate") => {
             0.5 * f("pen") + 3.0 * (f("drift") + f("wobble")) + if p["bound"].as_str() != Some("none") { f("bound_gap") + 1.0 } else { 0.0 }
         }
@@ -916,6 +917,7 @@ pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, St
             out
         }
         "poly_converse" => super::kitpoly::poly_converse(&actx, &parts, arr)?,
+        "poly_scatter" => super::kitpoly::poly_scatter(&actx, &parts, arr)?,
         "poly_page" => super::kitpoly::poly_page(&actx, &parts, arr)?,
         "dev_chorus" => super::kitchorus::dev_chorus(&actx, &parts, arr)?,
         "grid" => grid(&actx, &parts, arr)?,

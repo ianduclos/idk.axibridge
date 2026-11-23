@@ -206,6 +206,7 @@ pub fn voice(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
         "machine" => super::kitmachine::machine(ctx, v),
         "accrue_walk" => super::kitaccrue::accrue_walk(ctx, v),
         "river_zoom" => super::kitrzoom::river_zoom(ctx, v),
+        "hdist_zoom" => super::kithdist::hdist_zoom(ctx, v),
         "revisit_glyph" => super::kitrevisit::revisit_glyph(ctx, v),
         "oehlen_found_river" => super::kitfound::oehlen_found_river(ctx, v),
         "trail_brood" => trail_brood(ctx, v),
@@ -365,10 +366,12 @@ pub fn render(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<
         "swell" => super::kitswell::swell(ctx, r, marks),
         "swell_dots" => super::kitswell::swell_dots(ctx, r, marks),
         "restate" => super::kitchorus::restate(ctx, r, marks),
+        "coil" => super::kitchorus::coil(ctx, r, marks),
         "dev_beads" => super::kitchorus::dev_beads(ctx, r, marks),
         "measure_wire" => Ok(super::kitmeasure::measure_wire(r, marks)),
         "revisit_nib" => super::kitrevisit::revisit_nib(r, marks),
         "oehlen_found_ink" => Ok(super::kitfound::oehlen_found_ink(r, marks)),
+        "lcorp_ink" => Ok(super::kithdist::lcorp_ink(r, marks)),
         other => Err(format!("kit renderer {other:?} is not ported")),
     }
 }

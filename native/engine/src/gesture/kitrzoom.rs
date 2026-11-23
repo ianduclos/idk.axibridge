@@ -155,7 +155,7 @@ pub fn zoom_shape(shape: &str, n: usize, rng: &mut Rng, recur: i64) -> Result<Ve
 }
 
 /// `heading_profile(q)`: (u at segment midpoints, unwrapped heading, total length).
-fn heading_profile(q: &[Pt]) -> (Vec<f64>, Vec<f64>, f64) {
+pub(super) fn heading_profile(q: &[Pt]) -> (Vec<f64>, Vec<f64>, f64) {
     let h: Vec<f64> = q.windows(2).map(|w| {
         let (dx, dy) = (w[1].0 - w[0].0, w[1].1 - w[0].1);
         (dx * dx + dy * dy).sqrt()
@@ -167,7 +167,7 @@ fn heading_profile(q: &[Pt]) -> (Vec<f64>, Vec<f64>, f64) {
 }
 
 /// `pace_warp(g, zoom, pace, n)`.
-fn pace_warp(g: &[f64], zoom: f64, pace: f64, n: usize) -> Vec<f64> {
+pub(super) fn pace_warp(g: &[f64], zoom: f64, pace: f64, n: usize) -> Vec<f64> {
     let g: Vec<f64> = g.iter().map(|&v| {
         let v = if v >= 0.0 || v.is_nan() { v } else { 0.0 };
         if v <= 1.0 || v.is_nan() { v } else { 1.0 }
@@ -240,7 +240,7 @@ fn steer(mean: &[f64], valley: &[f64], ds: f64, bx: [f64; 4], angle: f64, turn_m
     out
 }
 
-fn thin(n: usize, ds: f64, u: &[f64], ds_max: f64, du_max: f64) -> Vec<usize> {
+pub(super) fn thin(n: usize, ds: f64, u: &[f64], ds_max: f64, du_max: f64) -> Vec<usize> {
     let s = |i: usize| i as f64 * ds;
     let mut keep = vec![0];
     let (mut ls, mut lu) = (s(0), u[0]);
@@ -343,7 +343,7 @@ fn magnify(q: &[Pt], g: &[f64], zoom: f64, start: f64, river: f64, far_mm_per_km
 }
 
 /// `shrink_fit(points, box, grow)`: (points, k, offset).
-fn shrink_fit(p: &[Pt], bx: [f64; 4], grow: bool) -> (Vec<Pt>, f64, Pt) {
+pub(super) fn shrink_fit(p: &[Pt], bx: [f64; 4], grow: bool) -> (Vec<Pt>, f64, Pt) {
     let [x0, y0, w, h] = bx;
     let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
     for q in p {

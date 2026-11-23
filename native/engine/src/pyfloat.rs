@@ -248,10 +248,12 @@ pub fn cos(x: f64) -> f64 {
 /// NOT `x * x` for `y == 2`: Apple's libm `pow(x, 2.0)` differs from the
 /// correctly rounded `x * x` in ~0.13% of arguments (measured: 2577 of 2M in
 /// CPython itself), and LLVM folds a constant `powf(2.0)` into `x * x`. The
-/// exponent goes through `black_box` so the real libm call always happens.
+/// exponent goes through `black_box` so the real libm call always happens. So does the base:
+/// LLVM rewrites `pow(10.0, y)` into `exp10(y)` and `pow(2.0, y)` into `exp2(y)` for a constant
+/// base, and those are not libm's `pow` (hdist's `np.geomspace` missed by one ulp).
 #[inline]
 pub fn pow(x: f64, y: f64) -> f64 {
-    x.powf(std::hint::black_box(y))
+    std::hint::black_box(x).powf(std::hint::black_box(y))
 }
 
 /// Python `math.radians` (`x * (pi / 180)`).

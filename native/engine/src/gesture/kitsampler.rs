@@ -1,14 +1,13 @@
-//! UNFINISHED DRAFT (2026-11-23): not wired into `generate`, never run, never checked against Python.
-//! See GESTURE-PORT.md "Slice 6, part 2d" before using any of it.
-#![allow(dead_code)]
-//! `kit/sampler.py`: the Sampler study's combination sampler (round 10 `combo_search`'s sampling
-//! only): `library_pools`, `sample_recipe` (heavy voice, its weight, its renderer; the wire; an
-//! optional measurement or third dance voice; an optional scatter), `repair`, `summarize`, `tidy`
-//! (`clean`), `sample`. It makes a kit recipe; the kit draws it.
+//! `kit/sampler.py` (research commit c712045): the Sampler study's combination sampler (round 10
+//! `combo_search`'s sampling only): `library_pools`, `sample_recipe` (heavy voice, its weight, its
+//! renderer; the wire; an optional measurement or third dance voice; an optional scatter), `repair`,
+//! `summarize`, `tidy` (`clean`), `sample`; and `studies.sample_key`. It makes a kit recipe; the kit
+//! draws it.
 //!
 //! Draw order is Python's: dict literals evaluate their values left to right, `_pick` without `p`
 //! is `choice(len)` (a bounded integer), with `p` the probabilities as given (numpy normalises the
-//! cdf), `rng.choice(pool, size=n, replace=False)` Floyd's algorithm.
+//! cdf), `rng.choice(pool, size=n, replace=False)` Floyd's algorithm. Checked against
+//! `sampler.sample` recipe for recipe (`parity/gesture.py --sampler`).
 
 use serde_json::{json, Map, Value};
 
@@ -33,16 +32,24 @@ pub struct Pools {
     tempi: Vec<String>,
 }
 
-fn generative(lib: &FrozenLibrary, kind: &str) -> Vec<String> {
-    // UNCHECKED: whether generative_ids matches sampler._generative (policy + check) exactly
-    let mut v = lib.generative_ids(kind).unwrap_or_default();
-    v.sort();
-    v
+/// `_generative(library, kind)`: policy generative and through the policy gate (withdrawn entries and
+/// hands learned from measure-only corpus sheets are refused), sorted.
+fn generative(lib: &FrozenLibrary, kind: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for id in lib.ids(kind) {
+        let e = lib.entry(kind, &id)?;
+        if e["policy"].as_str() != Some("generative") || lib.check_generate(&e).is_err() {
+            continue;
+        }
+        out.push(id);
+    }
+    out.sort();
+    Ok(out)
 }
 
 /// `library_pools(library)`.
-pub fn library_pools(lib: &FrozenLibrary) -> Pools {
-    let hands = generative(lib, "hand");
+pub fn library_pools(lib: &FrozenLibrary) -> Result<Pools, String> {
+    let hands = generative(lib, "hand")?;
     let known = |h: &str| HEAVY_HANDS.contains(&h) || WIRE_HANDS.contains(&h);
     let extra: Vec<String> = hands.iter().filter(|h| !known(h)).cloned().collect();
     let keep = |pri: &[&str]| -> Vec<String> {
@@ -52,8 +59,8 @@ pub fn library_pools(lib: &FrozenLibrary) -> Pools {
         pri.iter().filter(|t| have.iter().any(|x| x == *t)).map(|s| s.to_string())
             .chain(have.iter().filter(|t| !pri.contains(&t.as_str())).cloned()).collect()
     };
-    Pools { heavy: keep(&HEAVY_HANDS), wire: keep(&WIRE_HANDS), trails: order(&TRAILS, generative(lib, "dance_trail")),
-            tempi: order(&TEMPI, generative(lib, "tempo")) }
+    Ok(Pools { heavy: keep(&HEAVY_HANDS), wire: keep(&WIRE_HANDS), trails: order(&TRAILS, generative(lib, "dance_trail")?),
+               tempi: order(&TEMPI, generative(lib, "tempo")?) })
 }
 
 fn r(rng: &mut Rng, lo: f64, hi: f64, nd: usize) -> f64 {
@@ -337,7 +344,7 @@ fn sample_recipe(rng: &mut Rng, seed: i64, pools: &Pools, frame: [f64; 2]) -> Re
 }
 
 /// `tidy(recipe)`: the `clean` option.
-fn tidy(mut rec: Value, pools: &Pools) -> Result<Value, String> {
+fn tidy(mut rec: Value, pools: &Pools, lib: &FrozenLibrary) -> Result<Value, String> {
     for part in rec["parts"].as_array_mut().unwrap() {
         let v = part["voice"].clone();
         if v["id"] == "machine" && v.get("grammar").and_then(Value::as_str).is_some_and(|g| STRAIGHT_MACHINES.contains(&g)) {
@@ -356,16 +363,17 @@ fn tidy(mut rec: Value, pools: &Pools) -> Result<Value, String> {
     let mut rec = repair(rec, pools)?;
     let label = summarize(&rec);
     rec["label"] = label.into();
+    super::kit::validate(&rec, lib)?;
     Ok(rec)
 }
 
 /// `sample(seed, library=, frame=, clean=)`: the kit recipe (not yet validated).
 pub fn sample(seed: i64, lib: &FrozenLibrary, frame: [f64; 2], clean: bool) -> Result<Value, String> {
-    let pools = library_pools(lib);
+    let pools = library_pools(lib)?;
     let mut rng = Rng::from_int(seed as u128);
     let rec = sample_recipe(&mut rng, seed, &pools, frame)?;
     super::kit::validate(&rec, lib)?;
-    if clean { tidy(rec, &pools) } else { Ok(rec) }
+    if clean { tidy(rec, &pools, lib) } else { Ok(rec) }
 }
 
 /// `studies.sample_key(recipe)`: what a sampled recipe was sampled from, canonical JSON.

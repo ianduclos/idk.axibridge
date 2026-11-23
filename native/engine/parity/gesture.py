@@ -5,6 +5,7 @@
     .venv/bin/python native/engine/parity/gesture.py --rng      # numpy's random streams only
     .venv/bin/python native/engine/parity/gesture.py -v         # one line per case
     .venv/bin/python native/engine/parity/gesture.py --only TEXT # the cases whose label contains TEXT
+    .venv/bin/python native/engine/parity/gesture.py --sampler   # kit/sampler.sample's recipes, before drawing
     .venv/bin/python native/engine/parity/gesture.py --kit       # the kit studies only (slice 3 on)
     .venv/bin/python native/engine/parity/gesture.py --nib       # the nib / regime studies only (slice 4)
     .venv/bin/python native/engine/parity/gesture.py --pros      # the prosody family and voices (slice 4c)
@@ -365,8 +366,6 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
                                               lambda cs: cs + [{"path": "parts.0.voice.id", "label": "x", "type": "choice", "choices": ["hand"]}]))
     add("raises: belt read_box degenerate", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(read_box=[0, 0, 0, 10])))
     # not ported here: later slices; Rust must say so and never draw
-    for sid in ("sampler",):
-        add(f"not ported: {sid}", builtin_study(sid))
     add("not ported: leaf_miner with a device", "leaf_miner", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
     return out + nib_cases(quick) + measure_cases(quick) + machine_cases(quick) + slice6_cases(quick)
 
@@ -543,7 +542,11 @@ def nib_cases(quick: bool) -> list[tuple[str, dict]]:
     add("raises: annotated_page roles bad", arr("annotated_page", roles="body poem"))
     add("raises: annotated_page no body", arr("annotated_page", roles="gloss gloss"))
     add("raises: annotator out of range", arr("conversation", annotate="echo", annotator=5))
-    add("not ported: field preset radial", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(preset="radial")))
+    for preset in ("radial", "bands"):
+        add(f"fork: field preset {preset}", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(preset=preset)))
+        add(f"fork: field preset {preset} seed_offset 7 smooth 0", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(
+            preset=preset, seed_offset=7, smooth=0.0)))
+    add("not ported: field preset axis", fork("two_voices", lambda r: r["parts"][0]["modulators"][1].update(preset="axis")))
     # raising
     add("raises: tempo unknown", "danced_chain", {"parts.0.modulators.0.tempo": "nope"})
     add("raises: amount 3", "danced_chain", {"parts.0.modulators.0.amount": 3.0})
@@ -1150,8 +1153,119 @@ def slice6_cases(quick: bool) -> list[tuple[str, dict]]:
     for seed in range(100, 124):
         add(f"fork: arch seed {seed}", ar(seed))
     add("raises: arch unknown family", ar(families="danced,nope"))
+    # river_zoom's second mode (line_source: relay): the hdist_zoom voice and the lcorp_ink renderer
+    R = {"line_source": "relay"}
+    relay = next(m for m in studies["river_zoom"]["modes"]["choices"] if m["id"] == "relay")
+    add("river_zoom relay defaults", "river_zoom", dict(R))
+    for seed in (0, 1, 12345, 2_147_483_647):
+        add(f"river_zoom relay seed {seed}", "river_zoom", {**R, "seed": seed})
+    for c in relay["controls"]:
+        k = c["path"]
+        if c["type"] in ("int", "float") and k != "seed":
+            lo, hi = c["min"], c["max"]
+            for v in (lo, hi, (lo + hi) / 2):
+                add(f"river_zoom relay {k} {v}", "river_zoom", {**R, k: v})
+        elif c["type"] == "hands":
+            for i in range(6):
+                v = control_value(c, rnd)
+                add(f"river_zoom relay {k} {v}", "river_zoom", {**R, k: v, "seed": 43 + i})
+    for i in range(8):
+        add(f"river_zoom relay random {i}", "river_zoom", {**R, **{c["path"]: control_value(c, rnd) for c in relay["controls"]}})
+
+    def rl(voice=None, renderer=None):
+        st = json.loads(json.dumps(studies["river_zoom"]))
+        st.update({"id": "my_river_zoom", "label": "My river_zoom", "version": 2, "parent": {"id": "river_zoom", "version": 1}})
+        r = next(m for m in st["modes"]["choices"] if m["id"] == "relay")["recipe"]
+        r["parts"][0]["voice"].update(voice or {})
+        r["renderer"].update(renderer or {})
+        return st
+    for kw in ({"calib": "ladder"}, {"calib": "ladder", "valley": 0.0}, {"calib": "ladder", "valley": 40.0, "fine_mm": 3.0, "top_mm": 120.0},
+               {"calib": "ladder", "far_min_mm": 5.0, "far_max_mm": 4.0}, {"zoom": 8.0}, {"far_turn_mm": 6.0}, {"reveal": 0.4},
+               {"reveal": 0.0, "res_mm": 2.0}, {"pace": 0.0}, {"pace": 1.0}, {"angle": 45.0}, {"drawn_mm": 600.0}, {"drawn_mm": 6000.0},
+               {"valley_R": 0.0}, {"valley_R": 8.0}, {"hands": ["matisse"]}, {"hands": ["hokusai", "matisse", "shikasta", "river_bend", "fly_fru", "trail_borer"]},
+               {"zoom_max": 64.0, "peak_fine_mm": 40.0}, {"res_mm": 0.1}):
+        add(f"fork: river_zoom relay {kw}", rl(kw), R)
+    for kw in ({"source": "hand"}, {"source": "hand", "hand": "matisse", "schedule": "pulses", "recur": 4}, {"source": "hand", "schedule": "breath"},
+               {"source": "hand", "span": 0.0}, {"source": "hand", "fill": 0.0}, {"source": "hand", "valley_R": 0.0}, {"source": "hand", "span": 1.0},
+               {"source": "hand", "calib": "ladder"}, {"source": "hand", "calib": "ladder", "span": 1.0, "fill": 0.5}, {"source": "hand", "drawn_mm": 300.0}):
+        add(f"fork: river_zoom relay {kw}", rl(kw), R)
+    for kw in ({"by": "none"}, {"by": "part"}, {"min_run": 0.0}, {"min_run": 50.0}, {"inks": "red"}, {"inks": " , "}, {"pen": 1.5}):
+        add(f"fork: river_zoom relay ink {kw}", rl(renderer=kw), R)
+    add("raises: river_zoom relay an unknown hand", "river_zoom", {**R, "parts.0.voice.hands": ["nope"]})
+    add("raises: river_zoom an unknown line source", "river_zoom", {"line_source": "lake"})
     add("raises: river_zoom rank 3 (not frozen)", rz(rank=3))
     add("raises: river_zoom tile SB18 (not frozen)", rz(tile="SB18"))
+    return out + sampler_cases()
+
+
+# seeds whose combination reaches each module the sampler adds (poly_scatter, coil, field bands /
+# radial, restate, a handover, a machine wire, an annotation with and without drawn_by)
+SAMPLER_SEEDS = sorted(set(range(24)) | {28, 40, 46, 47, 55, 69, 75, 111, 126, 135, 140, 146, 167})
+
+
+def sampler_cases() -> list[tuple[str, dict]]:
+    """The Sampler study: seeds as drawn and clean, its grid, frames, kept layers (`sampled`)."""
+    out: list[tuple[str, dict]] = []
+    st = builtin_study("sampler")
+
+    def add(label, study, values=None, **extra):
+        p = {"study": study, "values": values or {}}
+        p.update(extra)
+        out.append((label, p))
+
+    def fork(edit):
+        s = json.loads(json.dumps(st))
+        s.update({"id": "my_sampler", "label": "My sampler", "version": 3, "parent": {"id": "sampler", "version": 2}})
+        edit(s["recipe"])
+        return s
+    add("sampler defaults", st)
+    for seed in SAMPLER_SEEDS:
+        add(f"sampler seed {seed}", st, {"seed": seed})
+    for seed in SAMPLER_SEEDS[::2]:
+        add(f"sampler seed {seed} clean", st, {"seed": seed, "clean": True})
+    for seed in (2_147_483_647, 1 << 30, 99_999):
+        add(f"sampler seed {seed}", st, {"seed": seed})
+    for fr in ([100.0, 300.0], [400.0, 218.0], [60.0, 60.0]):
+        add(f"sampler frame {fr}", fork(lambda r: r.update(frame=fr)), {"seed": 30})
+    add("raises: sampler a recipe without clean (the clean control finds no path)", fork(lambda r: r.pop("clean")), {"seed": 19})
+    from axibridge.sources._gesture_studies import frozen_library as FL, studies as ST
+    from axibridge.sources._gesture_studies.kit import sampler
+    lib = FL.FrozenLibrary()
+    kept = sampler.sample(7, library=lib)
+    key = ST.sample_key({"frame": [267.0, 180.0], "seed": 12, "clean": False})
+    add("sampler kept layer (seed 12 keeps seed 7's combination)", st, {"seed": 12}, sampled={"of": key, "recipe": kept})
+    add("sampler kept layer, another seed (sampled afresh)", st, {"seed": 13}, sampled={"of": key, "recipe": kept})
+    add("sampler kept layer, clean asked (sampled afresh)", st, {"seed": 12, "clean": True}, sampled={"of": key, "recipe": kept})
+    add("raises: sampler kept recipe out of range", st, {"seed": 12},
+        sampled={"of": key, "recipe": {**kept, "frame": [500.0, 100.0]}})
+    add("raises: sampler recipe extra key", fork(lambda r: r.update(margin=3.0)))
+    add("raises: sampler clean not a bool", fork(lambda r: r.update(clean=1)))
+    add("raises: sampler frame out of range", fork(lambda r: r.update(frame=[10.0, 100.0])))
+    add("raises: sampler seed a float", fork(lambda r: r.update(seed=3.0)))
+    add("raises: sampler seed out of range", st, {"seed": -1})
+
+    # the modules the sampler brought in, on other studies' recipes
+    def kfork(sid, edit):
+        s = json.loads(json.dumps(builtin_study(sid)))
+        s.update({"id": f"my_{sid}", "label": f"My {sid}", "version": 2, "parent": {"id": sid, "version": 1}})
+        edit(s["recipe"])
+        s["controls"] = [c for c in s["controls"] if c["path"] == "seed"] or s["controls"]
+        return s
+    coil = {"id": "coil", "pen": 0.4, "thr": 0.15, "rings": 5, "gamma": 1.0, "spacing": 0.6, "jitter": 0.25, "shape": "spiral"}
+    for kw in ({}, {"shape": "rings"}, {"jitter": 0.0}, {"rings": 1}, {"rings": 14, "gamma": 2.5, "spacing": 1.5}, {"thr": 0.6},
+               {"thr": 0.0, "shape": "rings", "jitter": 2.0}, {"spacing": 0.1, "pen": 0.1}):
+        for seed in (7601, 3):
+            add(f"fork: coil {kw} seed {seed}", kfork("bold_swell", lambda r: r.update(renderer={**coil, **kw}, seed=seed)))
+    add("fork: coil on a nib study (r / 2)", kfork("two_voices", lambda r: r["parts"][0].update(renderer=coil)))
+    sc = {"id": "poly_scatter", "counts": [1, 5, 12], "sizes": [0.8, 0.3, 0.13], "mode": "cut", "bleed": 0.2, "pull": "free", "gap": 3.0,
+          "overlap": 0.15, "rotate": "none", "annotate": "none", "annotator": -1, "n_annot": 4, "annot_amp": 2.2}
+    for kw in ({}, {"mode": "restate"}, {"pull": "edges"}, {"rotate": "quarter"}, {"rotate": "voice"}, {"bleed": 1.0}, {"bleed": 0.0, "gap": 0.0},
+               {"counts": [2, 3]}, {"counts": [1], "sizes": [0.5]}, {"counts": [3, 7, 20], "sizes": [0.4, 0.2, 0.06], "overlap": 0.0},
+               {"annotate": "underline", "annotator": 2}, {"annotate": "mixed", "n_annot": 9}, {"annotate": "echo", "annotator": 0},
+               {"counts": [1, 2, 3], "sizes": [1.2, 1.2, 1.2]}):
+        for seed in (7300, 11):
+            add(f"fork: poly_scatter {kw} seed {seed}", kfork("three_voices", lambda r: r.update(arranger={**sc, **kw}, seed=seed)))
+    add("raises: poly_scatter annotator 5 of 3", kfork("three_voices", lambda r: r.update(arranger={**sc, "annotate": "point", "annotator": 5})))
     return out
 
 
@@ -1781,6 +1895,39 @@ def check_kdtree(verbose: bool) -> bool:
     return bad_i == 0 and bad_q == 0
 
 
+def sampler_specs() -> list[dict]:
+    """Seeds for `--sampler`: 0..199 as drawn and clean, big seeds, other frames."""
+    out = [{"seed": s, "frame": [267.0, 180.0], "clean": c} for s in range(200) for c in (False, True)]
+    out += [{"seed": s, "frame": [267.0, 180.0], "clean": c} for s in (2_147_483_647, 1 << 30, 99_999, 12_345_678) for c in (False, True)]
+    out += [{"seed": s, "frame": fr, "clean": False} for s in (3, 19, 30) for fr in ([100.0, 300.0], [20.0, 20.0], [400.0, 218.0])]
+    return out
+
+
+def check_sampler(verbose: bool) -> bool:
+    """`kit/sampler.sample` against `kitsampler::sample`, recipe for recipe (before anything is drawn)."""
+    from axibridge.sources._gesture_studies import frozen_library as FL
+    from axibridge.sources._gesture_studies.kit import sampler
+    specs = sampler_specs()
+    path_in, path_out = common.SCRATCH / "sampler-specs.json", common.SCRATCH / "sampler-out.jsonl"
+    path_in.write_text(json.dumps(specs))
+    subprocess.run([str(BIN), "--sample", str(path_in), str(path_out)], check=True)
+    rs = [json.loads(x) for x in path_out.read_text().splitlines()]
+    lib = FL.FrozenLibrary()
+    bad = 0
+    for sp, r in zip(specs, rs):
+        try:
+            py = sampler.sample(sp["seed"], library=lib, frame=tuple(sp["frame"]), clean=sp["clean"])
+        except Exception as e:  # noqa: BLE001
+            py = {"error": f"{type(e).__name__}: {e}"}
+        a, b = json.dumps(py, sort_keys=True), json.dumps(r, sort_keys=True)
+        if ("error" in py) != ("error" in r) or ("error" not in py and a != b):
+            bad += 1
+            if bad <= 5:
+                print(f"  sampler {sp}:\n    py {a[:600]}\n    rs {b[:600]}")
+    print(f"sampler: {len(specs) - bad} of {len(specs)} recipes identical")
+    return bad == 0
+
+
 def check_tanh(verbose: bool) -> bool:
     """numpy's own SIMD `np.tanh` against `npmath::np_tanh`, bit for bit (normal draws at several
     scales, uniforms to +-30, zeros, the 2^511 edge, infinities, NaN)."""
@@ -1822,6 +1969,8 @@ def main(argv) -> int:
         return 0 if check_fit(verbose) else 1
     if "--kdtree" in argv:
         return 0 if check_kdtree(verbose) else 1
+    if "--sampler" in argv:
+        return 0 if check_sampler(verbose) else 1
     if "--listenf" in argv:
         return 0 if check_listen_facilities(verbose) else 1
     ok = check_rng(verbose) and check_linalg(verbose) and check_tanh(verbose) and check_eigh(verbose) and check_det(verbose)

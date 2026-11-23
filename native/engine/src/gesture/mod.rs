@@ -25,6 +25,7 @@ pub mod kitchorus;
 pub mod kitcorpus;
 pub mod kitdrawn;
 pub mod kitfound;
+pub mod kithdist;
 pub mod kitlisten;
 pub mod kitmachine;
 pub mod kitmeasure;
@@ -173,35 +174,45 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
         Some(s) => s.clone(),
         None => default_study(data)?,
     };
-    let st = study::parse_study(&study_v)?;
-    if st.engine == "sampler" {
-        return Ok(Outcome::NotPorted(format!("study engine {:?}", st.engine)));
-    }
-    if st.engine == "kit" {
-        if let Some(why) = kit::unported(&st.recipe) {
-            return Ok(Outcome::NotPorted(why));
-        }
-    }
+    let base = study::parse_study(&study_v)?;
     let mut values = match p.get("values") {
         None => Map::new(),
         Some(Value::Object(m)) if m.len() <= 32 => m.clone(),
         Some(_) => return Err("values: an object of at most 32 entries".into()),
     };
+    // studies.active: the study as the chosen mode draws it (the first mode, or a mode without its
+    // own recipe, is the study itself), the switch's value dropped; check_study checks every mode
+    let mut variants = vec![base.clone()];
+    let mut st = base;
     if st.has_modes {
-        // studies.active: the first mode is the study itself (the switch's value dropped); another
-        // mode draws its own recipe, which is not ported yet
         let modes = &study_v["modes"];
         let key = modes.get("key").and_then(Value::as_str).unwrap_or("mode");
-        let ids: Vec<&str> = modes["choices"].as_array().map(|a| a.iter().filter_map(|c| c["id"].as_str()).collect()).unwrap_or_default();
+        let choices = modes["choices"].as_array().cloned().unwrap_or_default();
+        let ids: Vec<&str> = choices.iter().filter_map(|c| c["id"].as_str()).collect();
         let chosen = values.get(key).cloned().unwrap_or_else(|| Value::from(ids.first().copied().unwrap_or("")));
-        let Some(m) = chosen.as_str().filter(|m| ids.contains(m)) else {
+        let Some(m) = chosen.as_str().filter(|m| ids.contains(m)).map(str::to_string) else {
             let label = modes.get("label").and_then(Value::as_str).unwrap_or("");
             return Err(format!("{label} ({key}): {chosen} is not one of {ids:?}"));
         };
-        if Some(m) != ids.first().copied() {
-            return Ok(Outcome::NotPorted(format!("study mode {m:?}")));
-        }
         values.remove(key);
+        for (i, c) in choices.iter().enumerate().skip(1) {
+            let mut v = study_v.as_object().unwrap().clone();
+            v.remove("modes");
+            if let Some(r) = c.get("recipe").filter(|r| !r.is_null()) {
+                v.insert("recipe".into(), r.clone());
+                v.insert("controls".into(), c.get("controls").cloned().unwrap_or(Value::Null));
+            }
+            let one = study::parse_study(&Value::Object(v))?;
+            if ids[i] == m {
+                st = one.clone();
+            }
+            variants.push(one);
+        }
+    }
+    if st.engine == "kit" {
+        if let Some(why) = kit::unported(&st.recipe) {
+            return Ok(Outcome::NotPorted(why));
+        }
     }
     let library = match p.get("library") {
         None | Some(Value::Null) => None,
@@ -247,8 +258,33 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
 
     // GestureStudiesParams._resolve, in its order
     let lib = library::FrozenLibrary::open(data, library.as_deref(), &pins)?;
-    study::check_study(&st, &lib)?;
+    for one in &variants {
+        study::check_study(one, &lib)?;
+    }
     let recipe = study::resolve(&st, &values, &lib)?;
+    // studies.run_recipe: a sampler study runs the kit recipe its seed samples (or, for a kept
+    // layer, the combination it stored when that was sampled from this very recipe)
+    let recipe = if st.engine == "sampler" {
+        let key = kitsampler::sample_key(&recipe);
+        let stored = p.get("sampled").filter(|s| s.get("of").and_then(Value::as_str) == Some(key.as_str()))
+            .and_then(|s| s.get("recipe")).filter(|r| r.is_object());
+        let run = match stored {
+            Some(r) => study::kit_recipe(r, &lib)?,
+            None => {
+                let fr = recipe["frame"].as_array().unwrap();
+                let out = kitsampler::sample(recipe["seed"].as_i64().unwrap(), &lib, [fr[0].as_f64().unwrap(), fr[1].as_f64().unwrap()],
+                                             recipe.get("clean") == Some(&Value::Bool(true))).map_err(|e| format!("sampler: {e}"))?;
+                study::kit_recipe(&out, &lib)?
+            }
+        };
+        if let Some(why) = kit::unported(&Value::Object(run.clone())) {
+            return Ok(Outcome::NotPorted(why));
+        }
+        run
+    } else {
+        recipe
+    };
+    let is_kit = st.engine != "hand_drift";
     if devices > 0 {
         return Ok(Outcome::NotPorted("measuring devices".into()));
     }
@@ -281,7 +317,7 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
     }
 
     // GestureStudiesSource._generate (a study without voices or devices)
-    let (w, h) = if st.engine == "kit" {
+    let (w, h) = if is_kit {
         let fr = recipe["frame"].as_array().unwrap();
         (fr[0].as_f64().unwrap(), fr[1].as_f64().unwrap())
     } else {
@@ -294,7 +330,7 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
         tag.push_str(r);
     }
     let measurement = role.as_deref().is_some_and(|r| r != "drawing");
-    let paths = if st.engine == "kit" {
+    let paths = if is_kit {
         // engine.render_styled: the whole sheet is run and fitted, then one kind of ink kept
         // (`_role_keeps`: no role keeps everything, `drawing` the inks `role_of` gives None)
         let mut inks = kit::run(&recipe, &lib)?;

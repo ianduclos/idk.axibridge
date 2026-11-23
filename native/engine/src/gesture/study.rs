@@ -175,7 +175,20 @@ fn kit_spec(recipe: &Map<String, Value>, path: &str) -> Result<Spec, String> {
 
 /// `studies.spec_at(study, recipe, path)`.
 fn spec_at(st: &Study, recipe: &Map<String, Value>, path: &str) -> Result<Spec, String> {
-    if st.engine == "kit" { kit_spec(recipe, path) } else { hd_spec(path) }
+    match st.engine.as_str() {
+        "kit" => kit_spec(recipe, path),
+        "sampler" => sampler_spec(path),
+        _ => hd_spec(path),
+    }
+}
+
+/// `studies.sampler_spec(path)`: a sampler study's controls are its seed and clean.
+fn sampler_spec(path: &str) -> Result<Spec, String> {
+    match path {
+        "seed" => Ok(num(true, 0.0, SEED_MAX)),
+        "clean" => Ok(Spec::Bool),
+        _ => Err(format!("control path {path:?}: a sampler study's controls are its seed and clean")),
+    }
 }
 
 /// `hand_drift_ids(kind, lib)`: the engine's own ids plus the library's generative ones.
@@ -554,10 +567,46 @@ const FRAME_MM: (f64, f64) = (20.0, 400.0);
 
 /// `studies.validate_recipe(study, recipe, lib)`: the engine's normalised recipe.
 pub fn validate_recipe(st: &Study, r: &Value, lib: &FrozenLibrary) -> Result<Map<String, Value>, String> {
-    if st.engine != "kit" {
-        return hd_validate_recipe(r, lib);
+    match st.engine.as_str() {
+        "kit" => kit_recipe(r, lib),
+        "sampler" => sampler_recipe(r),
+        _ => hd_validate_recipe(r, lib),
     }
-    // studies._kit_recipe
+}
+
+/// `studies._sampler_recipe(recipe)`: frame + seed (+ clean), normalised; "clean" kept only when given.
+fn sampler_recipe(r: &Value) -> Result<Map<String, Value>, String> {
+    let r = r.as_object().ok_or("recipe: not an object")?;
+    let mut extra: Vec<&String> = r.keys().filter(|k| !["frame", "seed", "clean"].contains(&k.as_str())).collect();
+    extra.sort();
+    if !extra.is_empty() {
+        return Err(format!("recipe: a sampler recipe is frame + seed (+ clean), not {extra:?}"));
+    }
+    if r.get("clean").is_some_and(|c| !c.is_boolean()) {
+        return Err("recipe: clean must be true or false".into());
+    }
+    let dflt = serde_json::json!([267.0, 180.0]);
+    let frame = r.get("frame").unwrap_or(&dflt);
+    let ok = frame.as_array().is_some_and(|a| a.len() == 2 && a.iter().all(|v| v.is_number()
+        && (FRAME_MM.0..=FRAME_MM.1).contains(&v.as_f64().unwrap())));
+    if !ok {
+        return Err("recipe: frame must be [W, H] with sides 20-400 mm".into());
+    }
+    let seed = r.get("seed").cloned().unwrap_or(Value::from(0));
+    let seed = seed.as_i64().filter(|s| (0.0..=SEED_MAX).contains(&(*s as f64)))
+        .ok_or_else(|| format!("recipe: seed must be an int in [0, {SEED_MAX}]"))?;
+    let fr = frame.as_array().unwrap();
+    let mut out = Map::new();
+    out.insert("frame".into(), serde_json::json!([fr[0].as_f64().unwrap(), fr[1].as_f64().unwrap()]));
+    out.insert("seed".into(), Value::from(seed));
+    if let Some(c) = r.get("clean") {
+        out.insert("clean".into(), c.clone());
+    }
+    Ok(out)
+}
+
+/// `studies._kit_recipe(recipe, lib)`: the kit's validation, then the app's frame limit.
+pub fn kit_recipe(r: &Value, lib: &FrozenLibrary) -> Result<Map<String, Value>, String> {
     let out = kit::validate(r, lib).map_err(|e| format!("recipe: {e}"))?;
     let fr = out["frame"].as_array().unwrap();
     if !fr.iter().all(|v| (FRAME_MM.0..=FRAME_MM.1).contains(&v.as_f64().unwrap())) {
