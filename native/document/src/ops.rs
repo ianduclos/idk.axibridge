@@ -42,6 +42,9 @@ mod animate;
 // The tray: capture, rename, delete, duplicate, reorder, re-bake, insert as layers (staging.rs).
 #[path = "staging.rs"]
 pub mod staging;
+// The line-asset gallery: its folder of records, a layer captured, an asset inserted as a layer (ASSET-GALLERY.md).
+#[path = "gallery.rs"]
+pub mod gallery;
 
 /// `BED_WIDTH`, `BED_HEIGHT`.
 pub const BED: (f64, f64) = (300.0, 218.0);

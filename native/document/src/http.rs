@@ -18,6 +18,8 @@ pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
         ("POST", ["layers", "delete"]) => json!({ "op": "delete_layers", "ids": get("ids"), "cascade": body.get("cascade").cloned().unwrap_or(json!(true)) }),
         // Document mode only: the engine has no route that gives several layers one pen in one step.
         ("POST", ["layers", "pen"]) => json!({ "op": "assign_pen", "ids": get("ids"), "pen_id": get("pen_id") }),
+        // Document mode only: the gallery's asset as a layer, its paths in the body (the app reads the record).
+        ("POST", ["gallery", "insert"]) => json!({ "op": "insert_gallery_asset", "name": get("name"), "paths": get("paths") }),
         ("POST", ["layers", "order"]) => json!({ "op": "reorder_layers", "ids": get("ids") }),
         ("POST", ["layers", id, "regenerate"]) => json!({ "op": "regenerate", "id": id, "params": get("params"), "coalesce": get("coalesce") }),
         ("POST", ["layers", id, "shape_op"]) => json!({ "op": "append_shape_op", "id": id, "shape": get("op") }),

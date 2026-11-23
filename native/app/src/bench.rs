@@ -53,6 +53,13 @@ pub enum Kind {
     Gesture,
 }
 
+impl Bench {
+    /// The module and recipe of the drawing the bench shows (the gallery saves it at full precision).
+    pub fn shown_recipe(&self) -> Option<(&'static str, Value)> {
+        self.shown.as_ref().map(|d| (self.kind.module(), d.recipe.clone()))
+    }
+}
+
 impl Kind {
     pub fn module(self) -> &'static str {
         match self {

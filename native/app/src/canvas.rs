@@ -902,9 +902,12 @@ fn paint(ui: &Ui, scene: &Scene, space: craft::ui::canvas::CanvasSpace) {
         if !frame.is_empty() {
             shapes.push(frame.callback(space.view.rect));
         }
+        shapes.extend(crate::gallery::overlay_shapes(scene, &|x, y| space.view.to_screen(Point::new(x, y))));
         space.paint_picture(ui.ctx(), shapes);
     } else {
-        space.paint_picture(ui.ctx(), shape_lines(scene, &space, paper));
+        let mut shapes = shape_lines(scene, &space, paper);
+        shapes.extend(crate::gallery::overlay_shapes(scene, &|x, y| space.view.to_screen(Point::new(x, y))));
+        space.paint_picture(ui.ctx(), shapes);
     }
 }
 

@@ -212,7 +212,9 @@ impl Worker {
 
     fn apply(&mut self, op: Value, pick: Pick, what: Option<&'static str>) {
         self.sent = Some(Instant::now());
+        let uses = crate::library::uses_of(&op, Some(&self.handle.published().state));
         let tag = self.handle.apply(op);
+        crate::library::note_uses(tag, uses);
         self.picks.insert(tag, (pick, what));
     }
 
@@ -321,6 +323,7 @@ impl Worker {
         for event in self.handle.poll() {
             match event {
                 Event::Changed { rev, state, what, answer, dirty, tag, external, file, .. } => {
+                    crate::library::uses_landed(tag, external);
                     out.push(Outcome::File(file));
                     if what == "opened" {
                         // A document with a layer only Python makes: the door starts now, before it is needed.
@@ -400,6 +403,7 @@ impl Worker {
                     out.push(Outcome::Uploaded { name, assets: assets() });
                 }
                 Event::Failed { error, tag } => {
+                    crate::library::uses_landed(tag, true);
                     self.picks.remove(&tag);
                     out.push(Outcome::Failed(error));
                 }
