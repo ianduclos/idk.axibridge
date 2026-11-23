@@ -37,6 +37,7 @@ pub mod kitpoly;
 pub mod kitpros;
 pub mod kitrevisit;
 pub mod kitrzoom;
+pub mod kitsampler;
 pub mod kitswell;
 pub mod library;
 pub mod npmath;

@@ -57,7 +57,7 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 | 6, part 2a. found_ground (`oehlen_found` arranger: found parts pasted and cut, `negotiate` with grow / ride / ride_gap, explicit and searched covers, cut / tint / text words, late borrowing; the `oehlen_found_river` voice, the `oehlen_found_ink` renderer, the Flexoki 400 accents) | **done**, bit-identical (90 cases) | `parity/gesture.py --slice6` |
 | 6, part 2b. listen (`listen` arranger: speakers, the four spliced relations, echo / calm / nest / bind, the void, weave / yield); scipy's `distance_transform_edt`, `binary_dilation(iterations=)` | **done**, bit-identical (117 cases) | `parity/gesture.py --slice6 --only listen`, `--listenf` |
 | 6, part 2c. arch (ccolour's composer, the found_play core with rules and contagion, the danced traverse, the swell intruder and its duet, limb-sign flicker, the passer, `arch_ink`); scipy's cKDTree order, `eigvalsh`, `multivariate_normal`, numpy's `convolve` end windows | **done**, bit-identical (109 cases; 9 raise in both, as Python) | `parity/gesture.py --slice6 --only arch`, `--kdtree` |
-| 6, part 2d. the sampler; river_zoom's relay mode (`hdist_zoom`, `lcorp_ink`) | not started | |
+| 6, part 2d. the sampler; river_zoom's relay mode (`hdist_zoom`, `lcorp_ink`) | **next**: an unchecked sampler draft is committed, unwired; see "Slice 6, part 2d" | |
 | 7 to 10 | not started | see (e) |
 
 **How a fresh agent picks this up:**
@@ -68,7 +68,7 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
    5" below. `--kit` runs the kit cases (slices 3 to 5), `--nib` the slice-4 cases (4c's included),
    `--pros` slice 4c's alone, `--measure` slice 5's alone, `--machine` slice 5 part 3's alone (slow: ledger_straight and shape_atlas take 10-40 s each in Python), `--det` the det / solve check, `--fit` the clothoid fit on its own, `--tanh` / `--eigh` the numpy checks,
    `--pildraw` the Pillow raster check, `--linalg` the Accelerate check, `--only TEXT` filters labels.
-3. Start slice 6 from the "Slice 6: what to do" notes at the end.
+3. Continue from "Slice 6, part 2d: what to do" at the end.
 
 The code is in `native/engine/src/gesture/`, one file per Python file or facility. The
 headers name the Python each file ports.
@@ -1442,36 +1442,77 @@ The run also re-checked slice 5 after `kitmeasure::convolve_ones_same` got numpy
 What is left is mostly GEOS (nib and swell renderers, found_play's buffers) and the river grammar's
 calibration (three generated rivers of 1,500 mm measured again), exactly the calls Python makes.
 
-## Slice 6: what to do
+## Slice 6, part 2d: what to do (the sampler, river_zoom's relay mode)
 
-Left: **listen** (`arrangers_listen.py`, mapped below), **arch** (`arrangers_arch.py` 468 lines, and it
-reaches `arrangers_ccolour`, `contagion` (`multivariate_normal`), `found_play`, `rules`, `voices_accrue`,
-`voices_revisit`, `swell_ink`: about 2,800 executed lines in all), the **sampler** (its own study engine),
-and river_zoom's relay mode (`voices_hdist`, `renderers_lcorp`). Trace each first (`sys.monitoring` LINE
-events over a few seeds, as below), measure every new numpy / scipy facility against the wheel before
-porting on it, and add each study to `SLICE6_STUDIES`.
+Left: **the sampler** (study engine `sampler`) and **river_zoom's second mode** (`line_source: relay`).
+29 of the 31 built-in studies draw in Rust; these two answer `NotPorted` today (`mod.rs`: `st.engine ==
+"sampler"`; river_zoom's relay through `kit::unported`). Work the way the earlier parts did: trace first
+(`sys.monitoring` LINE events, as in "How the survey was measured"), measure each new numpy / scipy
+facility against the wheel before using it, add the study to `SLICE6_STUDIES` with forks, and stop at
+~1 hour on any last-bit hunt (Ian's rule in (d)).
 
-**listen, mapped (2026-11-23, not started).** Traced over 16 sheets (8 seeds, `mask_p` 0.25 and 1,
-`river_p` 0.3 and 1): 684 executed lines in `arrangers_listen.py`, plus 43 in `arrangers_oehlen_found`
-(`arclen`, `resample`, `rotate`, `cover_polygon`, `stem`, `oehlen_found_ink`: all in `kitfound.rs` now), 10 in
-`_score.Score` (meta only: `layer`, `relate`, `decide`, `to_json`; nothing reaches the inks) and 7 in
-`arrangers_ccolour` (`_part`, `_pick`, `_u`, and the constants `DARK`, `LIGHT`, `HUE`, `FRAMES`,
-`HAND_POOL`). The river is the ported `river_zoom` voice. The study's parts are only a list of hands: the
-`Composer` grows its own lines (`hand_line`, `river_line`) with internal seeds (sheet seed + 400 + k, + 460 +
-k). In order:
+### The sampler
 
-1. The `Composer` (`__init__`, `_palette`, the pen pickers) and `compose`: speakers, then relation layers
-   until the ink reaches the density band (`ink_mm`, `raster`, `density_now`).
-2. The spliced relations, `listener` (imitate / exaggerate / translate) and `refuser`, on `pick_gesture`,
-   `similar_to`, `push`, `amplify`, `ruled`, `in_hand`, `meander`, `_borrow`, `_settle`, `_coverage_cost`,
-   `fit_tails`, `detour`; then the later layers `echo` (`echo_spot`), `calm`, `nest`, `bind`.
-3. The void: `place_mask`, `apply_mask` (`cover_polygon`, `_cut_by`, `_gapped`, `_runs`), then `overlaps`
-   (weave / yield gaps at every crossing between layers).
-4. `listen` itself: marks clipped to `[1, W - 1] x [1, H - 1]`, meta ink / pen / of_role per line.
+`kit/sampler.py` (321 lines) turns a seed into a whole kit recipe; the kit then draws it with modules
+that are almost all ported. Python path: `studies.run_recipe(study, recipe, lib, sampled)` →
+`sampler.sample(seed, library=lib, frame=, clean=)` → `_kit_recipe`. Pieces:
 
-New facilities to measure first: `scipy.ndimage.distance_transform_edt` (4 calls: `raster` / `empty_spot` /
-`echo_spot`; check whether `return_indices` is used, since ties in its indices are an order question),
-`shapely.contains_xy`, `shapely.ops.unary_union` of the layers' lines, `rng.choice` with `p`,
-`rng.permutation`, `np.argsort` (default quicksort, so ties are introsort order: PORTING rule 36),
-`np.searchsorted`, `np.mgrid`, `np.round` (half-even), `np.minimum.reduce`, `np.cov` + `eigh` (ported) and
-`np.unwrap` (ported).
+1. **Study layer** (`study.rs`, `mod.rs`): `sampler_spec` (controls `seed`: int 0..SEED_MAX, `clean`:
+   bool), `_sampler_recipe` (keys frame / seed / clean only; frame 20-400 mm; `clean` must be a bool and is
+   kept only when given), `validate_recipe` / `check_study` / `resolve` for engine `sampler`, then
+   `run_recipe`: when params `sampled` = `{"of": sample_key(recipe), "recipe": ...}` matches, draw that
+   stored recipe (a kept layer); else sample. `sample_key` is `json.dumps(recipe minus clean:false,
+   sort_keys=True, separators=(",", ":"))`. Errors from sampling become `StudyError("sampler: ...")`.
+   After that the sampled recipe runs exactly like engine `kit` (check `kit::unported` on it first, so
+   any sampled module not yet ported answers `NotPorted`). Check whether the output's source tag or
+   layer names use `summary_of` (they did not appear to; confirm in `gesture_studies.py`).
+2. **The sampler itself**: an **unfinished, unchecked draft** is committed as
+   `src/gesture/kitsampler.rs` (compiles, not wired, never run): `library_pools`, the `sample_*`
+   functions in Python's draw order, `repair`, `summarize`, `tidy`, `sample`, `sample_key`. Check it line
+   by line against `sampler.py` before trusting it; open questions marked in it: whether
+   `FrozenLibrary::generative_ids` is exactly `sampler._generative` (policy `generative` + the `generate`
+   check), and that `_pick` with `p` uses the probabilities raw (`rng.choice(len, p=p)`, no `np.sum`
+   normalisation, unlike ccolour's `_pick`). A good first check: dump `sampler.sample(seed)` for 200 seeds
+   from Python and compare the JSON recipes before drawing anything.
+3. **Modules the sampler can draw that are not ported yet** (each needs its own forks too):
+   - `field` presets `radial` and `bands` (`modulators_base.make_field` → `regime_field.radial` /
+     `bands` with their defaults; `kitnib::unported_params` refuses all but `noise`). Both are closed
+     forms: `bands` = three wobbling fronts, `wob[i] = _noise_1d((seed, i), 256, 20.0) * 0.03`
+     (`_noise_1d`: 380 standard normals, `gaussian_filter1d(sigma 20, nearest)`, slice `[62:318]`,
+     `(x - mean) / max(std, 1e-12)`), `out += (v1 - v0) * smoothstep((u_y - (e + interp(u_x, t, wob))) /
+     0.03 + 0.5)` for edges (0.3, 0.55, 0.8), values (0, 1.2, 0.2, 1.8); `radial` draws one
+     `uniform(0, 2pi)` (unused, lobes 0), `d = hypot(u_x - 0.5, (u_y - 0.45) * aspect)`, `_soft_levels(d,
+     (0.12, 0.3), (2, 1, 0), 0.05)`. u is clipped to [0, 1], the result `clip(nan_to_num(r), 0, 2)`; then
+     the modulator's smoothing as for `noise`. `axis` / `margins` are not sampled.
+   - renderer `coil` (`prosody_renderers.coil` + `coil_rings` + `_ring_start`): the helpers it needs
+     (`emphasis_of`, `normals`, `wobble_of`, `runs_min`) are in `kitchorus.rs` / `kitswell.rs`; rings
+     are `LineString(seg).buffer(j * spacing, quad_segs=16)` (largest part by area), resampled at 0.3 mm,
+     wobbled and closed; `ctx.rng("coil", mi, ri)`.
+   - arranger `poly_scatter` (`poly_sheets.py` 444-540): every helper is in `kitpoly.rs` (`grow`,
+     `cut_marks`, `native_size`, `at_native`, `rotate`, `bbox`, `clip_marks`, `overlap`, `Unit`,
+     `annotate_units(..., None, None)`, `annotator_index`). `_unit_pieces` cuts one grown line at
+     `cumsum(gamma(2, 1, count) / sum)[:-1] * total` (`total` a compensated Python sum). The placement
+     loop draws `rng.random()` (bleed) per unit, then up to 240 candidate centres (bleeders: an edge
+     `integers(4)` and `uniform(0.15, 0.5)` first). A draft was written but not committed (it was not
+     compiled); rewrite it from the Python.
+   The sampler also samples `restate`, `nib`, `annotate` (with `drawn_by`), `handover`, `own_tempo`,
+   `prosody`, `timing`, `machine`, `dance`, all ported.
+
+### river_zoom's relay mode
+
+`line_source: relay` swaps the voice to `hdist_zoom` (`voices_hdist.py`) and the renderer to `lcorp_ink`
+(`renderers_lcorp.py`); the survey measured river_zoom at 0.035 s, so it is small. Not traced yet: trace
+the study with that mode set (the study's `modes`; `studies.active` resolves a non-first mode to its own
+recipe, which `mod.rs` refuses today with "study mode"), then port `studies.active` for a non-first mode
+and the two modules.
+
+### Notes for whoever continues
+
+- The earlier unexplained `gesture-run` exit 101 was not seen again in this session's two full runs. The
+  one panic this session hit was this port's own slicing bug (listen, trap 2), found by rerunning
+  `target/release/gesture-run` on `~/Library/Caches/axengine-parity/gesture-cases.json` with
+  `RUST_BACKTRACE=1` and stderr kept: `parity/gesture.py` captures stderr and does not print it, so do that
+  first if it recurs.
+- `cKDTree.query(x)` (k = 1) indices on an exact distance tie and the k = 64 query order are still not
+  reproduced (slice 2's one known divergence); `kdtree.rs` has the build, so the k-NN traversal is the
+  remaining piece if anyone wants that last divergence gone.
