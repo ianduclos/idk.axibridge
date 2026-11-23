@@ -19,7 +19,6 @@
 
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
-use craft::ui::form::SliderFieldLayout;
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, ParamRows};
 use craft::ui::runtime::env::Label;
 use craft::ui::sections::Section;
@@ -265,23 +264,29 @@ impl Rows {
             let gate = |p: Param| if when { p.enabled_when(format!("on:{key}"), FieldValue::Bool(true)) } else { p };
             let tip = c.get("help").and_then(Value::as_str).map(String::from);
             let tipped = |p: Param| match &tip { Some(t) => p.tooltip(Label::from(t.clone())), None => p };
+            // A lock on the row's line (J9 B): Surprise leaves a locked control as it is.
+            let tip_label = tip.clone().map(Label::from);
+            let lock = |p: Param, places: Option<u32>| super::dial::locked_as(p, super::dial::lock_key(&key), places, tip_label.clone());
             match ty.as_str() {
+                // The seed is the shell's seed row (step, type, roll), not a row here; `read` leaves it as it is.
+                "int" if key == "seed" => {}
                 "int" | "float" => {
                     let lo = c.get("min").and_then(Value::as_f64).unwrap_or(0.0);
                     let hi = c.get("max").and_then(Value::as_f64).unwrap_or(1.0);
                     let x = v.as_f64().unwrap_or(lo).clamp(lo, hi);
-                    let row = if ty == "int" && (hi - lo > 1000.0 || key == "seed") {
+                    let row = if ty == "int" && hi - lo > 1000.0 {
                         fields.set(key.as_str(), FieldValue::Int(x as i64));
-                        Param::new(key.clone(), Label::from(label.clone()), ParamKind::int(Some(lo as i64), Some(hi as i64), x as i64))
+                        tipped(Param::new(key.clone(), Label::from(label.clone()), ParamKind::int(Some(lo as i64), Some(hi as i64), x as i64)))
                     } else {
                         fields.set(key.as_str(), FieldValue::Number(x));
-                        Param::new(key.clone(), Label::from(label.clone()), ParamKind::range(lo, hi, x, SliderScale::Linear)).decimals(if ty == "int" { 0 } else { 2 })
+                        let places = if ty == "int" { 0 } else { 2 };
+                        lock(Param::new(key.clone(), Label::from(label.clone()), ParamKind::range(lo, hi, x, SliderScale::Linear)).decimals(places), Some(places))
                     };
-                    g.rows.push(tipped(gate(row)));
+                    g.rows.push(gate(row));
                 }
                 "bool" => {
                     fields.set(key.as_str(), FieldValue::Bool(v.as_bool().unwrap_or(false)));
-                    g.rows.push(tipped(gate(Param::new(key.clone(), Label::from(label.clone()), ParamKind::bool(false)))));
+                    g.rows.push(gate(lock(Param::new(key.clone(), Label::from(label.clone()), ParamKind::bool(false)), None)));
                 }
                 "choice" | "hand" | "tempo" | "trail" => {
                     let mut opts: Vec<(String, Label)> = Vec::new();
@@ -303,7 +308,7 @@ impl Rows {
                         opts.insert(0, (cur.clone(), Label::from(v.as_str().map_or_else(|| cur.clone(), String::from))));
                     }
                     fields.set(key.as_str(), FieldValue::Text(cur));
-                    g.rows.push(tipped(gate(Param::new(key.clone(), Label::from(label.clone()), ParamKind::choice(opts, None)))));
+                    g.rows.push(gate(lock(Param::new(key.clone(), Label::from(label.clone()), ParamKind::choice(opts, None)), None)));
                 }
                 "hands" if c.get("join").is_some_and(|j| !j.is_null()) => {
                     // A pool: a box per library hand.
@@ -344,7 +349,9 @@ impl Rows {
                         }
                         let fk = format!("{key}#{i}");
                         fields.set(fk.as_str(), FieldValue::Text(cur));
-                        g.rows.push(tipped(gate(Param::new(fk, Label::from(format!("{label} {}", i + 1)), ParamKind::choice(opts, None)))));
+                        let row = Param::new(fk, Label::from(format!("{label} {}", i + 1)), ParamKind::choice(opts, None));
+                        // The route's lock sits on its first slot and holds the whole route.
+                        g.rows.push(gate(if i == 0 { lock(row, None) } else { super::dial::unlocked(row, tip_label.clone()) }));
                     }
                 }
                 "toggles" => {
@@ -353,7 +360,8 @@ impl Rows {
                     for w in c.get("choices").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
                         let fk = format!("{key}~{w}");
                         fields.set(fk.as_str(), FieldValue::Bool(on.iter().any(|x| x == w)));
-                        g.rows.push(gate(Param::new(fk, Label::from(format!("{label}: {w}")), ParamKind::bool(false))));
+                        // No colon in a label (J6): the toggle's name, then its word.
+                        g.rows.push(gate(Param::new(fk, Label::from(format!("{label} · {w}")), ParamKind::bool(false))));
                     }
                 }
                 _ => continue,
@@ -361,6 +369,7 @@ impl Rows {
             if when {
                 g.whens.push(ctl.clone());
             }
+            // Every control is lockable (a pool's lock has no row: Surprise rolls its hands unless the bench locks it).
             locks.push((format!("lock:{key}"), label));
             self.controls.push(ctl);
         }
@@ -514,13 +523,14 @@ impl Rows {
         let mut changed = false;
         for (gi, g) in self.groups.iter().enumerate() {
             if !g.title.is_empty() {
+                // The study's groups as the bench's other groups are headed (J7 B).
                 ui.add_space(4.0);
-                Text::new(g.title.clone()).shade(Shade::Muted).show(ui);
+                let _ = craft::ui::sections::TitleRow::new(Label::from(g.title.clone())).strength(craft::ui::sections::HeaderStrength::Caption).show(ui);
             }
             if !g.rows.is_empty() {
                 changed |= ParamRows::new(Label::from(format!("Bench {gi}")), &g.rows, Bind::bound(&mut *fields))
                     .seed(Bind::bound(&mut *dice))
-                    .sliders(SliderFieldLayout::Stacked)
+                    .sliders(crate::look::SLIDERS)
                     .show(ui)
                     .changed;
             }

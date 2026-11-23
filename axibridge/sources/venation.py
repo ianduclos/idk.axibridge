@@ -53,7 +53,7 @@ from __future__ import annotations
 from typing import Iterator
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..model import Layer, Path, PathDocument
 from ..process import ProcessModule, Step
@@ -73,22 +73,26 @@ _MAX_NODES = 8000
 
 
 class VenationParams(BaseModel):
+    # The bench's groups of dials, in order (native bench: J7 of docs/design/2026-11-23-native-ui-ideas.md);
+    # each field names its own with `bench_group`. The inspector does not read them.
+    model_config = ConfigDict(json_schema_extra={"bench_groups": [{"name": "Growth"}, {"name": "Frame", "open": False}]})
+
     steps: int = Field(default=120, ge=0, le=600, title="Steps",
                        description="How far the growth has run. This is the time "
                                    "axis — bind it to the master timeline and the "
                                    "growth becomes an animation")
     attractors: int = Field(default=400, ge=10, le=3000, title="Attractors",
                             description="Points the growth reaches toward; more "
-                                        "gives denser, finer venation")
-    width: float = Field(default=160.0, ge=20.0, le=280.0, title="Width (mm)")
-    height: float = Field(default=140.0, ge=20.0, le=200.0, title="Height (mm)")
+                                        "gives denser, finer venation", json_schema_extra={"bench_group": "Growth"})
+    width: float = Field(default=160.0, ge=20.0, le=280.0, title="Width (mm)", json_schema_extra={"bench_group": "Frame"})
+    height: float = Field(default=140.0, ge=20.0, le=200.0, title="Height (mm)", json_schema_extra={"bench_group": "Frame"})
     step_len: float = Field(default=2.0, ge=0.3, le=10.0, title="Step length (mm)",
-                            description="How far a tip advances per step")
+                            description="How far a tip advances per step", json_schema_extra={"bench_group": "Growth"})
     attraction: float = Field(default=30.0, ge=2.0, le=120.0, title="Attraction (mm)",
-                              description="How far an attractor can pull a tip")
+                              description="How far an attractor can pull a tip", json_schema_extra={"bench_group": "Growth"})
     kill: float = Field(default=4.0, ge=0.5, le=40.0, title="Kill radius (mm)",
                         description="An attractor is consumed when growth comes "
-                                    "this close — small values let branches crowd")
+                                    "this close — small values let branches crowd", json_schema_extra={"bench_group": "Growth"})
     seed: int = Field(default=0, ge=0, le=99999, title="Seed")
 
 

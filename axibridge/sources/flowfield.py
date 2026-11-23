@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..effects.coherent_jitter import _fbm
 from ..model import Layer, Path, PathDocument
@@ -23,19 +23,23 @@ _MAX_POINTS = 400_000  # hard output cap: keep resolve interactive
 
 
 class FlowFieldParams(BaseModel):
-    width: float = Field(default=200, ge=10, le=400, title="Width (mm)")
-    height: float = Field(default=150, ge=10, le=400, title="Height (mm)")
+    # The bench's groups of dials, in order (native bench: J7 of docs/design/2026-11-23-native-ui-ideas.md);
+    # each field names its own with `bench_group`. The inspector does not read them.
+    model_config = ConfigDict(json_schema_extra={"bench_groups": [{"name": "Field"}, {"name": "Lines"}, {"name": "Frame", "open": False}]})
+
+    width: float = Field(default=200, ge=10, le=400, title="Width (mm)", json_schema_extra={"bench_group": "Frame"})
+    height: float = Field(default=150, ge=10, le=400, title="Height (mm)", json_schema_extra={"bench_group": "Frame"})
     separation: float = Field(default=2.5, ge=0.5, le=20.0, title="Line separation (mm)",
-                              description="Streamlines keep at least half this distance apart")
+                              description="Streamlines keep at least half this distance apart", json_schema_extra={"bench_group": "Lines"})
     wavelength: float = Field(default=60.0, ge=5.0, le=400.0, title="Wavelength (mm)",
-                              description="Size of the swirls — bigger = lazier flow")
-    detail: int = Field(default=2, ge=1, le=4, title="Detail (octaves)")
+                              description="Size of the swirls — bigger = lazier flow", json_schema_extra={"bench_group": "Field"})
+    detail: int = Field(default=2, ge=1, le=4, title="Detail (octaves)", json_schema_extra={"bench_group": "Field"})
     swirl: float = Field(default=1.0, ge=0.25, le=3.0, title="Swirl",
-                         description="How many half-turns the field angle sweeps across the noise range")
-    step: float = Field(default=0.8, ge=0.2, le=5.0, title="Trace step (mm)")
-    max_length: float = Field(default=400.0, ge=10.0, le=2000.0, title="Max line length (mm)")
+                         description="How many half-turns the field angle sweeps across the noise range", json_schema_extra={"bench_group": "Field"})
+    step: float = Field(default=0.8, ge=0.2, le=5.0, title="Trace step (mm)", json_schema_extra={"bench_group": "Lines"})
+    max_length: float = Field(default=400.0, ge=10.0, le=2000.0, title="Max line length (mm)", json_schema_extra={"bench_group": "Lines"})
     seed: int = Field(default=0, ge=0, le=99999, title="Seed")
-    margin: float = Field(default=15, ge=0, le=100, title="Margin (mm)")
+    margin: float = Field(default=15, ge=0, le=100, title="Margin (mm)", json_schema_extra={"bench_group": "Frame"})
 
 
 class _SpacingGrid:

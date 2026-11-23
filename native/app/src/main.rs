@@ -36,6 +36,7 @@ mod layers;
 mod library;
 mod library_keys;
 mod lines;
+mod look;
 mod local;
 mod occlusion;
 mod ops;
@@ -1554,7 +1555,12 @@ fn main() -> eframe::Result {
             #[cfg(target_os = "macos")]
             native_menu: craft::menu::mac::install(ctx, &native_layout(ctx, &[]).bar),
             // PhotoCraft's desktop default: the suite theme (craft.artcraft) in dark mode.
-            env: RootEnv::new().mode(ModeChoice::Dark),
+            env: {
+                // The app's one look (`look.rs`): low-radius buttons everywhere.
+                let mut env = RootEnv::new().mode(ModeChoice::Dark);
+                env.sizes = look::sizes();
+                env
+            },
             screenshot,
             settle,
             open,

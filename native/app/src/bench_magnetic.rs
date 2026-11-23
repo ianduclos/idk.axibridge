@@ -387,7 +387,7 @@ impl Magnetic {
                 fields.set(k, FieldValue::Bool(m.get(k).and_then(Value::as_bool).unwrap_or(false)));
             }
             Text::new(format!("Magnet {} selected", i + 1)).shade(Shade::Faint).show(ui);
-            if ParamRows::new(Label::from("Magnet"), &rows, Bind::bound(&mut fields)).sliders(craft::ui::form::SliderFieldLayout::Stacked).show(ui).changed {
+            if ParamRows::new(Label::from("Magnet"), &rows, Bind::bound(&mut fields)).sliders(crate::look::SLIDERS).show(ui).changed {
                 let mut n = m.clone();
                 if let Some(FieldValue::Text(k)) = fields.get("kind").filter(|_| !fixed) {
                     n["kind"] = json!(k);
@@ -470,7 +470,7 @@ impl Magnetic {
             let mut fields = DialogFields::new();
             fields.set("mix_x", FieldValue::Number(f(recipe, "mix_x")));
             fields.set("mix_y", FieldValue::Number(f(recipe, "mix_y")));
-            if ParamRows::new(Label::from("Blend"), &rows, Bind::bound(&mut fields)).sliders(craft::ui::form::SliderFieldLayout::Stacked).show(ui).changed {
+            if ParamRows::new(Label::from("Blend"), &rows, Bind::bound(&mut fields)).sliders(crate::look::SLIDERS).show(ui).changed {
                 let mut r = recipe.clone();
                 for k in ["mix_x", "mix_y"] {
                     if let Some(FieldValue::Number(v)) = fields.get(k) {

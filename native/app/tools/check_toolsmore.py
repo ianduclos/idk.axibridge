@@ -367,7 +367,8 @@ def step_toolsmore(run, g):
     run.settled(lambda s: g["bench_texts"](s, "preset TM figure loaded"), "the preset loaded")
     run.shot("tm-bench-preset")
     n = len(layers())
-    g["bench_click"](run, "Keep as layer")
+    # The bench was reopened from the layer: Update is its main action since 2026-11-23 (J12 B); Keep as new adds one.
+    g["bench_click"](run, "Keep as new")
     wait("the kept layer", lambda: len(layers()) == n + 1, timeout=30)
     kept = layers()[-1]["source"]["params"]
     check(kept.get(key) == value, f"the kept layer's {key}: {kept.get(key)}, the preset's {value}")

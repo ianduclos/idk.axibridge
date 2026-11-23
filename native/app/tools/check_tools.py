@@ -15,6 +15,22 @@ def sq(x, y, w):
     return {"anchors": [c(x, y), c(x + w, y), c(x + w, y + w), c(x, y + w)], "closed": True}
 
 
+def hover_until(run, g, x, y, probe, what, timeout=20.0):
+    """Holds the pointer at (x, y) until `probe(inspect)` holds: the hover is sent again every second, since a real
+    pointer moving over the window (the person at the machine) replaces a synthetic one (merge of 2026-11-23)."""
+    end = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < end:
+        run.call("ui.move", {"x": x, "y": y})
+        again = time.monotonic() + 1.0
+        while time.monotonic() < again:
+            last = run.inspect()
+            if probe(last):
+                return last
+            time.sleep(0.1)
+    g["check"](False, f"timed out after {timeout:.0f} s waiting for {what} (last: {None if last is None else last.get('canvas', {}).get('tool', {}).get('fill')})")
+
+
 def step_tools(run, g):
     check, centre, to_screen, one_step = g["check"], g["centre"], g["to_screen"], g["one_step"]
     tool = lambda s: s["canvas"]["tool"]  # noqa: E731
@@ -27,13 +43,17 @@ def step_tools(run, g):
     run.engine.resolved(exact=True)
     state = run.settled(lambda s: s["pending"] == 0 and s["canvas"]["lines"]["vertices"] >= 15, "the two pen layers drawn")
     run.key("G")
-    state = run.settled(lambda s: tool(s)["name"] == "fill", "G takes the Fill tool")
-    texts = {t["text"] for t in state["texts"]}
-    check({"Gap (mm)", "Detail", "Fill"} <= texts, f"the tool strip does not show the Fill controls: {sorted(texts)[:40]}")
+    # The strip's own texts, not the first pass that reports the tool: under load that pass can still be painting the
+    # document before `doc.new` (its layers, its Inspector), with no strip yet (merge of 2026-11-23).
+    strip = lambda s: {"Gap (mm)", "Detail", "Fill"} <= {t["text"] for t in s["texts"]}  # noqa: E731
+    try:
+        state = run.settled(lambda s: tool(s)["name"] == "fill" and strip(s), "G takes the Fill tool and its strip shows")
+    except Exception:
+        state = run.inspect()
+        check(False, f"the tool strip does not show the Fill controls: {sorted({t['text'] for t in state['texts']})[:40]}")
     # Hover inside the square: the face is found and drawn.
     hx, hy = to_screen(state, 60.0, 60.0)
-    run.call("ui.move", {"x": hx, "y": hy})
-    state = run.settled(lambda s: (tool(s)["fill"]["candidate"] or {}).get("rings") == 1, "the square's face under the pointer", timeout=20)
+    state = hover_until(run, g, hx, hy, lambda s: (tool(s)["fill"]["candidate"] or {}).get("rings") == 1, "the square's face under the pointer")
     run.shot("fill-hover")
     rev = run.engine.rev()
     run.click(hx, hy)
@@ -51,8 +71,7 @@ def step_tools(run, g):
     for (x, y), rings in (((140.0, 50.0), 2), ((160.0, 70.0), 1)):
         px, py = to_screen(state, x, y)
         n = len(run.engine.project()["layers"])
-        run.call("ui.move", {"x": px, "y": py})
-        run.settled(lambda s, r=rings: (tool(s)["fill"]["candidate"] or {}).get("rings") == r, f"a face of {rings} ring(s) at {x, y}", timeout=20)
+        hover_until(run, g, px, py, lambda s, r=rings: (tool(s)["fill"]["candidate"] or {}).get("rings") == r, f"a face of {rings} ring(s) at {x, y}")
         run.click(px, py)
         run.settled(lambda s, n=n: len(run.engine.project()["layers"]) == n + 1, f"the face at {x, y} stored")
         made = run.engine.project()["layers"][-1]["source"]["params"]["subpaths"]

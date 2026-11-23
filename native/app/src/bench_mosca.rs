@@ -14,7 +14,6 @@ use super::instrument::{Asked, At, Instrument};
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
-use craft::ui::form::SliderFieldLayout;
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, ParamRows};
 use craft::ui::runtime::env::Label;
 use craft::ui::sections::Section;
@@ -207,7 +206,7 @@ impl Instrument for Mosca {
         let tol = at.recipe.get("tolerance").and_then(Value::as_f64).unwrap_or(0.05);
         let rows = [Param::new("tolerance", Label::from("Curve tolerance (mm)"), ParamKind::range(0.0, 5.0, tol, SliderScale::Linear)).decimals(2)];
         self.fields.set("tolerance", FieldValue::Number(tol));
-        if ParamRows::new(Label::from("Mosca tolerance"), &rows, Bind::bound(&mut self.fields)).sliders(SliderFieldLayout::Stacked).show(ui).changed
+        if ParamRows::new(Label::from("Mosca tolerance"), &rows, Bind::bound(&mut self.fields)).sliders(crate::look::SLIDERS).show(ui).changed
             && let Some(FieldValue::Number(v)) = self.fields.get("tolerance").cloned()
         {
             let mut r = at.recipe.clone();

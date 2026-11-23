@@ -100,6 +100,18 @@
         "title": "Closed",
         "type": "boolean"
        },
+       "filled": {
+        "anyOf": [
+         {
+          "type": "boolean"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null,
+        "title": "Filled"
+       },
        "kind": {
         "default": "bezier",
         "enum": [
@@ -1375,8 +1387,21 @@
    "label": "Flow field",
    "description": "Evenly-spaced streamlines through fractal noise — hair, water, wind.",
    "schema": {
+    "bench_groups": [
+     {
+      "name": "Field"
+     },
+     {
+      "name": "Lines"
+     },
+     {
+      "name": "Frame",
+      "open": false
+     }
+    ],
     "properties": {
      "width": {
+      "bench_group": "Frame",
       "default": 200,
       "maximum": 400,
       "minimum": 10,
@@ -1384,6 +1409,7 @@
       "type": "number"
      },
      "height": {
+      "bench_group": "Frame",
       "default": 150,
       "maximum": 400,
       "minimum": 10,
@@ -1391,6 +1417,7 @@
       "type": "number"
      },
      "separation": {
+      "bench_group": "Lines",
       "default": 2.5,
       "description": "Streamlines keep at least half this distance apart",
       "maximum": 20.0,
@@ -1399,6 +1426,7 @@
       "type": "number"
      },
      "wavelength": {
+      "bench_group": "Field",
       "default": 60.0,
       "description": "Size of the swirls — bigger = lazier flow",
       "maximum": 400.0,
@@ -1407,6 +1435,7 @@
       "type": "number"
      },
      "detail": {
+      "bench_group": "Field",
       "default": 2,
       "maximum": 4,
       "minimum": 1,
@@ -1414,6 +1443,7 @@
       "type": "integer"
      },
      "swirl": {
+      "bench_group": "Field",
       "default": 1.0,
       "description": "How many half-turns the field angle sweeps across the noise range",
       "maximum": 3.0,
@@ -1422,6 +1452,7 @@
       "type": "number"
      },
      "step": {
+      "bench_group": "Lines",
       "default": 0.8,
       "maximum": 5.0,
       "minimum": 0.2,
@@ -1429,6 +1460,7 @@
       "type": "number"
      },
      "max_length": {
+      "bench_group": "Lines",
       "default": 400.0,
       "maximum": 2000.0,
       "minimum": 10.0,
@@ -1443,6 +1475,7 @@
       "type": "integer"
      },
      "margin": {
+      "bench_group": "Frame",
       "default": 15,
       "maximum": 100,
       "minimum": 0,
@@ -6633,8 +6666,21 @@
    "label": "Lissajous / harmonograph",
    "description": "Damped Lissajous curve — a one-path stress test for speed and cornering params.",
    "schema": {
+    "bench_groups": [
+     {
+      "name": "Figure"
+     },
+     {
+      "name": "Trace"
+     },
+     {
+      "name": "Frame",
+      "open": false
+     }
+    ],
     "properties": {
      "freq_x": {
+      "bench_group": "Figure",
       "default": 3,
       "maximum": 32,
       "minimum": 1,
@@ -6642,6 +6688,7 @@
       "type": "number"
      },
      "freq_y": {
+      "bench_group": "Figure",
       "default": 4,
       "maximum": 32,
       "minimum": 1,
@@ -6649,6 +6696,7 @@
       "type": "number"
      },
      "phase_deg": {
+      "bench_group": "Figure",
       "default": 90,
       "maximum": 360,
       "minimum": 0,
@@ -6656,6 +6704,7 @@
       "type": "number"
      },
      "damping": {
+      "bench_group": "Trace",
       "default": 0.0,
       "description": "Exponential decay — turns a Lissajous figure into a harmonograph trace",
       "maximum": 2.0,
@@ -6664,6 +6713,7 @@
       "type": "number"
      },
      "turns": {
+      "bench_group": "Trace",
       "default": 1,
       "description": "How many 2π cycles to trace",
       "maximum": 60,
@@ -6672,6 +6722,7 @@
       "type": "number"
      },
      "size": {
+      "bench_group": "Frame",
       "default": 120,
       "maximum": 400,
       "minimum": 10,
@@ -6679,6 +6730,7 @@
       "type": "number"
      },
      "margin": {
+      "bench_group": "Frame",
       "default": 20,
       "maximum": 100,
       "minimum": 0,
@@ -6686,6 +6738,7 @@
       "type": "number"
      },
      "points_per_turn": {
+      "bench_group": "Trace",
       "default": 720,
       "maximum": 4096,
       "minimum": 32,
@@ -11240,6 +11293,15 @@
    "label": "Venation (growth)",
    "description": "Branching growth toward scattered attractors, one step at a time.",
    "schema": {
+    "bench_groups": [
+     {
+      "name": "Growth"
+     },
+     {
+      "name": "Frame",
+      "open": false
+     }
+    ],
     "properties": {
      "steps": {
       "default": 120,
@@ -11250,6 +11312,7 @@
       "type": "integer"
      },
      "attractors": {
+      "bench_group": "Growth",
       "default": 400,
       "description": "Points the growth reaches toward; more gives denser, finer venation",
       "maximum": 3000,
@@ -11258,6 +11321,7 @@
       "type": "integer"
      },
      "width": {
+      "bench_group": "Frame",
       "default": 160.0,
       "maximum": 280.0,
       "minimum": 20.0,
@@ -11265,6 +11329,7 @@
       "type": "number"
      },
      "height": {
+      "bench_group": "Frame",
       "default": 140.0,
       "maximum": 200.0,
       "minimum": 20.0,
@@ -11272,6 +11337,7 @@
       "type": "number"
      },
      "step_len": {
+      "bench_group": "Growth",
       "default": 2.0,
       "description": "How far a tip advances per step",
       "maximum": 10.0,
@@ -11280,6 +11346,7 @@
       "type": "number"
      },
      "attraction": {
+      "bench_group": "Growth",
       "default": 30.0,
       "description": "How far an attractor can pull a tip",
       "maximum": 120.0,
@@ -11288,6 +11355,7 @@
       "type": "number"
      },
      "kill": {
+      "bench_group": "Growth",
       "default": 4.0,
       "description": "An attractor is consumed when growth comes this close — small values let branches crowd",
       "maximum": 40.0,
