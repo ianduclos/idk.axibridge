@@ -21,6 +21,7 @@ pub mod kitmods;
 pub mod kitnib;
 pub mod kitpen;
 pub mod kitpoly;
+pub mod kitpros;
 pub mod library;
 pub mod npmath;
 pub mod nprandom;

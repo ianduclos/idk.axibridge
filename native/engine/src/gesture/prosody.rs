@@ -33,7 +33,7 @@ pub fn unwrap_pi(phi: &[f64]) -> Vec<f64> {
 }
 
 /// `ink_profile(tm, s_grid, sigma_ink)` -> (q, phi, jitter) per s.
-fn ink_profile(tm: &Timing, s_grid: &[f64], sigma_ink: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+fn ink_profile(tm: &Timing, s_grid: &[f64], sigma_ink: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
     let v_floor = 0.5;
     let sp: Vec<f64> = tm.speed.iter().map(|&v| maximum(v, v_floor)).collect();
     let inc: Vec<f64> = (0..sp.len() - 1).map(|i| 0.5 * (sp[i + 1] + sp[i]) / tm.fps).collect();
@@ -55,7 +55,7 @@ fn ink_profile(tm: &Timing, s_grid: &[f64], sigma_ink: f64) -> (Vec<f64>, Vec<f6
     let t_s = interp(s_grid, &s_t, &tm.t);
     let phi = interp(&t_s, &tm.t, &unwrap_pi(&tm.phi)).into_iter().map(|v| pymod(v, PI)).collect();
     let jit = interp(&t_s, &tm.t, &tm.jitter);
-    (q, phi, jit)
+    (q, phi, jit, t_s)
 }
 
 pub struct Profiles {
@@ -63,6 +63,8 @@ pub struct Profiles {
     pub mass: Vec<f64>,
     pub phi: Vec<f64>,
     pub jitter: Vec<f64>,
+    /// the tempo's time at each s (`dance_t`)
+    pub t: Vec<f64>,
 }
 
 /// `line_profiles(tm, s_grid, W=, shape_w=, pen=)` (q_line 1, q_mass 6, jitter_gain 1).
@@ -74,7 +76,7 @@ fn line_profiles(tm: &Timing, s_grid: &[f64], w: f64, shape_w: f64, pen: f64) ->
 /// `gesture_timing.line_profiles` computes the same r, mass, phi and jitter).
 pub fn line_profiles_q(tm: &Timing, s_grid: &[f64], w: f64, shape_w: f64, pen: f64, q_mass: f64, gain: f64) -> Profiles {
     let q_line = 1.0f64;
-    let (q, phi, jit) = ink_profile(tm, s_grid, 0.6 * w);
+    let (q, phi, jit, t) = ink_profile(tm, s_grid, 0.6 * w);
     let lql = libm_log(q_line);
     let den = libm_log(q_mass) - lql;
     let r = q.iter().map(|&v| clip(2.0 * (libm_log(maximum(v, 1e-6)) - lql) / den, 0.0, 2.0)).collect();
@@ -84,7 +86,7 @@ pub fn line_profiles_q(tm: &Timing, s_grid: &[f64], w: f64, shape_w: f64, pen: f
     }).collect();
     let sc = percentile(&tm.jitter.iter().map(|v| v.abs()).collect::<Vec<_>>(), 95.0) + 1e-9;
     let jitter = jit.iter().map(|v| gain * pen * v / sc).collect();
-    Profiles { r, mass, phi, jitter }
+    Profiles { r, mass, phi, jitter, t }
 }
 
 /// `_resample_line(p, step)`.

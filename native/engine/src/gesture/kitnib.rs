@@ -3,7 +3,7 @@
 //! `constant`, `timing`, `field` with its `noise` preset) and `renderers_base.nib` (each mark a
 //! regime stroke from its r, phi, W, M channels, inked by `regime.render` with a nib style hook).
 //!
-//! Channels that never reach a coordinate (`tremor`, `dance_t`, meta) are not carried.
+//! `tremor` is not carried (nothing ported reads it); `dance_t` is (prosody hears tempo events in it).
 
 use rayon::prelude::*;
 use serde_json::{Map, Value};
@@ -74,7 +74,7 @@ pub fn remap(m: &Mark, s_new: &[f64]) -> Mark {
     let points: Vec<Pt> = interp(s_new, &s_old, &xs).into_iter().zip(interp(s_new, &s_old, &ys)).collect();
     let ch = m.ch.iter().map(|(k, v)| (k.clone(), interp_channel(k, s_new, &s_old, v))).collect();
     let age = m.age.as_ref().map(|a| interp_channel("age", s_new, &s_old, a));
-    Mark { points, age, role: m.role, part: m.part, fit: m.fit, ch }
+    Mark { points, age, role: m.role, part: m.part, fit: m.fit, ch, prosody: m.prosody.clone() }
 }
 
 /// `Mark.resampled(step)`.
@@ -138,6 +138,7 @@ pub fn modulate(ctx: &Ctx, spec: &Map<String, Value>, marks: Vec<Mark>) -> Resul
         "timing" => timing(ctx, spec, marks),
         "field" => field(ctx, spec, marks),
         "own_tempo" => super::kitcorpus::own_tempo(spec, marks),
+        "prosody" => super::kitpros::prosody(spec, marks),
         other => Err(format!("kit modulator {other:?} is not ported")),
     }
 }
@@ -185,6 +186,7 @@ fn timing(ctx: &Ctx, sp: &Map<String, Value>, marks: Vec<Mark>) -> Result<Vec<Ma
         m.points = pts;
         m.ch.insert("r".into(), r);
         m.ch.insert("M".into(), ms);
+        m.ch.insert("dance_t".into(), interp(&sg, &s_grid, &pr.t));
         if wrist {
             m.ch.insert("phi".into(), interp(&sg, &s_grid, &phi_u).into_iter().map(|v| pymod(v, PI)).collect());
         }

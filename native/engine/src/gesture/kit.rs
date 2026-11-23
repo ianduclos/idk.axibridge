@@ -35,7 +35,7 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 const PORTED: &[(&str, &[&str])] = &[
     ("arranger", &["single", "poly_converse", "poly_page"]),
     ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance"]),
-    ("modulator", &["wire", "constant", "timing", "field", "own_tempo"]),
+    ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody"]),
     ("renderer", &["wire", "trail_gallery", "nib"]),
 ];
 
@@ -507,6 +507,8 @@ pub struct Mark {
     /// every other channel a stage wrote (r, phi, W, M, tremor, ...); a required channel that is
     /// absent holds its default (`DEFAULT_CHANNELS`), see [`Mark::chan`]
     pub ch: std::collections::BTreeMap<String, Vec<f64>>,
+    /// meta "prosody" (the `prosody` modulator's events and params, for `answer_mark`)
+    pub prosody: Option<Arc<super::kitpros::ProsodyMeta>>,
 }
 
 /// `core.DEFAULT_CHANNELS`.
@@ -522,7 +524,7 @@ pub fn default_channel(name: &str) -> Option<f64> {
 
 impl Mark {
     pub fn new(points: Vec<Pt>) -> Mark {
-        Mark { points, age: None, role: None, part: 0, fit: None, ch: Default::default() }
+        Mark { points, age: None, role: None, part: 0, fit: None, ch: Default::default(), prosody: None }
     }
 
     /// `Mark.transformed(scale, offset)`: points * scale + offset, a recorded fit composed.
@@ -633,7 +635,7 @@ pub fn fitted(lines: Vec<(Vec<Pt>, Option<Vec<f64>>, Option<&'static str>)>, b: 
     let refs: Vec<&[Pt]> = lines.iter().map(|(p, _, _)| p.as_slice()).filter(|p| !p.is_empty()).collect();
     let (s, off) = fit(&refs, b);
     lines.into_iter().map(|(p, age, role)| Mark { points: place(&p, s, off), age, role, part: 0, fit: Some((s, off)),
-                                                 ch: Default::default() })
+                                                 ch: Default::default(), prosody: None })
         .collect()
 }
 
@@ -660,6 +662,7 @@ fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
             if f("amount") > 0.0 { 0.5 * 1.6 * f("mass_width") + 3.5 * f("pen") * f("jitter_gain") } else { 0.0 }
         }
         ("modulator", "own_tempo") => if f("amount") > 0.0 { 0.5 * 1.25 * f("mass_width") + 0.4 } else { 0.0 },
+        ("modulator", "prosody") => super::kitpros::reach(p),
         ("modulator", "field") => if f("amount") > 0.0 { 0.5 * 1.25 * 9.0 + 0.4 } else { 0.0 },
         ("renderer", "trail_gallery") => {
             0.5 * pyfloat::max(f("w1") * pyfloat::max(f("chamber"), 1.0), f("mother_w")) + 0.5 * f("pen") + 0.5

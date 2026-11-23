@@ -7,6 +7,7 @@
     .venv/bin/python native/engine/parity/gesture.py --only TEXT # the cases whose label contains TEXT
     .venv/bin/python native/engine/parity/gesture.py --kit       # the kit studies only (slice 3 on)
     .venv/bin/python native/engine/parity/gesture.py --nib       # the nib / regime studies only (slice 4)
+    .venv/bin/python native/engine/parity/gesture.py --pros      # the prosody family and voices (slice 4c)
     .venv/bin/python native/engine/parity/gesture.py --pildraw   # Pillow's ImageDraw vs pildraw.rs, pixels
 
 The Python side is exactly what the bench and a kept layer run:
@@ -533,6 +534,55 @@ def nib_cases(quick: bool) -> list[tuple[str, dict]]:
     add("raises: amount 3", "danced_chain", {"parts.0.modulators.0.amount": 3.0})
     add("raises: nib style bad", fork("danced_chain", lambda r: r["renderer"].update(style="z")))
     add("raises: constant W 0", fork("two_voices", lambda r: r["parts"][0]["modulators"][0].update(W=0.0)))
+    return out + pros_cases(quick)
+
+
+#: slice 4c: the prosody family and the voices studies
+PROS_STUDIES = ("bold_swell", "swell_sentence", "swell_answer", "chorus")
+
+
+def pros_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice 4c: the `prosody` modulator (every rhythm, unit and event kind, checked first through the
+    ported `nib` renderer), the `swell` / `swell_dots` / `restate` / `dev_beads` renderers, the
+    `dev_chorus` arranger and the voices glue (a layer per voice, or one voice)."""
+    out: list[tuple[str, dict]] = []
+    studies = {sid: builtin_study(sid) for sid in PROS_STUDIES + ("danced_chain",)}
+
+    def add(label, st, values=None, **extra):
+        st = studies[st] if isinstance(st, str) else st
+        p = {"study": st, "values": values or {}}
+        p.update(extra)
+        out.append((label, p))
+
+    def fork(sid, edit, controls=None):
+        st = json.loads(json.dumps(studies[sid]))
+        st.update({"id": f"my_{sid}", "label": f"My {sid}", "version": 2, "parent": {"id": sid, "version": 1}})
+        edit(st["recipe"])
+        if controls is not None:
+            st["controls"] = controls(st["controls"])
+        return st
+
+    no_dots = lambda cs: [c for c in cs if not c["path"].startswith("renderer")]
+    nib = lambda **kw: fork("bold_swell", lambda r: (r.update(renderer={"id": "nib", "style": "e", "pen": 0.4}),
+                                                     r["parts"][0]["modulators"][0].update(**kw)), no_dots)
+    add("pros: bold_swell prosody through nib", nib())
+    if quick:
+        return out
+    for rh in ("event", "regular", "syncopated", "phrase"):
+        for unit in ("pulse", "segment"):
+            add(f"pros: nib rhythm {rh} unit {unit}", nib(rhythm=rh, unit=unit, density=2.0, gap=10.0))
+    add("pros: nib contrast 0, lead -6", nib(contrast=0.0, lead=-6.0))
+    add("pros: nib contrast 2, lead 9, span 20", nib(contrast=2.0, lead=9.0, span=20.0))
+    add("pros: nib metre 3 syncopated", nib(rhythm="syncopated", metre=3, density=1.5))
+    add("pros: nib phrase_min 20, phrase", nib(rhythm="phrase", phrase_min=20.0, gap=5.0))
+    add("pros: nib r_max 1, W 1, M 3", nib(r_max=1.0, W=1.0, M=3.0))
+    for kinds in ("corner", "kappa", "inflection", "switch", "token", "corner,kappa", ""):
+        add(f"pros: nib listen {kinds or 'none'}", nib(listen=kinds))
+    add("pros: drift_tokens prosody nib (switch, token)", fork("swell_sentence", lambda r: r.update(
+        renderer={"id": "nib", "style": "e", "pen": 0.4}), lambda cs: [c for c in cs if not c["path"].startswith("renderer")]))
+    add("pros: prosody after timing (tempo events)", fork("danced_chain", lambda r: r["parts"][0]["modulators"].append(
+        {"id": "prosody", "rhythm": "event", "density": 2.0})))
+    add("raises: prosody listen bad", nib(listen="corner,nope"))
     return out
 
 
@@ -711,7 +761,8 @@ def compare(doc, rust) -> str | None:
 
 
 def run_cases(quick: bool, verbose: bool, only: str | None = None, kit_only: bool = False) -> bool:
-    cs = kit_cases(quick) if kit_only else nib_cases(quick) if kit_only is None else cases(quick)
+    cs = (pros_cases(quick) if kit_only == "pros" else kit_cases(quick) if kit_only else nib_cases(quick)
+          if kit_only is None else cases(quick))
     if only:
         cs = [c for c in cs if only in c[0]]
     path_in = common.SCRATCH / "gesture-cases.json"
@@ -926,7 +977,8 @@ def main(argv) -> int:
     n_known = 0
     if "--rng" not in argv:
         only = argv[argv.index("--only") + 1] if "--only" in argv else None
-        ok_cases, n_known = run_cases("--quick" in argv, verbose, only, None if "--nib" in argv else "--kit" in argv)
+        which = "pros" if "--pros" in argv else None if "--nib" in argv else "--kit" in argv
+        ok_cases, n_known = run_cases("--quick" in argv, verbose, only, which)
         ok = ok_cases and ok
     if not ok:
         print("FAILURES")

@@ -97,7 +97,7 @@ fn rot(v: &[Pt], a: f64) -> Vec<Pt> {
 }
 
 /// numpy `x ** e` for a float array and a Python float exponent.
-fn np_pow(x: f64, e: f64) -> f64 {
+pub fn np_pow(x: f64, e: f64) -> f64 {
     if e == 2.0 {
         x * x
     } else if e == 0.5 {
