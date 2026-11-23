@@ -43,7 +43,12 @@ pub mod replay;
 pub mod resolve;
 pub mod timeline;
 pub mod versions;
+// Sheets, the tray and output files (native/app/RESULTS-sheets.md).
+pub mod export;
+pub mod sheets;
 
 pub use ops::{Applied, Coalesce, Document};
 /// Pens: the library, `pens_used`, and the library file (`ops::pens`).
 pub use ops::pens;
+/// The tray (`ops::staging`).
+pub use ops::staging;

@@ -35,6 +35,8 @@ mod plotting;
 mod prompt;
 mod server;
 mod timeline;
+mod output;
+mod sheets;
 
 use craft::layers::ui::options::LayersSettings;
 use craft::theme::ModeChoice;
@@ -129,6 +131,21 @@ pub enum AppCmd {
     /// Keeps the selected animation's keyframe A as a plain layer and removes the rest.
     #[command(label = "Un-animate")]
     Unanimate,
+    /// Document mode: the Sheets workspace (`sheets.rs`): grid sheets, the tray, Plot… of the sheet shown.
+    #[command(label = "Sheets…")]
+    Sheets,
+    /// Document mode: the drawing as a layered SVG (`output.rs`).
+    #[command(label = "Export Drawing as SVG…")]
+    ExportSvg,
+    /// Document mode: the drawing as a PNG picture.
+    #[command(label = "Export Drawing as PNG…")]
+    ExportPng,
+    /// Document mode: the tray's sheets as SVGs in a zip.
+    #[command(label = "Export Tray as SVG Zip…")]
+    ExportTray,
+    /// Document mode: the document as an old-format project folder the web app opens.
+    #[command(label = "Export for the Web App…")]
+    ExportWeb,
     /// Opens a bench: the selected layer's when it was kept from one, else the one named by the `bench`
     /// parameter (`territory`, `gesture_studies`), else Territory.
     #[command(label = "Open in Bench", default = "Cmd+B")]
@@ -251,6 +268,10 @@ struct Scene {
     /// The bench while one is open (it takes over the body).
     bench_ws: Option<Box<bench::Bench>>,
     plot_wanted: bool,
+    /// The sheet Plot… plots while the Sheets workspace is open (handed to the dialog as it opens).
+    plot_shows: Option<plotting::Shown>,
+    /// Sheets, the tray and the exports (`sheets.rs`, `output.rs`).
+    sheets: sheets::Sheets,
     /// The machine pen library (`CONFIG_DIR/pens.json`), its writes and the Pens dialog (`pens.rs`).
     library: pens::Library,
     /// Pens a stored change used that the library lacks, to store in it at the next pass (`pens_tick`).
@@ -617,6 +638,9 @@ impl ShellApp for App {
             _ => [false; 3],
         };
         commands = commands.state(AppCmd::Animate, on(anim[0])).state(AppCmd::AddKeyframe, on(anim[1])).state(AppCmd::Unanimate, on(anim[2]));
+        for command in [AppCmd::Sheets, AppCmd::ExportSvg, AppCmd::ExportPng, AppCmd::ExportTray, AppCmd::ExportWeb] {
+            commands = commands.state(command, on(document));
+        }
         let (tool, repeat, subtract) = match &self.phase {
             Phase::Ready(state) => (state.scene.tool, state.scene.repeat, state.scene.subtract),
             _ => (pen::Tool::Select, false, false),
@@ -662,6 +686,11 @@ impl ShellApp for App {
                 Some(AppCmd::OpenOther) => scene.ask_open_other(),
                 Some(AppCmd::Plot) => scene.plot_wanted = true,
                 Some(AppCmd::Pens) => scene.library.wanted = true,
+                Some(AppCmd::Sheets) => scene.sheets.wanted = true,
+                Some(AppCmd::ExportSvg) => scene.sheets.export_wanted = Some(output::Kind::DrawingSvg),
+                Some(AppCmd::ExportPng) => scene.sheets.export_wanted = Some(output::Kind::DrawingPng),
+                Some(AppCmd::ExportTray) => scene.sheets.export_wanted = Some(output::Kind::TrayZip { group: None }),
+                Some(AppCmd::ExportWeb) => scene.sheets.export_wanted = Some(output::Kind::WebFolder),
                 Some(AppCmd::OpenBench) => {
                     let kind = fired.command.params.get("bench").and_then(Value::as_str).and_then(bench::Kind::of);
                     scene.open_bench(kind);
@@ -826,6 +855,7 @@ impl ShellApp for App {
                 browser::show(ui, &mut state.scene);
                 prompt::show(ui, &mut state.scene);
                 file::show(ui, &mut state.scene);
+                sheets::tick(ui, &mut state.scene);
                 plotting::show(ui, &mut state.scene);
                 pens::show(ui, &mut state.scene);
                 state.scene.sync_when_idle(ui.ctx());
@@ -898,6 +928,7 @@ impl ShellApp for App {
                     bench: self.bench.as_ref().map(Bench::report),
                     plot: scene.plot_dialog.as_ref().map(plotting::PlotDialog::report),
                     workbench: scene.bench_ws.as_ref().map(|b| b.report()),
+                    sheets: scene.sheets.report(),
                     pens: scene.library.report(),
                 });
             }
@@ -998,6 +1029,11 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
                 Node::Separator,
                 item(AppCmd::Plot.into()),
                 item(AppCmd::Pens.into()),
+                item(AppCmd::Sheets.into()),
+                Node::submenu(
+                    "Export",
+                    vec![item(AppCmd::ExportSvg.into()), item(AppCmd::ExportPng.into()), item(AppCmd::ExportTray.into()), Node::Separator, item(AppCmd::ExportWeb.into())],
+                ),
                 Node::Separator,
                 item(AppCmd::Reload.into()),
             ],
@@ -1017,6 +1053,11 @@ fn body(ui: &mut Ui, _: &mut BodyCx<'_>, state: &mut State) {
     // A bench takes over the body: the canvas, its tool rail and the side panels.
     if state.scene.bench_ws.is_some() {
         bench::show(ui, &mut state.scene);
+        return;
+    }
+    // So does the Sheets workspace.
+    if state.scene.sheets.ws.is_some() {
+        sheets::show(ui, &mut state.scene);
         return;
     }
     let State { workspace, scene } = state;
@@ -1225,6 +1266,8 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             plot_dialog: None,
             bench_ws: None,
             plot_wanted: false,
+            plot_shows: None,
+            sheets: sheets::Sheets::default(),
             library: pens::Library::new(local::config_dir().join("pens.json")),
             pens_to_store: Vec::new(),
         },

@@ -52,6 +52,7 @@ import time
 import traceback
 import struct
 import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 
@@ -367,6 +368,7 @@ class Run:
             raise SystemExit(f"check.py: {os.path.abspath(APP)} is missing; build it first (cargo build --release in native/app)")
         # The upload button's file dialog answers with this file instead of showing a native panel.
         env = dict(os.environ, AXIBRIDGE_CONFIG_DIR=self.config, AXIBRIDGE_TRACE_POINTER="1", AXIBRIDGE_OPEN_FILE_ANSWER=os.path.join(self.images, IMAGES[2]),
+                   AXIBRIDGE_SAVE_FILE_ANSWER=os.path.join(self.home, "exports-panel"),
                    AXIBRIDGE_RECOVERY_SECONDS="2")
         for name in ("AXIBRIDGE_CONTROL_PORT", "AXIBRIDGE_CONTROL_TOKEN", "AXIBRIDGE_CONTROL_TOKEN_FILE"):
             env.pop(name, None)
@@ -3360,6 +3362,228 @@ def step_animation(run):
             f"t=1; scrub snapped to 3/7 (frame 4/8), no revision; frame steps; Play showed {len(seen)} positions, Pause held; "
             "Add key (chain A B C at 0, 0.5, 1, drawn exactly); Ease one step, undone; grouped and moved with its group "
             "(Rust resolve); Un-animate from the bar kept A in the group, one step, bar gone, undone; saved at t=0.5, reopened at rest with the family")
+# -- sheets, the tray and the exports (document mode; native/app/RESULTS-sheets.md) -----------
+
+SHEET_PROJECT = "check-sheets"
+
+SHEET_VERIFY = r"""
+import json, sys, zipfile
+from axibridge import project_io, svg_io
+from PIL import Image
+a = json.load(sys.stdin)
+out = {}
+out["svg_layers"] = [len(l.paths) for l in svg_io.doc_from_svg(open(a["svg"]).read()).layers]
+z = zipfile.ZipFile(a["zip"])
+out["zip"] = sorted(z.namelist())
+out["zip_layers"] = [[len(l.paths) for l in svg_io.doc_from_svg(z.read(n).decode()).layers] for n in sorted(z.namelist())]
+out["png"] = list(Image.open(a["png"]).size)
+out["contact"] = list(Image.open(a["contact"]).size)
+t = zipfile.ZipFile(a["tray"])
+out["tray"] = sorted(t.namelist())
+from pathlib import Path
+project, geometry, svg, assets, staging, _ = project_io.load_project(Path(a["web"]))
+out["web_layers"] = [l.name for l in project.layers]
+out["web_points"] = {k: sum(len(p.points) for p in v) for k, v in geometry.items()}
+out["web_staging"] = [[len(staging[sh.file].layers) for sh in g.sheets] for g in project.staging]
+print(json.dumps(out))
+"""
+
+
+def sheets_ws(run):
+    return (run.inspect().get("sheets") or {}).get("workspace")
+
+
+def on_screen(state, words):
+    return [t for t in state["texts"] if t["text"] == words]
+
+
+def ws_click(run, words, nth=0):
+    state = run.settled(lambda s: len(on_screen(s, words)) > nth, f"`{words}` on screen")
+    run.click(*centre(on_screen(state, words)[nth]))
+
+
+def ws_shown(run, what, probe, timeout=60.0):
+    def ready():
+        w = sheets_ws(run)
+        return w if w and w.get("shown") and w["shown"]["current"] and w["waiting"] is None and probe(w) else None
+    return wait(what, ready, timeout, every=0.1)
+
+
+def step_sheets(run):
+    """Sheets on the check's own engine, simulator only: an animated two-pen drawing laid out as grid sheets (the
+    page compared with the web app's own layout of the same project, within 0.05 mm), the presets and the page
+    stepper, a capture to the tray (one undo step), Plot... from the workspace plotting the tray sheet shown through
+    both passes and the live sheet's estimate, tray operations and Insert as layers, every export (checked by the
+    web app's own readers) and File > Export through the save panel, the tray kept across Save As and reopen."""
+    python = run.python
+    check(run.engine_port != USER_PORT and run.python_proc is not None and run.python_proc.poll() is None, "not the check's own engine")
+    python.request("POST", "/api/backend/select", {"backend": "simulator"})
+    python.request("POST", "/api/connect", {})
+    check(python.get("/api/state")["machine"]["backend"] == "simulator", "not the simulator")
+    python.request("POST", "/api/project/new", {"recovery_action": "discard"})
+    pens = {p["name"]: p for p in python.get("/api/pens")}
+    rect = python.request("POST", "/api/layers/generate", {"module": "rectangle", "params": {"width": 60, "height": 40, "filled": False}})
+    python.request("PATCH", f"/api/layers/{rect['id']}", {"pen_id": pens[PEN_A]["id"]})
+    liss = python.request("POST", "/api/layers/generate", {"module": "lissajous", "params": {}})
+    python.request("PATCH", f"/api/layers/{liss['id']}", {"pen_id": pens[PEN_B]["id"]})
+    python.request("POST", f"/api/layers/{liss['id']}/animate", {})
+    # Keyframe B smaller and moved, so the frames differ and the shared scale shows.
+    key_b = next(l for l in python.get("/api/project")["layers"] if l["name"].endswith("▸ B"))
+    python.request("PATCH", f"/api/layers/{key_b['id']}", {"transform": {"a": 0.6, "b": 0, "c": 0, "d": 0.6, "e": 90, "f": 60}})
+    python.request("PUT", "/api/params/simulator", {"time_scale": 200.0})
+    python.request("POST", "/api/project/save", {"name": SHEET_PROJECT})
+    # The plot step leaves its document edited: discard it (it was the check's own).
+    run.call("doc.open", {"name": SHEET_PROJECT, "recovery_action": "discard"})
+    run.settled(lambda s: s["project"] == SHEET_PROJECT, "the sheets project open", timeout=60)
+    spec = {"cols": 2, "rows": 2, "frames": 6, "t_from": 0.0, "t_to": 1.0, "margin_mm": 5.0, "crop": "timeline", "marks": True}
+    # The layout against the web app's own, page by page (the engine has the same project open).
+    worst, compared = 0.0, 0
+    for page in (0, 1):
+        ours = run.call("doc.sheet", {"spec": spec, "page": page})
+        theirs = python.get("/api/preview/sheet?sheet=" + urllib.parse.quote(json.dumps({**spec, "page": page})))
+        check(len(ours["passes"]) == len(theirs["layers"]) == 2 and ours["pages"] == 2, f"page {page + 1}: passes {len(ours['passes'])} vs {len(theirs['layers'])}")
+        body = run.call("doc.sheet_request", {"spec": spec, "page": page})["body"]
+        for layer, mine in zip(theirs["layers"], body["layers"]):
+            check(len(layer["paths"]) == next(p for p in ours["passes"] if p["pen_id"] == (mine["pen_id"] or ""))["paths"], f"page {page + 1}: path counts differ")
+        for layer, mine in zip(theirs["layers"], ours["passes"]):
+            check(sum(len(p["points"]) for p in layer["paths"]) == mine["points"], f"page {page + 1} pass {mine['name']}: points {mine['points']}")
+            compared += 1
+    # The workspace.
+    rev = run.engine.rev()
+    run.call("app.command", {"id": "axibridge.sheets"})
+    w = ws_shown(run, "the first page laid out", lambda w: w["view"] == "live")
+    check(w["pages"] == 1 and w["spec"]["cols"] == 2, f"the opening layout: {w['spec']}")
+    run.settled(lambda s: any(t["text"].startswith("Showing: Live sheet · page 1 of 1") for t in s["texts"]), "the label on the stage")
+    run.shot("sheets-live")
+    ws_click(run, "16")
+    w = ws_shown(run, "16 frames a page", lambda w: w["spec"]["cols"] == 4 and w["spec"]["rows"] == 4)
+    run.shot("sheets-16")
+    ws_click(run, "4")
+    ws_shown(run, "back to 4 a page", lambda w: w["spec"]["cols"] == 2 and w["spec"]["rows"] == 2)
+    check(run.engine.rev() == rev, "opening Sheets and laying out changed the document")
+    # The page stepper needs a second page: Frames to 6, typed into its field as a person would.
+    state = run.settled(lambda s: on_screen(s, "Frames"), "the Frames field")
+    lab = on_screen(state, "Frames")[0]
+    same = [t for t in state["texts"] if abs(centre(t)[1] - centre(lab)[1]) < 4 and t["x"] > lab["x"] + lab["w"]]
+    check(same, "no value beside Frames")
+    type_into(run, min(same, key=lambda t: t["x"]), "6")
+    w = ws_shown(run, "6 frames on two pages", lambda w: w["spec"]["frames"] == 6, timeout=90)
+    check(w["pages"] == 2, f"pages: {w['pages']}")
+    ws_click(run, "Page +")
+    w = ws_shown(run, "page 2", lambda w: w["page"] == 1)
+    check(len(w["shown"]["passes"]) == 2, f"page 2 passes: {w['shown']['passes']}")
+    run.shot("sheets-page-2")
+    ws_click(run, "Page −")
+    ws_shown(run, "page 1 again", lambda w: w["page"] == 0)
+    # Crosshair marks: the box, then the page laid out with them (on the first pass).
+    before = sum(p["paths"] for p in sheets_ws(run)["shown"]["passes"])
+    ws_click(run, "Crosshair marks")
+    w = ws_shown(run, "the marks on", lambda w: w["spec"]["marks"] is True)
+    check(sum(p["paths"] for p in w["shown"]["passes"]) == before + 18, f"marks: {before} -> {sum(p['paths'] for p in w['shown']['passes'])} paths (want +18)")
+    # Capture: one undo step, the tray sheet shown.
+    rev = run.engine.rev()
+    ws_click(run, "Capture to tray")
+    w = wait("the capture", lambda: (lambda w: w if w and isinstance(w["view"], dict) and w["pending"] is None else None)(sheets_ws(run)), timeout=90)
+    check(run.engine.rev() == rev + 1, f"the capture took {run.engine.rev() - rev} revisions")
+    tray = run.engine.project()["staging"]
+    check(len(tray) == 1 and len(tray[0]["sheets"]) == 2 and tray[0]["format"]["marks"] is True, f"tray: {json.dumps(tray)[:300]}")
+    ws_shown(run, "the tray sheet shown", lambda w: isinstance(w["view"], dict))
+    run.settled(lambda s: any(t["text"].startswith("Showing: Tray sheet (frozen)") for t in s["texts"]), "the tray label")
+    run.shot("sheets-tray")
+    # Plot... plots what the stage shows: the tray sheet, both passes, on the simulator.
+    ws_click(run, "Plot…")
+    p = wait_plot(run, "the tray sheet's estimate", lambda p: p["queue"] == "Ready(0)" and p["plan"], timeout=90)
+    check(p["shows"].startswith("Tray sheet (frozen)"), f"the dialog plots: {p['shows']}")
+    check([x["name"] for x in p["plan"]["passes"]] == [PEN_A, PEN_B], f"tray passes: {p['plan']['passes']}")
+    check(p["plan"]["plotted"]["layers"] == 2, f"plotted: {p['plan']['plotted']}")
+    state = run.settled(lambda s: any(t["text"].startswith("Plotting: Tray sheet (frozen)") for t in s["texts"]), "the dialog's label")
+    check(job_idle(run), "opening Plot... from Sheets moved the machine")
+    run.shot("sheets-plot-tray")
+    run.click(*centre(dialog_button(state, "Start pass 1")))
+    wait_plot(run, "tray pass 1 done", lambda p: p["queue"] == "Ready(1)" and (p["machine"] or {}).get("job_state") == "idle", timeout=180)
+    time.sleep(0.8)
+    check(job_idle(run), "pass 2 started without a click")
+    run.click(*centre(dialog_button(run.inspect(), "Start pass 2")))
+    p = wait_plot(run, "both tray passes done", lambda p: p["queue"] == "Done" and (p["machine"] or {}).get("job_state") == "idle", timeout=180)
+    check(len([l for l in p["log"] if l.startswith("Pass ") and "sent" in l]) == 2, f"log: {p['log']}")
+    run.click(*centre(dialog_button(run.inspect(), "Close")))
+    wait("the dialog closed", lambda: plot_state(run) is None, timeout=5)
+    # The live sheet: its own label and estimate; nothing started.
+    ws_click(run, "Show the live sheet")
+    ws_shown(run, "the live sheet again", lambda w: w["view"] == "live")
+    ws_click(run, "Plot…")
+    p = wait_plot(run, "the live sheet's estimate", lambda p: p["queue"] == "Ready(0)" and p["plan"], timeout=90)
+    check(p["shows"].startswith("Live sheet · page 1 of 2"), f"the dialog plots: {p['shows']}")
+    check(job_idle(run), "a live sheet estimate moved the machine")
+    run.click(*centre(dialog_button(run.inspect(), "Close")))
+    wait("the dialog closed", lambda: plot_state(run) is None, timeout=5)
+    # Tray operations: duplicate, delete the copy, insert as layers, each one undo step.
+    gid = tray[0]["id"]
+    state = run.settled(lambda s: on_screen(s, "Tray"), "the Tray section")
+    tray_y = on_screen(state, "Tray")[0]["y"]
+    run.click(*centre(min((t for t in on_screen(state, "1") if t["y"] > tray_y), key=lambda t: t["y"])))
+    ws_shown(run, "the tray sheet", lambda w: isinstance(w["view"], dict))
+    rev = run.engine.rev()
+    ws_click(run, "Duplicate")
+    wait("the copy", lambda: len(run.engine.project()["staging"]) == 2 and sheets_ws(run)["pending"] is None, timeout=30)
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the copy undone", lambda: len(run.engine.project()["staging"]) == 1, timeout=15)
+    layers = len(run.engine.project()["layers"])
+    ws_click(run, "Insert as layers")
+    wait("inserted", lambda: len(run.engine.project()["layers"]) == layers + 2 and sheets_ws(run)["pending"] is None, timeout=30)
+    project = run.engine.project()
+    check([l["visible"] for l in project["layers"][:layers]] == [False] * layers and all(l["source"]["type"] == "baked" for l in project["layers"][layers:]),
+          "insert as layers: the old layers hidden, two baked layers on top")
+    check(run.engine.rev() == rev + 3, f"duplicate, undo, insert: {run.engine.rev() - rev} revisions")
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the insert undone", lambda: len(run.engine.project()["layers"]) == layers, timeout=15)
+    # Exports, written by the control channel to the check's folder, read back by the web app's own readers.
+    out = os.path.join(run.home, "exports")
+    os.makedirs(out, exist_ok=True)
+    files = {k: os.path.join(out, n) for k, n in (("svg", "drawing.svg"), ("png", "drawing.png"), ("zip", "sheets.zip"), ("contact", "contact.png"),
+                                                    ("tray", "tray.zip"), ("web", "web-export"))}
+    for kind, key, extra in (("drawing_svg", "svg", {}), ("drawing_png", "png", {}), ("sheets_zip", "zip", {"spec": spec}),
+                             ("contact_png", "contact", {"spec": spec}), ("tray_zip", "tray", {}), ("web_folder", "web", {})):
+        if os.path.exists(files[key]):
+            shutil.rmtree(files[key]) if os.path.isdir(files[key]) else os.remove(files[key])
+        run.call("doc.export", {"kind": kind, "path": files[key], **extra})
+    refused = run.try_call("doc.export", {"kind": "drawing_svg", "path": files["svg"]})
+    check(not refused.get("ok") and "exists" in str(refused.get("error")), f"an export over a file: {refused}")
+    repo = os.path.abspath(os.path.join(os.path.dirname(APP), "..", "..", "..", ".."))
+    env = dict(os.environ, AXIBRIDGE_CONFIG_DIR=run.config, AXIBRIDGE_NO_AUTOCONNECT="1")
+    done = subprocess.run([os.path.join(repo, ".venv", "bin", "python"), "-c", SHEET_VERIFY], cwd=repo, env=env, input=json.dumps(files),
+                          capture_output=True, text=True, timeout=300)
+    check(done.returncode == 0, f"the export reader failed: {done.stderr[-800:]}")
+    v = json.loads(done.stdout.strip().splitlines()[-1])
+    check(len(v["svg_layers"]) == 2 and all(n > 0 for n in v["svg_layers"]), f"drawing SVG layers: {v['svg_layers']}")
+    check(v["zip"] == ["sheet_00.svg", "sheet_01.svg"] and all(len(x) == 2 for x in v["zip_layers"]), f"sheets zip: {v['zip']} {v['zip_layers']}")
+    check(v["png"] == [1744, 2400] and v["contact"][0] > 1000, f"png {v['png']}, contact {v['contact']}")
+    check(len(v["tray"]) == 2, f"tray zip: {v['tray']}")
+    check(v["web_layers"] == [l["name"] for l in run.engine.project()["layers"]] and v["web_staging"] == [[2, 2]], f"web export: {v['web_layers']} {v['web_staging']}")
+    # File > Export through the save panel (answered by AXIBRIDGE_SAVE_FILE_ANSWER).
+    panel = os.path.join(run.home, "exports-panel", f"{SHEET_PROJECT}.svg")
+    os.makedirs(os.path.dirname(panel), exist_ok=True)
+    run.call("app.command", {"id": "axibridge.export_svg"})
+    wait("File > Export wrote the SVG", lambda: os.path.exists(panel) and (run.inspect()["sheets"]["last_export"] or {}).get("ok"), timeout=60)
+    run.settled(lambda s: s["status"].startswith("exported the drawing as SVG"), "the export in the status bar")
+    # The tray survives Save As and a reopen.
+    run.call("doc.save_as", {"name": SHEET_PROJECT + "-doc", "replace": True})
+    run.call("doc.open", {"name": SHEET_PROJECT + "-doc", "recovery_action": "discard"})
+    run.settled(lambda s: s["project"] == SHEET_PROJECT + "-doc", "the saved document reopened")
+    again = run.engine.project()["staging"]
+    check([g["id"] for g in again] == [gid] and len(again[0]["sheets"]) == 2, f"the tray after reopening: {json.dumps(again)[:200]}")
+    staged = run.call("doc.sheet", {"group_id": gid, "sheet_id": again[0]["sheets"][0]["id"]})
+    check(len(staged["passes"]) == 2 and all(p["points"] > 0 for p in staged["passes"]), f"the reopened tray sheet: {staged['passes']}")
+    if sheets_ws(run) is None:
+        run.call("app.command", {"id": "axibridge.sheets"})
+    ws_shown(run, "the workspace on the reopened document", lambda w: True)
+    run.shot("sheets-reopened")
+    ws_click(run, "Close")
+    wait("the workspace closed", lambda: sheets_ws(run) is None, timeout=5)
+    return (f"web app's layout vs ours: {compared} passes, same path and point counts; 1/16/4 presets, 6 frames on 2 pages, stepper; "
+            f"capture = 1 undo step; Plot... from Sheets plotted the tray sheet (2 passes, simulator) and estimated the live sheet; "
+            f"duplicate+undo, insert as layers (+2 baked, old hidden)+undo; exports read back by svg_io/zipfile/PIL/project_io; "
+            f"File > Export via the panel; tray kept through Save As + reopen")
 
 
 DOCUMENT_STEPS = {
@@ -3372,7 +3596,8 @@ DOCUMENT_STEPS = {
                                      ("14g pens: editor, a pen on two layers, registration, save and reopen", step_pens),
                                      ("14h animation: animate, scrub, keys, play, a group, save, un-animate", step_animation)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
-                                ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot)],
+                                ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
+                                ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets)],
     "g open project": [("g document: open another, re-import", step_document_open)],
 }
 

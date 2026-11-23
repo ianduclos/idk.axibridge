@@ -39,6 +39,9 @@ pub mod pens;
 // Animation families and keyframe chains: Animate, Un-animate, keyframes added, removed, reordered, tween params.
 #[path = "animate.rs"]
 mod animate;
+// The tray: capture, rename, delete, duplicate, reorder, re-bake, insert as layers (staging.rs).
+#[path = "staging.rs"]
+pub mod staging;
 
 /// `BED_WIDTH`, `BED_HEIGHT`.
 pub const BED: (f64, f64) = (300.0, 218.0);

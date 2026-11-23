@@ -42,6 +42,14 @@ pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
         ("POST", ["compose", "selection", "delete"]) => json!({ "op": "delete_targets", "targets": get("targets") }),
         ("POST", ["compose", "selection", "ungroup"]) => json!({ "op": "ungroup_targets", "targets": get("targets") }),
         ("PUT", ["project"]) => json!({ "op": "update_project", "patch": body }),
+        // The tray (ops::staging), as the web app's staging routes.
+        ("POST", ["staging", "capture"]) => json!({ "op": "capture_to_staging", "params": body }),
+        ("PATCH", ["staging", "groups", id]) => json!({ "op": "rename_capture_group", "group_id": id, "name": get("name") }),
+        ("DELETE", ["staging", "groups", id]) => json!({ "op": "delete_capture_group", "group_id": id }),
+        ("POST", ["staging", "groups", id, "duplicate"]) => json!({ "op": "duplicate_capture_group", "group_id": id }),
+        ("POST", ["staging", "groups", id, "rebake"]) => json!({ "op": "rebake_capture_group", "group_id": id }),
+        ("POST", ["staging", "groups", id, "sheets", sid, "insert"]) => json!({ "op": "insert_staged_sheet", "group_id": id, "sheet_id": sid }),
+        ("POST", ["staging", "reorder"]) => json!({ "op": "reorder_capture_groups", "ids": get("ids") }),
         ("POST", ["undo"]) => json!({ "op": "undo" }),
         ("POST", ["redo"]) => json!({ "op": "redo" }),
         ("POST", ["project", "save"]) | ("POST", ["project", "new"]) | ("POST", ["recovery", ..]) => {
