@@ -15,6 +15,7 @@
 //!   axengine stress DIR N [--fast] [--threads N]   resolve N times uncached; are the bytes always the same?
 //!   axengine tolcmp REF GOT REPORT PICS  compare two resolved files as drawn linework (parity --fast)
 //!   axengine svg FILE OUT              the snapshot SVG reader alone (parity/svgread.py)
+//!   axengine process PARAMS_FILE       second_reading's step report (the door's `extra.process`) as JSON
 //!
 //! `run` times the module body only (params are parsed once, before timing),
 //! single-threaded, ITERS times (default 1).
@@ -66,6 +67,7 @@ fn main() {
         Some("stress") if args.len() >= 4 => stress_cmd(&args[2..]),
         Some("tolcmp") if args.len() >= 6 => tolcmp_cmd(&args[2], &args[3], &args[4], &args[5]),
         Some("svg") if args.len() >= 4 => svg_cmd(&args[2], &args[3]),
+        Some("process") if args.len() >= 3 => process_cmd(&args[2]),
         _ => Err("usage: axengine list | schema | run REQ OUT [ITERS] | image SPEC OUT | poly SPEC OUT | compose REQ OUT [ITERS] | resolve DIR [--t T] --out FILE | svg FILE OUT".to_string()),
     };
     if let Err(e) = res {
@@ -666,5 +668,14 @@ fn svg_cmd(file: &str, out: &str) -> Result<(), String> {
         }
         Err(e) => println!("{}", json!({"err": e})),
     }
+    Ok(())
+}
+
+/// `process PARAMS_FILE`: second_reading's step report for those params (parity/rs2r.py).
+fn process_cmd(params_path: &str) -> Result<(), String> {
+    let params: Value = serde_json::from_str(&std::fs::read_to_string(params_path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let report = axibridge_engine::modules::second_reading::process_report(&params)?;
+    println!("{report}");
     Ok(())
 }

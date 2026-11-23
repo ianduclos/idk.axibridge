@@ -222,6 +222,62 @@ impl PyRandom {
         mu + z * sigma
     }
 
+    /// `choices(population, weights=weights)[0]` -> the chosen index: the
+    /// weights accumulated left to right (`itertools.accumulate`, a plain fold),
+    /// then `bisect_right(cum, random() * total, 0, n - 1)`.
+    pub fn choices_weighted_index(&mut self, weights: &[f64]) -> usize {
+        let n = weights.len();
+        assert!(n > 0, "Cannot choose from an empty population");
+        let mut cum = Vec::with_capacity(n);
+        let mut acc = 0.0f64;
+        for (i, &w) in weights.iter().enumerate() {
+            acc = if i == 0 { w } else { acc + w };
+            cum.push(acc);
+        }
+        let total = cum[n - 1] + 0.0;
+        assert!(total > 0.0, "Total of weights must be greater than zero");
+        let x = self.random() * total;
+        // bisect_right over cum[0..hi], hi = n - 1
+        let (mut lo, mut hi) = (0usize, n - 1);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if x < cum[mid] { hi = mid } else { lo = mid + 1 }
+        }
+        lo
+    }
+
+    /// `sample(range(n), k)` -> the chosen indices, in CPython's order (the
+    /// pool method for small populations, the set method otherwise).
+    pub fn sample_indices(&mut self, n: usize, k: usize) -> Vec<usize> {
+        assert!(k <= n, "Sample larger than population or is negative");
+        let mut setsize = 21usize;
+        if k > 5 {
+            // 4 ** ceil(log(k * 3, 4)), with log(x, 4) = ln(x) / ln(4) as CPython computes it
+            let e = ((k as f64 * 3.0).ln() / 4f64.ln()).ceil() as u32;
+            setsize += 4usize.pow(e);
+        }
+        let mut out = Vec::with_capacity(k);
+        if n <= setsize {
+            let mut pool: Vec<usize> = (0..n).collect();
+            for i in 0..k {
+                let j = self.randbelow((n - i) as u64) as usize;
+                out.push(pool[j]);
+                pool[j] = pool[n - i - 1];
+            }
+        } else {
+            let mut selected = std::collections::HashSet::new();
+            for _ in 0..k {
+                let mut j = self.randbelow(n as u64) as usize;
+                while selected.contains(&j) {
+                    j = self.randbelow(n as u64) as usize;
+                }
+                selected.insert(j);
+                out.push(j);
+            }
+        }
+        out
+    }
+
     /// `shuffle(x)` in place.
     pub fn shuffle<T>(&mut self, x: &mut [T]) {
         for i in (1..x.len()).rev() {

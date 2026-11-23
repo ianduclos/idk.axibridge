@@ -28,6 +28,7 @@ pub mod pen;
 pub mod ribbon;
 pub mod ribbon_geometry;
 pub mod ribbon_profile;
+pub mod second_reading;
 pub mod pixelgen;
 pub mod plotterfun;
 pub mod perspective;
@@ -56,7 +57,7 @@ pub fn effects() -> Vec<DynEffect> {
 }
 
 pub fn sources() -> Vec<DynSource> {
-    vec![
+    let mut v = vec![
         erase_source::<shapes::Polygon>(),
         erase_source::<glyphgram::GlyphGram>(),
         erase_source::<shapes::Rectangle>(),
@@ -83,5 +84,11 @@ pub fn sources() -> Vec<DynSource> {
         erase_source::<misremembered::Misremembered>(),
         erase_source::<brush::Brush>(),
         erase_source::<shape::Shape>(),
-    ]
+    ];
+    // Second Reading: on by default; `AXENGINE_RS2R=0` leaves it to the Python
+    // door (RESULTS-rs2r.md has what differs and by how much).
+    if second_reading::enabled() {
+        v.push(erase_source::<second_reading::SecondReading>());
+    }
+    v
 }

@@ -126,6 +126,7 @@ extern "C" {
     fn GEOSGeom_getYMax_r(h: H, g: CG, v: *mut c_double) -> c_int;
     fn GEOSProject_r(h: H, line: CG, p: CG) -> c_double;
     fn GEOSInterpolateNormalized_r(h: H, g: CG, d: c_double) -> G;
+    fn GEOSInterpolate_r(h: H, g: CG, d: c_double) -> G;
     fn GEOSGeom_createEmptyPoint_r(h: H) -> G;
     fn GEOSGetCentroid_r(h: H, g: CG) -> G;
     fn GEOSMakeValid_r(h: H, g: CG) -> G;
@@ -790,6 +791,16 @@ pub trait GeomOps: GeomLike {
             _ => return Err("GEOSException: interpolate: geometry type not supported".into()),
         }
         Geom::own(unsafe { GEOSInterpolateNormalized_r(h(), self.raw(), t) }, "interpolate")
+    }
+    /// `g.interpolate(d)` (not normalized; `GEOSInterpolate`), the same guard.
+    fn interpolate(&self, d: f64) -> Result<Geom, String> {
+        let empty_point = || Geom::own(unsafe { GEOSGeom_createEmptyPoint_r(h()) }, "Point");
+        match self.type_id() {
+            LINESTRING | LINEARRING => if self.is_empty() { return empty_point() },
+            MULTILINESTRING => if self.num_geometries() == 0 || self.part(0).is_empty() { return empty_point() },
+            _ => return Err("GEOSException: interpolate: geometry type not supported".into()),
+        }
+        Geom::own(unsafe { GEOSInterpolate_r(h(), self.raw(), d) }, "interpolate")
     }
 }
 
