@@ -29,6 +29,11 @@ mod ffi {
         #[link_name = "dsyevd$NEWLAPACK$ILP64"]
         pub fn dsyevd(jobz: *const u8, uplo: *const u8, n: *const Int, a: *mut f64, lda: *const Int, w: *mut f64,
                       work: *mut f64, lwork: *const Int, iwork: *mut Int, liwork: *const Int, info: *mut Int);
+        #[link_name = "dgetrf$NEWLAPACK$ILP64"]
+        pub fn dgetrf(m: *const Int, n: *const Int, a: *mut f64, lda: *const Int, ipiv: *mut Int, info: *mut Int);
+        #[link_name = "dgesv$NEWLAPACK$ILP64"]
+        pub fn dgesv(n: *const Int, nrhs: *const Int, a: *mut f64, lda: *const Int, ipiv: *mut Int, b: *mut f64,
+                     ldb: *const Int, info: *mut Int);
         #[link_name = "dgesdd$NEWLAPACK$ILP64"]
         pub fn dgesdd(jobz: *const u8, m: *const Int, n: *const Int, a: *mut f64, lda: *const Int, s: *mut f64,
                       u: *mut f64, ldu: *const Int, vt: *mut f64, ldvt: *const Int, work: *mut f64,
@@ -233,5 +238,64 @@ pub fn eigh2(a: [f64; 4]) -> Result<([f64; 2], [f64; 4]), String> {
         let l1 = p * c * c + 2.0 * r * c * s + q * s * s;
         let l2 = p * s * s - 2.0 * r * c * s + q * c * c;
         Ok(if l1 <= l2 { ([l1, l2], [c, -s, s, c]) } else { ([l2, l1], [-s, c, c, s]) })
+    }
+}
+
+/// `np.linalg.det` of a row-major 2 x 2: numpy's `det` gufunc, which is `sign * exp(logdet)` from
+/// `dgetrf`'s factors (`slogdet_single_element`: the pivots' parity, then per diagonal element the
+/// sign and `log(|u_ii|)` summed), NOT the product of the diagonal (12,195 of 20,000 random
+/// matrices differ from `u00 * u11`; 0 from the slogdet form).
+pub fn det2(a: [f64; 4]) -> f64 {
+    #[cfg(target_os = "macos")]
+    {
+        let mut fa = [a[0], a[2], a[1], a[3]];
+        let mut ipiv = [0i64; 2];
+        let (n, mut info) = (2i64, 0i64);
+        // SAFETY: a 2 x 2 in Fortran order, lda 2, ipiv 2
+        unsafe { ffi::dgetrf(&n, &n, fa.as_mut_ptr(), &n, ipiv.as_mut_ptr(), &mut info) };
+        if info != 0 {
+            return 0.0 * f64::NEG_INFINITY.exp();
+        }
+        let mut sign = if (ipiv[0] != 1) ^ (ipiv[1] != 2) { -1.0 } else { 1.0 };
+        let mut logdet = 0.0;
+        for e in [fa[0], fa[3]] {
+            let mut e = e;
+            if e < 0.0 {
+                sign = -sign;
+                e = -e;
+            }
+            logdet += e.ln();
+        }
+        sign * logdet.exp()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        a[0] * a[3] - a[1] * a[2]
+    }
+}
+
+/// `np.linalg.solve(a, b)` of a row-major 2 x 2 and a 2-vector (`solve1`: `dgesv`, nrhs 1); Err
+/// when singular (numpy raises `LinAlgError`).
+pub fn solve2(a: [f64; 4], b: [f64; 2]) -> Result<[f64; 2], String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut fa = [a[0], a[2], a[1], a[3]];
+        let mut fb = b;
+        let mut ipiv = [0i64; 2];
+        let (n, one, mut info) = (2i64, 1i64, 0i64);
+        // SAFETY: a 2 x 2 in Fortran order, one right-hand side of 2
+        unsafe { ffi::dgesv(&n, &one, fa.as_mut_ptr(), &n, ipiv.as_mut_ptr(), fb.as_mut_ptr(), &n, &mut info) };
+        if info != 0 {
+            return Err("Singular matrix".into());
+        }
+        Ok(fb)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let d = a[0] * a[3] - a[1] * a[2];
+        if d == 0.0 {
+            return Err("Singular matrix".into());
+        }
+        Ok([(b[0] * a[3] - a[1] * b[1]) / d, (a[0] * b[1] - a[2] * b[0]) / d])
     }
 }

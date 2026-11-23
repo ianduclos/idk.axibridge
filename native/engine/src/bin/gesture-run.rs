@@ -35,6 +35,15 @@ fn rng_streams(specs: &Value, out: &mut impl Write) {
                     let perm = r.permutation(o[1].as_u64().unwrap() as usize);
                     perm.iter().fold(0.0, |a, &x| a * 31.0 + x as f64)
                 }
+                "choice_nr" => {
+                    let c = r.choice_noreplace(o[1].as_u64().unwrap() as usize, o[2].as_u64().unwrap() as usize).unwrap();
+                    c.iter().fold(0.0, |a, &x| a * 31.0 + x as f64)
+                }
+                "shuffle" => {
+                    let mut v: Vec<usize> = (0..o[1].as_u64().unwrap() as usize).collect();
+                    r.shuffle(&mut v);
+                    v.iter().fold(0.0, |a, &x| a * 31.0 + x as f64)
+                }
                 "raw" => r.next_u64() as f64,
                 other => panic!("unknown op {other}"),
             };
@@ -117,6 +126,21 @@ fn main() {
         for c in b.chunks_exact(8) {
             let x = f64::from_le_bytes(c.try_into().unwrap());
             out.write_all(&gesture::npmath::np_tanh(x).to_le_bytes()).unwrap();
+        }
+        return;
+    }
+    if args.len() >= 4 && args[1] == "--det" {
+        // raw little-endian f64 sextuples (a row-major 2 x 2, b) in; det, solve (NaN when singular) out
+        let b = std::fs::read(&args[2]).expect("in");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        for c in b.chunks_exact(48) {
+            let f = |k: usize| f64::from_le_bytes(c[8 * k..8 * k + 8].try_into().unwrap());
+            let a = [f(0), f(1), f(2), f(3)];
+            let d = gesture::accel::det2(a);
+            let x = gesture::accel::solve2(a, [f(4), f(5)]).unwrap_or([f64::NAN; 2]);
+            for v in [d, x[0], x[1]] {
+                out.write_all(&v.to_le_bytes()).unwrap();
+            }
         }
         return;
     }

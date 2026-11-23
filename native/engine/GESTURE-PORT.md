@@ -40,7 +40,7 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
    `eigh` decides whether a part is turned 180°. The first measurement for each new facility
    is its bits against numpy's, before any module uses it.
 
-## Where things stand (read this first; updated 2026-11-23 after slice 5 parts 1 and 2)
+## Where things stand (read this first; updated 2026-11-23 after slice 5 part 3a)
 
 | slice | state | check |
 |---|---|---|
@@ -51,18 +51,19 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 | 4b, part 1. `poly_converse` / `poly_page` arrangers with every annotation mode, the `dance` voice and `own_tempo` (conversation, annotated_page, three_voices); numpy's linear algebra through Accelerate (`accel.rs`) | **done**, bit-identical (SVD included) | `parity/gesture.py --nib`, `--linalg` |
 | 4c. the prosody family: `prosody` modulator, `swell` / `swell_dots` / `restate` / `dev_beads` renderers, `dev_chorus` and the voices glue (bold_swell, swell_sentence, swell_answer, chorus) | **done**, bit-identical | `parity/gesture.py --pros` |
 | 5, parts 1 and 2. `measure_pair` (every chart but drawn_by, layouts but wrap), `measure_shadow`, `measure_next` (every cut, plate, hist, page, rechain order; not drawn_by), `measure_next_rechain`, `measure_wire`, the measurement roles; numpy's `tanh`, `np.cov` + `eigh`, scipy's Ward linkage + `fcluster` (numbered_atlas, margin_chart, dance_atlas, merged_shadow, specimen_plate, river_taxonomy, dance_triptych, rechain) | **done**, bit-identical (444 cases) | `parity/gesture.py --measure`, `--tanh`, `--eigh` |
-| 5, part 3. `handover` + `annotate` (drawing_and_measure: the six machine grammars), then `grammar.restyle` + the clothoid fitting (`drawn_by`: ledger_straight; shape_atlas with the `grid` arranger and `diagram` voice) | **next**; see "Slice 5, part 3: what to do" | |
+| 5, part 3a. `handover` (all six machine grammars: compass, ruler, stair, koch, lsys, codebook; every `at`) + `annotate` (every chart, `chart_tempo` included, x below / right / shadow; not `drawn_by`) (drawing_and_measure); numpy's `det` / `solve` through Accelerate, `choice(replace=False)` and list `shuffle` | **done**, bit-identical (169 cases) | `parity/gesture.py --machine`, `--det` |
+| 5, part 3b. `grammar.restyle` + the clothoid fitting (`hand_drawn`, so `drawn_by` everywhere: ledger_straight), then shape_atlas (the `grid` arranger, the `diagram` voice) | **next**; see "Slice 5, part 3b: what to do" | |
 | 6 to 10 | not started | see (e) |
 
 **How a fresh agent picks this up:**
 
-1. Read this file, then PORTING.md rules 1 to 38.
+1. Read this file, then PORTING.md rules 1 to 48.
 2. Run `.venv/bin/python native/engine/parity/gesture.py`: about an hour under load (Python is most
    of it). It should end `NO FAILURES (1 known divergent, listed above)`; the counts are in "Slice
    5" below. `--kit` runs the kit cases (slices 3 to 5), `--nib` the slice-4 cases (4c's included),
-   `--pros` slice 4c's alone, `--measure` slice 5's alone, `--tanh` / `--eigh` the numpy checks,
+   `--pros` slice 4c's alone, `--measure` slice 5's alone, `--machine` slice 5 part 3a's alone, `--det` the det / solve check, `--tanh` / `--eigh` the numpy checks,
    `--pildraw` the Pillow raster check, `--linalg` the Accelerate check, `--only TEXT` filters labels.
-3. Continue slice 5 from the "Slice 5, part 3: what to do" notes at the end.
+3. Continue slice 5 from the "Slice 5, part 3b: what to do" notes at the end.
 
 The code is in `native/engine/src/gesture/`, one file per Python file or facility. The
 headers name the Python each file ports.
@@ -1098,30 +1099,107 @@ merged_shadow is GEOS: the union of a few thousand strip triangles and bead disc
 0.02 mm, then closed; Python makes the same calls through vectorised shapely. Rust measured slower than
 Python on some runs under load: profile it on a quiet machine before trusting either number.
 
-## Slice 5, part 3: what to do
+## Slice 5, part 3a: drawing_and_measure (done 2026-11-23)
+
+**drawing_and_measure** draws in Rust with every control and as its measurement roles: a drift line whose
+stretches are handed to machine grammars at its seams (`handover`), with its own measurement drawn beside or
+along it (`annotate`). The chart's marks carry voice id "annotate", so a `wire` ink has role `chart`, and
+`measure_role: chart` / `drawing` split it as Python does. Still `NotPorted`: `annotate` with `drawn_by` (it
+needs `grammar.restyle`, part 3b), the `machine` voice (no built-in study uses it) and `diagram` / `grid`
+(shape_atlas).
+
+### What was built
+
+| file | what it ports | lines |
+|---|---|---|
+| `src/gesture/kitmachine.rs` | `voices_machine.py`: `resample`, `rdp`, `_rot`, `land`, `_dedupe`, the six grammars (`g_compass`, `g_ruler`, `g_stair`, `_motif` + `g_koch`, `_symbols` + `_rules` + `g_lsys`, `g_codebook` with its k-means), `speak`, `_kappa`, `choose_stretches` (seams, even, random, straight), `hand_over`, the `handover` modulator; `voices_machine_diagram.py`: `chart_tempo`, `draw_chart`, `shadow`, `_chart_marks`, the `annotate` modulator and its reach | 640 |
+| `accel.rs` (+) | `det2` (`dgetrf`, then numpy's slogdet form), `solve2` (`dgesv`) | +65 |
+| `nprandom.rs` (+) | `choice_noreplace` (Floyd's algorithm, the tail-shuffle branch for big populations), `shuffle` (a list) | +60 |
+| `kit.rs`, `kitnib.rs`, `kitnext.rs`, `mod.rs` (+) | the two modulators registered, dispatched and given their reach | +10 |
+| `src/bin/gesture-run.rs`, `parity/gesture.py` (+) | `--det`; the `choice_nr` and `shuffle` rng ops; `machine_cases` (`--machine`) | +160 |
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py --machine` | kit specs match; rng 51 of 51 (now with `choice(replace=False)` and list `shuffle` ops); linalg 600 of 600; tanh 450,013 of 450,013; eigh 1,500 of 1,500; det 30,000 of 30,000. **169 identical bit for bit, 1 not ported (expected: `drawn_by`), 0 FAIL, of 170 cases**; Python 45.5 s, Rust 3.5 s over the identical cases, under load |
+| 2 | `parity/gesture.py` (every slice) | rng, linalg, tanh, eigh, det as above. **1,521 identical bit for bit, 72 raise in both, 7 not ported (expected), 1 known divergent (slice 2's timing mass_width 30), 0 FAIL, of 1,601 cases**: `NO FAILURES (1 known divergent)`. Python 1,780 s, Rust 357 s over the identical cases, under load |
+| 3 | `cargo test --release` | 82 passed, 0 failed, 1 ignored |
+
+The 170 cases: the study's defaults and 4 seeds, the share at its bounds and middle, every first and second
+machine, the chart's three choices, rows at bounds and middle, 6 sampled routes, 12 random settings, both
+measurement roles; then forks on the recipe: each grammar alone at 3 seeds, at even / random / straight,
+with unit 0.3 and 40 (stretch 400), stretch 2 at share 0.95; 10 grammar pairs; compass k 2 / 3 / 16; lsys
+angle 5 / 90 / 175, five rule strings (empty, empty right-hand sides, a 9-symbol rule that hits the 900 cap,
+nonsense, spaces and unknown keys) x depth 0 / 2 / 4; ruler overshoot 0 and 1.5; share 0 / 0.05 / 0.95; a
+handover on a plain hand (no seams: the evenly spaced fallback), on a dance, a codebook on a 12-length line;
+`annotate` with every chart x below / right / shadow, rows 1 and 12, split 0.1 and 0.8, the shadow's gap and
+gain at their ends, label_h 8, a tempo chart after `timing`, annotate without the handover and twice, a pen
+of 2 mm; `drawn_by` answers not ported.
+
+### Traps found
+
+1. **`np.linalg.det` is not the product of the LU diagonal**: numpy computes `sign * exp(log|u00| + log|u11|)`
+   from `dgetrf` (PORTING rule 47). `g_ruler` compares it with 1e-6 to decide between a corner's
+   intersection and its midpoint, so the product form would flip corners.
+2. **`rng.choice(n, k, replace=False)` without `p`** (the codebook's seeds) is Floyd's algorithm then a
+   bounded shuffle; `rng.shuffle` of a Python list (the random stretches) is `random_interval`, as
+   `permutation` (rule 48).
+3. `g_compass` and `g_stair` draw their `phase` even though `o.get("phase", rng.uniform(...))` never uses
+   it when given: Python evaluates the default first. `handover`'s options never carry a phase anyway.
+4. `np.cos` / `np.sin` of a float64 array are libm's on this Mac (0 of 200,000 differ), so the compass's
+   headings need no SIMD port.
+
+### Speed (warm, this Mac, under load)
+
+| setting | Python | Rust |
+|---|---|---|
+| drawing_and_measure defaults (ruler + stair), fresh seeds | 0.29-0.55 s | 19-31 ms |
+| codebook + compass, fresh seeds | 0.29-0.33 s | 20-25 ms |
+| slowest grid cases (compass k 2, a long codebook line, lsys with 2 mm stretches) | 0.45-0.70 s | 24-57 ms |
+
+## Slice 5, part 3b: what to do
 
 | study | needs |
 |---|---|
-| drawing_and_measure | `voices_machine.handover` (`choose_stretches`, `hand_over`, `speak` with all six grammars: compass, ruler, stair, koch, lsys, codebook; `land`, `rdp`, `resample`, `_dedupe`), `voices_machine_diagram.annotate` (`draw_chart` kappa / route / phase, layouts below / right / shadow, `vd.shadow`, `_chart_marks`; its marks have voice_id "annotate", so `wire` inks get role chart) |
-| ledger_straight | `measure_pair` with `drawn_by` (`vd.straight_flags`, `chart_roles`, `hand_drawn` -> `grammar.restyle` -> `clothoid.fit_stroke`) |
-| shape_atlas | the `grid` arranger, the `diagram` voice (`grow`, optional handover, `draw_chart` atlas / ledger, `hand_drawn`) |
+| ledger_straight | `measure_pair` with `drawn_by` (`vd.straight_flags`, `chart_roles`, `hand_drawn` -> `grammar.restyle` -> `clothoid.fit_stroke`, `reconstruct`, `_kabsch`, `smooth`) |
+| shape_atlas | the `grid` arranger, the `diagram` voice (`grow`, optional `hand_over` (ported), `draw_chart` (ported) with atlas / ledger, `hand_drawn`) |
 
-Notes:
+**Measured on ledger_straight's defaults** (a `sys.monitoring` trace, 28 s in Python under the tracer): the
+chart's ~160 polylines each go through `restyle`. Executed lines: `clothoid.py` 647 (`_fit_stroke` 147,
+`_greedy` 44 + its `move` / `sweep` / `put`, `_dp_breaks` 43, `_Model` ~120, `_detect_corners` 33,
+`_constraint_map` 27, `_true_arclength_grid` 22, `_position_error` 18, `reconstruct` 18, `_resolve_conflicts`
+15, `_runs` 15, ...), `grammar.py` 196 (`restyle` 41, `generate_tokens` 40, `Grammar.draw` 19,
+`tokens_to_points` 31, `_continuity` 17, `_jitter` 11, `_pool` 11, `_feat` 8, `_kabsch` 6), `curvature.py` 44,
+`voices_machine_diagram.py`'s `hand_drawn` 20, `chart_roles` 12, `straight_flags` 7. About 850 lines: a session
+of its own. The numerics, by call count:
 
-1. **The machine grammars' numerics**: `g_ruler` uses `np.linalg.svd` of an (m, 2) (`accel::svd_thin`,
-   ported), `np.linalg.det` and `solve` of a 2 x 2 (`dgetrf` / `dgesv` through Accelerate as `accel.rs`
-   does; measure first, `--linalg` style), `np.dot` of 2-vectors (`accel::dot`); `g_compass` `dirs @ tgt`
-   ((k, 2) @ (2,): `accel::matvec`) and an argmin of row norms; `g_codebook` a k-means (`rng.choice(n, K,
-   replace=False)` without `p`, `((X[:, None] - C[None]) ** 2).sum(-1)` pairwise over 26 values, axis-0
-   means); `g_stair` `np.round` of a resampled line; `land`'s `(q - q[0]) @ _rot(a).T * k` is
-   `kitnext::matmul_n22`. Each grammar draws from `rng` (phase, the motif, the codebook seeds) in Python's
-   order.
-2. **`grammar.restyle` and the clothoid fitting** (`_research/clothoid.py`'s `fit_stroke`, `_greedy`) is
-   the survey's slowest code (Shape atlas 31-44 s). Its greedy knot search compares residuals of
-   `np.linalg.solve` per candidate, so `dgesv` must be Accelerate's exactly (rule 40 says it can be). Port
-   it after drawing_and_measure. `hand_drawn` then unlocks `drawn_by` on `measure_pair`, `measure_next`,
-   `annotate` and `diagram` (remove their `unported_params` entries) and `measure_atlas`.
-3. **Trace before porting**: a `sys.monitoring` LINE trace over a study's `study_grid` cases (method in
-   "How the survey was measured") shows what really runs (measure_next: 727 of 1,289 lines).
-4. Add each study to `MEASURE_STUDIES` in `parity/gesture.py` and take drawing_and_measure / shape_atlas
-   off `kit_cases`' not-ported list as they land. Slice 6 (arrangers and voices) follows as planned in (e).
+1. **`_Model.solve`: 129,388 `np.linalg.solve` of `G + diag(pd + 1e-13)`** with `G = A.T @ A` and `rhs = A.T @
+   yw`. numpy's matmul sends `A.T @ A` (one buffer, transposed) to `cblas_dsyrk`, as `np.cov` (rule 44), and
+   `A.T @ yw` to `dgemv`; `A @ c` is `dgemv`, `r @ r` `ddot`. The solve is `dgesv` with a matrix right-hand
+   side shape of 1 (`accel::solve2` generalised to n x n). The `lstsq` fallback (`dgelsd`) runs only when the
+   solve is singular or not finite: measure whether any case reaches it before porting it. `_greedy`'s knot
+   search keeps the lowest `sse` (`e = r @ r + sum(pd * c * c)`), so every bit of the solve feeds a decision.
+2. **`np.einsum("ij,ij->j", H, H)`** (column norms in `_Model.solve` / `__init__`) is numpy's own
+   `sum_of_products` kernel. Measured (2026-11-23, 1,000 random arrays): with 2 or more columns it is a
+   fused fold down the rows, `out[j] = fma(H[i, j], H[i, j], out[j])` from 0 (0 misses); with **one column**
+   numpy switches to its output-stride-0 kernel, which is neither that fold nor `ddot` (82 of 200 match
+   `ddot`): measure it (unrolled SIMD accumulators, probably) before a one-knot model reaches it.
+   `einsum("ij,ij->i", d1, d1)` with 2 columns (`curvature`) is plain `x * x + y * y` (300 of 300).
+3. `cKDTree(dense).query(sm)` (k = 1, `_position_error`): nearest distances only; slice 2's KD port covers it
+   (trap: exact ties). `np.linalg.svd` + `det` of a 2 x 2 in `_kabsch` and `_position_error` (`accel::svd_thin`,
+   `det2`). `np.median`, `np.percentile` (npmath), `np.unique`, `np.argsort(kind="stable")`, `math.comb`.
+4. The generator side (`generate_tokens`, `Grammar.draw`, `tokens_to_points`, `_jitter`, `_feat`, `_ctx`)
+   exists in `handdrift.rs` for the Hand Drift engine's grammar; the kit's `_research/grammar.py` is the same
+   code family, but check line by line (restyle calls `generate_tokens(g, rng, length=T / R)` on a plain
+   `Grammar`, not a `HybridGrammar`). `hand_drawn` shares one rng (`ctx.rng("drawn_by", hand)`) across every
+   chart line, and `generate_tokens`' draws depend on `T = len(base)`: a fit that differs by one ulp in one
+   line shifts the stream for every later line. Port the fit first and check it on its own
+   (`fit_stroke(q, sigma=...)` on the ~160 resampled chart lines of each grid case, raw bits) before
+   wiring `restyle`.
+5. Then: remove `drawn_by` from `kitmeasure::unported_params`, `kitnext::unported_params` and
+   `kitmachine::unported_params`, add `measure_atlas` (it needs `hand_drawn` too), and `MEASURE_STUDIES` gets
+   ledger_straight. shape_atlas (31-44 s in Python) is the grid arranger + the diagram voice on top.
+6. If the solve's bits cannot be matched within about an hour (Accelerate's `dgesv` on n x n with
+   n up to the knot count is callable, so they should be), apply Ian's divergence rule: record where the
+   streams part, then a contact sheet under `parity/gesture-sheets/`.

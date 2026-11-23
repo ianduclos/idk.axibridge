@@ -66,7 +66,7 @@ fn argmax(v: &[f64]) -> usize {
 }
 
 /// `(n, 2) @ B` as Accelerate computes it (slice 3's rule; any 2 x 2 `B`, row-major).
-fn matmul_n22(v: &[Pt], bm: [f64; 4]) -> Vec<Pt> {
+pub(super) fn matmul_n22(v: &[Pt], bm: [f64; 4]) -> Vec<Pt> {
     let n = v.len();
     v.iter().enumerate().map(|(i, &(x, y))| {
         if n % 2 == 1 && n < 1600 && i == n - 1 {

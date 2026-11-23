@@ -35,7 +35,7 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 const PORTED: &[(&str, &[&str])] = &[
     ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus"]),
     ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance"]),
-    ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody", "measure_pair", "measure_shadow", "measure_next", "measure_next_rechain"]),
+    ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody", "measure_pair", "measure_shadow", "measure_next", "measure_next_rechain", "handover", "annotate"]),
     ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire"]),
 ];
 
@@ -437,7 +437,8 @@ pub fn unported(recipe: &Value) -> Option<String> {
                 if let Some(id) = id_of(m) {
                     if let Some(why) = m.as_object().and_then(|o| super::kitnib::unported_params(&id, o)
                         .or_else(|| super::kitmeasure::unported_params(&id, o))
-                        .or_else(|| super::kitnext::unported_params(&id, o))) {
+                        .or_else(|| super::kitnext::unported_params(&id, o))
+                        .or_else(|| super::kitmachine::unported_params(&id, o))) {
                         return Some(why);
                     }
                     named.push(("modulator", id));
@@ -685,6 +686,7 @@ fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
         }
         ("modulator", "own_tempo") => if f("amount") > 0.0 { 0.5 * 1.25 * f("mass_width") + 0.4 } else { 0.0 },
         ("modulator", "prosody") => super::kitpros::reach(p),
+        ("modulator", "annotate") => super::kitmachine::annotate_reach(p),
         ("modulator", "field") => if f("amount") > 0.0 { 0.5 * 1.25 * 9.0 + 0.4 } else { 0.0 },
         ("renderer", "swell") => super::kitswell::swell_reach(p),
         ("renderer", "swell_dots") => super::kitswell::dots_reach(p),

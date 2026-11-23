@@ -820,6 +820,14 @@ numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in
     clusters in the tree's depth-first order (0 of 6,400; `gesture::kitnext`).
 46. **Rule 37 holds for any 2 x 2 right operand**, transposed views and 2 x 2 @ 2 x 2 included (0 of
     6,000): `kitnext::matmul_n22`.
+47. **`np.linalg.det` is `sign * exp(sum(log|u_ii|))` from `dgetrf`**, numpy's slogdet route, not
+    the product of the LU diagonal (12,195 of 20,000 random 2 x 2s differ from `u00 * u11`; 0 from
+    the slogdet form). `np.linalg.solve` of a 2 x 2 and a vector is `dgesv` (`accel::det2`,
+    `solve2`; `parity/gesture.py --det`, 30,000 of 30,000).
+48. **`Generator.choice(n, k, replace=False)` without `p`** is Floyd's algorithm over a linear-probing
+    hash set (`random_bounded_uint64(0, j)`, Lemire), then `_shuffle_int` with the same bounded
+    draws; `Generator.shuffle` of a list uses `random_interval` (masked rejection) like
+    `permutation` (`nprandom::choice_noreplace`, `shuffle`; both in `--rng`).
 
 **Fast mode only** (`Exactness::Fast`):
 

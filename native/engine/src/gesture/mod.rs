@@ -19,6 +19,7 @@ pub mod handdrift;
 pub mod kit;
 pub mod kitchorus;
 pub mod kitcorpus;
+pub mod kitmachine;
 pub mod kitmeasure;
 pub mod kitmods;
 pub mod kitnext;

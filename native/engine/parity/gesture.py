@@ -99,8 +99,13 @@ def rng_specs() -> list[dict]:
                     w[r.randrange(k)] = 0.0
                 tot = sum(w) or 1.0
                 ops.append(["choice", [x / tot for x in w] if sum(w) else [1.0 / k] * k])
-            elif c < 0.95:
+            elif c < 0.93:
                 ops.append(["permutation", r.randint(1, 9)])
+            elif c < 0.94:
+                pop = r.choice([1, 2, 5, 9, 26, 80, 300, 12000])
+                ops.append(["choice_nr", pop, r.randint(1, min(pop, 9))])
+            elif c < 0.95:
+                ops.append(["shuffle", r.randint(1, 30)])
             else:
                 ops.append(["raw"])
         specs.append({"seed": s, "words": _words(s), "ops": ops})
@@ -128,6 +133,16 @@ def python_stream(spec) -> tuple[tuple[int, int], list[float]]:
         elif k == "permutation":
             v = 0.0
             for x in g.permutation(op[1]):
+                v = v * 31.0 + float(x)
+        elif k == "choice_nr":
+            v = 0.0
+            for x in g.choice(op[1], op[2], replace=False):
+                v = v * 31.0 + float(x)
+        elif k == "shuffle":
+            lst = list(range(op[1]))
+            g.shuffle(lst)
+            v = 0.0
+            for x in lst:
                 v = v * 31.0 + float(x)
         else:
             v = float(g.bit_generator.random_raw())
@@ -351,10 +366,10 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
                                               lambda cs: cs + [{"path": "parts.0.voice.id", "label": "x", "type": "choice", "choices": ["hand"]}]))
     add("raises: belt read_box degenerate", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(read_box=[0, 0, 0, 10])))
     # not ported here: later slices; Rust must say so and never draw
-    for sid in ("sampler", "river_zoom", "shape_atlas", "drawing_and_measure"):
+    for sid in ("sampler", "river_zoom", "shape_atlas"):
         add(f"not ported: {sid}", builtin_study(sid))
     add("not ported: leaf_miner with a device", "leaf_miner", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
-    return out + nib_cases(quick) + measure_cases(quick)
+    return out + nib_cases(quick) + measure_cases(quick) + machine_cases(quick)
 
 
 def library_ids(kind: str) -> list[str]:
@@ -855,6 +870,93 @@ def measure_cases(quick: bool) -> list[tuple[str, dict]]:
     return out
 
 
+#: slice 5, part 3: the machine grammars and annotate
+MACHINE_STUDIES = ("drawing_and_measure",)
+
+
+def machine_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice 5, part 3: `handover` (every grammar, every `at`, the options at their bounds) and `annotate` (every
+    chart x every layout), on drawing_and_measure's recipe."""
+    out: list[tuple[str, dict]] = []
+    studies = {sid: builtin_study(sid) for sid in MACHINE_STUDIES}
+
+    def add(label, st, values=None, **extra):
+        st = studies[st] if isinstance(st, str) else st
+        p = {"study": st, "values": values or {}}
+        p.update(extra)
+        out.append((label, p))
+
+    def fork(edit, voice=None):
+        st = json.loads(json.dumps(studies["drawing_and_measure"]))
+        st.update({"id": "my_dm", "label": "My dm", "version": 2, "parent": {"id": "drawing_and_measure", "version": 1}})
+        if voice is not None:
+            st["recipe"]["parts"][0]["voice"] = voice
+        edit(st["recipe"])
+        st["controls"] = [c for c in st["controls"] if c["path"] == "seed"]
+        return st
+
+    def ho(voice=None, **kw):
+        return fork(lambda r: r["parts"][0]["modulators"][0].update(**kw), voice)
+
+    def an(voice=None, **kw):
+        return fork(lambda r: r["parts"][0]["modulators"][1].update(**kw), voice)
+
+    for sid in MACHINE_STUDIES:
+        add(f"{sid} defaults", sid)
+    if quick:
+        return out
+    rnd = random.Random(56)
+    for sid in MACHINE_STUDIES:
+        study_grid(sid, studies[sid], add, rnd, n_random=12)
+    for role in ("drawing", "chart"):
+        add(f"drawing_and_measure measure_role {role}", "drawing_and_measure", measure_role=role)
+    G = ("compass", "ruler", "stair", "koch", "lsys", "codebook")
+    for g in G:
+        for seed in (0, 5, 77):
+            add(f"fork: handover {g} alone seed {seed}", ho(a=g, b="none", share=0.6), {"seed": seed})
+        for at in ("even", "random", "straight"):
+            add(f"fork: handover {g} at {at}", ho(a=g, b="none", at=at, share=0.5))
+        add(f"fork: handover {g} unit 0.3", ho(a=g, b="none", unit=0.3, share=0.4))
+        add(f"fork: handover {g} unit 40", ho(a=g, b="none", unit=40.0, share=0.9, stretch=400.0))
+        add(f"fork: handover {g} stretch 2", ho(a=g, b="none", stretch=2.0, share=0.95))
+    for i, (a, b) in enumerate([(a, b) for a in G for b in G if a != b]):
+        if i % 3 == 0:
+            add(f"fork: handover {a} + {b}", ho(a=a, b=b, share=0.7))
+    for k in (2, 3, 16):
+        add(f"fork: handover compass k {k}", ho(a="compass", b="codebook", k=k, share=0.6))
+    for ang in (5.0, 90.0, 175.0):
+        add(f"fork: handover lsys angle {ang}", ho(a="lsys", b="none", angle=ang, share=0.6))
+    for rules in ("", "L=,R=RRS", "S=LLLLLLLLL,L=SRS", "nonsense", "L=LSR ,  R = RRS,S=SL,X=L,S=Q"):
+        for depth in (0, 2, 4):
+            add(f"fork: handover lsys rules {rules!r} depth {depth}", ho(a="lsys", b="koch", rules=rules, depth=depth, share=0.6))
+    for ov in (0.0, 1.5):
+        add(f"fork: handover ruler overshoot {ov}", ho(a="ruler", b="none", overshoot=ov, share=0.8))
+    for share in (0.0, 0.05, 0.95):
+        add(f"fork: handover share {share}", ho(share=share))
+    add("fork: handover on a hand (no seams)", ho(voice={"id": "hand", "hand": "matisse", "length": 4.0}, share=0.5))
+    add("fork: handover on a dance", ho(voice={"id": "dance", "trail": "mantis", "effectors": "all", "t0": 0.0, "seconds": 20.0, "cut": "phrase"}, share=0.5, a="codebook"))
+    add("fork: handover codebook long line", ho(voice={"id": "drift", "hands": ["matisse", "lichtenberg"], "length": 12.0},
+                                                 a="codebook", b="koch", share=0.8, unit=1.0))
+    for chart in ("kappa", "route", "tempo", "phase", "atlas", "ledger"):
+        for layout in ("below", "right", "shadow"):
+            add(f"fork: annotate {chart} {layout}", an(chart=chart, layout=layout))
+    for rows in (1, 12):
+        add(f"fork: annotate rows {rows}", an(rows=rows))
+    for split in (0.1, 0.8):
+        add(f"fork: annotate split {split}", an(split=split, layout="below"))
+    add("fork: annotate shadow gap 0 gain 60", an(layout="shadow", gap=0.0, gain=60.0, chart="route"))
+    add("fork: annotate shadow gap 30 gain 0", an(layout="shadow", gap=30.0, gain=0.0))
+    add("fork: annotate label_h 8", an(label_h=8.0, chart="route"))
+    add("fork: annotate tempo after timing", fork(lambda r: r["parts"][0]["modulators"].insert(
+        0, {"id": "timing", "tempo": library_ids("tempo")[0]}) or r["parts"][0]["modulators"][2].update(chart="tempo")))
+    add("fork: annotate without handover", fork(lambda r: r["parts"][0]["modulators"].pop(0)))
+    add("fork: annotate twice", fork(lambda r: r["parts"][0]["modulators"].append(
+        {"id": "annotate", "chart": "route", "layout": "below"})))
+    add("fork: annotate wire pen 2", fork(lambda r: r["renderer"].update(pen=2.0)))
+    add("not ported: annotate drawn_by", an(drawn_by="matisse"))
+    return out
+
+
 def cases(quick: bool) -> list[tuple[str, dict]]:
     st = hand_drift_study()
     lib = library_hands()
@@ -1031,6 +1133,7 @@ def compare(doc, rust) -> str | None:
 
 def run_cases(quick: bool, verbose: bool, only: str | None = None, kit_only: bool = False) -> bool:
     cs = (pros_cases(quick) if kit_only == "pros" else measure_cases(quick) if kit_only == "measure"
+          else machine_cases(quick) if kit_only == "machine"
           else kit_cases(quick) if kit_only else nib_cases(quick) if kit_only is None else cases(quick))
     if only:
         cs = [c for c in cs if only in c[0]]
@@ -1256,6 +1359,39 @@ def check_eigh(verbose: bool) -> bool:
     return bad == 0
 
 
+def check_det(verbose: bool) -> bool:
+    """`np.linalg.det` and `np.linalg.solve` of 2 x 2s (g_ruler's corner intersections: `np.column_stack([d1,
+    -d2])` of unit directions, plus random and near-singular matrices) against accel.rs (dgetrf, dgesv)."""
+    rnd = np.random.default_rng(12)
+    rows, want = [], []
+    for i in range(30000):
+        if i % 3 == 0:
+            a1, a2 = rnd.uniform(0, 6.3, 2)
+            if i % 9 == 0:
+                a2 = a1 + rnd.normal() * 1e-7
+            M = np.column_stack([[math.cos(a1), math.sin(a1)], [-math.cos(a2), -math.sin(a2)]])
+        else:
+            M = rnd.normal(size=(2, 2)) * rnd.uniform(1e-4, 100)
+            if i % 7 == 0:
+                M[1] = M[0] * rnd.uniform(-2, 2)
+        b = rnd.normal(size=2) * rnd.uniform(0.01, 300)
+        d = np.linalg.det(M)
+        try:
+            x = np.linalg.solve(M, b)
+        except np.linalg.LinAlgError:
+            x = np.array([math.nan, math.nan])
+        rows.append(np.concatenate([M.ravel(), b]))
+        want.append(np.concatenate([[d], x]))
+    path_in = common.SCRATCH / "gesture-det.in"
+    path_out = common.SCRATCH / "gesture-det.out"
+    path_in.write_bytes(np.ascontiguousarray(rows, dtype="<f8").tobytes())
+    subprocess.run([str(BIN), "--det", str(path_in), str(path_out)], check=True)
+    got = np.frombuffer(path_out.read_bytes(), dtype="<f8").reshape(-1, 3)
+    bad = sum(1 for g, w_ in zip(got, want) if g.tobytes() != np.asarray(w_, "<f8").tobytes())
+    print(f"det: {len(want) - bad} of {len(want)} identical (det via dgetrf + slogdet, solve via dgesv)")
+    return bad == 0
+
+
 def check_tanh(verbose: bool) -> bool:
     """numpy's own SIMD `np.tanh` against `npmath::np_tanh`, bit for bit (normal draws at several
     scales, uniforms to +-30, zeros, the 2^511 edge, infinities, NaN)."""
@@ -1291,11 +1427,14 @@ def main(argv) -> int:
         return 0 if check_tanh(verbose) else 1
     if "--eigh" in argv:
         return 0 if check_eigh(verbose) else 1
-    ok = check_rng(verbose) and check_linalg(verbose) and check_tanh(verbose) and check_eigh(verbose)
+    if "--det" in argv:
+        return 0 if check_det(verbose) else 1
+    ok = check_rng(verbose) and check_linalg(verbose) and check_tanh(verbose) and check_eigh(verbose) and check_det(verbose)
     n_known = 0
     if "--rng" not in argv:
         only = argv[argv.index("--only") + 1] if "--only" in argv else None
-        which = ("pros" if "--pros" in argv else "measure" if "--measure" in argv else None if "--nib" in argv
+        which = ("pros" if "--pros" in argv else "measure" if "--measure" in argv else "machine" if "--machine" in argv
+                 else None if "--nib" in argv
                  else "--kit" in argv)
         ok_cases, n_known = run_cases("--quick" in argv, verbose, only, which)
         ok = ok_cases and ok
