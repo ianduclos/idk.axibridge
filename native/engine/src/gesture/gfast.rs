@@ -597,3 +597,10 @@ pub fn nib_key(style: &str, pen: f64, m: &super::kit::Mark) -> u128 {
     }
     k.finish()
 }
+
+/// Empty the render memo (a harness timing cold draws).
+pub fn memo_clear() {
+    let mut g = render_memo().lock().unwrap();
+    g.0.clear();
+    g.1 = 0;
+}

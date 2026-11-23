@@ -75,6 +75,11 @@ fn main() {
         let (mut best, mut best_cpu) = (f64::INFINITY, f64::INFINITY);
         let mut res = None;
         for _ in 0..reps.max(1) {
+            // a timed case draws cold: the fast mode's render memo is for dial edits (`--edits` cases
+            // keep it: their base draw is untimed and the edit is what is timed)
+            if c["edit"].is_null() {
+                gesture::gfast::memo_clear();
+            }
             let (t, c0) = (std::time::Instant::now(), cpu_s());
             let r = gesture::generate(&c["params"], &data);
             best = best.min(t.elapsed().as_secs_f64() * 1000.0);

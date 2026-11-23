@@ -1,5 +1,6 @@
 """The gspeed cases: every built-in Gesture Studies study that draws in Rust, at its defaults, over
-a fixed list of seeds (a study without a seed control: a fork with its recipe's seed set).
+a fixed list of seeds (a study without a seed control draws one drawing at any seed: settings of
+its own controls instead, `settings`).
 
     .venv/bin/python native/engine/parity/gspeed_cases.py OUT_JSON [--seeds N] [--edits]
 
@@ -32,17 +33,46 @@ def cases(n_seeds: int = 8) -> list[dict]:
     out = []
     for sid, st in studies():
         keys = {c.get("key") or c["path"] for c in st["controls"]}
-        for s in [WARM] + SEEDS[:n_seeds]:
-            if "seed" in keys:
-                p = {"study": st, "values": {"seed": s}}
-            else:
-                # no seed control: a fork with the recipe's own seed set (as parity/gesture.py forks)
-                f = json.loads(json.dumps(st))
-                f.update({"id": f"my_{sid}", "label": f"My {sid}", "version": 2, "parent": {"id": sid, "version": 1}})
-                f["recipe"]["seed"] = s
-                p = {"study": f, "values": {}}
-            out.append({"label": f"{sid} seed {s}", "study": sid, "seed": s, "params": p, "warm": s == WARM})
+        if "seed" in keys:
+            for s in [WARM] + SEEDS[:n_seeds]:
+                out.append({"label": f"{sid} seed {s}", "study": sid, "seed": s, "warm": s == WARM,
+                            "params": {"study": st, "values": {"seed": s}}})
+            continue
+        # no seed control: these studies draw the same drawing at any recipe seed (measured: the
+        # four of them), so their rows are settings of their own controls instead
+        out.append({"label": f"{sid} warm", "study": sid, "seed": WARM, "warm": True, "params": {"study": st, "values": {}}})
+        for i, v in enumerate(settings(st, n_seeds)):
+            out.append({"label": f"{sid} setting {i} {json.dumps(v)}", "study": sid, "seed": None, "warm": False,
+                        "params": {"study": st, "values": v}})
     return out
+
+
+def settings(st: dict, n: int) -> list[dict]:
+    """n settings of a study without a seed control: the defaults, then each numeric control at a
+    quarter, the middle and three quarters of its range and each choice control's other choices,
+    round robin over the controls."""
+    from axibridge.sources._gesture_studies import frozen_library as FL
+    from axibridge.sources._gesture_studies import studies as ST
+    ctrls = {c.key: c for c in ST.check_study(ST.Study(**st), FL.FrozenLibrary()).controls}
+    per = []
+    for c in st["controls"]:
+        k = c.get("key") or c["path"]
+        if c["type"] in ("int", "float"):
+            vals = [c["min"] + f * (c["max"] - c["min"]) for f in (0.25, 0.5, 0.75)]
+            if c["type"] == "int":
+                vals = list(dict.fromkeys(int(round(v)) for v in vals))
+        elif c["type"] == "choice":
+            vals = [x for x in ctrls[k].choices if x != _at(st, c)]
+        else:
+            continue
+        per.append([{k: v} for v in vals])
+    out, i = [{}], 0
+    while len(out) < n and any(per):
+        q = per[i % len(per)]
+        if q:
+            out.append(q.pop(0))
+        i += 1
+    return out[:n]
 
 
 def _at(st: dict, c: dict):
