@@ -145,7 +145,7 @@ simulator only. The machine was shared (load average 15 to 42): release builds t
 | 2 | `cargo test --release` (document) | **53 of 54**: `door::tests::interrupt_stops_a_long_request` failed once under load (a timing test of the Python door, untouched here); re-run alone: **passed** |
 | 3 | `docops.py fill-face shape-ops pen-gestures` | first: FAIL fill-face, a handle 16.66666666666667 vs 16.666666666666686 (the fit's summation order); with the script's 1e-6 mm tolerance: PASS |
 | 4 | `docops.py` all 7 synthetic-fixture scripts | **7 PASS** (fill-face within 1e-6 mm, the rest bit for bit). The scripts on real projects (they read `~/AxidrawProjects` copies) were not run. |
-| 5 | `docops.py` + `door.py` | `door.py`'s log came back empty (run in the background behind docops; not re-run): **door parity unverified** this session; the door code is untouched |
+| 5 | `door.py` | **11 PASS, 0 FAIL**, "door layers identical to Python's" |
 | 6 | `pytest tests/test_mcp_native.py test_mcp_freshness.py test_mcp_wiring.py` | first: freshness FAIL (a `GET /api/versions` mapping the engine lacks; removed); then **16 passed** |
 | 7 | `check.py` run 1 | 0 of 1: the app aborted at start: winit panics "tried to get a delegate that was not the one Winit has registered" (my first Finder route replaced NSApp's delegate). Rebuilt on an Apple Event handler. |
 | 8 | `check.py` run 2 | 18 of 19: 14e (the earlier pen step) anchors 6.7 mm off: the options bar slot pushed the canvas down on P. Moved the options into a strip over the canvas. |
@@ -189,4 +189,3 @@ Pictures looked at: `48-fill-hover` (the square's face in the accent, the strip 
 - Fill's Gap > 0 review-then-click flow, the Detail refit drag and Fill/Outline restyling are not driven by the check
   (the document side of Gap is covered by parity, the refit by the regenerate coalesce path the pen already uses).
 - The occlusion overlay with regions, groups A–D and portrait view is unit-tested (relations) but not pictured.
-- `door.py` parity was not re-run this session (item 5 above).
