@@ -131,11 +131,12 @@ enum Msg {
     Engine(Result<(String, bool), String>),
     /// The engine's backends (`/api/state`'s `backends`): the choice of this Mac, the Pi, the simulator (Z10).
     Backends(Vec<Backend>),
-    /// The machine's state (`manager.status()`), from an SSE `status` event.
-    Machine(Value),
-    /// The machine's state read from `/api/state`: after each (re)connect of the event stream, and on the slow
-    /// timer while a pass runs. Fresher than anything before it.
-    Polled(Value),
+    /// The machine's state (`manager.status()`), from an SSE `status` event, and when the stream brought it.
+    Machine(Value, Instant),
+    /// The machine's state read from `/api/state`: after each (re)connect of the event stream, on the slow timer
+    /// while a pass runs, and after a machine call; with when it was asked. A read asked before the newest stream
+    /// status can answer after it (a slow engine): it is older, and dropped.
+    Polled(Value, Instant),
     /// What the estimate is doing now.
     Note(String),
     Planned(Result<Plan, String>),
@@ -233,6 +234,8 @@ pub struct PlotDialog {
     idle_reads: u32,
     /// Stop was clicked in this dialog during the pass running.
     stop_sent: bool,
+    /// When the event stream's newest `status` came: a state read asked before it is older (`Msg::Polled`).
+    status_at: Option<Instant>,
     /// Whether the slow status poll runs: a pass this dialog sent is plotting.
     polling: Arc<AtomicBool>,
     poll_every: Duration,
@@ -383,9 +386,10 @@ fn follow(base: String, send: Sender<Msg>, gone: Arc<AtomicBool>, wake: Arc<dyn 
         let stream = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout_read(Duration::from_secs(20)).build();
         while !gone.load(Ordering::SeqCst) {
             if let Ok(response) = stream.get(&format!("{base}/api/events")).call() {
+                let asked = Instant::now();
                 if let Ok(state) = get(&format!("{base}/api/state")) {
                     let _ = send.send(Msg::Backends(Backend::all(&state)));
-                    let _ = send.send(Msg::Polled(state["machine"].clone()));
+                    let _ = send.send(Msg::Polled(state["machine"].clone(), asked));
                     wake();
                 }
                 for line in std::io::BufReader::new(response.into_reader()).lines() {
@@ -396,7 +400,7 @@ fn follow(base: String, send: Sender<Msg>, gone: Arc<AtomicBool>, wake: Arc<dyn 
                     let Some(event) = line.strip_prefix("data: ").and_then(|data| serde_json::from_str::<Value>(data).ok()) else { continue };
                     let msg = match event["type"].as_str() {
                         Some("job") => Msg::Job(event),
-                        Some("status") => Msg::Machine(event),
+                        Some("status") => Msg::Machine(event, Instant::now()),
                         _ => continue,
                     };
                     if send.send(msg).is_err() {
@@ -425,8 +429,9 @@ fn poll(base: String, send: Sender<Msg>, gone: Arc<AtomicBool>, polling: Arc<Ato
             if !polling.load(Ordering::SeqCst) {
                 continue;
             }
+            let asked = Instant::now();
             if let Ok(state) = get(&format!("{base}/api/state")) {
-                if send.send(Msg::Polled(state["machine"].clone())).is_err() {
+                if send.send(Msg::Polled(state["machine"].clone(), asked)).is_err() {
                     return;
                 }
                 wake();
@@ -477,9 +482,10 @@ impl PlotDialog {
         let _ = std::thread::Builder::new().name("plot-machine".into()).spawn(move || {
             let result = post(&format!("{base}{path}"), &body, Duration::from_secs(60));
             let _ = send.send(Msg::Machine2 { what, result });
+            let asked = Instant::now();
             if let Ok(state) = get(&format!("{base}/api/state")) {
                 let _ = send.send(Msg::Backends(Backend::all(&state)));
-                let _ = send.send(Msg::Polled(state["machine"].clone()));
+                let _ = send.send(Msg::Polled(state["machine"].clone(), asked));
             }
             wake();
         });
@@ -532,6 +538,7 @@ impl PlotDialog {
             idle_after_end: false,
             idle_reads: 0,
             stop_sent: false,
+            status_at: None,
             polling: Arc::new(AtomicBool::new(false)),
             poll_every: POLL_EVERY,
             no_engine: false,
@@ -624,7 +631,8 @@ impl PlotDialog {
                         Err(error) => self.say(format!("{what} refused: {error}")),
                     }
                 }
-                Msg::Machine(status) => {
+                Msg::Machine(status, at) => {
+                    self.status_at = Some(self.status_at.map_or(at, |t| t.max(at)));
                     let mut status = status;
                     if let Some(o) = status.as_object_mut() {
                         o.remove("type");
@@ -635,7 +643,9 @@ impl PlotDialog {
                     }
                     self.machine = Some(status);
                 }
-                Msg::Polled(status) => {
+                // Older than the stream's newest status: the stream already said what came after.
+                Msg::Polled(_, asked) if self.status_at.is_some_and(|t| asked < t) => {}
+                Msg::Polled(status, _) => {
                     let idle = status.get("job_state").and_then(Value::as_str) == Some("idle");
                     self.machine = Some(status);
                     if matches!(self.queue, Queue::Running(_)) && self.accepted {
@@ -1372,7 +1382,7 @@ mod queue_tests {
     }
 
     fn status(state: &str) -> Msg {
-        Msg::Machine(json!({"type": "status", "job_state": state}))
+        Msg::Machine(json!({"type": "status", "job_state": state}), Instant::now())
     }
 
     fn job(kind: &str) -> Msg {
@@ -1418,6 +1428,24 @@ mod queue_tests {
         assert_eq!(d.queue, Queue::Running(0));
     }
 
+    /// A state read asked while the pass ran can answer after the stream's idle (a slow engine: the poll, or the
+    /// read after Stop). It must not bring "plotting" back: nothing would correct it once the queue halts and the poll
+    /// stops, and Return home would stay disabled. A read asked after the idle is taken.
+    #[test]
+    fn a_state_read_older_than_the_streams_status_is_dropped() {
+        let mut d = dialog(2);
+        sent(&mut d, 0);
+        let asked_before = Instant::now();
+        feed(&mut d, vec![posted(0), job("started"), job("stopped"), status("idle")]);
+        assert!(matches!(&d.queue, Queue::Halted(why) if why.contains("stopped")));
+        assert!(d.homeable && !d.busy());
+        feed(&mut d, vec![Msg::Polled(json!({"job_state": "plotting"}), asked_before)]);
+        assert_eq!(d.job_state(), "idle", "an older read undid the stream's idle");
+        assert!(!d.busy());
+        feed(&mut d, vec![polled("plotting")]);
+        assert_eq!(d.job_state(), "plotting", "a newer read is taken");
+    }
+
     #[test]
     fn a_stopped_pass_ends_the_queue_and_a_refusal_leaves_the_pass_ready() {
         let mut d = dialog(2);
@@ -1432,7 +1460,7 @@ mod queue_tests {
     }
 
     fn polled(state: &str) -> Msg {
-        Msg::Polled(json!({"job_state": state}))
+        Msg::Polled(json!({"job_state": state}), Instant::now())
     }
 
     #[test]

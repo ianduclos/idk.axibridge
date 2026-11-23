@@ -4365,8 +4365,8 @@ MOSCA_READY = re.compile(r"^e1 / walk · [\d.]+ % · [\d.]+ s · [\d.]+ m ink ·
 
 
 def step_benches_more(run):
-    """The bench status line with Python's own stage progress (the Magnetic field reports its tracing through the
-    door's progress frames: the badge and the status bar show the stage and its share while it draws). Mosca: the
+    """The bench status line with Python's own stage progress (a study drawn through the door reports its stages in
+    the door's progress frames: the badge and the status bar show the stage and its share while it draws). Mosca: the
     recordings of an isolated mosca-draw folder grouped by experiment, one chosen and prepared by Python, a sample
     back, Play and Pause, Keep at the stopping point shown (one step) with the recording stored in the document as an
     asset, reopened from the kept layer (its recording read from the document), undone. Second Reading: Continue
@@ -4381,11 +4381,20 @@ def step_benches_more(run):
     had = {l["id"] for l in run.engine.project()["layers"]}
     made = lambda module: [l for l in bench_layers(run, module) if l["id"] not in had]  # noqa: E731
     repo = os.path.abspath(os.path.join(os.path.dirname(APP), "..", "..", "..", ".."))
-    # -- stage progress: Python's report_progress reaches the bench while a slow study draws (Shape atlas, about 40 s:
-    # its kit reports each stage), in the badge and the status line; Cancel stops it.
+    # -- stage progress: Python's report_progress reaches the bench while a slow study draws (Shape atlas, about 40 s
+    # in Python: its kit reports each stage), in the badge and the status line; Cancel stops it. Every study is drawn
+    # in Rust now (native/engine/GESTURE-PORT.md), in about a second and without stages, so a measuring device (still
+    # Python's: the engine answers NotPorted) sends this drawing through the door, where its stages are reported.
     run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "gesture_studies"}})
     run.settled(lambda s: BENCH_READY.match(s["status"]) and not (s.get("workbench") or {}).get("waiting"), "the Gesture Studies bench drawn", 120)
     bench_select(run, "Study", "Shape atlas")
+    run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"].endswith("Rust") and not s["workbench"]["waiting"],
+                "Shape atlas drawn in Rust", 120)
+    state = run.settled(lambda s: bench_texts(s, "Measure"), "the Measure section")
+    run.click(*centre(bench_texts(state, "Measure")[0]))
+    state = run.settled(lambda s: bench_texts(s, "Pen's flight"), "the devices listed")
+    run.click(*centre(bench_texts(state, "Pen's flight")[0]))
+    run.settled(lambda s: (s.get("workbench") or {}).get("devices") == 1, "the pen's flight on")
     seen = run.settled(lambda s: (s.get("workbench") or {}).get("waiting") and (s["workbench"].get("progress") or {}).get("msg"),
                        "a stage reported while Shape atlas draws", 60)["workbench"]["progress"]
     state = run.settled(lambda s: s["workbench"]["waiting"] and s["workbench"].get("progress")
@@ -4398,6 +4407,8 @@ def step_benches_more(run):
     cancel = next(t for t in state["texts"] if t["text"] == "Cancel")
     run.click(*centre(cancel))
     run.settled(lambda s: not s["workbench"]["waiting"] and s["workbench"].get("progress") is None, "the drawing cancelled, its progress gone", 30)
+    # Cancel goes back to the drawing shown (Shape atlas in Rust), and so to its recipe: no device on.
+    check(workbench(run).get("devices") == 0, f"Cancel left the device on: {workbench(run)}")
     bench_closed(run)
     # -- Mosca: an isolated mosca-draw folder (the app was started with AXIBRIDGE_MOSCA_DIR inside the run's home)
     folder = os.path.join(run.home, "mosca")
