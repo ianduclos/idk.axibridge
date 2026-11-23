@@ -23,6 +23,12 @@ mod ffi {
         #[link_name = "cblas_dgemv$NEWLAPACK$ILP64"]
         pub fn cblas_dgemv(order: i32, trans: i32, m: Int, n: Int, alpha: f64, a: *const f64, lda: Int,
                            x: *const f64, incx: Int, beta: f64, y: *mut f64, incy: Int);
+        #[link_name = "cblas_dsyrk$NEWLAPACK$ILP64"]
+        pub fn cblas_dsyrk(order: i32, uplo: i32, trans: i32, n: Int, k: Int, alpha: f64, a: *const f64, lda: Int,
+                           beta: f64, c: *mut f64, ldc: Int);
+        #[link_name = "dsyevd$NEWLAPACK$ILP64"]
+        pub fn dsyevd(jobz: *const u8, uplo: *const u8, n: *const Int, a: *mut f64, lda: *const Int, w: *mut f64,
+                      work: *mut f64, lwork: *const Int, iwork: *mut Int, liwork: *const Int, info: *mut Int);
         #[link_name = "dgesdd$NEWLAPACK$ILP64"]
         pub fn dgesdd(jobz: *const u8, m: *const Int, n: *const Int, a: *mut f64, lda: *const Int, s: *mut f64,
                       u: *mut f64, ldu: *const Int, vt: *mut f64, ldvt: *const Int, work: *mut f64,
@@ -154,5 +160,78 @@ pub fn svd_thin(a: &[f64], m: usize, n: usize) -> Result<(Vec<f64>, Vec<f64>, Ve
             }
         }
         Ok((u, s[..k].to_vec(), vt[..2 * k].to_vec()))
+    }
+}
+
+/// `np.cov(q.T)` of (N, 2) points: the column means as left folds / N, the centred copy, then
+/// `dot(X, X.T)`, which numpy hands to `cblas_dsyrk(RowMajor, Upper, Trans, 2, N, 1, X, 2, 0, C, 2)`
+/// (a matrix times its own transpose), the upper triangle copied down, times `1 / (N - 1)`.
+pub fn cov2(q: &[(f64, f64)]) -> [f64; 4] {
+    let n = q.len();
+    let (mut mx, mut my) = (q[0].0, q[0].1);
+    for p in &q[1..] {
+        mx += p.0;
+        my += p.1;
+    }
+    let (mx, my) = (mx / n as f64, my / n as f64);
+    let x: Vec<f64> = q.iter().flat_map(|p| [p.0 - mx, p.1 - my]).collect();
+    let mut c = [0.0f64; 4];
+    #[cfg(target_os = "macos")]
+    // SAFETY: x holds N rows of 2, c is 2 x 2
+    unsafe {
+        ffi::cblas_dsyrk(101, 121, ffi::TRANS, 2, n as i64, 1.0, x.as_ptr(), 2, 0.0, c.as_mut_ptr(), 2);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        for i in 0..2 {
+            for j in i..2 {
+                c[i * 2 + j] = (0..n).fold(0.0, |a, r| a + x[2 * r + i] * x[2 * r + j]);
+            }
+        }
+    }
+    c[2] = c[1];
+    let f = 1.0 / (n as f64 - 1.0);
+    c.map(|v| v * f)
+}
+
+/// `np.linalg.eigh(a)` of a symmetric 2 x 2 (row-major): (ascending eigenvalues, V row-major with the
+/// eigenvectors as columns), through `dsyevd('V', 'L')` with the queried workspace, as numpy's
+/// `umath_linalg` calls it.
+pub fn eigh2(a: [f64; 4]) -> Result<([f64; 2], [f64; 4]), String> {
+    #[cfg(target_os = "macos")]
+    {
+        // Fortran order: a is symmetric, so the copy is the same numbers in column order
+        let mut fa = [a[0], a[2], a[1], a[3]];
+        let (n, lda) = (2i64, 2i64);
+        let mut w = [0.0f64; 2];
+        let (mut qw, mut qi, mut info) = (0.0f64, 0i64, 0i64);
+        let (jobz, uplo) = (b'V', b'L');
+        // SAFETY: the first call only queries the workspace sizes
+        unsafe {
+            ffi::dsyevd(&jobz, &uplo, &n, fa.as_mut_ptr(), &lda, w.as_mut_ptr(), &mut qw, &-1, &mut qi, &-1, &mut info);
+        }
+        if info != 0 {
+            return Err(format!("eigh workspace query failed ({info})"));
+        }
+        let (lw, li) = (qw as i64, qi);
+        let mut work = vec![0.0f64; lw.max(1) as usize];
+        let mut iwork = vec![0i64; li.max(1) as usize];
+        unsafe {
+            ffi::dsyevd(&jobz, &uplo, &n, fa.as_mut_ptr(), &lda, w.as_mut_ptr(), work.as_mut_ptr(), &lw, iwork.as_mut_ptr(),
+                        &li, &mut info);
+        }
+        if info != 0 {
+            return Err("Eigenvalues did not converge".into());
+        }
+        Ok((w, [fa[0], fa[2], fa[1], fa[3]]))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let (p, r, q) = (a[0], a[1], a[3]);
+        let th = 0.5 * (2.0 * r).atan2(p - q);
+        let (c, s) = (th.cos(), th.sin());
+        let l1 = p * c * c + 2.0 * r * c * s + q * s * s;
+        let l2 = p * s * s - 2.0 * r * c * s + q * c * c;
+        Ok(if l1 <= l2 { ([l1, l2], [c, -s, s, c]) } else { ([l2, l1], [-s, c, c, s]) })
     }
 }

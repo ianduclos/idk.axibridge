@@ -89,6 +89,27 @@ fn linalg(specs: &Value, out: &mut impl Write) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() >= 4 && args[1] == "--eigh" {
+        // point clouds: per spec u64 N then N x 2 f64; out: cov (4) + w (2) + V (4) per spec
+        let b = std::fs::read(&args[2]).expect("in");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        let mut pos = 0;
+        while pos < b.len() {
+            let n = u64::from_le_bytes(b[pos..pos + 8].try_into().unwrap()) as usize;
+            pos += 8;
+            let q: Vec<(f64, f64)> = (0..n).map(|i| {
+                let f = |k: usize| f64::from_le_bytes(b[pos + 8 * k..pos + 8 * k + 8].try_into().unwrap());
+                (f(2 * i), f(2 * i + 1))
+            }).collect();
+            pos += 16 * n;
+            let c = gesture::accel::cov2(&q);
+            let (w, v) = gesture::accel::eigh2([c[0] + 1e-12, c[1], c[2], c[3] + 1e-12]).unwrap();
+            for x in c.iter().chain(&w).chain(&v) {
+                out.write_all(&x.to_le_bytes()).unwrap();
+            }
+        }
+        return;
+    }
     if args.len() >= 4 && args[1] == "--tanh" {
         // raw little-endian f64 in, np.tanh's port out
         let b = std::fs::read(&args[2]).expect("in");

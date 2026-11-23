@@ -21,6 +21,7 @@ pub mod kitchorus;
 pub mod kitcorpus;
 pub mod kitmeasure;
 pub mod kitmods;
+pub mod kitnext;
 pub mod kitnib;
 pub mod kitpen;
 pub mod kitpoly;

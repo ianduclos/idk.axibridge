@@ -35,7 +35,7 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 const PORTED: &[(&str, &[&str])] = &[
     ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus"]),
     ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance"]),
-    ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody", "measure_pair"]),
+    ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody", "measure_pair", "measure_shadow", "measure_next", "measure_next_rechain"]),
     ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire"]),
 ];
 
@@ -436,7 +436,8 @@ pub fn unported(recipe: &Value) -> Option<String> {
             for m in ms {
                 if let Some(id) = id_of(m) {
                     if let Some(why) = m.as_object().and_then(|o| super::kitnib::unported_params(&id, o)
-                        .or_else(|| super::kitmeasure::unported_params(&id, o))) {
+                        .or_else(|| super::kitmeasure::unported_params(&id, o))
+                        .or_else(|| super::kitnext::unported_params(&id, o))) {
                         return Some(why);
                     }
                     named.push(("modulator", id));

@@ -140,6 +140,9 @@ pub fn modulate(ctx: &Ctx, spec: &Map<String, Value>, marks: Vec<Mark>) -> Resul
         "own_tempo" => super::kitcorpus::own_tempo(spec, marks),
         "prosody" => super::kitpros::prosody(spec, marks),
         "measure_pair" => super::kitmeasure::measure_pair(ctx, spec, marks),
+        "measure_shadow" => super::kitmeasure::measure_shadow(spec, marks),
+        "measure_next" => super::kitnext::measure_next(ctx, spec, marks),
+        "measure_next_rechain" => super::kitnext::measure_next_rechain(ctx, spec, marks),
         other => Err(format!("kit modulator {other:?} is not ported")),
     }
 }

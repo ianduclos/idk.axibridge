@@ -222,7 +222,7 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
         add("leaf_miner frass wander", "leaf_miner", {"renderer.frass": "wander"})
         add("brood_gallery count 5", "brood_gallery", {"parts.0.voice.count": 5, "seed": 3})
         add("morphing_belt morph", "morphing_belt", {"parts.0.voice.gain_end": 2.6})
-        add("not ported: merged_shadow (measure)", builtin_study("merged_shadow"))
+        add("not ported: shape_atlas (grid, diagram)", builtin_study("shape_atlas"))
         return out
     for sid in studies:
         for seed in (0, 1, 7, 12345, 2_147_483_647):
@@ -351,7 +351,7 @@ def kit_cases(quick: bool) -> list[tuple[str, dict]]:
                                               lambda cs: cs + [{"path": "parts.0.voice.id", "label": "x", "type": "choice", "choices": ["hand"]}]))
     add("raises: belt read_box degenerate", fork("morphing_belt", lambda r: r["parts"][0]["voice"].update(read_box=[0, 0, 0, 10])))
     # not ported here: later slices; Rust must say so and never draw
-    for sid in ("merged_shadow", "sampler", "river_zoom", "shape_atlas", "specimen_plate"):
+    for sid in ("sampler", "river_zoom", "shape_atlas", "drawing_and_measure"):
         add(f"not ported: {sid}", builtin_study(sid))
     add("not ported: leaf_miner with a device", "leaf_miner", {}, devices=[{"id": "scale_ruler", "place": "margin"}])
     return out + nib_cases(quick) + measure_cases(quick)
@@ -696,7 +696,8 @@ def pros_cases(quick: bool) -> list[tuple[str, dict]]:
 
 
 #: slice 5: the measure family
-MEASURE_STUDIES = ("numbered_atlas", "margin_chart", "dance_atlas")
+MEASURE_STUDIES = ("numbered_atlas", "margin_chart", "dance_atlas", "merged_shadow", "specimen_plate", "river_taxonomy",
+                   "dance_triptych", "rechain")
 
 
 def study_grid(sid: str, st: dict, add, rnd: random.Random, n_random: int = 8, seeds=(0, 1, 12345, 2_147_483_647)) -> None:
@@ -759,7 +760,7 @@ def measure_cases(quick: bool) -> list[tuple[str, dict]]:
     rnd = random.Random(55)
     for sid in MEASURE_STUDIES:
         study_grid(sid, studies[sid], add, rnd)
-    for sid in MEASURE_STUDIES:
+    for sid in MEASURE_STUDIES[:3]:
         for role in ("drawing", "chart", "index"):
             add(f"{sid} measure_role {role}", sid, measure_role=role)
     mp = lambda sid, **kw: fork(sid, lambda r: r["parts"][0]["modulators"][0].update(**kw),
@@ -787,6 +788,68 @@ def measure_cases(quick: bool) -> list[tuple[str, dict]]:
     add("fork: measure_pair then wire renderer", fork("margin_chart", lambda r: r.update(renderer={"id": "wire", "pen": 0.3})))
     add("fork: measure_pair drawing role on wire", fork("margin_chart", lambda r: r.update(renderer={"id": "wire", "pen": 0.3})),
         measure_role="chart")
+    add("fork: measure_pair phase diptych", mp("margin_chart", chart="phase", layout="diptych"))
+    add("fork: measure_pair phase under, peaks", mp("margin_chart", chart="phase", layout="under", index_by="peaks"))
+    ms = lambda **kw: mp("merged_shadow", **kw)
+    for law in ("kappa", "speed", "regime", "voice", "time"):
+        for side in ("left", "right", "turns", "outer"):
+            add(f"fork: measure_shadow {law} {side}", ms(law=law, side=side))
+    for shape in ("beads", "strip"):
+        for close in (0.0, 1.0, 4.0):
+            add(f"fork: measure_shadow {shape} close {close}", ms(shape=shape, close=close))
+    add("fork: measure_shadow merge none", ms(merge="none"))
+    add("fork: measure_shadow keep_drawing", ms(keep_drawing=True))
+    add("fork: measure_shadow gap 0 gain 0", ms(gap=0.0, gain=0.0))
+    add("fork: measure_shadow gap 30 gain 60", ms(gap=30.0, gain=60.0))
+    add("fork: measure_shadow margin null (reach)", fork("merged_shadow", lambda r: r.update(margin=None)))
+    dance = {"id": "dance", "trail": "mantis", "effectors": "all", "t0": 0.0, "seconds": 12.0, "cut": "phrase"}
+    for law in ("speed", "time"):
+        add(f"fork: measure_shadow {law} on a dance", fork("merged_shadow", lambda r, law=law: (
+            r["parts"][0].update(voice=dance), r["parts"][0]["modulators"][0].update(law=law)),
+            lambda cs: [c for c in cs if not c["path"].startswith("parts.0")]))
+    add("fork: measure_shadow after timing (regime)", fork("merged_shadow", lambda r: r["parts"][0]["modulators"].insert(
+        0, {"id": "timing", "tempo": "staccato"})))
+    add("merged_shadow measure_role shadow", "merged_shadow", measure_role="shadow")
+    add("merged_shadow measure_role drawing", "merged_shadow", measure_role="drawing")
+    mn = lambda sid, **kw: mp(sid, **kw)
+    for cut in ("turning", "inflection", "pause", "hand", "crossing", "loops", "approach"):
+        add(f"fork: measure_next cut {cut}", mn("specimen_plate", cut=cut))
+        add(f"fork: measure_next dance cut {cut}", mn("dance_triptych", cut=cut))
+    for plate in ("grid", "frieze", "exploded", "taxonomy"):
+        for tr in (False, True):
+            add(f"fork: measure_next plate {plate} trace {tr}", mn("specimen_plate", plate=plate, trace=tr))
+    for norm in ("chord", "axis", "size", "axis+size"):
+        add(f"fork: measure_next grid norm {norm}", mn("specimen_plate", plate="grid", norm=norm))
+    for hist in ("none", "length", "turning", "strip"):
+        for style in ("steps", "tally"):
+            add(f"fork: measure_next hist {hist} {style}", mn("specimen_plate", hist=hist, hist_style=style))
+    add("fork: measure_next tally on few specimens", mn("specimen_plate", hist="length", hist_style="tally", cells=8))
+    for page in ("diptych", "margin", "triptych"):
+        add(f"fork: measure_next page {page}", mn("specimen_plate", page=page))
+    for order in ("time", "turning", "length", "sign", "match", "reverse", "family", "shuffle"):
+        add(f"fork: measure_next triptych rechain {order}", mn("dance_triptych", rechain=order))
+        add(f"fork: measure_next_rechain order {order}", mn("rechain", order=order))
+    add("fork: measure_next triptych mirror, blend 4", mn("dance_triptych", mirror=True, blend=4.0))
+    add("fork: measure_next_rechain no rotate, mirror, blend 6", mn("rechain", rotate=False, mirror=True, blend=6.0))
+    for numbers in ("all", "drawing", "rechain", "none"):
+        add(f"fork: measure_next numbers {numbers}", mn("dance_triptych", numbers=numbers))
+    for sh in ("turns", "left"):
+        add(f"fork: measure_next shadow {sh}", mn("specimen_plate", shadow=sh, shadow_gain=8.0))
+    add("fork: measure_next avoid off", mn("specimen_plate", avoid=False))
+    add("fork: measure_next group hand", mn("specimen_plate", group="hand"))
+    add("fork: measure_next families 2 / 10", mn("specimen_plate", families=2))
+    add("fork: measure_next families 10, cells 120", mn("specimen_plate", families=10, cells=120))
+    add("fork: measure_next cells 2", mn("specimen_plate", cells=2))
+    add("fork: measure_next grain 0.002 / 0.08", mn("specimen_plate", grain=0.002))
+    add("fork: measure_next grain 0.08", mn("specimen_plate", grain=0.08))
+    add("fork: measure_next exploded cap 0, explode 3", mn("specimen_plate", plate="exploded", cap=0.0, explode=3.0))
+    add("fork: measure_next frieze degrees off, label 6", mn("specimen_plate", plate="frieze", degrees=False, label_h=6.0))
+    add("fork: measure_next_rechain on a dance", fork("rechain", lambda r: r["parts"][0].update(
+        voice={"id": "dance", "trail": "mantis", "effectors": "all", "t0": 0.0, "seconds": 12.0, "cut": "phrase"}),
+        lambda cs: [c for c in cs if not c["path"].startswith("parts.0.voice")]))
+    for sid in ("specimen_plate", "dance_triptych"):
+        for role in ("drawing", "chart", "index", "rechain"):
+            add(f"{sid} measure_role {role}", sid, measure_role=role)
     add("raises: measure_pair chart bad", mp("margin_chart", chart="nope"))
     add("raises: measure_pair cells 3", mp("numbered_atlas", cells=3))
     return out
@@ -1166,6 +1229,33 @@ def check_linalg(verbose: bool) -> bool:
     return bad == 0
 
 
+def check_eigh(verbose: bool) -> bool:
+    """`np.cov(q.T)` and `np.linalg.eigh(np.cov(q.T) + 1e-12 * np.eye(2))` against accel.rs (dsyrk, dsyevd), bit
+    for bit, on point clouds shaped like specimens (4 to 3000 points, elongated, rotated, offset, near-degenerate)."""
+    rnd = np.random.default_rng(11)
+    buf, want = bytearray(), []
+    for i in range(1500):
+        n = int(rnd.integers(4, 60 if i % 2 else 3000))
+        q = rnd.normal(size=(n, 2)) * rnd.uniform(1e-3, 50, size=2)
+        if i % 5 == 0:
+            q[:, 1] = q[:, 0] * rnd.uniform(-3, 3) + rnd.normal(size=n) * 1e-9
+        a = rnd.uniform(0, 6.3)
+        q = q @ np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]]) + rnd.uniform(-200, 200, size=2)
+        q = q - q.mean(axis=0) if i % 3 else q
+        c = np.cov(q.T)
+        w, V = np.linalg.eigh(c + 1e-12 * np.eye(2))
+        buf += struct.pack("<Q", n) + np.ascontiguousarray(q, dtype="<f8").tobytes()
+        want.append(np.concatenate([c.ravel(), w, V.ravel()]))
+    path_in = common.SCRATCH / "gesture-eigh.in"
+    path_out = common.SCRATCH / "gesture-eigh.out"
+    path_in.write_bytes(bytes(buf))
+    subprocess.run([str(BIN), "--eigh", str(path_in), str(path_out)], check=True)
+    got = np.frombuffer(path_out.read_bytes(), dtype="<f8").reshape(-1, 10)
+    bad = sum(1 for g, w_ in zip(got, want) if g.tobytes() != w_.tobytes())
+    print(f"eigh: {len(want) - bad} of {len(want)} identical (np.cov via dsyrk, eigh via dsyevd)")
+    return bad == 0
+
+
 def check_tanh(verbose: bool) -> bool:
     """numpy's own SIMD `np.tanh` against `npmath::np_tanh`, bit for bit (normal draws at several
     scales, uniforms to +-30, zeros, the 2^511 edge, infinities, NaN)."""
@@ -1199,7 +1289,9 @@ def main(argv) -> int:
         return 0 if check_linalg(verbose) else 1
     if "--tanh" in argv:
         return 0 if check_tanh(verbose) else 1
-    ok = check_rng(verbose) and check_linalg(verbose) and check_tanh(verbose)
+    if "--eigh" in argv:
+        return 0 if check_eigh(verbose) else 1
+    ok = check_rng(verbose) and check_linalg(verbose) and check_tanh(verbose) and check_eigh(verbose)
     n_known = 0
     if "--rng" not in argv:
         only = argv[argv.index("--only") + 1] if "--only" in argv else None

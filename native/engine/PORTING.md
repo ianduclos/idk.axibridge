@@ -52,6 +52,8 @@ native/engine/geos/fetch.sh                                   # once per machine
 .venv/bin/python native/engine/parity/gesture.py --kit      # the kit studies alone; --only TEXT filters labels
 .venv/bin/python native/engine/parity/gesture.py --nib      # the nib / regime studies alone (slice 4)
 .venv/bin/python native/engine/parity/gesture.py --linalg   # numpy's svd / matvec / dot vs src/gesture/accel.rs (Accelerate), bit for bit
+.venv/bin/python native/engine/parity/gesture.py --eigh     # np.cov (dsyrk) + eigh (dsyevd) vs accel.rs; --tanh: numpy's own tanh
+.venv/bin/python native/engine/parity/gesture.py --measure  # the measure family (slice 5)
 .venv/bin/python native/engine/parity/gesture.py --pildraw  # Pillow's ImageDraw vs src/gesture/pildraw.rs, pixel for pixel (--both: also the unfused form)
 .venv/bin/python native/engine/parity/export_kit_specs.py [--check]  # data/kit_specs.json from the frozen kit's kit.describe()
 .venv/bin/python native/engine/parity/gesture_sheets.py NAME VALUES_JSON  # Python vs Rust contact sheet + 50-seed statistics
@@ -801,6 +803,23 @@ numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in
 42. **Float `np.arange(start, stop, step)` fills `fma(i, (start + step) - start, start)`** from the
     third value on (the first two are `start` and `start + step`); `ceil((stop - start) / step)`
     values (`gesture::kitpros::arange`, 0 of 20,000 differ).
+
+43. **`np.tanh` is numpy's own SIMD loop, and its table can be read out of the wheel.** `_DOUBLE_tanh`
+    indexes a 16 x 18 table by the exponent and first mantissa bit of |x| (from 0.125 on), takes
+    `y = |x| - b` and a degree-16 fused Horner polynomial, 1.0 from 2^511 on, the sign or-ed back
+    (`gesture::npmath::np_tanh`, 0 of 450,013 differ, `parity/gesture.py --tanh`). `math.tanh` is libm.
+44. **`np.cov(q.T)` is a `cblas_dsyrk`**, not a dgemm: `dot(X, X.T.conj())` of a real X is the same
+    buffer transposed, so numpy calls `dsyrk(RowMajor, Upper, Trans, 2, N, ...)` and copies the upper
+    triangle down; the means are axis-1 left folds of the F-ordered copy. `eigh` is `dsyevd('V', 'L')`
+    with the queried workspace (`gesture::accel::cov2` / `eigh2`, 1,500 of 1,500, `--eigh`).
+45. **scipy's Ward linkage**: `pdist` is a plain left fold of `|a - b|^2` per pair, `nn_chain`'s
+    Lance-Williams update is FMA-contracted as `sqrt(fma(-(C dxy), dxy, fma(A dxi, dxi, (B dyi) dyi)))`
+    (the plain form and the other two contractions miss ~90 % of linkages), then a mergesort on the
+    distance and the union-find relabel (0 of 300 Z matrices differ). `fcluster(Z, k, "maxclust")` with
+    k >= n numbers the points 1..n in order; otherwise it undoes the last k - 1 merges and numbers the
+    clusters in the tree's depth-first order (0 of 6,400; `gesture::kitnext`).
+46. **Rule 37 holds for any 2 x 2 right operand**, transposed views and 2 x 2 @ 2 x 2 included (0 of
+    6,000): `kitnext::matmul_n22`.
 
 **Fast mode only** (`Exactness::Fast`):
 
