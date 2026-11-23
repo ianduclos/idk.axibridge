@@ -4067,7 +4067,15 @@ def step_library(run):
     state = run.inspect()
     run.click(*centre(dialog_texts(state, "Save as preset…")[0]))
     state = run.settled(lambda s: dialog_texts(s, "Save preset"), "the preset name field")
-    field = dialog_texts(state, "Polygon / star preset")
+    # The dialog grows by the prompt's rows and centres itself again a pass later: aim once the field holds still
+    # (a click from the first pass's reading landed on Save preset, then on a rating star).
+    field, last = None, None
+    for _ in range(30):
+        field = dialog_texts(run.inspect(), "Polygon / star preset")
+        if field and last and centre(field[0]) == centre(last[0]):
+            break
+        last = field
+        time.sleep(0.15)
     check(field, "no suggested preset name")
     # Type the name and see it in the field before Enter saves it; a click that did not take (README: injected
     # input on a window in the back) is sent once more.

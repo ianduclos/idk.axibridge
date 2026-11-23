@@ -114,14 +114,14 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
 
 /// A version's line: what it is, when, and how many layers, with its buttons at the end.
 fn entry_row(ui: &mut Ui, title: &str, detail: String, add: impl FnOnce(&mut Ui)) {
+    // The title with the buttons at the line's end, the date and layers under it: the buttons never share a line
+    // with the longer date.
     ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            Text::new(title.to_owned()).show(ui);
-            Text::new(detail).shade(Shade::Faint).show(ui);
-        });
+        Text::new(title.to_owned()).show(ui);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
     });
-    ui.add_space(2.0);
+    Text::new(detail).shade(Shade::Faint).show(ui);
+    ui.add_space(6.0);
 }
 
 /// The Versions tab beside Layers (Z2): keep a named version, the named ones, then the dated list the app thins by

@@ -21,10 +21,24 @@ def texts(state, words):
     return [t for t in state["texts"] if t["text"] == words]
 
 
+def steady(g, run, words, timeout=30.0):
+    """`words` on screen once its place holds still across two readings (the column lays itself out again as a pass
+    ends or a log line comes): (inspect, text)."""
+    deadline = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < deadline:
+        state = run.settled(lambda s: texts(s, words), f"`{words}` on screen", timeout=max(1.0, deadline - time.monotonic()))
+        now = texts(state, words)[-1]
+        if last is not None and (now["x"], now["y"]) == (last["x"], last["y"]):
+            return state, now
+        last = now
+        time.sleep(0.2)
+    raise g["Failed"](f"`{words}` never held still")
+
+
 def ws_button(g, run, words, timeout=30.0):
     """A button of the Plot workspace's column (it draws on the body's own layer, not a dialog's)."""
-    state = run.settled(lambda s: texts(s, words), f"`{words}` in the Plot workspace", timeout=timeout)
-    return g["centre"](texts(state, words)[-1])
+    return g["centre"](steady(g, run, words, timeout)[1])
 
 
 def plot(run):
@@ -131,8 +145,7 @@ def step_uiplot(run, g):
     run.settled(lambda s: texts(s, "Connect the machine to start."), "Start waits for Connect")
     run.shot("uiplot-not-connected")
     # The machine select names the simulator; picking it again from the list changes nothing (only ever the simulator).
-    face = run.settled(lambda s: texts(s, "Simulator"), "the machine select")
-    g["pick_from_select"](run, texts(face, "Simulator")[0], "Simulator")
+    g["pick_from_select"](run, steady(g, run, "Simulator")[1], "Simulator")
     run.click(*ws_button(g, run, "Connect"))
     p = wait_plot(g, run, "connected from the workspace", lambda p: (p["machine"] or {}).get("connected") and not p["machine_busy"])
     check(machine(run)["backend"] == "simulator" and (machine(run).get("connect_info") or {}).get("port") == "virtual", f"not the simulator: {machine(run)}")
@@ -144,8 +157,7 @@ def step_uiplot(run, g):
     # -- Z9: every pass with its pen; Z8: one pass alone through the pass choice ------------------------------------
     passes = p["plan"]["passes"]
     check(len(passes) == 2 and all(x["target"].startswith("pen:") and x["pen_id"] for x in passes), f"passes: {passes}")
-    face = run.settled(lambda s: texts(s, "All pens in order"), "the pass choice")
-    g["pick_from_select"](run, texts(face, "All pens in order")[0], f"Only 2 · {g['PEN_B']}")
+    g["pick_from_select"](run, steady(g, run, "All pens in order")[1], f"Only 2 · {g['PEN_B']}")
     p = wait_plot(g, run, "pass 2 alone", lambda p: p["choice"] == 1 and p["order"] == [1] and p["queue"] == "Ready(1)", timeout=15)
     run.click(*ws_button(g, run, "Start pass 2"))
     wait_plot(g, run, "pass 2 running", lambda p: p["queue"] == "Running(1)", timeout=20)
@@ -163,8 +175,7 @@ def step_uiplot(run, g):
     time.sleep(0.8)
     check(g["job_idle"](run), "a pass started after the chosen one")
     run.shot("uiplot-one-pass-done")
-    face = run.settled(lambda s: texts(s, f"Only 2 · {g['PEN_B']}"), "the pass choice again")
-    g["pick_from_select"](run, texts(face, f"Only 2 · {g['PEN_B']}")[0], "All pens in order")
+    g["pick_from_select"](run, steady(g, run, f"Only 2 · {g['PEN_B']}")[1], "All pens in order")
     wait_plot(g, run, "all passes again", lambda p: p["choice"] is None and p["order"] == [0, 1] and p["queue"] == "Ready(0)", timeout=15)
     notes.append("pass 2 plotted alone through the choice; every pass by its pen")
 

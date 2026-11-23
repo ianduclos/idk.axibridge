@@ -866,7 +866,7 @@ const PAPER: Color32 = Color32::from_rgb(0xFF, 0xFC, 0xF0);
 
 /// The line that matters at this moment, large (Z6).
 fn big(ui: &mut Ui, text: impl Into<String>) {
-    ui.label(egui::RichText::new(text.into()).size(30.0).strong());
+    ui.add(egui::Label::new(egui::RichText::new(text.into()).size(30.0).strong()).wrap());
 }
 
 fn heading(ui: &mut Ui, text: impl Into<String>) {
@@ -1137,7 +1137,7 @@ fn column(ui: &mut Ui, d: &PlotDialog, label: &str) -> Option<Click> {
             ui.horizontal(|ui| {
                 swatch(ui, &pass.color, 26.0);
                 ui.add_space(4.0);
-                big(ui, format!("Load {}", pass_name(*at)));
+                ui.add(egui::Label::new(egui::RichText::new(format!("Load {}", pass_name(*at))).size(24.0).strong()).wrap());
             });
             pair(ui, &format!("Pass {} of {}", step_of(*at), order.len()), duration(pass.job.total));
             muted(ui, format!("Swap the pen: load {} ({}) for pass {} of {count}, then click Start.", pass.name, pass.color, at + 1));
@@ -1211,6 +1211,15 @@ fn column(ui: &mut Ui, d: &PlotDialog, label: &str) -> Option<Click> {
         line(ui, crate::pens::registration_line(p.calibration));
     }
     ui.add_space(12.0);
+    // Without an engine nothing below can act: only Close.
+    if d.base.is_none() {
+        ui.separator();
+        ui.add_space(6.0);
+        if Button::new("Close").id_salt("plot-close").show(ui).clicked() {
+            click = Some(Click::Close);
+        }
+        return click;
+    }
     // ---- the actions: Start (the main one), Pause and Resume
     let next = match d.queue {
         Queue::Ready(at) => Some(at),
@@ -1289,6 +1298,7 @@ pub fn workspace(ui: &mut Ui, scene: &mut Scene) {
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(vec2(16.0, 14.0))));
     let mut click = None;
     egui::ScrollArea::vertical().id_salt("plot-column").show(&mut inner, |ui| {
+        ui.set_max_width(COLUMN - 32.0);
         click = column(ui, dialog, &label);
     });
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {

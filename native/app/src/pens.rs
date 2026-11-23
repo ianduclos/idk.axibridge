@@ -535,7 +535,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         .buttons([FooterButton::new("Close", DialogRole::Cancel)])
         .show(ui, |ui, _| {
             // The headings' line; each heading is painted over its column once the first row says where it is.
-            let (head, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(1.0), 20.0), egui::Sense::hover());
+            // As narrow as can be: the rows, not the headings, set the dialog's width.
+            let (head, _) = ui.allocate_exact_size(egui::vec2(1.0, 20.0), egui::Sense::hover());
             let mut lefts: Option<Vec<f32>> = None;
             ui.separator();
             if library.pens.is_empty() {
