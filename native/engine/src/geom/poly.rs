@@ -114,6 +114,7 @@ extern "C" {
     fn GEOSBufferParams_setQuadrantSegments_r(h: H, p: *mut GEOSBufParams, q: c_int) -> c_int;
     fn GEOSBufferParams_setSingleSided_r(h: H, p: *mut GEOSBufParams, s: c_int) -> c_int;
     fn GEOSBufferWithParams_r(h: H, g: CG, p: *const GEOSBufParams, width: c_double) -> G;
+    fn GEOSOffsetCurve_r(h: H, g: CG, width: c_double, quadsegs: c_int, join: c_int, mitre: c_double) -> G;
     fn GEOSGeomTypeId_r(h: H, g: CG) -> c_int;
     fn GEOSGetNumGeometries_r(h: H, g: CG) -> c_int;
     fn GEOSGetGeometryN_r(h: H, g: CG, n: c_int) -> CG;
@@ -127,6 +128,7 @@ extern "C" {
     fn GEOSProject_r(h: H, line: CG, p: CG) -> c_double;
     fn GEOSInterpolateNormalized_r(h: H, g: CG, d: c_double) -> G;
     fn GEOSInterpolate_r(h: H, g: CG, d: c_double) -> G;
+    fn GEOSOrientPolygons_r(h: H, g: G, exterior_cw: c_int) -> c_int;
     fn GEOSGeom_createEmptyPoint_r(h: H) -> G;
     fn GEOSGetCentroid_r(h: H, g: CG) -> G;
     fn GEOSMakeValid_r(h: H, g: CG) -> G;
@@ -645,6 +647,19 @@ pub trait GeomOps: GeomLike {
             Geom::own(r, "buffer")
         }
     }
+    /// `line.offset_curve(d, quad_segs=, join_style=, mitre_limit=)`
+    /// (`GEOSOffsetCurve`), with the method's guards: a zero mitre limit and
+    /// a non-finite distance raise before GEOS is called.
+    fn offset_curve(&self, distance: f64, quad_segs: i32, join: Join, mitre_limit: f64) -> Result<Geom, String> {
+        if mitre_limit == 0.0 {
+            return Err("ValueError: Cannot compute offset from zero-length line segment".into());
+        }
+        if !distance.is_finite() {
+            return Err("ValueError: offset_curve distance must be finite".into());
+        }
+        Geom::own(unsafe { GEOSOffsetCurve_r(h(), self.raw(), distance, quad_segs, join as c_int, mitre_limit) },
+                  "offset_curve")
+    }
     fn union(&self, other: &impl GeomLike) -> Result<Geom, String> {
         Geom::own(unsafe { GEOSUnion_r(h(), self.raw(), other.raw()) }, "union")
     }
@@ -769,6 +784,27 @@ pub trait GeomOps: GeomLike {
             sinp = 0.0;
         }
         self.affine([cosp, -sinp, sinp, cosp, x0 - x0 * cosp + y0 * sinp, y0 - x0 * sinp - y0 * cosp])
+    }
+    /// `g.interpolate(d)` (not normalized; `shapely.line_interpolate_point`),
+    /// with the same guard as [`GeomOps::interpolate_normalized`].
+    fn interpolate(&self, d: f64) -> Result<Geom, String> {
+        let empty_point = || Geom::own(unsafe { GEOSGeom_createEmptyPoint_r(h()) }, "Point");
+        match self.type_id() {
+            LINESTRING | LINEARRING => if self.is_empty() { return empty_point() },
+            MULTILINESTRING => if self.num_geometries() == 0 || self.part(0).is_empty() { return empty_point() },
+            _ => return Err("GEOSException: interpolate: geometry type not supported".into()),
+        }
+        Geom::own(unsafe { GEOSInterpolate_r(h(), self.raw(), d) }, "interpolate")
+    }
+    /// `shapely.orient_polygons(g, exterior_cw=...)` (= `polygon.orient(g,
+    /// sign)` with `exterior_cw = sign < 0`): a clone, oriented in place by
+    /// `GEOSOrientPolygons` (GEOS >= 3.12, as shapely 2.1 calls it).
+    fn orient_polygons(&self, exterior_cw: bool) -> Result<Geom, String> {
+        let g = self.to_owned_geom();
+        if unsafe { GEOSOrientPolygons_r(h(), g.g, exterior_cw as c_int) } != 0 {
+            return Err(take_error("orient_polygons"));
+        }
+        Ok(g)
     }
     /// `line.project(point)` (not normalized). shapely's `GEOSProjectWrapped`
     /// guard: an empty point gives NaN (GEOS would crash), -1 is an error.
