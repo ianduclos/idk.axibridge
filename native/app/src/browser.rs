@@ -106,9 +106,9 @@ fn rows(modules: &Modules, query: &str, python: Option<&axibridge_document::door
     // A match by name hides the matches found only in a description.
     let by_name = all.iter().any(|module| named(module));
     let listed: Vec<&Module> = all.into_iter().filter(|module| query.is_empty() || named(module) || (!by_name && described(module))).collect();
-    // Benches: the generators with a bench in this app, and only those (a choice there always opens its bench). The
-    // web app's other benches have none here yet; they sit with the other generators and add a layer.
-    let bench = |module: &Module| crate::bench::Kind::of(&module.id).is_some();
+    // Benches: the generators that are benches (the web's bench category, and every instrument of this app's own);
+    // a choice there always opens its bench. Any other generator opens in the generic bench by Open in Bench.
+    let bench = |module: &Module| crate::bench::listed_as_bench(&module.id);
     let groups: [(&'static str, Box<dyn Fn(&Module) -> bool>); 3] = [
         ("Benches", Box::new(bench)),
         ("Procedural", Box::new(move |module: &Module| !bench(module) && !uses_image(module))),
@@ -161,7 +161,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let Browser { open, query, selection } = browser;
     let shown = Dialog::new("New Layer")
         .opened(Bind::bound(open))
-        .buttons([FooterButton::new("Add", DialogRole::Accept), FooterButton::new("Cancel", DialogRole::Cancel)])
+        .buttons([FooterButton::new("Add", DialogRole::Accept), FooterButton::new("Open in Bench", DialogRole::Other), FooterButton::new("Cancel", DialogRole::Cancel)])
         .show(ui, |ui, _| {
             let _ = TextField::search("Search generators", Bind::bound(&mut *query)).show(ui);
             // The list takes the height it needs and the dialog's body scrolls (a box of fixed height around the
@@ -188,7 +188,9 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     // An OK: the Add button (Cancel's index is 1), or Enter wherever the focus is in the dialog, which adds the
     // generator the list leads with.
     let accepted = (enter && *open) || shown.picked == Some(0) || (shown.picked.is_none() && matches!(shown.closed, Some(CloseReason::Enter | CloseReason::Activated)));
-    if accepted {
+    // Open in Bench: the generator the list leads with, in its bench (its own, else the generic one).
+    let benched = shown.picked == Some(1);
+    if accepted || benched {
         chosen = chosen.or_else(|| selection.lead.clone().filter(|lead| !lead.starts_with('#')));
     }
     if let Some(module) = chosen {
@@ -203,8 +205,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         }
         // A generator with a native bench always opens a new one (whatever is selected): the bench keeps a layer
         // when asked.
-        if let Some(kind) = crate::bench::Kind::of(&module) {
-            scene.open_new_bench(kind);
+        if benched || crate::bench::listed_as_bench(&module) {
+            scene.open_module_bench(&module);
             return;
         }
         scene.add_generator(&module);

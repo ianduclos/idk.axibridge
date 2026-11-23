@@ -259,6 +259,8 @@ def py_apply(s, op):
         return s.reparent_selection(op["targets"], op.get("parent_id"), op.get("before_id"))
     if name == "keep_gesture_study_group":
         return s.keep_gesture_study_group(op["params"])
+    if name == "keep_synthesis_group":
+        return s.keep_synthesis(op["params"], op.get("replace"))
     if name == "append_shape_op":
         return s.append_shape_op(op["id"], op["shape"])
     if name == "insert_gallery_asset":

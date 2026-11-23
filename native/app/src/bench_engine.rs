@@ -1,0 +1,121 @@
+//! The bench's one engine call: a generator's drawing for a preview, from the Rust engine when the
+//! module is ported (`axibridge_engine::registry`), else through the Python door (`door::generate`
+//! without `keep`). Every bench but Territory (which runs its own Rust meander engine) draws through
+//! [`generate`], so a generator moves from Python to Rust here, and only here, when its port lands:
+//! `catalog::source_ported` answers true and the door is no longer asked.
+//!
+//! The drawing comes back in the bed's millimetres, placed as a kept layer opens in landscape:
+//! a source with a placement frame (Gesture Studies, Synthesis, Hand Drift...) is fitted onto the
+//! bed, an image generator is centred, every other source keeps its own coordinates
+//! (`Session._placement_transform`, `ops.rs` `placement_transform`).
+
+use axibridge_document::catalog::{SourceInfo, source_ported};
+use egui::Color32;
+use serde_json::Value;
+use std::sync::Arc;
+
+pub type P2 = [f64; 2];
+
+/// The bed, landscape.
+pub const BED: (f64, f64) = (300.0, 218.0);
+/// The ink a stroke takes when the source names none.
+pub const INK: Color32 = Color32::from_rgb(0x10, 0x0F, 0x0F);
+
+/// A preview: strokes on the bed, each stroke's ink where the source says, and what else the source reports.
+#[derive(Clone)]
+pub struct Drawing {
+    pub strokes: Arc<Vec<Vec<P2>>>,
+    pub inks: Option<Arc<Vec<Color32>>>,
+    /// The source's preview report beside its drawing (Gesture Studies' devices, Synthesis' layers and relations).
+    pub extra: Option<Value>,
+    /// The process step's report for a time-axis generator (`turn`, `telemetry`, `metadata`), where Python has one.
+    pub process: Option<Value>,
+    /// How many layers the source's document has (a voices study has one per voice).
+    pub layers: usize,
+    /// The engine that drew it: "rust" or "python".
+    pub engine: &'static str,
+}
+
+/// Which engine draws `module` today.
+pub fn engine_of(module: &str) -> &'static str {
+    if source_ported(module) { "rust" } else { "python" }
+}
+
+/// The preview of `module` at `params` (the full params: defaults with the bench's values over them).
+pub fn generate(module: &str, params: &Value) -> Result<Drawing, String> {
+    if source_ported(module) {
+        let doc = axibridge_engine::registry::run_source(module, params)?;
+        let paths: Vec<&axibridge_engine::Path> = doc.layers.iter().flat_map(|l| l.paths.iter()).collect();
+        let inks = layer_inks(&doc);
+        let place = placement(module, params, doc.width, doc.height);
+        return Ok(finish(&paths, inks, place, None, None, doc.layers.len(), "rust"));
+    }
+    let options = axibridge_document::door::GenOptions { keep: false, ..Default::default() };
+    let g = axibridge_document::door::generate(module, params, &options)?;
+    let paths: Vec<&axibridge_engine::Path> = g.doc.layers.iter().flat_map(|l| l.paths.iter()).collect();
+    // The source's own runs of ink (Gesture Studies' styles), else each document layer's colour.
+    let mut runs: Vec<Color32> = Vec::new();
+    for run in g.styles.as_ref().and_then(Value::as_array).into_iter().flatten() {
+        let c = run.get("color").and_then(Value::as_str).and_then(|c| Color32::from_hex(c).ok()).unwrap_or(INK);
+        let n = run.get("paths").and_then(Value::as_u64).unwrap_or(0) as usize;
+        runs.extend(std::iter::repeat_n(c, n));
+    }
+    let inks = if runs.len() == paths.len() { Some(runs) } else { layer_inks(&g.doc) };
+    let place = placement(module, params, g.doc.width, g.doc.height);
+    let process = g.extra.as_ref().and_then(|e| e.get("process")).cloned();
+    Ok(finish(&paths, inks, place, g.extra, process, g.doc.layers.len(), "python"))
+}
+
+/// Each path's colour from its document layer, when the document has several layers of different colours.
+fn layer_inks(doc: &axibridge_engine::PathDocument) -> Option<Vec<Color32>> {
+    if doc.layers.len() < 2 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for l in &doc.layers {
+        let c = Color32::from_hex(&l.color).unwrap_or(INK);
+        out.extend(std::iter::repeat_n(c, l.paths.len()));
+    }
+    Some(out)
+}
+
+/// `(scale, dx, dy)`: where a kept layer of this source opens, in landscape.
+fn placement(module: &str, params: &Value, w: Option<f64>, h: Option<f64>) -> (f64, f64, f64) {
+    let info = SourceInfo::get(module);
+    let (Some(w), Some(h)) = (w, h) else { return (1.0, 0.0, 0.0) };
+    if w <= 0.0 || h <= 0.0 {
+        return (1.0, 0.0, 0.0);
+    }
+    if info.as_ref().is_some_and(|i| i.placement_frame()) {
+        let s = (BED.0 / w).min(BED.1 / h).min(1.0);
+        return (s, (BED.0 - s * w) / 2.0, (BED.1 - s * h) / 2.0);
+    }
+    let image = info.as_ref().is_some_and(|i| i.has_field("image"));
+    let sequence = params.get("image").and_then(Value::as_str).is_some_and(|n| n.contains('#'));
+    if image && !sequence {
+        return (1.0, (BED.0 - w) / 2.0, (BED.1 - h) / 2.0);
+    }
+    (1.0, 0.0, 0.0)
+}
+
+fn finish(paths: &[&axibridge_engine::Path], inks: Option<Vec<Color32>>, (s, dx, dy): (f64, f64, f64), extra: Option<Value>, process: Option<Value>, layers: usize, engine: &'static str) -> Drawing {
+    let keep: Vec<bool> = paths.iter().map(|p| p.points.len() > 1).collect();
+    let inks = inks.map(|c| Arc::new(c.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(c, _)| c).collect::<Vec<_>>()));
+    let strokes = paths.iter().filter(|p| p.points.len() > 1).map(|p| p.points.iter().map(|&(x, y)| [dx + s * x, dy + s * y]).collect()).collect();
+    Drawing { strokes: Arc::new(strokes), inks, extra, process, layers, engine }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ported_generator_draws_in_rust() {
+        let params = serde_json::json!({"sides": 5, "radius": 30, "star_ratio": 1.0, "rotation_deg": 0, "rings": 1, "ring_gap": 3, "filled": true});
+        let d = generate("polygon", &params).expect("polygon draws");
+        assert_eq!(d.engine, "rust");
+        assert_eq!(engine_of("polygon"), "rust");
+        assert_eq!(engine_of("homeostat"), "python");
+        assert!(!d.strokes.is_empty());
+    }
+}

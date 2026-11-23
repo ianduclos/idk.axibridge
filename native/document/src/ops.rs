@@ -30,6 +30,8 @@ use crate::model::{
 // Layers of generators only Python has, made through the door (DOCUMENT.md F3).
 #[path = "door_layer.rs"]
 mod door_layer;
+#[path = "door_synthesis.rs"]
+mod door_synthesis;
 pub use door_layer::made_with_python;
 
 // The Fill tool: a found face frozen as a styled pen layer (`add_fill_layer`).

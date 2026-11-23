@@ -175,7 +175,7 @@ fn launch() -> Result<(), String> {
     let result = launch_into(&mut io);
     if let Err(why) = &result {
         *io = None;
-        set_status(Status::Down(why.clone()), None, None);
+        set_status(down_or_off(why), None, None);
     }
     result
 }
@@ -294,11 +294,17 @@ fn call(command: &str, header: &Value, payload: &[u8], wait: Duration) -> Result
             *io = None;
             // An interrupt that lands while the worker is still starting (its hello) is a stopped request, not a
             // broken door: back to Off, so the next request simply starts Python again.
-            set_status(if why == INTERRUPTED { Status::Off } else { Status::Down(why.clone()) }, None, None);
+            set_status(down_or_off(&why), None, None);
             return Err(why);
         }
     }
     exchange(&mut io, command, header, payload)
+}
+
+/// The door after a start that failed: a start [`interrupt`] stopped (Cancel while Python was still starting) leaves
+/// it `Off`, so the next request starts it again; anything else is `Down` with the reason.
+fn down_or_off(why: &str) -> Status {
+    if why == INTERRUPTED { Status::Off } else { Status::Down(why.to_owned()) }
 }
 
 /// How long a request waits for a worker another thread is starting.
@@ -386,11 +392,27 @@ pub struct KeptGroup {
 
 /// `keep_group {params, view, assets}`: `Session.keep_gesture_study_group` through the worker.
 pub fn keep_group(params: &Value, view: &str, assets: Option<&serde_json::Map<String, Value>>) -> Result<KeptGroup, String> {
+    kept_group("keep_group", params, view, assets)
+}
+
+/// `keep_synthesis {params, view, assets}`: `Session.keep_synthesis` (a new group) through the worker.
+pub fn keep_synthesis(params: &Value, view: &str, assets: Option<&serde_json::Map<String, Value>>) -> Result<KeptGroup, String> {
+    kept_group("keep_synthesis", params, view, assets)
+}
+
+/// `synthesis {op, body}`: one of the Synthesis bench's score operations (`/api/synthesis/*`: `catalogue`, `start`,
+/// `compose`, `recompose`, `lock`, `unlock`, `hold`, `validate`), its answer as that route answers.
+pub fn synthesis(op: &str, body: &Value) -> Result<Value, String> {
+    let (head, _) = call("synthesis", &json!({"op": op, "body": body}), &[], START_WAIT)?;
+    Ok(head)
+}
+
+fn kept_group(command: &str, params: &Value, view: &str, assets: Option<&serde_json::Map<String, Value>>) -> Result<KeptGroup, String> {
     let mut header = json!({"params": params, "view": view});
     if let Some(a) = assets {
         header["assets"] = Value::Object(a.clone());
     }
-    let (head, rest) = call("keep_group", &header, &[], START_WAIT)?;
+    let (head, rest) = call(command, &header, &[], START_WAIT)?;
     let doc = axibridge_engine::io::read_doc(&mut Reader::new(&rest))?;
     let layers: Vec<Value> = head.get("layers").and_then(Value::as_array).cloned().unwrap_or_default();
     if layers.len() != doc.layers.len() {

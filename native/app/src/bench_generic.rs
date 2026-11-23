@@ -1,0 +1,286 @@
+//! The generic bench: any generator, from its JSON Schema. Its controls are the inspector's form for that module
+//! (`form::Form`), less the time axis; a seed, when the schema has an integer `seed`; locks on every number;
+//! Surprise; and, for a generator that declares a time axis (Homeostat, Venation, every `frame` generator), a
+//! transport under the drawing: Play, step back and on, a scrub over the axis, and the step's own report (Python's
+//! process telemetry) in the column. Keep keeps the drawing shown, at the step shown.
+//!
+//! The drawing goes through `bench_engine::generate`, which picks the Rust engine for a ported generator and the
+//! Python door for the rest. Behaviour reference: the web's generic bench (`static/js/process.js`,
+//! `openGenericBench`), not its layout.
+
+use crate::form::{Ctx, Form};
+use crate::server::{Catalog, Modules};
+use axibridge_document::catalog::SourceInfo;
+use craft::ui::patterns::form_dialogs::{Param, ParamKind};
+use craft::ui::runtime::env::Label;
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+
+/// The drawn sources: their layers are drawn by hand on the canvas, and a bench has nothing to try.
+pub const DRAWN: [&str; 4] = ["pen", "drawing", "shape", "brush"];
+
+/// Fields a Surprise leaves alone until unlocked: the frame of the drawing, not its character.
+const FRAME_FIELDS: [&str; 6] = ["width", "height", "x", "y", "margin", "frame"];
+
+/// A time axis: its key, bounds and whether it steps by whole numbers.
+#[derive(Clone, Debug)]
+pub struct Axis {
+    pub key: String,
+    pub lo: f64,
+    pub hi: f64,
+    pub integer: bool,
+}
+
+impl Axis {
+    /// One step of the transport: 1 for a whole-number axis, else a two-hundredth of its span (`process.js`).
+    pub fn step(&self) -> f64 {
+        if self.integer { 1.0 } else { (self.hi - self.lo) / 200.0 }
+    }
+}
+
+pub struct Generic {
+    pub module: String,
+    pub label: String,
+    schema: Value,
+    defaults: Map<String, Value>,
+    pub axis: Option<Axis>,
+    /// The rows, and the params they were built over (an edit is the rows' changes laid over these).
+    form: Option<Form>,
+    base: Map<String, Value>,
+    open: HashMap<String, bool>,
+    /// Playing the time axis: the next step is asked for once the last one has landed.
+    pub playing: bool,
+    /// The rows say nothing of the params they do not show (an instrument of its own shows them).
+    pub quiet: bool,
+    /// The numeric fields with bounds, in schema order: (key, label, lo, hi, integer).
+    numbers: Vec<(String, String, f64, f64, bool)>,
+}
+
+impl Generic {
+    /// The generic bench of `module`, on `params` (a kept layer's) or the module's defaults.
+    pub fn new(module: &str, modules: &Modules, params: Option<&Value>) -> (Generic, Value) {
+        let found = modules.sources.get(module);
+        let info = SourceInfo::get(module);
+        let schema = found.map(|m| m.schema.clone()).or_else(|| info.as_ref().and_then(|i| i.entry.get("schema").cloned())).unwrap_or(json!({}));
+        let defaults = found
+            .map(|m| m.defaults.clone())
+            .or_else(|| info.as_ref().and_then(|i| i.entry.get("defaults").and_then(Value::as_object).cloned()))
+            .unwrap_or_default();
+        let label = found.map(|m| m.label.clone()).or_else(|| info.as_ref().map(|i| i.label().to_owned())).unwrap_or_else(|| module.to_owned());
+        let props = schema.get("properties").and_then(Value::as_object).cloned().unwrap_or_default();
+        let axis = info.as_ref().and_then(|i| i.time_axis()).and_then(|key| {
+            let spec = props.get(key)?;
+            let bound = |a: &str, b: &str| spec.get(a).or_else(|| spec.get(b)).and_then(Value::as_f64);
+            let (lo, hi) = (bound("minimum", "exclusiveMinimum")?, bound("maximum", "exclusiveMaximum")?);
+            (hi > lo).then(|| Axis { key: key.to_owned(), lo, hi, integer: spec.get("type").and_then(Value::as_str) == Some("integer") })
+        });
+        let mut numbers = Vec::new();
+        for (key, spec) in &props {
+            if axis.as_ref().is_some_and(|a| a.key == *key) || spec.get("enum").is_some() {
+                continue;
+            }
+            let ty = spec.get("type").and_then(Value::as_str);
+            if !matches!(ty, Some("integer" | "number")) {
+                continue;
+            }
+            let bound = |a: &str, b: &str| spec.get(a).or_else(|| spec.get(b)).and_then(Value::as_f64);
+            if let (Some(lo), Some(hi)) = (bound("minimum", "exclusiveMinimum"), bound("maximum", "exclusiveMaximum")) {
+                let title = spec.get("title").and_then(Value::as_str).unwrap_or(key).to_owned();
+                numbers.push((key.clone(), title, lo, hi, ty == Some("integer")));
+            }
+        }
+        let mut values = defaults.clone();
+        if let Some(p) = params.and_then(Value::as_object) {
+            for (k, v) in p {
+                values.insert(k.clone(), v.clone());
+            }
+        }
+        // A new bench starts on a fresh seed, as a new layer does.
+        let g = Generic { module: module.to_owned(), label, schema, defaults, axis, form: None, base: Map::new(), open: HashMap::new(), playing: false, quiet: false, numbers };
+        (g, Value::Object(values))
+    }
+
+    /// The rows over `recipe` (the full params).
+    pub fn rebuild(&mut self, recipe: &Value, catalog: &Catalog) {
+        let mut schema = self.schema.clone();
+        if let (Some(axis), Some(props)) = (&self.axis, schema.get_mut("properties").and_then(Value::as_object_mut)) {
+            props.remove(&axis.key);
+        }
+        self.base = recipe.as_object().cloned().unwrap_or_default();
+        let mut form = Form::build(format!("Bench {}", self.module), &schema, &self.base, &Ctx { portrait: false, catalog });
+        form.stacked = true;
+        self.form = Some(form);
+    }
+
+    /// The rows: whether one changed this pass.
+    pub fn show_rows(&mut self, ui: &mut egui::Ui, seed: &mut u64) -> bool {
+        let Some(form) = self.form.as_mut() else { return false };
+        let out = form.show(ui, &mut self.open, "bench-group:", seed);
+        if let Some(note) = form.not_shown().filter(|_| !self.quiet) {
+            craft::ui::contract::Show::show(craft::ui::display::Text::new(note).shade(craft::ui::display::Shade::Faint), ui);
+        }
+        out.changed
+    }
+
+    /// The recipe the rows show: their changes laid over the current recipe (what another instrument or the transport
+    /// changed since the rows were built stays).
+    pub fn read(&self, recipe: &Value) -> Value {
+        let mut p = recipe.as_object().cloned().unwrap_or_else(|| self.base.clone());
+        if let Some(form) = &self.form {
+            for (k, v) in form.edits() {
+                if self.axis.as_ref().is_none_or(|a| a.key != k) {
+                    p.insert(k, v);
+                }
+            }
+        }
+        Value::Object(p)
+    }
+
+    /// The lock rows: the seed and every bounded number.
+    pub fn lock_rows(&self) -> Vec<(String, Param, bool)> {
+        let mut out = Vec::new();
+        if self.has_seed() {
+            out.push(("lock:seed".to_owned(), Param::new("lock:seed", Label::from("Seed"), ParamKind::bool(false)), false));
+        }
+        for (key, title, ..) in &self.numbers {
+            if key == "seed" {
+                continue;
+            }
+            let k = format!("lock:{key}");
+            out.push((k.clone(), Param::new(k, Label::from(title.clone()), ParamKind::bool(false)), FRAME_FIELDS.contains(&key.as_str())));
+        }
+        out
+    }
+
+    pub fn has_seed(&self) -> bool {
+        self.schema.get("properties").and_then(|p| p.get("seed")).and_then(|s| s.get("type")).and_then(Value::as_str) == Some("integer")
+    }
+
+    fn seed_top(&self) -> i64 {
+        self.schema.get("properties").and_then(|p| p.get("seed")).and_then(|s| s.get("maximum")).and_then(Value::as_i64).unwrap_or(99_999)
+    }
+
+    pub fn seed_of(recipe: &Value) -> Option<i64> {
+        recipe.get("seed").and_then(Value::as_i64)
+    }
+
+    pub fn step_seed(&self, recipe: &Value, by: i64) -> Value {
+        let mut r = recipe.clone();
+        let s = Self::seed_of(recipe).unwrap_or(0);
+        r["seed"] = json!((s + by).clamp(0, self.seed_top()));
+        r
+    }
+
+    /// Surprise: a new seed, and every unlocked bounded number moved by up to a quarter of its range from where it
+    /// is (a walk, not a jump to anywhere: a schema's bounds are its safe limits, not its good ranges). Choices,
+    /// switches, text and images stay as they are.
+    pub fn surprise(&self, recipe: &Value, locked: &dyn Fn(&str) -> bool, roll: &mut dyn FnMut() -> f64) -> Value {
+        let mut r = recipe.clone();
+        if self.has_seed() && !locked("seed") {
+            r["seed"] = json!((roll() * (self.seed_top() as f64 + 1.0)).floor() as i64);
+        }
+        for (key, _, lo, hi, integer) in &self.numbers {
+            if key == "seed" || locked(key) {
+                continue;
+            }
+            let cur = r.get(key).and_then(Value::as_f64).or_else(|| self.defaults.get(key).and_then(Value::as_f64)).unwrap_or(*lo);
+            let span = hi - lo;
+            let v = (cur + (roll() * 2.0 - 1.0) * 0.25 * span).clamp(*lo, *hi);
+            r[key.as_str()] = if *integer {
+                json!(v.round() as i64)
+            } else {
+                let places = if span < 2.0 { 1000.0 } else { 100.0 };
+                json!((v * places).round() / places)
+            };
+        }
+        r
+    }
+
+    /// Where the transport stands.
+    pub fn axis_value(&self, recipe: &Value) -> Option<f64> {
+        let a = self.axis.as_ref()?;
+        Some(recipe.get(&a.key).and_then(Value::as_f64).unwrap_or(a.lo).clamp(a.lo, a.hi))
+    }
+
+    /// The recipe with the axis at `v` (clamped; whole numbers stay whole).
+    pub fn with_axis(&self, recipe: &Value, v: f64) -> Value {
+        let Some(a) = &self.axis else { return recipe.clone() };
+        let mut r = recipe.clone();
+        let v = v.clamp(a.lo, a.hi);
+        r[a.key.as_str()] = if a.integer { json!(v.round() as i64) } else { json!(v) };
+        r
+    }
+
+    /// The step's report (Python's process telemetry), as lines for the column.
+    pub fn process_lines(process: &Value) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(t) = process.get("turn").and_then(Value::as_i64) {
+            out.push(format!("step {t}"));
+        }
+        for (k, v) in process.get("telemetry").and_then(Value::as_object).into_iter().flatten() {
+            if let Some(x) = v.as_f64() {
+                out.push(format!("{}: {}", k.replace('_', " "), crate::layer_form::short(x, 3)));
+            }
+        }
+        for (k, v) in process.as_object().into_iter().flatten() {
+            if matches!(k.as_str(), "turn" | "telemetry") {
+                continue;
+            }
+            let shown = match v {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                Value::Bool(b) => b.to_string(),
+                _ => continue,
+            };
+            out.push(format!("{}: {shown}", k.replace('_', " ")));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn modules() -> Modules {
+        let mut m = Modules::default();
+        for entry in &axibridge_document::catalog::catalog().sources {
+            let id = entry["id"].as_str().unwrap().to_owned();
+            let module: crate::server::Module = serde_json::from_value(entry.clone()).unwrap();
+            m.source_order.push(id.clone());
+            m.sources.insert(id, module);
+        }
+        m
+    }
+
+    #[test]
+    fn a_time_axis_comes_from_the_catalog() {
+        let (g, recipe) = Generic::new("homeostat", &modules(), None);
+        let a = g.axis.clone().expect("homeostat has steps");
+        assert_eq!(a.key, "steps");
+        assert!(a.integer && a.step() == 1.0);
+        assert_eq!(g.axis_value(&recipe), Some(300.0));
+        let r = g.with_axis(&recipe, 12.4);
+        assert_eq!(r["steps"], json!(12));
+        let (p, _) = Generic::new("polygon", &modules(), None);
+        assert!(p.axis.is_none());
+    }
+
+    #[test]
+    fn surprise_leaves_locks_and_frame_alone() {
+        let (g, recipe) = Generic::new("venation", &modules(), None);
+        let mut n = 0.37;
+        let mut roll = || {
+            n = (n * 7.13_f64).fract();
+            n
+        };
+        let locks: Vec<String> = g.lock_rows().into_iter().filter(|(_, _, on)| *on).map(|(k, ..)| k).collect();
+        assert!(locks.contains(&"lock:width".to_owned()));
+        let locked = |k: &str| k == "attractors" || locks.contains(&format!("lock:{k}"));
+        let r = g.surprise(&recipe, &locked, &mut roll);
+        assert_eq!(r["attractors"], recipe["attractors"]);
+        assert_eq!(r["width"], recipe["width"]);
+        assert_eq!(r["steps"], recipe["steps"]);
+        assert_ne!(r["seed"], recipe["seed"]);
+    }
+}

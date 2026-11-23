@@ -742,7 +742,10 @@ impl ShellApp for App {
                 Some(AppCmd::SaveToGallery) => scene.gallery.save_wanted = true,
                 Some(AppCmd::OpenBench) => {
                     let kind = fired.command.params.get("bench").and_then(Value::as_str).and_then(bench::Kind::of);
-                    scene.open_bench(kind);
+                    match fired.command.params.get("module").and_then(Value::as_str) {
+                        Some(module) => scene.open_module_bench(module),
+                        None => scene.open_bench(kind),
+                    }
                 }
                 Some(AppCmd::ToolSelect) => scene.set_tool(pen::Tool::Select),
                 Some(AppCmd::ToolPen) => scene.set_tool(pen::Tool::Pen),
