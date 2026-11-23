@@ -206,6 +206,16 @@ pub fn cov2(q: &[(f64, f64)]) -> [f64; 4] {
 /// eigenvectors as columns), through `dsyevd('V', 'L')` with the queried workspace, as numpy's
 /// `umath_linalg` calls it.
 pub fn eigh2(a: [f64; 4]) -> Result<([f64; 2], [f64; 4]), String> {
+    syevd2(a, b'V')
+}
+
+/// `np.linalg.eigvalsh(a)` of a symmetric 2 x 2: `dsyevd('N', 'L')` (numpy's `eigvalsh_lo`), whose
+/// values need not be `eigh`'s bits.
+pub fn eigvalsh2(a: [f64; 4]) -> Result<[f64; 2], String> {
+    Ok(syevd2(a, b'N')?.0)
+}
+
+fn syevd2(a: [f64; 4], jobz: u8) -> Result<([f64; 2], [f64; 4]), String> {
     #[cfg(target_os = "macos")]
     {
         // Fortran order: a is symmetric, so the copy is the same numbers in column order
@@ -213,7 +223,7 @@ pub fn eigh2(a: [f64; 4]) -> Result<([f64; 2], [f64; 4]), String> {
         let (n, lda) = (2i64, 2i64);
         let mut w = [0.0f64; 2];
         let (mut qw, mut qi, mut info) = (0.0f64, 0i64, 0i64);
-        let (jobz, uplo) = (b'V', b'L');
+        let uplo = b'L';
         // SAFETY: the first call only queries the workspace sizes
         unsafe {
             ffi::dsyevd(&jobz, &uplo, &n, fa.as_mut_ptr(), &lda, w.as_mut_ptr(), &mut qw, &-1, &mut qi, &-1, &mut info);

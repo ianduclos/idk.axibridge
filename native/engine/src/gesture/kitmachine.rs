@@ -823,6 +823,38 @@ pub fn annotate(ctx: &Ctx, sp: &Map<String, Value>, marks: Vec<Mark>) -> Result<
     Ok(out)
 }
 
+/// The `machine` voice: a learned hand's line re-spoken by one machine rule.
+pub fn machine(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
+    let grammar = v["grammar"].as_str().unwrap();
+    let hand = v["hand"].as_str().unwrap();
+    let seed = match v.get("source_part").and_then(Value::as_i64) {
+        Some(o) => ctx.sheet_seed + o,
+        None => ctx.seed,
+    };
+    let gctx = Ctx { frame: ctx.frame, sheet_seed: ctx.sheet_seed, box_: ctx.box_, seed, stage: ctx.stage.clone(),
+                     module: ctx.module.clone(), lib: ctx.lib };
+    let pts = super::kitmods::raw_drift(&gctx, &[hand], v["length"].as_f64().unwrap(), false)?.points;
+    let (mut lo, mut hi) = (pts[0], pts[0]);
+    for &(x, y) in &pts {
+        lo = (lo.0.min(x), lo.1.min(y));
+        hi = (hi.0.max(x), hi.1.max(y));
+    }
+    let diag = super::npmath::hypot(hi.0 - lo.0, hi.1 - lo.1);
+    let u = v["unit"].as_f64().unwrap() * diag * if grammar == "codebook" { 3.0 } else { 1.0 };
+    let mut rng = gctx.rng(&[Tag::Str("speak"), Tag::Str(grammar)]);
+    let q = speak(grammar, &pts, &mut rng, u, &opts_of(v), grammar != "lsys")?;
+    let gi = ["compass", "ruler", "stair", "koch", "lsys", "codebook"].iter().position(|g| *g == grammar).unwrap() + 1;
+    let n = q.len();
+    let mut ms = super::kit::fitted(vec![(q, None, None)], ctx.box_);
+    for m in &mut ms {
+        m.ch.insert("voice".into(), vec![0.0; n]);
+        m.ch.insert("machine".into(), vec![gi as f64; n]);
+        m.meta.voices = Some(Arc::new(vec![format!("machine:{grammar}")]));
+        m.meta.machines = vec![grammar.to_string()];
+    }
+    Ok(ms)
+}
+
 /// The `diagram` voice: the measurement of a drift line (optionally handed over to machines), drawn
 /// as a chart in the part's box (or an `aspect` box centred in it), optionally by a hand.
 pub fn diagram(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {

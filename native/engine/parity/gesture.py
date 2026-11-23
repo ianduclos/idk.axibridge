@@ -1002,7 +1002,7 @@ def machine_cases(quick: bool) -> list[tuple[str, dict]]:
 
 
 #: slice 6: the remaining arrangers and voices
-SLICE6_STUDIES = ("river_zoom", "limb_signs", "limb_signs_levitation", "found_ground")
+SLICE6_STUDIES = ("river_zoom", "limb_signs", "limb_signs_levitation", "found_ground", "listen")
 
 
 def slice6_cases(quick: bool) -> list[tuple[str, dict]]:
@@ -1084,6 +1084,37 @@ def slice6_cases(quick: bool) -> list[tuple[str, dict]]:
     add("fork: found_ground river angle 60 start 0.5", fork("found_ground", lambda r: r["parts"][1]["voice"].update(angle=60.0, start=0.5, span_w=1000)))
     add("raises: found_ground roles found,late", fg(roles="found,late"))
     add("raises: found_ground an unknown ink", fg(late_ink="teal"))
+    li = lambda **kw: fork("listen", lambda r: r["arranger"].update(**kw))
+    for rel in ("imitate,exaggerate,translate,refuse", "echo,calm,nest,bind", "imitate,translate,echo", "exaggerate,refuse,bind",
+                "imitate", "exaggerate", "translate", "refuse", "echo", "calm", "nest", "bind", "refuse,nest", "calm,echo", ""):
+        for seed in (15102, 7, 2024):
+            add(f"fork: listen relations {rel or 'none'} seed {seed}", fork("listen", lambda r: (r["arranger"].update(relations=rel), r.update(seed=seed))))
+    for kw in ({"mask_p": 1.0, "river_p": 1.0}, {"mask_p": 1.0, "river_p": 0.0, "pens": 2}, {"mask_p": 1.0, "pens": 1},
+               {"density": 0.2}, {"density": 0.8}, {"density": 0.8, "mask_p": 1.0}, {"pens": 3, "river_p": 1.0}, {"pens": 4},
+               {"relations": " imitate , refuse ,nope"}):
+        for seed in (15102, 3, 99, 123456):
+            add(f"fork: listen {kw} seed {seed}", fork("listen", lambda r: (r["arranger"].update(**kw), r.update(seed=seed))))
+    for frame in ((300.0, 218.0), (120.0, 300.0), (300.0, 80.0), (60.0, 60.0)):
+        for seed in (15102, 5):
+            add(f"fork: listen frame {frame} seed {seed}", fork("listen", lambda r: r.update(frame=list(frame), seed=seed)))
+    add("fork: listen three hands", fork("listen", lambda r: r.update(parts=r["parts"][:3])))
+    add("fork: listen no hands given (the pool)", fork("listen", lambda r: r.update(parts=[{"voice": {"id": "drift", "hands": ["matisse", "shikasta"]}}])))
+    add("listen voice 2", "listen", voice=2)
+    def single(voice, renderer=None):
+        return fork("listen", lambda r: r.update(arranger={"id": "single"}, parts=[{"voice": voice}],
+                                                 renderer=renderer or {"id": "wire", "pen": 0.3}))
+    for g in ("compass", "ruler", "stair", "koch", "lsys", "codebook"):
+        for hand, seed in (("matisse", 1), ("hokusai", 7), ("river_bend", 15002)):
+            st = single({"id": "machine", "grammar": g, "hand": hand, "length": 3.0})
+            st["recipe"]["seed"] = seed
+            add(f"fork: machine voice {g} {hand} seed {seed}", st)
+    for kw in ({}, {"hand": "meander69", "length": 5.0}, {"habit": "leaky", "route": "centre"}, {"K": 3, "recall": 0.0},
+               {"exhaust": 1, "press_hold": 5.0, "press_on": 0.1}, {"c_rate": 0.0, "keep": 0.5}, {"route": "centre", "pull": 0.0}):
+        for seed in (3966, 11):
+            st = single({"id": "accrue_walk", "hand": "river_belt", **kw})
+            st["recipe"]["seed"] = seed
+            add(f"fork: accrue_walk {kw} seed {seed}", st)
+    add("fork: machine voice source_part 3", single({"id": "machine", "grammar": "stair", "hand": "meander69", "source_part": 3, "unit": 0.08}))
     add("raises: river_zoom rank 3 (not frozen)", rz(rank=3))
     add("raises: river_zoom tile SB18 (not frozen)", rz(tile="SB18"))
     return out
@@ -1480,14 +1511,14 @@ def check_eigh(verbose: bool) -> bool:
         c = np.cov(q.T)
         w, V = np.linalg.eigh(c + 1e-12 * np.eye(2))
         buf += struct.pack("<Q", n) + np.ascontiguousarray(q, dtype="<f8").tobytes()
-        want.append(np.concatenate([c.ravel(), w, V.ravel()]))
+        want.append(np.concatenate([c.ravel(), w, V.ravel(), np.linalg.eigvalsh(c)]))
     path_in = common.SCRATCH / "gesture-eigh.in"
     path_out = common.SCRATCH / "gesture-eigh.out"
     path_in.write_bytes(bytes(buf))
     subprocess.run([str(BIN), "--eigh", str(path_in), str(path_out)], check=True)
-    got = np.frombuffer(path_out.read_bytes(), dtype="<f8").reshape(-1, 10)
+    got = np.frombuffer(path_out.read_bytes(), dtype="<f8").reshape(-1, 12)
     bad = sum(1 for g, w_ in zip(got, want) if g.tobytes() != w_.tobytes())
-    print(f"eigh: {len(want) - bad} of {len(want)} identical (np.cov via dsyrk, eigh via dsyevd)")
+    print(f"eigh: {len(want) - bad} of {len(want)} identical (np.cov via dsyrk, eigh via dsyevd, eigvalsh via dsyevd('N'))")
     return bad == 0
 
 
@@ -1619,6 +1650,102 @@ def check_fit(verbose: bool) -> bool:
     return bad == 0
 
 
+def check_listen_facilities(verbose: bool) -> bool:
+    """listen's new numpy / scipy pieces against the wheels: the default `np.argsort` (introsort) on
+    tie-heavy score grids the size of `empty_spot`'s, `distance_transform_edt` and `binary_dilation(iterations=2)`
+    on ink rasters."""
+    from scipy.ndimage import binary_dilation, distance_transform_edt
+    rnd = np.random.default_rng(15)
+    buf_a, want_a, buf_e, want_e = bytearray(), [], bytearray(), []
+    for i in range(120):
+        ny, nx = int(rnd.integers(20, 120)), int(rnd.integers(20, 160))
+        occ = np.zeros((ny, nx), bool)
+        for _ in range(int(rnd.integers(1, 6))):
+            t = np.linspace(0, 1, 400)
+            x = (rnd.uniform(0, nx) + np.cumsum(rnd.normal(0, 1.5, 400))).astype(int).clip(0, nx - 1)
+            y = (rnd.uniform(0, ny) + np.cumsum(rnd.normal(0, 1.5, 400))).astype(int).clip(0, ny - 1)
+            occ[y, x] = True
+        if i % 7 == 0:
+            occ[:] = False
+            occ[int(rnd.integers(ny)), int(rnd.integers(nx))] = True
+        d = distance_transform_edt(~occ) * 2.0
+        buf_e += struct.pack("<QQ", ny, nx) + (~occ).astype(np.uint8).tobytes()
+        want_e.append((distance_transform_edt(~occ), binary_dilation(~occ, iterations=2)))
+        yy, xx = np.mgrid[0:ny, 0:nx]
+        cx, cy = (xx + 0.5) * 2.0, (yy + 0.5) * 2.0
+        edge = np.minimum.reduce([cx, cy, nx * 2.0 - cx, ny * 2.0 - cy])
+        sc = np.minimum(d, edge - 6.0)
+        if i % 3 == 0:
+            sc = np.where(np.hypot(cx - nx, cy - ny) < 30.0, -1.0, sc)
+        for v in (sc.ravel(), np.round(rnd.normal(size=int(rnd.integers(2, 3000))), 1)):
+            buf_a += struct.pack("<Q", len(v)) + v.astype("<f8").tobytes()
+            want_a.append(np.argsort(v))
+    ok = True
+    for flag, buf in (("--argsort", buf_a), ("--edt", buf_e)):
+        path_in, path_out = common.SCRATCH / f"gesture{flag[1:]}.in", common.SCRATCH / f"gesture{flag[1:]}.out"
+        path_in.write_bytes(bytes(buf))
+        subprocess.run([str(BIN), flag, str(path_in), str(path_out)], check=True)
+        got = path_out.read_bytes()
+        bad, pos = 0, 0
+        if flag == "--argsort":
+            for w_ in want_a:
+                g = np.frombuffer(got[pos:pos + 8 * len(w_)], dtype="<u8")
+                pos += 8 * len(w_)
+                bad += int(not np.array_equal(g, w_))
+            print(f"argsort: {len(want_a) - bad} of {len(want_a)} identical (np.argsort, introsort on tie-heavy grids)")
+        else:
+            for dw, mw in want_e:
+                n = dw.size
+                g = np.frombuffer(got[pos:pos + 8 * n], dtype="<f8").reshape(dw.shape)
+                pos += 8 * n
+                m = np.frombuffer(got[pos:pos + n], dtype=np.uint8).reshape(dw.shape).astype(bool)
+                pos += n
+                bad += int(g.tobytes() != dw.tobytes() or not np.array_equal(m, mw))
+            print(f"edt: {len(want_e) - bad} of {len(want_e)} identical (distance_transform_edt, binary_dilation iterations 2)")
+        ok = ok and bad == 0
+    return ok
+
+
+def check_kdtree(verbose: bool) -> bool:
+    """scipy's cKDTree build permutation (`tree.indices`) and single-point `query_ball_point` order against
+    kdtree.rs, on clouds with ties, duplicates, constant columns and line-like samples."""
+    from scipy.spatial import cKDTree
+    rnd = np.random.default_rng(16)
+    buf, want = bytearray(), []
+    for t in range(600):
+        n = int(rnd.integers(1, 3000))
+        x = rnd.normal(size=(n, 2)) * 30
+        kind = t % 6
+        if kind == 1: x = np.round(x * 2) / 2
+        if kind == 2: x = np.vstack([x, x[: n // 3]])
+        if kind == 3: x = np.round(x / 10)
+        if kind == 4: x = np.round(x / 40) * (rnd.random(size=x.shape) < 0.3)
+        if kind == 5: x = np.cumsum(rnd.normal(size=(n, 2)) * 0.4, axis=0)
+        if t % 4 == 1: x[:, 1] = 0.0
+        if t % 7 == 2: x = x[:, ::-1].copy()
+        tr = cKDTree(x)
+        qs = np.c_[x[rnd.integers(len(x), size=20)] + rnd.normal(size=(20, 2)), rnd.uniform(0.5, 30, 20)]
+        hits = [tr.query_ball_point(q[:2], q[2]) for q in qs]
+        buf += struct.pack("<Q", len(x)) + np.ascontiguousarray(x, "<f8").tobytes() + struct.pack("<Q", len(qs)) + qs.astype("<f8").tobytes()
+        want.append((tr.indices.copy(), hits))
+    path_in, path_out = common.SCRATCH / "gesture-kdtree.in", common.SCRATCH / "gesture-kdtree.out"
+    path_in.write_bytes(bytes(buf))
+    subprocess.run([str(BIN), "--kdtree", str(path_in), str(path_out)], check=True)
+    got = path_out.read_bytes()
+    pos, bad_i, bad_q, nq = 0, 0, 0, 0
+    for idx, hits in want:
+        g = np.frombuffer(got[pos:pos + 8 * len(idx)], dtype="<u8"); pos += 8 * len(idx)
+        bad_i += int(not np.array_equal(g, idx))
+        for h in hits:
+            k = struct.unpack("<Q", got[pos:pos + 8])[0]; pos += 8
+            g = np.frombuffer(got[pos:pos + 8 * k], dtype="<u8").tolist(); pos += 8 * k
+            nq += 1
+            bad_q += int(g != list(h))
+    print(f"kdtree: {len(want) - bad_i} of {len(want)} build permutations identical; {nq - bad_q} of {nq} "
+          "query_ball_point results in the same order")
+    return bad_i == 0 and bad_q == 0
+
+
 def check_tanh(verbose: bool) -> bool:
     """numpy's own SIMD `np.tanh` against `npmath::np_tanh`, bit for bit (normal draws at several
     scales, uniforms to +-30, zeros, the 2^511 edge, infinities, NaN)."""
@@ -1658,6 +1785,10 @@ def main(argv) -> int:
         return 0 if check_det(verbose) else 1
     if "--fit" in argv:
         return 0 if check_fit(verbose) else 1
+    if "--kdtree" in argv:
+        return 0 if check_kdtree(verbose) else 1
+    if "--listenf" in argv:
+        return 0 if check_listen_facilities(verbose) else 1
     ok = check_rng(verbose) and check_linalg(verbose) and check_tanh(verbose) and check_eigh(verbose) and check_det(verbose)
     n_known = 0
     if "--rng" not in argv:

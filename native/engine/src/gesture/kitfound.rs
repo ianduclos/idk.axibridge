@@ -10,9 +10,8 @@
 //! - shapely: every GEOS call in the kit's order. `intersects_xy(g, ...)` is a prepared
 //!   intersects of a point; `intersects(segs, boundary)` is plain (only a prepared FIRST argument
 //!   is used). `get_coordinates` walks parts depth first.
-//! - `cKDTree.query_ball_point(p, r)` for one point returns its hits in tree order; here they are
-//!   visited in index order. `best_contact` keeps the first strict minimum, so the two agree unless
-//!   two candidates score exactly the same (none seen in parity).
+//! - `cKDTree.query_ball_point(p, r)` for one point returns its hits in tree order, reproduced
+//!   exactly (`kdtree::KdOrder`, the build's permutation).
 
 use serde_json::{Map, Value};
 
@@ -78,7 +77,7 @@ pub fn arclen(p: &[Pt]) -> Vec<f64> {
     s
 }
 
-fn total(p: &[Pt]) -> f64 {
+pub(crate) fn total(p: &[Pt]) -> f64 {
     *arclen(p).last().unwrap_or(&0.0)
 }
 
@@ -117,7 +116,7 @@ fn tan_k(step: f64) -> usize {
 }
 
 /// Cubic Bezier from a_end (heading ta) to b_start (heading tb), its inner points.
-fn bridge(a: Pt, ta: Pt, b: Pt, tb: Pt, step: f64) -> Vec<Pt> {
+pub(crate) fn bridge(a: Pt, ta: Pt, b: Pt, tb: Pt, step: f64) -> Vec<Pt> {
     let d = vnorm(b, a);
     if d < 1e-6 {
         return Vec::new();
@@ -138,7 +137,7 @@ fn bridge(a: Pt, ta: Pt, b: Pt, tb: Pt, step: f64) -> Vec<Pt> {
 }
 
 /// `join(pieces, ramp, step)`: (points, per-point tag).
-fn join(pieces: Vec<(Vec<Pt>, i64)>, ramp: f64, step: f64) -> (Vec<Pt>, Vec<f64>) {
+pub(crate) fn join(pieces: Vec<(Vec<Pt>, i64)>, ramp: f64, step: f64) -> (Vec<Pt>, Vec<f64>) {
     let pieces: Vec<(Vec<Pt>, i64)> = pieces.into_iter().filter(|(p, _)| p.len() >= 2).collect();
     if pieces.is_empty() {
         return (Vec::new(), Vec::new());
@@ -241,18 +240,20 @@ impl Ball {
 }
 
 /// `Ground`: found contours as one point set (resampled at step).
-struct Ground {
-    lines: Vec<Vec<Pt>>,
-    tan: Vec<Vec<Pt>>,
-    tag: i64,
-    pts: Vec<Pt>,
-    ids: Vec<(usize, usize)>,
+pub(crate) struct Ground {
+    pub lines: Vec<Vec<Pt>>,
+    pub tan: Vec<Vec<Pt>>,
+    pub tag: i64,
+    pub pts: Vec<Pt>,
+    pub ids: Vec<(usize, usize)>,
+    /// each point's position in cKDTree's `tree.indices` (its `query_ball_point` order)
+    rank: Vec<usize>,
     /// one ball grid per query radius in use
     balls: std::cell::RefCell<Vec<(f64, Ball)>>,
 }
 
 impl Ground {
-    fn new(lines: &[Vec<Pt>], step: f64, tag: i64) -> Ground {
+    pub fn new(lines: &[Vec<Pt>], step: f64, tag: i64) -> Ground {
         let lines: Vec<Vec<Pt>> = lines.iter().filter(|l| l.len() >= 2 && total(l) > 4.0 * step).map(|l| resample(l, step)).collect();
         let k = tan_k(step);
         let tan = lines.iter().map(|l| tangents(l, k)).collect();
@@ -264,10 +265,19 @@ impl Ground {
                 ids.push((j, i));
             }
         }
-        Ground { lines, tan, tag, pts, ids, balls: Default::default() }
+        let mut rank = vec![0usize; pts.len()];
+        for (k, &i) in super::kdtree::KdOrder::new(pts.clone()).idx.iter().enumerate() {
+            rank[i] = k;
+        }
+        Ground { lines, tan, tag, pts, ids, rank, balls: Default::default() }
     }
 
-    fn near(&self, p: Pt, r: f64) -> Vec<usize> {
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// `tree.query_ball_point(p, r)`: the hits in cKDTree's order.
+    pub fn near(&self, p: Pt, r: f64) -> Vec<usize> {
         if self.lines.is_empty() {
             return Vec::new();
         }
@@ -276,7 +286,9 @@ impl Ground {
             b.push((r, Ball::new(&self.pts, r)));
         }
         let ball = &b.iter().find(|(rr, _)| *rr == r).unwrap().1;
-        ball.within(p, &self.pts, r)
+        let mut hits = ball.within(p, &self.pts, r);
+        hits.sort_unstable_by_key(|&i| self.rank[i]);
+        hits
     }
 }
 
@@ -560,7 +572,7 @@ fn negotiate(m_in: &[Pt], grounds: &[&Ground], rng: &mut Rng, q: &Neg) -> (Vec<P
 // ---------------------------------------------------------------------------
 
 /// `cover_polygon(rng, c, w, h, shape, tilt, edge, angle)`, closed.
-fn cover_polygon(rng: &mut Rng, c: Pt, w: f64, h: f64, shape: &str, tilt: f64, edge: Option<i64>, angle: Option<f64>) -> Vec<Pt> {
+pub(crate) fn cover_polygon(rng: &mut Rng, c: Pt, w: f64, h: f64, shape: &str, tilt: f64, edge: Option<i64>, angle: Option<f64>) -> Vec<Pt> {
     let ang = match angle { Some(a) => a, None => rng.uniform(-tilt, tilt) };
     let poly: Vec<Pt> = if shape == "sheet" {
         let r = 0.12 * pyfloat::min(w, h);
@@ -644,12 +656,12 @@ fn all_coords(g: &impl GeomLike, out: &mut Vec<Pt>) {
 }
 
 /// `shapely.intersects_xy(g, x, y)` for each probe (g prepared).
-fn intersects_xy(g: &Geom, xy: &[Pt]) -> Result<Vec<bool>, String> {
+pub(crate) fn intersects_xy(g: &Geom, xy: &[Pt]) -> Result<Vec<bool>, String> {
     xy.iter().map(|&(x, y)| g.intersects(&Geom::point(x, y))).collect()
 }
 
 /// `boundary_runs(l, boundary, classify)`: (run, class) cut only where l meets boundary.
-fn boundary_runs(p: &[Pt], boundary: &Geom, classify: &dyn Fn(&[Pt]) -> Result<Vec<i64>, String>)
+pub(crate) fn boundary_runs(p: &[Pt], boundary: &Geom, classify: &dyn Fn(&[Pt]) -> Result<Vec<i64>, String>)
                  -> Result<Vec<(Vec<Pt>, i64)>, String> {
     let n = p.len();
     if n < 2 {
@@ -733,7 +745,7 @@ fn boundary_runs(p: &[Pt], boundary: &Geom, classify: &dyn Fn(&[Pt]) -> Result<V
 }
 
 /// The covers, as `split_by_covers` unions them.
-struct Covers {
+pub(crate) struct Covers {
     u: Geom,
     up: Geom,
     utp: Option<Geom>,
@@ -741,7 +753,7 @@ struct Covers {
 }
 
 impl Covers {
-    fn new(polys: &[Vec<Pt>], modes: &[&str]) -> Result<Covers, String> {
+    pub fn new(polys: &[Vec<Pt>], modes: &[&str]) -> Result<Covers, String> {
         let ps: Vec<Geom> = polys.iter().map(|p| Geom::polygon(p)).collect::<Result<_, _>>()?;
         let u = poly::unary_union(ps.iter())?;
         let tints: Vec<Geom> = polys.iter().zip(modes).filter(|(_, m)| **m == "tint").map(|(p, _)| Geom::polygon(p))
@@ -758,7 +770,7 @@ impl Covers {
     }
 
     /// `split_by_covers([l], ...)`: (piece, tinted).
-    fn split(&self, l: &[Pt], min_stub: f64) -> Result<Vec<(Vec<Pt>, bool)>, String> {
+    pub fn split(&self, l: &[Pt], min_stub: f64) -> Result<Vec<(Vec<Pt>, bool)>, String> {
         if l.len() < 2 {
             return Ok(Vec::new());
         }
@@ -795,7 +807,7 @@ impl Covers {
 }
 
 /// `clip_rect(lines, rect, min_stub)` for one line.
-fn clip_rect(l: &[Pt], rect: &[Pt], min_stub: f64) -> Result<Vec<Vec<Pt>>, String> {
+pub(crate) fn clip_rect(l: &[Pt], rect: &[Pt], min_stub: f64) -> Result<Vec<Vec<Pt>>, String> {
     let r = Geom::polygon(rect)?;
     let mut rp = r.clone();
     rp.prepare();
@@ -814,7 +826,7 @@ fn clip_rect(l: &[Pt], rect: &[Pt], min_stub: f64) -> Result<Vec<Vec<Pt>>, Strin
     Ok(out)
 }
 
-fn rect_polygon(cx: f64, cy: f64, w: f64, h: f64, ang: f64) -> Vec<Pt> {
+pub(crate) fn rect_polygon(cx: f64, cy: f64, w: f64, h: f64, ang: f64) -> Vec<Pt> {
     let q = [(-w / 2.0, -h / 2.0), (w / 2.0, -h / 2.0), (w / 2.0, h / 2.0), (-w / 2.0, h / 2.0), (-w / 2.0, -h / 2.0)];
     let q: Vec<Pt> = q.iter().map(|p| (p.0 + cx, p.1 + cy)).collect();
     kitrzoom::rotate(&q, (cx, cy), ang)

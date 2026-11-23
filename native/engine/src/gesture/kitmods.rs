@@ -203,6 +203,8 @@ pub fn voice(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
         "belt" => belt(ctx, v),
         "dance" => super::kitcorpus::dance(ctx, v),
         "diagram" => super::kitmachine::diagram(ctx, v),
+        "machine" => super::kitmachine::machine(ctx, v),
+        "accrue_walk" => super::kitaccrue::accrue_walk(ctx, v),
         "river_zoom" => super::kitrzoom::river_zoom(ctx, v),
         "revisit_glyph" => super::kitrevisit::revisit_glyph(ctx, v),
         "oehlen_found_river" => super::kitfound::oehlen_found_river(ctx, v),

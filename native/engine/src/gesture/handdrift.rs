@@ -66,7 +66,7 @@ impl Kind {
             c => return Err(format!("unknown token code {c}")),
         })
     }
-    fn is_seg(self) -> bool {
+    pub fn is_seg(self) -> bool {
         matches!(self, Kind::Line | Kind::Arc | Kind::Clothoid)
     }
     fn slot(self) -> usize {
@@ -104,12 +104,12 @@ pub fn tok_of(kind: Kind, par: &[f64]) -> Tok {
 }
 
 /// `stroke_length(toks)`: builtin `sum` of the segment lengths (CPython's compensated sum).
-fn stroke_length(toks: &[Tok]) -> f64 {
+pub fn stroke_length(toks: &[Tok]) -> f64 {
     pyfloat::sum(toks.iter().filter(|t| t.kind != Kind::Corner).map(|t| t.a))
 }
 
 /// `end_heading(toks, heading)`.
-fn end_heading(toks: &[Tok], heading: f64) -> f64 {
+pub fn end_heading(toks: &[Tok], heading: f64) -> f64 {
     let mut h = heading;
     for t in toks {
         h += if t.kind == Kind::Corner { t.a } else { 0.5 * (t.k0 + t.k1) * t.a };
@@ -431,7 +431,7 @@ impl Hybrid<'_> {
 }
 
 /// `_continuity(prev, tok, lock_prev)` -> (the new prev if it changed, tok).
-fn continuity(prev: &Tok, tok: Tok, lock_prev: bool) -> (Option<Tok>, Tok) {
+pub fn continuity(prev: &Tok, tok: Tok, lock_prev: bool) -> (Option<Tok>, Tok) {
     if matches!(prev.kind, Kind::Corner | Kind::Start) || tok.kind == Kind::Corner {
         return (None, tok);
     }
@@ -461,6 +461,11 @@ fn continuity(prev: &Tok, tok: Tok, lock_prev: bool) -> (Option<Tok>, Tok) {
 fn generate_tokens(g: &mut Hybrid, rng: &mut Rng, length: f64, context: Option<(Tok, Tok)>, p_follow: f64,
                    end_fit: f64) -> Vec<Tok> {
     generate_with(&mut |p2, p1, s, l, rng, rec, pf| g.draw(p2, p1, s, l, rng, rec, pf), rng, length, context, p_follow, end_fit)
+}
+
+/// `generate_tokens(g, rng, length=, p_follow=, end_fit=)` on one plain `Grammar` (no context).
+pub fn generate_tokens_fit(g: &Grammar, rng: &mut Rng, length: f64, p_follow: f64, end_fit: f64) -> Vec<Tok> {
+    generate_with(&mut |p2, p1, s, l, rng, rec, pf| g.draw(p2, p1, s, l, rng, rec, pf), rng, length, None, p_follow, end_fit)
 }
 
 /// `generate_tokens(g, rng, length=)` on one plain `Grammar` (restyle's call: no context, p_follow 0).

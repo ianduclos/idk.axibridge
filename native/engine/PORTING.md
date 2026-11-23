@@ -842,6 +842,10 @@ numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in
     rule 50 is the `->j` form). shapely's binary predicates use only a prepared FIRST argument, so
     `intersects(segs, prepared_boundary)` is the plain predicate; `intersects_xy(g, x, y)` is a
     prepared intersects of a point (`kitfound::intersects_xy`).
+54. **`distance_transform_edt(m)` is exact**: scipy returns `sqrt(dy^2 + dx^2)` of the nearest zero's
+    integer offset, so any exact EDT gives its bits (`scipy::distance_transform_edt`, 120 of 120,
+    `parity/gesture.py --listenf`); `binary_dilation(m, iterations=k)` is the 3 x 3 cross k times.
+    `np.searchsorted` can return `len(a)`: a Python slice past the end clips, a Rust one panics.
 
 **Fast mode only** (`Exactness::Fast`):
 

@@ -40,7 +40,7 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
    `eigh` decides whether a part is turned 180°. The first measurement for each new facility
    is its bits against numpy's, before any module uses it.
 
-## Where things stand (read this first; updated 2026-11-23 after slice 5 part 3b)
+## Where things stand (read this first; updated 2026-11-23 after slice 6 part 2b, listen)
 
 | slice | state | check |
 |---|---|---|
@@ -55,7 +55,9 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 | 5, part 3b. `grammar.restyle` + the clothoid fitting (`clothoid.rs`), so `drawn_by` on `measure_pair`, `measure_next` and `annotate` (ledger_straight); the `grid` arranger and the `diagram` voice (shape_atlas); scipy's `erfc`, numpy's `einsum` column sums, `A.T @ A` / `A.T @ y`, n x n `solve` | **done**, bit-identical (fits 1,002 of 1,002; studies in `--machine`) | `parity/gesture.py --machine`, `--fit` |
 | 6, part 1. river_zoom (`voices_rzoom`: every schedule, free / steer, linear / step headings, the window mode; the `river_stems` library kind; a study's first `modes` choice), limb_signs and limb_signs_levitation (`revisit_glyph`, `revisit_nib`, a voices study with its own `inks`) | **done**, bit-identical (168 cases) | `parity/gesture.py --slice6` |
 | 6, part 2a. found_ground (`oehlen_found` arranger: found parts pasted and cut, `negotiate` with grow / ride / ride_gap, explicit and searched covers, cut / tint / text words, late borrowing; the `oehlen_found_river` voice, the `oehlen_found_ink` renderer, the Flexoki 400 accents) | **done**, bit-identical (90 cases) | `parity/gesture.py --slice6` |
-| 6, part 2b. listen, arch, the sampler; river_zoom's relay mode (`hdist_zoom`, `lcorp_ink`) | **next**; see "Slice 6: what to do" | |
+| 6, part 2b. listen (`listen` arranger: speakers, the four spliced relations, echo / calm / nest / bind, the void, weave / yield); scipy's `distance_transform_edt`, `binary_dilation(iterations=)` | **done**, bit-identical (117 cases) | `parity/gesture.py --slice6 --only listen`, `--listenf` |
+| 6, part 2c. arch | **in progress**: foundation done (cKDTree order, eigvalsh, machine and accrue_walk voices); see "Slice 6, part 2c" | `--kdtree`, `--eigh` |
+| 6, part 2d. the sampler; river_zoom's relay mode (`hdist_zoom`, `lcorp_ink`) | not started | |
 | 7 to 10 | not started | see (e) |
 
 **How a fresh agent picks this up:**
@@ -1318,6 +1320,83 @@ Python 28 s, Rust 4.5 s over the found_ground cases (median 7x).
    did in 93 cases. If one ever does, the stream parts at that ride.
 3. shapely's binary predicates use a prepared FIRST argument only: `intersects(segs, boundary)` with the
    boundary prepared is a plain intersects. `intersects_xy(g, x, y)` is a prepared intersects of a point.
+
+## Slice 6, part 2b: listen (done 2026-11-23)
+
+**listen** ("Lines that listen") draws bit-identical in Rust with every control: its grid (4 seeds, every
+control at its bounds and middle, 8 random settings), each of the study's five `relations` choices and
+every relation alone or in pairs at 3 seeds, the void and the river forced on and off, pens 1 to 4
+(1 = mono, no mode draw), density 0.2 and 0.8, four other frames (landscape, tall, strip, small), three
+hands, a part list with no hand (the pool fallback), and a voice alone. Every relation kind, all three
+translate styles (ruled / meander / hand), the void cutting and being crossed, weave and yield all fire
+in these cases (counted from Python's score).
+
+### What was built
+
+- `kitlisten.rs` (new, about 1,000 lines): the `Composer` (palette, modes, flow, bold), `hand_line` /
+  `river_line` (internal parts 400 + k / 460 + k, voice specs validated as `_module_spec` does), the
+  speaker and river acts, `pick_gesture` with the crowd test, `_borrow` (imitate, `amplify`, `ruled`,
+  `meander`, `in_hand`), `listener` (splice, rotate, both sides, `fit_tails`, `_coverage_cost`),
+  `refuser` with `detour` (buffer union halo, ring walks), `echo` / `echo_spot`, `calm` (`push`,
+  `similar_to`), `nest` (EDT candidates, ray hits), `bind` (Hermite), `place_mask`, `apply_mask`,
+  `overlaps` (GEOS intersections, project, weave / yield gaps), `_gapped`, the arranger.
+- `scipy.rs`: `distance_transform_edt` (exact Felzenszwalb-Huttenlocher on integers) and
+  `binary_dilation_cross` (default structure, iterations).
+- `kitfound.rs`: `cover_polygon` shared. `kit.rs`: the arranger registered.
+- `parity/gesture.py`: `listen` in `SLICE6_STUDIES` with its forks; `--listenf` (the facility check).
+
+The score (`_score.Score`), `empty_spot` and `s_offset` never reach an ink and draw nothing from the
+stream, so they are not built.
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py --listenf` | `np.argsort` 240 of 240 (tie-heavy score grids; `empty_spot` turned out unreached), `distance_transform_edt` + `binary_dilation(iterations=2)` 120 of 120 |
+| 2 | `parity/gesture.py --slice6 --only listen` | **117 identical bit for bit, 0 FAIL, of 117 cases**; Python 65.8 s, Rust 8.3 s (median 8x) |
+| 3 | `cargo test --release --lib` | 82 passed, 0 failed, 1 ignored |
+| 4 | `parity.py` | `ALL BIT-IDENTICAL`, exit 0 |
+
+### Traps found
+
+1. `distance_transform_edt` returns `sqrt(dy^2 + dx^2)` of integer offsets, so any exact EDT gives its
+   bits; the indices (and their tie order) are never used here.
+2. `np.searchsorted(sa, s1)` can return `len(out)`, and the Python slice `out[i0:i1 + 1]` clips (a refuse
+   piece of one point, later dropped). The first Rust slice panicked there (exit 101, now fixed); it was
+   this port's own bug, not the earlier unexplained exit 101.
+3. `{"imitate": _u(..), "exaggerate": _u(..)}.get(kind, _u(..))` draws all three gaps, whatever the kind.
+4. `shapely.contains_xy` is a prepared point test: any exact test gives its answer.
+
+## Slice 6, part 2c: arch, in progress (foundation done 2026-11-23)
+
+arch is ccolour's whole composer (`decide`, `pen_plan`, the `found_play` core with `rules` and
+`contagion`, the colour events) plus its four revived roles. Traced over 16 settings: about 2,000
+executed Python lines new to the port (arrangers_arch 498, ccolour 444, contagion 328, rules 279,
+found_play 259, voices_accrue 150, voices_machine's voice, voices_passage 9, renderers_arch 21). Its
+found matter is only river and machine lines (every chart is converted), so contagion's plate / chart
+branches are unreached. Python itself raises for some settings (`unknown voice 'mutual'` /
+`'river_loops'`: the counterweight's kinds that only the Synthesis kit registers); Rust must raise there.
+
+Done and checked so far (each bit-identical):
+
+| piece | file | check |
+|---|---|---|
+| cKDTree's build permutation (libc++ `nth_element`, plain `<`, scipy's `< split` partition, the `nextafter` nudge, sliding midpoint) and single-point `query_ball_point` order (= `tree.indices` filtered: the traversal is in order) | `kdtree.rs` | `--kdtree`: 600 of 600 permutations, 12,000 of 12,000 queries |
+| `Ground.near` now in cKDTree's order (was index order) | `kitfound.rs` | found_ground 90 of 90 again |
+| `np.linalg.eigvalsh` = `dsyevd('N', 'L')` | `accel::eigvalsh2` | `--eigh` (now 12 values per case) 1,500 of 1,500 |
+| the `machine` voice | `kitmachine::machine` | 19 forks (every grammar x 3 hands, `source_part`) |
+| the `accrue_walk` voice and `free_opening` (its walk at the 3966 recipe) | `kitaccrue.rs` | 14 forks (habits, routes, recall off, exhaust, c_rate 0) |
+
+Measured, not yet used: `Generator.multivariate_normal(mean, cov)` (contagion's river bends) is
+`z @ (u * sqrt(s)).T + mean` with `u, s = svd(cov)` (numpy's full `dgesdd`), z two standard normals, the
+product plain (20,000 of 20,000; both fused forms miss).
+
+Next, in order: `found_play` with `rules` (entry, exit motif / become, R1 weight, R5 cover, `_emit`) and
+`contagion_walk` (river grammar with its calibration, `gen_meander`, `hand_gen`, the carrier and
+infections); then ccolour (`decide`, `pen_plan`, `act_core`, `act_counter`, `colour` with
+`nearest_other` in tree order, `_settle`, `_split`); then arch itself (`plan_arch`, `steer` / `tokens`,
+the danced traverse under `timing`, the swell intruder with its duet via `answer_mark`, the passer,
+`figures` / the flicker) and the `arch_ink` renderer.
 
 ## Slice 6: what to do
 

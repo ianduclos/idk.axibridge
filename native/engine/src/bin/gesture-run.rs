@@ -113,9 +113,73 @@ fn main() {
             pos += 16 * n;
             let c = gesture::accel::cov2(&q);
             let (w, v) = gesture::accel::eigh2([c[0] + 1e-12, c[1], c[2], c[3] + 1e-12]).unwrap();
-            for x in c.iter().chain(&w).chain(&v) {
+            let wn = gesture::accel::eigvalsh2(c).unwrap();
+            for x in c.iter().chain(&w).chain(&v).chain(&wn) {
                 out.write_all(&x.to_le_bytes()).unwrap();
             }
+        }
+        return;
+    }
+    if args.len() >= 4 && (args[1] == "--argsort" || args[1] == "--edt") {
+        // --argsort: per array u64 n + n f64 -> n u64 (np.argsort, quicksort)
+        // --edt: per mask u64 h, u64 w, h*w u8 -> h*w f64 (distance_transform_edt), then the
+        //        cross dilation (iterations 2) as h*w u8
+        let b = std::fs::read(&args[2]).expect("in");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        let u = |pos: usize| u64::from_le_bytes(b[pos..pos + 8].try_into().unwrap()) as usize;
+        let mut pos = 0;
+        while pos < b.len() {
+            if args[1] == "--argsort" {
+                let n = u(pos);
+                pos += 8;
+                let v: Vec<f64> = (0..n).map(|i| f64::from_le_bytes(b[pos + 8 * i..pos + 8 * i + 8].try_into().unwrap())).collect();
+                pos += 8 * n;
+                for i in gesture::kitpros::argsort_quick(&v) {
+                    out.write_all(&(i as u64).to_le_bytes()).unwrap();
+                }
+            } else {
+                let (h, w) = (u(pos), u(pos + 8));
+                pos += 16;
+                let m: Vec<bool> = b[pos..pos + h * w].iter().map(|&c| c != 0).collect();
+                pos += h * w;
+                for d in gesture::scipy::distance_transform_edt(&m, h, w) {
+                    out.write_all(&d.to_le_bytes()).unwrap();
+                }
+                for c in gesture::scipy::binary_dilation_cross(&m, h, w, 2) {
+                    out.write_all(&[c as u8]).unwrap();
+                }
+            }
+        }
+        return;
+    }
+    if args.len() >= 4 && args[1] == "--kdtree" {
+        // per cloud: u64 n, n x 2 f64, u64 q, q x (x, y, r) f64 -> n u64 (tree.indices), then per query
+        // u64 count + the hits (query_ball_point order)
+        let b = std::fs::read(&args[2]).expect("in");
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3]).expect("out"));
+        let f = |pos: usize| f64::from_le_bytes(b[pos..pos + 8].try_into().unwrap());
+        let u = |pos: usize| u64::from_le_bytes(b[pos..pos + 8].try_into().unwrap()) as usize;
+        let mut pos = 0;
+        while pos < b.len() {
+            let n = u(pos);
+            pos += 8;
+            let pts: Vec<(f64, f64)> = (0..n).map(|i| (f(pos + 16 * i), f(pos + 16 * i + 8))).collect();
+            pos += 16 * n;
+            let t = gesture::kdtree::KdOrder::new(pts);
+            for &i in &t.idx {
+                out.write_all(&(i as u64).to_le_bytes()).unwrap();
+            }
+            let q = u(pos);
+            pos += 8;
+            for k in 0..q {
+                let (x, y, r) = (f(pos + 24 * k), f(pos + 24 * k + 8), f(pos + 24 * k + 16));
+                let hits = t.ball((x, y), r);
+                out.write_all(&(hits.len() as u64).to_le_bytes()).unwrap();
+                for h in hits {
+                    out.write_all(&(h as u64).to_le_bytes()).unwrap();
+                }
+            }
+            pos += 24 * q;
         }
         return;
     }
