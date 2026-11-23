@@ -23,9 +23,11 @@ mod edits;
 mod engine;
 mod file;
 mod form;
+mod gallery;
 mod inspector;
 mod layer_form;
 mod layers;
+mod library;
 mod lines;
 mod local;
 mod ops;
@@ -119,6 +121,15 @@ pub enum AppCmd {
     /// Document mode: the Pens dialog (`pens.rs`): the machine pen library, shared with the web app.
     #[command(label = "Pens…")]
     Pens,
+    /// Document mode: the generator and effect browsers with presets, stars, ratings and tags (`library.rs`).
+    #[command(label = "Module Library…", default = "Cmd+L")]
+    ModuleLibrary,
+    /// Document mode: the line-asset gallery (`gallery.rs`): browse, preview on the canvas, add as a layer.
+    #[command(label = "Gallery…")]
+    Gallery,
+    /// Document mode: the selected layer's drawing (or the open bench's) kept in the gallery.
+    #[command(label = "Save to Gallery…")]
+    SaveToGallery,
     /// Opens a bench: the selected layer's when it was kept from one, else the one named by the `bench`
     /// parameter (`territory`, `gesture_studies`), else Territory.
     #[command(label = "Open in Bench", default = "Cmd+B")]
@@ -245,6 +256,10 @@ struct Scene {
     library: pens::Library,
     /// Pens a stored change used that the library lacks, to store in it at the next pass (`pens_tick`).
     pens_to_store: Vec<Value>,
+    /// The module library (`CONFIG_DIR/module-library/`) and its dialog (`library.rs`).
+    modlib: library::LibraryUi,
+    /// The line-asset gallery (`CONFIG_DIR/gallery/`) and its dialogs (`gallery.rs`).
+    gallery: gallery::GalleryUi,
 }
 
 impl Scene {
@@ -602,6 +617,9 @@ impl ShellApp for App {
         commands = commands.state(AppCmd::Ungroup, on(group)).state(AppCmd::NewLayer, on(matches!(self.phase, Phase::Ready(_))));
         let document = matches!(&self.phase, Phase::Ready(state) if state.scene.is_document());
         commands = commands.state(AppCmd::Plot, on(document)).state(AppCmd::Pens, on(document));
+        for command in [AppCmd::ModuleLibrary, AppCmd::Gallery, AppCmd::SaveToGallery] {
+            commands = commands.state(command, on(document));
+        }
         let (tool, repeat, subtract) = match &self.phase {
             Phase::Ready(state) => (state.scene.tool, state.scene.repeat, state.scene.subtract),
             _ => (pen::Tool::Select, false, false),
@@ -644,6 +662,9 @@ impl ShellApp for App {
                 Some(AppCmd::OpenOther) => scene.ask_open_other(),
                 Some(AppCmd::Plot) => scene.plot_wanted = true,
                 Some(AppCmd::Pens) => scene.library.wanted = true,
+                Some(AppCmd::ModuleLibrary) => scene.modlib.wanted = Some(axibridge_document::library::SOURCE),
+                Some(AppCmd::Gallery) => scene.gallery.wanted = true,
+                Some(AppCmd::SaveToGallery) => scene.gallery.save_wanted = true,
                 Some(AppCmd::OpenBench) => {
                     let kind = fired.command.params.get("bench").and_then(Value::as_str).and_then(bench::Kind::of);
                     scene.open_bench(kind);
@@ -810,6 +831,9 @@ impl ShellApp for App {
                 file::show(ui, &mut state.scene);
                 plotting::show(ui, &mut state.scene);
                 pens::show(ui, &mut state.scene);
+                library::show(ui, &mut state.scene);
+                gallery::show(ui, &mut state.scene);
+                gallery::show_save(ui, &mut state.scene);
                 state.scene.sync_when_idle(ui.ctx());
                 state.scene.store_when_released(ui.ctx());
                 // An Open panel needs no parent window; it shows free-standing on macOS.
@@ -881,6 +905,7 @@ impl ShellApp for App {
                     plot: scene.plot_dialog.as_ref().map(plotting::PlotDialog::report),
                     workbench: scene.bench_ws.as_ref().map(|b| b.report()),
                     pens: scene.library.report(),
+                    library: json!({ "modules": scene.modlib.report(), "gallery": scene.gallery.report() }),
                 });
             }
             control.pass_ended(ui.ctx());
@@ -956,6 +981,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
     };
     let edit = [EditCommands::Undo, EditCommands::Redo].map(|command| item(command.into()));
     let layer = [AppCmd::NewLayer, AppCmd::Duplicate, AppCmd::DeleteLayer, AppCmd::Rename, AppCmd::OpenBench].map(|command| item(command.into()));
+    let library = [AppCmd::ModuleLibrary, AppCmd::Gallery, AppCmd::SaveToGallery].map(|command| item(command.into()));
     let group = [AppCmd::Group, AppCmd::Ungroup].map(|command| item(command.into()));
     let tools = [AppCmd::ToolSelect, AppCmd::ToolPen, AppCmd::ToolDraw, AppCmd::ToolRect, AppCmd::ToolEllipse, AppCmd::ToolLine, AppCmd::ToolKnife, AppCmd::ToolClosePath]
         .map(|command| item(command.into()));
@@ -985,7 +1011,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
         )
         .role(MenuRole::File),
         Menu::new("Edit", edit.into_iter().chain([Node::Separator]).chain(clip).chain([item(EditCommands::Delete.into())]).collect()).role(MenuRole::Edit),
-        Menu::new("Layer", layer.into_iter().chain([Node::Separator]).chain(group).collect()),
+        Menu::new("Layer", layer.into_iter().chain([Node::Separator]).chain(group).chain([Node::Separator]).chain(library).collect()),
         Menu::new("Tools", tools.into_iter().chain([Node::Separator, item(AppCmd::ToolRepeat.into()), item(AppCmd::ToolSubtract.into())]).collect()),
         Menu::new("View", zoom.into_iter().chain([Node::Separator]).chain(turn).chain([Node::Separator, item(AppCmd::RefreshDrawing.into())]).collect()).role(MenuRole::View),
         Menu::new("Window", Vec::new()).role(MenuRole::Window),
@@ -1202,6 +1228,8 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             plot_wanted: false,
             library: pens::Library::new(local::config_dir().join("pens.json")),
             pens_to_store: Vec::new(),
+            modlib: library::LibraryUi::new(&local::config_dir()),
+            gallery: gallery::GalleryUi::new(&local::config_dir()),
         },
     }
 }

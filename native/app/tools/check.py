@@ -1927,16 +1927,18 @@ def step_document_save_reopen(run):
     run.settled(lambda s: s["status"].startswith("saved") and not s["dirty"], "Save after Restore")
     check(not os.path.exists(recovery), "Save left the recovery point")
     # Unkept work at a SIGTERM: the signal handler writes the point; Discard drops it.
+    if os.path.exists(recovery):
+        os.utime(recovery, (0, 0))
     run.click(*eye_of(row_of(run.inspect(), "Layers", POLYGON)))
     wait("visible false again", lambda: run.engine.layer(target)["visible"] is False)
     run.settled(lambda s: s["dirty"] is True, "unkept before the SIGTERM")
     saved_mtime = os.path.getmtime(os.path.join(package, "document.json"))
-    if os.path.exists(recovery):
-        os.utime(recovery, (0, 0))
     run.app.send_signal(signal.SIGTERM)
     code = run.app.wait(20)
     check(code == 128 + signal.SIGTERM, f"exit {code} after SIGTERM, not {128 + signal.SIGTERM}")
-    check(os.path.isfile(recovery) and os.path.getmtime(recovery) > 0, "SIGTERM wrote no recovery point")
+    # A point of this unkept work: the signal handler's, or the 2 s timer's when it came first (then the handler has
+    # nothing newer to write; zeroing the time after the edit raced that timer).
+    check(os.path.isfile(recovery) and os.path.getmtime(recovery) > 0, "no recovery point of the unkept work after the SIGTERM")
     check(os.path.getmtime(os.path.join(package, "document.json")) == saved_mtime, "the recovery point touched document.json")
     run.start(open_name="check-doc")
     state = offer_dialog(run)
@@ -3173,6 +3175,131 @@ def step_pens(run):
             "library, kept by the document; saved, reopened without it, drawn and named")
 
 
+def lib_state(run):
+    return run.inspect()["library"]
+
+
+def lib_file(run):
+    path = os.path.join(run.config, "module-library", "library.json")
+    if not os.path.exists(path):
+        return {"presets": [], "preferences": []}
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def lib_pref(run, kind, module):
+    return next((p for p in lib_file(run)["preferences"] if p["kind"] == kind and p["module"] == module), {})
+
+
+def step_library(run):
+    """Layer > Module Library… and the gallery, against the machine stores the check's Python engine shares: a star
+    set by the engine shows in the dialog; a star, a preset saved from the selected polygon, a rating and tags made in
+    the dialog are what the engine's /api/module-library lists; the polygon changed, the preset applied back as one
+    undo step and counted as a use; the polygon saved to the gallery, listed by the engine's /api/gallery; an asset
+    the engine saved shows in the native gallery; previewed on the canvas (a picture), added as a layer (one undo
+    step, a baked copy centred on the guide), undone; the identifier pictures drawn by Python."""
+    python = run.python
+    polygon = run.ids[POLYGON]
+    # A star from the web app's side, before the dialog opens.
+    python.request("PUT", "/api/module-library/preferences/source/lissajous", {"starred": True})
+    select_layer(run, POLYGON)
+    run.call("app.command", {"id": "axibridge.module_library"})
+    # The dialog opens on the selected layer's generator.
+    state = run.settled(lambda s: s["library"]["modules"]["open"] and s["library"]["modules"]["selected"] == "polygon" and dialog_texts(s, "Star"), "the Module Library on Polygon")
+    lissajous = run.call("library.list")["preferences"]
+    check(any(p["module"] == "lissajous" and p["starred"] for p in lissajous), "the engine's star on Lissajous is not in the library")
+    run.click(*centre(dialog_texts(state, "Star")[0]))
+    run.settled(lambda s: lib_pref(run, "source", "polygon").get("starred") is True, "the star in library.json")
+    web = python.get("/api/module-library")
+    check(any(p["module"] == "polygon" and p["starred"] for p in web["preferences"]), "the engine does not list the native star")
+    check(any(p["module"] == "lissajous" and p["starred"] for p in web["preferences"]), "the native star dropped the engine's")
+    # A preset from the selected polygon (radius 30, six sides).
+    state = run.inspect()
+    run.click(*centre(dialog_texts(state, "Save as preset…")[0]))
+    state = run.settled(lambda s: dialog_texts(s, "Save preset"), "the preset name field")
+    field = dialog_texts(state, "Polygon / star preset")
+    check(field, "no suggested preset name")
+    type_into(run, field[0], "Check hexagon")
+    state = run.settled(lambda s: dialog_texts(s, "Save preset") or len(lib_file(run)["presets"]) == 1, "the name typed")
+    if dialog_texts(state, "Save preset"):
+        run.click(*centre(dialog_texts(state, "Save preset")[0]))
+    run.settled(lambda s: len(lib_file(run)["presets"]) == 1, "the preset in library.json")
+    preset = lib_file(run)["presets"][0]
+    check(preset["name"] == "Check hexagon" and preset["params"]["sides"] == 6 and preset["params"]["radius"] == 30, f"the preset: {preset}")
+    check([p["name"] for p in python.get("/api/module-library")["presets"]] == ["Check hexagon"], "the engine does not list the preset")
+    run.shot("library-dialog")
+    # The polygon changed elsewhere, then the preset applied back from the dialog: one undo step, one use.
+    used = lib_pref(run, "source", "polygon").get("use_count", 0)
+    run.call("doc.apply", {"op": "regenerate", "id": polygon, "params": {"sides": 9, "radius": 30}})
+    run.settled(lambda s: run.engine.layer(polygon)["source"]["params"]["sides"] == 9, "the polygon at nine sides")
+    rev = run.engine.rev()
+    state = run.settled(lambda s: dialog_texts(s, "Apply to selected"), "Apply to selected")
+    run.click(*centre(dialog_texts(state, "Apply to selected")[0]))
+    run.settled(lambda s: run.engine.layer(polygon)["source"]["params"]["sides"] == 6 and s["pending"] == 0, "the preset applied")
+    check(run.engine.rev() == rev + 1, f"the preset took {run.engine.rev() - rev} revisions, not one")
+    run.settled(lambda s: lib_pref(run, "source", "polygon").get("use_count", 0) == used + 1, "the apply counted as a use")
+    # Rating and tags.
+    rated = python.request("PUT", "/api/module-library/preferences/source/polygon", {"starred": True, "rating": 4, "tags": ["check", "hex"]})
+    check(rated["rating"] == 4, "the engine refused a rating")
+    state = run.settled(lambda s: any("★★★★☆" in t["text"] for t in s["texts"] if t["layer"] == "Foreground"), "the engine's rating in the row")
+    run.click(*centre(dialog_texts(state, "Close")[0]))
+    run.settled(lambda s: not s["library"]["modules"]["open"], "the Module Library closed")
+    # Undo and Redo are off while a modal dialog is open (the framework's rule): with it closed, one step each.
+    run.key("Z", command=True)
+    run.settled(lambda s: run.engine.layer(polygon)["source"]["params"]["sides"] == 9, "Cmd+Z: nine sides again")
+    run.key("Z", command=True, shift=True)
+    run.settled(lambda s: run.engine.layer(polygon)["source"]["params"]["sides"] == 6, "Cmd+Shift+Z: six sides")
+    # The gallery: save the polygon, an asset from the web app's side, preview, add as a layer.
+    run.call("app.command", {"id": "axibridge.save_to_gallery"})
+    state = run.settled(lambda s: dialog_texts(s, "Save to gallery"), "the capture ready to save", timeout=30)
+    run.click(*centre(dialog_texts(state, "Save to gallery")[0]))
+    run.settled(lambda s: len(python.get("/api/gallery")["items"]) == 1, "the asset listed by the engine")
+    asset = python.get("/api/gallery")["items"][0]
+    check(asset["name"] == POLYGON and asset["origin"]["module"] == "polygon" and asset["geometry_type"] in ("shape", "mixed", "line"), f"the asset: {asset}")
+    capture = python.request("POST", "/api/gallery/prepare", {"kind": "generator", "module": "rectangle", "params": {"width": 40, "height": 20}})
+    python.request("POST", "/api/gallery", {"capture_id": capture["capture_id"], "name": "Web rectangle", "tags": ["web"], "note": ""})
+    run.call("app.command", {"id": "axibridge.gallery"})
+    state = run.settled(lambda s: dialog_texts(s, "Web rectangle") and dialog_texts(s, POLYGON), "both assets in the native gallery")
+    listed = run.call("gallery.list")
+    check(len(listed["items"]) == 2 and listed["items"][0]["name"] == "Web rectangle", f"gallery.list: {[i['name'] for i in listed['items']]}")
+    run.shot("gallery-grid")
+    run.click(*centre(dialog_texts(state, POLYGON)[0]))
+    state = run.settled(lambda s: dialog_texts(s, "Preview on canvas"), "the asset's details")
+    run.click(*centre(dialog_texts(state, "Preview on canvas")[0]))
+    state = run.settled(lambda s: (s["library"]["gallery"]["preview"] or {}).get("lines", 0) > 0 and dialog_texts(s, "Back to gallery"), "the preview on the canvas")
+    run.shot("gallery-preview")
+    rev = run.engine.rev()
+    before = len(run.engine.project()["layers"])
+    run.click(*centre(dialog_texts(state, "Add as layer")[0]))
+    try:
+        run.settled(lambda s: len(run.engine.project()["layers"]) == before + 1 and s["pending"] == 0, "the asset added as a layer", timeout=5)
+    except Failed:
+        # A click that did not take (README: injected input on a window in the back): once more, if still there.
+        state = run.inspect()
+        check(dialog_texts(state, "Add as layer"), "Add as layer neither took nor stayed")
+        run.retried += 1
+        run.click(*centre(dialog_texts(state, "Add as layer")[0]))
+        run.settled(lambda s: len(run.engine.project()["layers"]) == before + 1 and s["pending"] == 0, "the asset added as a layer")
+    check(run.engine.rev() == rev + 1, "Add as layer took more than one step")
+    added = run.engine.project()["layers"][-1]
+    guide = run.engine.project()["guide"]
+    check(added["source"]["type"] == "baked" and added["name"] == POLYGON, f"the added layer: {added['source']} {added['name']}")
+    run.settled(lambda s: run.engine.paths_of(added["id"]), "the added layer drawn")
+    paths = run.engine.paths_of(added["id"])
+    xs = [p[0] for path in paths for p in path["points"]]
+    ys = [p[1] for path in paths for p in path["points"]]
+    centre_x, centre_y = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    check(abs(centre_x - (guide["x"] + guide["width"] / 2)) < 0.01 and abs(centre_y - (guide["y"] + guide["height"] / 2)) < 0.01, f"not centred on the guide: {centre_x:.2f}, {centre_y:.2f}")
+    run.shot("gallery-inserted")
+    run.key("Z", command=True)
+    run.settled(lambda s: len(run.engine.project()["layers"]) == before, "Cmd+Z removed the inserted layer")
+    pictures = run.settled(lambda s: s["library"]["modules"]["pictures"]["ready"] > 0 or s["library"]["modules"]["pictures"]["pending"] == 0, "identifier pictures", timeout=90)
+    ready = pictures["library"]["modules"]["pictures"]["ready"]
+    return (f"engine star shown; native star, preset `Check hexagon`, apply (one step, one use, undo/redo) all in the engine's "
+            f"/api/module-library; polygon saved to the gallery and listed by the engine, the engine's asset shown here; preview "
+            f"{state['library']['gallery']['preview']['lines']} lines; added centred on the guide in one step, undone; {ready} identifier pictures")
+
+
 DOCUMENT_STEPS = {
     "14 file basics and live sync": [("14 document: agent edit, unkept", step_document_file),
                                      ("14b agents through the MCP native target", step_agent),
@@ -3180,7 +3307,8 @@ DOCUMENT_STEPS = {
                                      ("14d document: save, reopen, undo, recovery", step_document_save_reopen),
                                      ("14e pen tools: pen, bend, undo, draw, save and reopen", step_pen_tools),
                                      ("14f bench: Territory live, Gesture Studies through the door", step_bench),
-                                     ("14g pens: editor, a pen on two layers, registration, save and reopen", step_pens)],
+                                     ("14g pens: editor, a pen on two layers, registration, save and reopen", step_pens),
+                                     ("14h library and gallery: stars, presets, apply, save, preview, insert", step_library)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot)],
     "g open project": [("g document: open another, re-import", step_document_open)],
@@ -3668,8 +3796,11 @@ def main():
                     results.append(("FAIL", name, f"{type(error).__name__}: {error} at {traceback.extract_tb(error.__traceback__)[-1].lineno}"))
                 if results[-1][0] == "FAIL" and broken is None:
                     broken = name
-                    run.try_call("ui.screenshot", {"path": os.path.join(shots, f"failed-{name.split()[0]}.png")})
-                    run.dump(f"failed-{name.split()[0]}")
+                    try:
+                        run.try_call("ui.screenshot", {"path": os.path.join(shots, f"failed-{name.split()[0]}.png")})
+                        run.dump(f"failed-{name.split()[0]}")
+                    except (ConnectionError, OSError) as gone:  # the app is gone: say so, keep the failure's own words
+                        results[-1] = (*results[-1][:2], f"{results[-1][2]} (no picture: {gone})")
             print(f"{results[-1][0]:7} {results[-1][1]}: {results[-1][2]}", flush=True)
     except KeyboardInterrupt:
         print("interrupted", flush=True)

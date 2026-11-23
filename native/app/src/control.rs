@@ -129,6 +129,8 @@ pub struct AppState {
     pub workbench: Option<Value>,
     /// The machine pen library, its last write and the Pens dialog (`pens::Library::report`).
     pub pens: Value,
+    /// The module library and the gallery: their dialogs, counts and last actions (`library.rs`, `gallery.rs`).
+    pub library: Value,
 }
 
 /// The flags as this app spells them, for usage errors.
@@ -251,6 +253,11 @@ impl Control {
     /// The method table.
     fn handle(&mut self, ctx: &Context, request: &ControlRequest) -> Reply {
         let method = request.method.as_str();
+        // The module library and the gallery (machine-level stores; `library.rs` lists their methods).
+        if method.starts_with("library.") || method.starts_with("gallery.") {
+            ctx.request_repaint();
+            return Reply::from_result(crate::library::control(method, &request.params, self.doc.as_ref()));
+        }
         // Only the methods listed are served, though the framework's input table knows a few more.
         if !METHODS.contains(&method) {
             return Reply::from_result(Err(format!("unknown method `{method}` (methods: {})", METHODS.join(", "))));
@@ -292,6 +299,7 @@ impl Control {
                     "plot": state.plot,
                     "workbench": state.workbench,
                     "pens": state.pens,
+                    "library": state.library,
                     "window": window,
                 })))
             }
