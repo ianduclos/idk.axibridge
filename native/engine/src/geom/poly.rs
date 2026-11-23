@@ -828,16 +828,6 @@ pub trait GeomOps: GeomLike {
         }
         Geom::own(unsafe { GEOSInterpolateNormalized_r(h(), self.raw(), t) }, "interpolate")
     }
-    /// `g.interpolate(d)` (not normalized; `GEOSInterpolate`), the same guard.
-    fn interpolate(&self, d: f64) -> Result<Geom, String> {
-        let empty_point = || Geom::own(unsafe { GEOSGeom_createEmptyPoint_r(h()) }, "Point");
-        match self.type_id() {
-            LINESTRING | LINEARRING => if self.is_empty() { return empty_point() },
-            MULTILINESTRING => if self.num_geometries() == 0 || self.part(0).is_empty() { return empty_point() },
-            _ => return Err("GEOSException: interpolate: geometry type not supported".into()),
-        }
-        Geom::own(unsafe { GEOSInterpolate_r(h(), self.raw(), d) }, "interpolate")
-    }
 }
 
 impl GeomOps for Geom {}
