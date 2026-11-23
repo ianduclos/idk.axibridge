@@ -47,6 +47,11 @@ miniz_oxide = "0.9"
 # rayon feature stays off). MIT. Pinned: its integer snapping grid is part
 # of the Fast-mode output.
 i_overlay = { version = "=9.2.0", default-features = false }
+# Font outlines for `text_fill` only (glyf / CFF / CFF2, gvar / HVAR at an axis location; the
+# variable Recursive and any system or uploaded face). Not bit-identical to fontTools' instancer
+# (RESULTS-rsgen.md). Pinned to the version native/app already locks, so the app builds no
+# second copy. MIT/Apache-2.0, no unsafe in the outline path.
+skrifa = "=0.47.0"
 
 [features]
 # Builds the engine as a crate that links it sees it: an app enabling

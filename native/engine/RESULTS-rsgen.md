@@ -73,3 +73,42 @@ font, whitespace-only text and one glyph), 2,676,928 coordinates, all equal as r
 | 300 characters, stick3 | 145 ms | 7.0 ms | 21x |
 | 300 characters, stick9, tolerance 0.02 | 322 ms | 14.5 ms | 22x |
 | 300 characters, Hershey timesrb | 14.4 ms | 0.15 ms | 99x |
+
+## text_fill: the same drawing, not bit-identical (judge on the sheets)
+
+`src/modules/text_fill.rs`, one new dependency (`skrifa` =0.47.0, the version `native/app`
+already locks). Evidence: `parity/sheets-rsgen/text_fill.png` and `text_fill.md` (Recursive, 8
+settings across the four axes, tolerance, tracking, accents), `text_fill-system.png` / `.md`
+(8 system faces: Arial, Times New Roman, Georgia Bold Italic, Courier New, Helvetica faces 0
+and 1, Avenir Next, Menlo). Regenerate with `rsgen_sheets.py text_fill`.
+
+Why not exact: Python instances the variable font with fontTools' `instantiateVariableFont`
+(gvar / HVAR in doubles) and merges overlapping contours with skia-pathops' non-zero
+`simplify()`. Bit parity means reimplementing fontTools' instancer arithmetic and Skia's path
+ops; the brief's hour went into closing the gap instead:
+
+* skrifa draws outlines (glyf, CFF, CFF2; gvar / HVAR at the axis location) into the ported
+  `_pen_contours`; i_overlay's non-zero simplify stands in for pathops.
+* **skrifa's unscaled mode rounds instanced points to whole font units** (FreeType's
+  behaviour); fontTools keeps doubles. Drawing at ppem = unitsPerEm uses skrifa's 1/64-unit
+  fixed point instead, which cut the error 10-100x. Advances are `otRound`ed, as the instancer
+  writes hmtx.
+
+Where it parts (`text_fill.md`): ring count equal on every row; at axis masters (weight 300 /
+1000, static fonts) the geometry is identical (Hausdorff 0.0000 mm, area 0.000%) and only the
+ring start points, orientation and order differ (Skia vs i_overlay); between masters the
+Hausdorff distance is at most 0.0094 mm and the even-odd area covered by one side only is
+0.01-0.02% of the ink, 0.69% on the accent row (composite glyphs: component offsets under
+variation). Vertex counts differ by 0-5 per line (the simplifiers drop collinear points
+differently). `parity.py text_fill` checks schema, invalid params and that both sides raise
+on the same cases, and prints "same kind (sheet)" instead of claiming bits
+(`cases.APPROXIMATE`).
+
+Fonts resolve as Python's `_resolve_font` does: `recursive` (embedded from
+`axibridge/fonts/variable/`, read at compile time, not copied), a `sys:<path>#<face>` id in one
+of `system_fonts._SEARCH_DIRS`, an uploaded font asset from the asset store, else Recursive.
+
+| case | Python | Rust | speedup |
+|---|---|---|---|
+| 300 characters, Recursive at 400 | 35.9 ms | 3.0 ms | 12x |
+| 300 characters, Arial | 19.5 ms | 1.5 ms | 13x |

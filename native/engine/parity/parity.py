@@ -232,6 +232,10 @@ def run_module(kind, mid, real=True, verbose=False) -> dict:
                 row["fails"].append(f"[{label} / {sname}] python {st_py}: {py if st_py == 'raise' else ''}"
                                     f" | rust {st_rs}: {rs if st_rs == 'raise' else ''}")
             continue
+        if mid in cases.APPROXIMATE:  # judged on rsgen_sheets.py, not by bits
+            row["pass"] += 1
+            row["approx"] = True
+            continue
         c = compare(py, rs)
         row["coords"] += c["coords"]
         row["max_abs"] = max(row["max_abs"], c["max_abs"])
@@ -280,7 +284,8 @@ def main(argv) -> int:
         row = run_module(kind, mid, real=real, verbose=verbose)
         ok = not row["fails"] and not row["schema"] and row["pass"] == row["cases"]
         bad += not ok
-        result = "bit-identical" if ok else f"FAIL max {row['max_abs']:.1e}"
+        result = ("same kind (sheet)" if row.get("approx") else "bit-identical") if ok \
+            else f"FAIL max {row['max_abs']:.1e}"
         print(f"{mid:18s} {kind:7s} {row['cases']:5d} {row['pass']:5d} {row['raise_both']:6d} "
               f"{row['coords']:10d}  {result:16s} {'ok' if not row['schema'] else '; '.join(row['schema'])}"
               f"   ({time.perf_counter() - t0:.0f}s)", flush=True)
@@ -292,7 +297,9 @@ def main(argv) -> int:
         done = {(r["kind"], r["id"]) for r in rows}
         rows = [r for r in json.loads(pj.read_text()) if (r["kind"], r["id"]) not in done] + rows
     pj.write_text(json.dumps(rows, indent=1))
-    print("ALL BIT-IDENTICAL" if not bad else f"{bad} module(s) FAILED")
+    approx = sum(1 for r in rows if r.get("approx"))
+    print(f"{bad} module(s) FAILED" if bad else "ALL BIT-IDENTICAL" if not approx
+          else f"ALL PASS ({approx} same-kind module(s), judged on rsgen_sheets.py)")
     return 1 if bad else 0
 
 

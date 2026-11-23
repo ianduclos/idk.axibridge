@@ -290,6 +290,12 @@ def bases(mid: str) -> list[tuple[str, dict]]:
     if mid == "venation":
         # the grid over several seeds (a seed setting in the grid overrides its base)
         return [(f"seed {s}", {"seed": s}) for s in (0, 1, 7, 42, 2026, 99999)]
+    if mid == "text_fill":
+        return [("a sentence", {"text": "The quick brown fox jumps over the lazy dog, 0123456789."}),
+                ("lines + blank line", {"text": "first line\n\nthird: BOX @ & %"}),
+                ("outside the font", {"text": "naïve café — ✓ 日本 \x7f end"}),
+                ("whitespace only (empty)", {"text": " \n\t\u3000 "}),
+                ("unknown font id falls back", {"text": "fallback", "font": "no-such-font"})]
     if mid == "text":
         # the grid (every font, both families) over texts; defaults alone are the empty layer
         return [("a sentence", {"text": "The quick brown fox jumps over the lazy dog, 0123456789."}),
@@ -375,6 +381,11 @@ def bases(mid: str) -> list[tuple[str, dict]]:
 # ---------------------------------------------------------------------------
 
 #: sources that read image assets: their cases carry an assets folder
+#: ports that are the same kind of drawing, not bit-identical (Ian's rule): parity.py checks
+#: their schema, invalid params and that both sides raise on the same cases; the drawings are
+#: judged on `rsgen_sheets.py MODULE` (contact sheet + distances), see RESULTS-rsgen.md
+APPROXIMATE = {"text_fill"}
+
 IMAGE_SOURCES = {"image_threshold", "linescan", "subline", "margins", "squiggle_lr", "longwave", "polyspiral",
                  "waves", "halftone", "dots", "linedraw", "misremembered"}
 

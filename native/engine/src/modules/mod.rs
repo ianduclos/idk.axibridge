@@ -37,6 +37,7 @@ pub mod shape;
 pub mod shapes;
 pub mod smoothen;
 pub mod text;
+pub mod text_fill;
 pub mod two_hands;
 pub mod venation;
 
@@ -89,5 +90,6 @@ pub fn sources() -> Vec<DynSource> {
         erase_source::<shape::Shape>(),
         erase_source::<venation::Venation>(),
         erase_source::<text::Text>(),
+        erase_source::<text_fill::TextFill>(),
     ]
 }
