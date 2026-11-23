@@ -2944,6 +2944,20 @@ def workbench(run):
     return run.inspect().get("workbench") or {}
 
 
+def bench_device(run, name, on, settle=True):
+    """Turns the Gesture Studies measuring device `name` on or off: the Measure section opened first unless its
+    devices are already listed (a second click on its header would fold it). With `settle`, waits for the redraw."""
+    state = run.settled(lambda s: bench_texts(s, "Measure"), "the Measure section")
+    if not bench_texts(state, name):
+        run.click(*centre(bench_texts(state, "Measure")[0]))
+        state = run.settled(lambda s: bench_texts(s, name), f"the devices listed ({name})")
+    want = (workbench(run).get("devices") or 0) + (1 if on else -1)
+    run.click(*centre(bench_texts(state, name)[0]))
+    run.settled(lambda s: (s.get("workbench") or {}).get("devices") == want, f"{name} {'on' if on else 'off'}")
+    if settle:
+        run.settled(lambda s: BENCH_READY.match(s["status"]) and not s["workbench"]["waiting"], f"the drawing with {name} {'on' if on else 'off'}", 120)
+
+
 def bench_select(run, label, choice):
     """Picks `choice` in the bench select labelled `label`."""
     state = run.settled(lambda s: bench_texts(s, label), f"the `{label}` select")
@@ -3034,12 +3048,16 @@ def step_bench(run):
     run.call("app.command", {"id": "edit.undo"})
     wait("the keep undone", lambda: len(run.engine.project()["layers"]) == before)
     one_step(run, rev, "the undo")
-    # Gesture Studies through the door.
+    # Gesture Studies through the door. Every study is drawn in Rust now (native/engine/GESTURE-PORT.md); Shape atlas
+    # with a measuring device on (still Python's) is the slow drawing through the door: about 40 s in Python.
     run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "gesture_studies"}})
-    g0 = bench_ready(run, "the first study through Python", timeout=90)
+    g0 = bench_ready(run, "the first study", timeout=90)
     run.shot("bench-gesture-open")
-    # A slow study shows as pending at once: its name in the select and on the badge, a timer, Cancel.
     bench_select(run, "Study", "Shape atlas")
+    run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"].endswith("Rust") and not s["workbench"]["waiting"]
+                and s["workbench"]["study"] == "shape_atlas", "Shape atlas drawn in Rust", 120)
+    # A slow drawing shows as pending at once: the study's name on the badge, a timer, Cancel.
+    bench_device(run, "Pen's flight", on=True, settle=False)
     pend = run.settled(lambda s: (s.get("workbench") or {}).get("waiting") and (s.get("workbench") or {}).get("drawing") == "Shape atlas"
                        and any(t["text"] == "Drawing Shape atlas…" for t in s["texts"]) and any(t["text"] == "Cancel" for t in s["texts"])
                        and bench_texts(s, "Shape atlas"), "the pending Shape atlas shown at once", timeout=3)
@@ -3049,11 +3067,13 @@ def step_bench(run):
           f"the pending drawing does not count its seconds: {pend['workbench']} {pend['status']!r}")
     run.shot("bench-gesture-pending")
     run.click(*centre([t for t in pend["texts"] if t["text"] == "Cancel"][0]))
-    run.settled(lambda s: not s["workbench"]["waiting"] and s["workbench"]["study"] == "hand_drift" and s["status"].startswith("drawing cancelled"),
-                "Cancel back to the drawing shown")
-    # Picking again does not wait for a slow drawing: Shape atlas (about 40 s), then another study after a moment.
-    bench_select(run, "Study", "Shape atlas")
-    run.settled(lambda s: (s.get("workbench") or {}).get("waiting"), "Shape atlas pending")
+    # Back to the drawing shown: Shape atlas as Rust drew it, without the device.
+    run.settled(lambda s: not s["workbench"]["waiting"] and s["workbench"]["study"] == "shape_atlas" and s["workbench"]["devices"] == 0
+                and s["status"].startswith("drawing cancelled"), "Cancel back to the drawing shown")
+    # Picking again does not wait for a slow drawing: Shape atlas with its device (about 40 s in Python), then another
+    # study after a moment (Drawing and its measure, also through the door: the stale request is stopped).
+    bench_device(run, "Pen's flight", on=True, settle=False)
+    run.settled(lambda s: (s.get("workbench") or {}).get("waiting") and s["workbench"]["drawing"] == "Shape atlas", "Shape atlas pending")
     time.sleep(1.5)
     t0 = time.monotonic()
     bench_select(run, "Study", "Drawing and its measure")
@@ -3082,11 +3102,7 @@ def step_bench(run):
     run.shot("bench-gesture-share")
     # A measuring device, drawn on the sheet; Keep makes a group. The scale ruler cannot draw on this study (it does
     # not fit at true scale): Keep is refused, and Python's reason stays in the status bar.
-    state = run.settled(lambda s: bench_texts(s, "Measure"), "the Measure section")
-    run.click(*centre(bench_texts(state, "Measure")[0]))
-    state = run.settled(lambda s: bench_texts(s, "Scale ruler"), "the devices listed")
-    run.click(*centre(bench_texts(state, "Scale ruler")[0]))
-    run.settled(lambda s: (s.get("workbench") or {}).get("devices") == 1, "the scale ruler on")
+    bench_device(run, "Scale ruler", on=True, settle=False)
     run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"] != g2 and (s.get("workbench") or {}).get("keeps_group"), "the drawing with the ruler asked", 90)
     groups = len(run.engine.project().get("groups", []))
     bench_click(run, "Keep as group")
@@ -4402,11 +4418,7 @@ def step_benches_more(run):
     bench_select(run, "Study", "Shape atlas")
     run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"].endswith("Rust") and not s["workbench"]["waiting"],
                 "Shape atlas drawn in Rust", 120)
-    state = run.settled(lambda s: bench_texts(s, "Measure"), "the Measure section")
-    run.click(*centre(bench_texts(state, "Measure")[0]))
-    state = run.settled(lambda s: bench_texts(s, "Pen's flight"), "the devices listed")
-    run.click(*centre(bench_texts(state, "Pen's flight")[0]))
-    run.settled(lambda s: (s.get("workbench") or {}).get("devices") == 1, "the pen's flight on")
+    bench_device(run, "Pen's flight", on=True, settle=False)
     seen = run.settled(lambda s: (s.get("workbench") or {}).get("waiting") and (s["workbench"].get("progress") or {}).get("msg"),
                        "a stage reported while Shape atlas draws", 60)["workbench"]["progress"]
     state = run.settled(lambda s: s["workbench"]["waiting"] and s["workbench"].get("progress")
