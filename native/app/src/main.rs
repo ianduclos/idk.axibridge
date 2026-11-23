@@ -507,6 +507,7 @@ impl Scene {
                            "fill": self.fill.report(), "versions": self.versions.as_ref().map(versions::VersionsDialog::report), "occlusion": self.occlusion_report(), "finder": finder_report(), "assets": self.assets_ui.report() });
         let mut tool = tool;
         tool["sketch"] = self.modes.sketch.report();
+        tool["knife"] = self.knife.report();
         json!({ "view": view, "box": corners, "hover": hover, "moving": edit.moving(), "hit_us": edit.hit_micros, "lines": lines, "tool": tool })
     }
 

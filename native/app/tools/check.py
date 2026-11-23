@@ -4117,6 +4117,15 @@ def step_tools(run):
     return check_tools.step_tools(run, globals())
 
 
+def step_uipen(run):
+    """The pen and the knife as decided on 2026-11-23: a click selects a point, Delete removes it, double click flips
+    corner and smooth, Option and Control drag one arm, Shift on 15 degrees, the rubber band, the knife showing the
+    layer under it and the pieces before release (`check_uipen.py`)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_uipen
+    return check_uipen.step_uipen(run, globals())
+
+
 def step_toolsmore(run):
     """The tools and library left over: pen subtract and sketch, knife on a curve, brushes merged, show only, stars,
     bench presets, gallery frames and groups, fill on a frame, agent uses, the zoom (`check_toolsmore.py`)."""
@@ -4511,7 +4520,8 @@ DOCUMENT_STEPS = {
                                      ("14q images: assets, sequences, a clip on the timeline, separation, door image generators", step_images),
                                      ("14u benches: stage progress, Mosca recordings, Second Reading interventions", step_benches_more),
                                      ("14s gesture studies in Rust: live dials, when, routes, voices, Hand Drift instrument", step_gesture_rust),
-                                     ("14v motion: manual tweens, keys dragged, the frame grid, the Animation dialog and its exports", step_motion)],
+                                     ("14v motion: manual tweens, keys dragged, the frame grid, the Animation dialog and its exports", step_motion),
+                                     ("14w pen and knife: select a point, Delete, double click, one arm, 15 degrees, rubber band, knife preview", step_uipen)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
                                 ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets)],
