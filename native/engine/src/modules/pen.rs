@@ -113,7 +113,7 @@ fn point_line_dist(p: Pt, a: Pt, b: Pt) -> f64 {
 }
 
 /// `_flatten_cubic`: points after p0, ending at p3, appended to `out`
-fn flatten_cubic(out: &mut Vec<Pt>, p0: Pt, p1: Pt, p2: Pt, p3: Pt, tol: f64, depth: u32) {
+pub(crate) fn flatten_cubic(out: &mut Vec<Pt>, p0: Pt, p1: Pt, p2: Pt, p3: Pt, tol: f64, depth: u32) {
     let flat = max(point_line_dist(p1, p0, p3), point_line_dist(p2, p0, p3)) <= tol;
     if flat || depth >= MAX_FLATTEN_DEPTH {
         out.push(p3);

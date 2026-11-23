@@ -54,6 +54,19 @@ BENCH: dict[str, list[tuple[str, dict | None, str | None]]] = {
     "brush": [("25 strokes, paint + erase", None, "base:0"), ("stored (angels)", None, "stored")],
     "shape": [("13 ops, add + subtract", None, "base:0"), ("stored (earlobe)", None, "stored")],
     "drawing": [("20 strokes, centreline", None, "base:0"), ("20 strokes, velocity tube", None, "base:1")],
+    # a ProcessModule: Python always runs the trajectory to the axis bound (600); steps=600 makes
+    # the Rust side do the same work
+    "venation": [("defaults at steps 600", {"steps": 600}, None),
+                 ("3000 attractors, steps 600", {"steps": 600, "attractors": 3000}, None),
+                 ("kill 0.5 (node cap), steps 600", {"steps": 600, "kill": 0.5}, None)],
+    "text": [("300 chars, stick3", {"text": "The quick brown fox jumps over the lazy dog. " * 7}, None),
+             ("300 chars, stick9, tol 0.02", {"text": "The quick brown fox jumps over the lazy dog. " * 7,
+                                              "font": "stick9", "flatten_tol": 0.02}, None),
+             ("300 chars, Hershey timesrb", {"text": "The quick brown fox jumps over the lazy dog. " * 7,
+                                             "font": "timesrb"}, None)],
+    "text_fill": [("300 chars, Recursive 400", {"text": "The quick brown fox jumps over the lazy dog. " * 7}, None),
+                  ("300 chars, Arial", {"text": "The quick brown fox jumps over the lazy dog. " * 7,
+                                        "font": "sys:/System/Library/Fonts/Supplemental/Arial.ttf#0"}, None)],
     "two_hands": [("60 rounds", {"rounds": 60}, None), ("largest stored", None, "stored")],
     "grammar": [("branching x8, budget 16", {"iterations": 8, "budget": 16}, None),
                 ("radial x8, tol 0.05", {"grammar": "radial", "iterations": 8, "flatten_tol": 0.05}, None)],
@@ -129,8 +142,10 @@ def time_python(kind, inst, params, paths, ctx, runs):
         call = lambda: inst.apply(in_paths, p, c)  # noqa: E731
     else:
         call = lambda: inst.generate(p)  # noqa: E731
+    from axibridge import trajectory
     best = float("inf")
     for _ in range(runs):
+        trajectory.clear_cache()  # a ProcessModule would otherwise time its cached trajectory
         t0 = time.perf_counter()
         call()
         best = min(best, time.perf_counter() - t0)

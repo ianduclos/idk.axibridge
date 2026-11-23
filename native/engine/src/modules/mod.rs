@@ -13,11 +13,13 @@ pub mod eyelets;
 pub mod fast_marching;
 pub mod fat_tube;
 pub mod flowfield;
+pub mod fontglyph;
 pub mod freehand;
 pub mod frozen;
 pub mod glyphgram;
 pub mod grammar;
 pub mod hatch_fill;
+pub mod hershey;
 pub mod homeostat;
 pub mod image_threshold;
 pub mod invert;
@@ -38,7 +40,10 @@ pub mod perspective;
 pub mod shape;
 pub mod shapes;
 pub mod smoothen;
+pub mod text;
+pub mod text_fill;
 pub mod two_hands;
+pub mod venation;
 
 pub fn effects() -> Vec<DynEffect> {
     vec![
@@ -94,6 +99,9 @@ pub fn sources() -> Vec<DynSource> {
         erase_source::<misremembered::Misremembered>(),
         erase_source::<brush::Brush>(),
         erase_source::<shape::Shape>(),
+        erase_source::<venation::Venation>(),
+        erase_source::<text::Text>(),
+        erase_source::<text_fill::TextFill>(),
     ];
     // Fast marching: not bit-identical (crate::fm, RESULTS-rsfm.md), registered by
     // default; AXENGINE_RSFM=0 leaves both ids to the Python door.
