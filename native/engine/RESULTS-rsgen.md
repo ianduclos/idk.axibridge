@@ -112,3 +112,39 @@ of `system_fonts._SEARCH_DIRS`, an uploaded font asset from the asset store, els
 |---|---|---|---|
 | 300 characters, Recursive at 400 | 35.9 ms | 3.0 ms | 12x |
 | 300 characters, Arial | 19.5 ms | 1.5 ms | 13x |
+
+## Not done: lineart_edges, lineart_hatch (with `_lineart.py`)
+
+I stopped here on context budget, not because I hit a blocker. Scoping for whoever picks it up:
+
+* Size: `_lineart.py` 721 lines + `lineart_edges.py` 186 + `lineart_hatch.py` 138, all numpy /
+  scipy.ndimage. Already in the crate and reusable: `pixelgen::luma_grid` / `working_dims` /
+  the tone LUT, `gesture::scipy::gaussian_filter1d` / `gaussian_filter2d` (check that their
+  `truncate` and `mode` match `scipy.ndimage.gaussian_filter`'s defaults, 4.0 and `reflect`),
+  `gesture::nprandom` for `default_rng(seed)`.
+* **`np.tanh` is not libm's here**: measured 205,894 of 1M arguments in [-3, 0] differ from
+  `math.tanh` (numpy 2.2.6 has its own ASIMD float64 kernel, `loops_hyperbolic`). `xdog` only
+  compares `1 + tanh(sharpness * d)` against a cutoff, so a libm `tanh` flips rare pixels; exact
+  means porting numpy's kernel. `np.arctan2` matched libm on 1M pairs.
+* Still to write: `distance_transform_edt` (exact Euclidean, integer squared distances, so
+  reproducible), Zhang-Suen `thin_mask` (boolean, exact), the run-midpoint tracer (`_dots`,
+  `_connect`, `_dedupe_v_against_h`, `_join_ends`, `_smooth_line`), `streamlines` / `_integrate`
+  (`np.linalg.norm` of a 2-vector is `sqrt(dot)` via BLAS: `gesture::accel::norm`) and `hand`.
+* Uses: `lineart_hatch` 2 layers in the owner's projects, `lineart_edges` none (survey).
+
+## Summary
+
+| module | status | parity | speed vs Python |
+|---|---|---|---|
+| lissajous, grid, linescan, subline, margins, squiggle_lr, longwave, polyspiral, waves, halftone, dots | already ported before this branch | bit-identical (PORTING.md) | 21-173x |
+| venation | ported | bit-identical, 150 cases | 2-4x (Accelerate-bound; more in use, see above) |
+| text | ported | bit-identical, 354 cases | 21-99x |
+| text_fill | ported, same kind | sheets: identical at masters / static fonts, <= 0.0094 mm between | 12-13x |
+| lineart_edges, lineart_hatch | not done | | |
+
+Other changes: `parity.py` knows `cases.APPROXIMATE` (prints "same kind (sheet)"); `bench.py`
+clears the trajectory cache before timing a `ProcessModule`; `export_fonts.py` exports all 32
+Hershey fonts and the stick fonts; `parity/rsgen_sheets.py` is new. PORTING.md's tables are
+not updated (left for the merge, to avoid conflicts with other helpers editing it).
+The first `export_fonts.py` run imported `axibridge.sources.text` before the script used
+`common`'s config isolation (fixed in the same commit); an import only, nothing was written.
