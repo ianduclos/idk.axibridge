@@ -12,6 +12,7 @@ use crate::geom::poly::{self, Buffer, Cap, Geom, GeomLike, GeomOps, Join, ReadOn
 use crate::geom::{is_closed, Path, Pt};
 use crate::params::{ge_le, FromParams, Params};
 use crate::registry::EffectModule;
+use super::offset_anchor;
 
 const MITRE_LIMIT: f64 = 3.0;
 const TAIL_STEPS: usize = 6;
@@ -63,20 +64,22 @@ fn polygons(g: &Geom) -> Vec<Geom> {
     g.parts().into_iter().filter(|p| p.type_id() == POLYGON && !p.is_empty()).map(|p| p.to_owned_geom()).collect()
 }
 
-fn level(region: &impl GeomOps, depth: f64, p: &OffsetFillParams) -> Result<Vec<Geom>, String> {
+/// `_level(region, depth)`, with the region's erosion `er(x)` given (the
+/// reference route erodes the region itself, the anchored route an anchor).
+fn level(er: &dyn Fn(f64) -> Result<Geom, String>, depth: f64, p: &OffsetFillParams) -> Result<Vec<Geom>, String> {
     if p.round_center <= 0.0 {
-        return Ok(polygons(&erode(region, depth, p)?));
+        return Ok(polygons(&er(depth)?));
     }
     let mut r = p.round_center * depth;
     while r > MIN_ROUND_R {
-        let eroded = erode(region, depth + r, p)?;
+        let eroded = er(depth + r)?;
         if !eroded.is_empty() {
             let open = Buffer { quad_segs: p.smooth as i32, join: Join::Round, ..Buffer::METHOD };
             return Ok(polygons(&eroded.buffer(r, &open)?));
         }
         r /= 2.0;
     }
-    Ok(polygons(&erode(region, depth, p)?))
+    Ok(polygons(&er(depth)?))
 }
 
 fn rings(poly: &impl GeomOps, p: &OffsetFillParams) -> Result<Vec<Vec<Pt>>, String> {
@@ -151,6 +154,7 @@ impl EffectModule for OffsetFill {
         // the medial tails' tips) depends on the start: up to 0.56 mm on
         // `stone`, for no time saved. The erosions stay GEOS's (i_overlay's
         // offset measured 3-40x slower than GEOS's buffer).
+        let t_region = std::time::Instant::now();
         let many = crate::geom::rpoly::crossing_heavy(paths);
         let lvl0 = if many && crate::geom::rpoly::rust_route(ctx.exactness, "offset_fill") {
             for path in paths {
@@ -165,6 +169,10 @@ impl EffectModule for OffsetFill {
                 polys.push(Geom::polygon_with_holes(&rings[0], &rings[1..])?);
             }
             Some(polys)
+        } else if offset_anchor::anchored_on() && offset_anchor::composes(p.join, p.smooth as i32) {
+            // rsoff: contours that never touch (nested image contours, text,
+            // separate shapes) give their even-odd region by containment
+            Self::nested(paths, p, &mut out)?
         } else {
             None
         };
@@ -178,11 +186,29 @@ impl EffectModule for OffsetFill {
         if lvl.is_empty() {
             return Ok(out);
         }
+        if crate::geom::rpoly::prof_on() {
+            eprintln!("offset_fill: region {:.1} ms", t_region.elapsed().as_secs_f64() * 1e3);
+        }
         Self::levels(lvl.split_off(0), p, out)
     }
 }
 
 impl OffsetFill {
+    /// `offset_anchor::nested_region` of the filled closed paths, pushing the
+    /// passed-through paths as the fold route does; None (nothing pushed)
+    /// when the contours touch.
+    fn nested(paths: &[Path], p: &OffsetFillParams, out: &mut Vec<Path>) -> Result<Option<Vec<Geom>>, String> {
+        let rings: Vec<&[Pt]> = paths.iter().filter(|q| q.filled && is_closed(&q.points))
+            .map(|q| q.points.as_slice()).collect();
+        let Some(polys) = offset_anchor::nested_region(&rings)? else { return Ok(None) };
+        for path in paths {
+            if !(path.filled && is_closed(&path.points)) || p.outline {
+                out.push(path.clone());
+            }
+        }
+        Ok(Some(polys))
+    }
+
     /// The GEOS route's region: every filled closed path, `symmetric_difference`
     /// folded in input order; its polygons (None when nothing is filled).
     fn exact_region(paths: &[Path], p: &OffsetFillParams, out: &mut Vec<Path>) -> Result<Option<Vec<Geom>>, String> {
@@ -217,7 +243,15 @@ impl OffsetFill {
 
     /// Rings, level by level, from the region's polygons.
     fn levels(mut lvl: Vec<Geom>, p: &OffsetFillParams, mut out: Vec<Path>) -> Result<Vec<Path>, String> {
+        let prof = crate::geom::rpoly::prof_on();
+        let mut tm = [0.0f64; 5]; // union, anchors, levels, tails, rings
+        let mut t0 = std::time::Instant::now();
+        let mut lap = |i: usize, t0: &mut std::time::Instant| {
+            tm[i] += t0.elapsed().as_secs_f64() * 1e3;
+            *t0 = std::time::Instant::now();
+        };
         let region = poly::unary_union(&lvl)?;
+        lap(0, &mut t0);
         // O1 (both modes, identical): every level is an erosion of the same
         // region, independent of the others, so a batch of levels runs in
         // parallel (as many as there are threads), and the medial tails and
@@ -225,19 +259,51 @@ impl OffsetFill {
         // result is consumed in the module's order, so the output and the
         // first error are the sequential ones; levels past the first empty
         // one are computed and discarded (their errors too).
+        //
+        // rsoff: unless `AXENGINE_OFFSET=geos`, the levels erode from anchors
+        // (`offset_anchor`): the same rings within 0.05 mm, without the deep
+        // erosions that were all of this module's time.
         let nt = rayon::current_num_threads().max(1) as i64;
         let region_ro = region.read_only();
-        let mut pending: std::collections::VecDeque<Result<Vec<Geom>, String>> = Default::default();
+        let anchors = if offset_anchor::anchored_on() && offset_anchor::composes(p.join, p.smooth as i32) {
+            let max_depth = p.max_rings as f64 * p.spacing * (1.0 + p.round_center);
+            let tag = format!("offset_fill/{}/{:?}/{}", p.smooth, p.join as i32, MITRE_LIMIT);
+            Some(offset_anchor::anchors_for(&tag, &region, max_depth, offset_anchor::ANCHOR_EPS_MM,
+                                            |g, d| erode(g, d, p))?)
+        } else {
+            None
+        };
+        lap(1, &mut t0);
+        let er = |x: f64| -> Result<Geom, String> {
+            match &anchors {
+                Some(a) => a.erode_at(x, |g, d| erode(g, d, p)),
+                None => erode(&region_ro.get(), x, p),
+            }
+        };
+        // each batch item is a level and its rings (simplified per polygon,
+        // consumed after the level's tails, so the first error is the
+        // sequential one)
+        type Item = (Result<Vec<Geom>, String>, Result<Vec<Vec<Vec<Pt>>>, String>);
+        let mut pending: std::collections::VecDeque<Item> = Default::default();
         let mut next_k = 1i64;
         for _k in 1..=p.max_rings {
             if pending.is_empty() {
                 let k1 = (next_k + nt - 1).min(p.max_rings);
-                let batch: Vec<Result<Vec<Geom>, String>> = (next_k..=k1).into_par_iter()
-                    .map(|k| level(&region_ro.get(), k as f64 * p.spacing, p)).collect();
+                let batch: Vec<Item> = (next_k..=k1).into_par_iter()
+                    .map(|k| {
+                        let lv = level(&er, k as f64 * p.spacing, p);
+                        let rs = match &lv {
+                            Ok(polys) => polys.iter().map(|g| rings(g, p)).collect(),
+                            Err(_) => Ok(Vec::new()),
+                        };
+                        (lv, rs)
+                    }).collect();
                 pending.extend(batch);
                 next_k = k1 + 1;
             }
-            let deeper = pending.pop_front().unwrap()?;
+            let (deeper, deeper_rings) = pending.pop_front().unwrap();
+            let deeper = deeper?;
+            lap(2, &mut t0);
             if p.medial_tail {
                 let lro: Vec<ReadOnly> = lvl.iter().map(|g| g.read_only()).collect();
                 let dro: Vec<ReadOnly> = deeper.iter().map(|g| g.read_only()).collect();
@@ -257,17 +323,21 @@ impl OffsetFill {
                     }
                 }
             }
+            lap(3, &mut t0);
             if deeper.is_empty() {
                 break;
             }
-            let dro: Vec<ReadOnly> = deeper.iter().map(|g| g.read_only()).collect();
-            let rs: Vec<Result<Vec<Vec<Pt>>, String>> = dro.par_iter().map(|g| rings(&g.get(), p)).collect();
-            for r in rs {
-                for ring in r? {
+            for r in deeper_rings? {
+                for ring in r {
                     out.push(Path::open(ring));
                 }
             }
+            lap(4, &mut t0);
             lvl = deeper;
+        }
+        if prof {
+            eprintln!("offset_fill: union {:.1} anchors {:.1} levels {:.1} tails {:.1} rings {:.1} ms",
+                      tm[0], tm[1], tm[2], tm[3], tm[4]);
         }
         Ok(out)
     }

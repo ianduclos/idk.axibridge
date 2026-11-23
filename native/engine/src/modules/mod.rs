@@ -25,6 +25,7 @@ pub mod invert;
 pub mod linedraw;
 pub mod misremembered;
 pub mod multipass;
+pub mod offset_anchor;
 pub mod offset_fill;
 pub mod offset_fill_v2;
 pub mod parasite_line;
