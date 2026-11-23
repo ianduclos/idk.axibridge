@@ -118,8 +118,8 @@ def _save(s, name: str) -> P:
 
 def build_family() -> P:
     """A synthetic project with what the real ones lack: an Animate family (a tween owning
-    its keys), an occluder, a region, a filled-effect layer. No groups: the engine resolves
-    tweens only in projects without groups (`tween-groups`). Built with the Python Session,
+    its keys), an occluder, a region, a filled-effect layer. No groups (the `grouped` fixture has
+    them; tweens inside groups resolve in Rust since 2026-11-23). Built with the Python Session,
     saved by `project_io.save_project`, in the scratch dir.
     Layers after load: 0 rect, 1 polygon (occluder), 2 key B, 3 key A, 4 tween, 5 grid, 6 region."""
     if (SCR / "fixture-family" / "project.json").exists():
@@ -240,6 +240,18 @@ def py_apply(s, op):
     if name == "update_project":
         from axibridge.api import ProjectPatch
         return s.update_project(ProjectPatch.model_validate(op["patch"]).model_dump(exclude_none=True))
+    if name == "animate_layer":
+        return s.animate_layer(op["id"])
+    if name == "unanimate_layer":
+        return s.unanimate_layer(op["id"])
+    if name == "add_chain_keyframe":
+        return s.add_chain_keyframe(op["id"])
+    if name == "remove_chain_keyframe":
+        return s.remove_chain_keyframe(op["id"], op["key"])
+    if name == "reorder_chain_keyframes":
+        return s.reorder_chain_keyframes(op["id"], op["ids"])
+    if name == "set_tween_params":
+        return s.set_tween_params(op["id"], op["values"])
     if name == "undo":
         if not s.undo():
             raise RuntimeError("nothing to undo")
@@ -253,12 +265,12 @@ def py_apply(s, op):
     raise ValueError(f"unknown op {name}")
 
 
-def py_step(s, step, op, error, want_resolve):
+def py_step(s, step, op, error, want_resolve, master_t=None):
     geometry = {l.id: paths_sha(s.source_geometry[l.id]) for l in s.project.layers if l.id in s.source_geometry}
     resolved = None
     if want_resolve:
         try:
-            resolved = {k: paths_sha(v) for k, v in s.resolved().items()}
+            resolved = {k: paths_sha(v) for k, v in s.resolved(master_t=master_t).items()}
         except Exception as e:  # noqa: BLE001
             resolved = {"error": f"{type(e).__name__}: {e}"}
     return {
@@ -278,7 +290,7 @@ def run_python(folder: P, ops: list, resolve: bool) -> list:
             error = None
         except Exception as e:  # noqa: BLE001
             error = f"{type(e).__name__}: {e}"
-        out.append(py_step(s, i + 1, op["op"], error, resolve and op.get("resolve", True)))
+        out.append(py_step(s, i + 1, op["op"], error, resolve and op.get("resolve", True), op.get("master_t")))
     return out
 
 
@@ -354,7 +366,7 @@ def diff(a, b, path="") -> str | None:
 #: What the engine refuses to resolve today, whatever the document does: a project with groups
 #: and tweens (`tween.rs` `needs_group_frames`). Such a step's state is still compared; its
 #: resolve cannot be, and is counted and printed as skipped.
-ENGINE_GAPS = {"tween-groups"}
+ENGINE_GAPS: set[str] = set()  # "tween-groups" closed 2026-11-23 (engine tween_frames / tween_source_correction)
 SKIPPED: list[str] = []
 
 
@@ -611,9 +623,8 @@ SCRIPTS: dict[str, tuple[str, list]] = {
         {"op": "undo"}, {"op": "undo"},
     ]),
     "family-tween-placement": ("family", [
-        # a tween's own placement goes to its input transform: the engine resolves tweens
-        # with input transforms only in engine mode, so these steps compare state only
-        {"op": "transform_targets", "targets": [L("@4")], "delta": MOVE, "resolve": False},
+        # a tween's own placement goes to its input transform (the engine's tween_frames)
+        {"op": "transform_targets", "targets": [L("@4")], "delta": MOVE, "master_t": 0.5},
         {"op": "undo"},
         {"op": "duplicate_targets", "targets": [L("@4")]},
         {"op": "undo"}, {"op": "redo"},
@@ -629,6 +640,51 @@ SCRIPTS: dict[str, tuple[str, list]] = {
         {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
         {"op": "delete_targets", "targets": [G("@g1")]},
         {"op": "undo"},
+    ]),
+    # Animate on a plain layer, a chain grown, edited, reordered, cut back and un-animated, resolved at
+    # several master t (animate.rs). Layers after Animate @0: 0 B', 1 A', 2 master', 3 polygon, 4 key B, ...
+    "animate": ("family", [
+        {"op": "animate_layer", "id": "@0"},
+        {"op": "noop", "master_t": 0.0},
+        {"op": "animate_layer", "id": "@1"},                                   # a key: refused
+        {"op": "animate_layer", "id": "@2"},                                   # a master: refused
+        {"op": "add_chain_keyframe", "id": "@2"},                              # 0 C', 1 B', 2 A', 3 master'
+        {"op": "patch_layer", "id": "@0", "patch": {"transform": MOVE}, "master_t": 1.0},
+        {"op": "noop", "master_t": 0.75},
+        {"op": "patch_layer", "id": "@1", "patch": {"transform": TURN}, "master_t": 0.3},
+        {"op": "set_tween_params", "id": "@3", "values": {"time_curve": "cosine"}, "master_t": 0.3},
+        {"op": "set_tween_params", "id": "@3", "values": {"window_from": 0.2, "window_to": 0.8}, "master_t": 0.5},
+        {"op": "set_tween_params", "id": "@3", "values": {"t": 2.0}},                   # out of bounds: refused
+        {"op": "set_tween_params", "id": "@3", "values": {"keys": ["@0", "@4"]}},       # another family's key: refused
+        {"op": "reorder_chain_keyframes", "id": "@3", "ids": ["@0", "@2", "@1"], "master_t": 0.6},
+        {"op": "reorder_chain_keyframes", "id": "@3", "ids": ["@0", "@1"]},             # not the same keys: refused
+        {"op": "remove_chain_keyframe", "id": "@3", "key": "@1", "master_t": 0.4},
+        {"op": "remove_chain_keyframe", "id": "@2", "key": "@5"},                       # not its key: refused
+        {"op": "undo", "master_t": 0.4}, {"op": "redo"},
+        {"op": "unanimate_layer", "id": "@2"},
+        {"op": "unanimate_layer", "id": "@0"},                                 # not an animation: refused
+        {"op": "undo"}, {"op": "undo"}, {"op": "undo"}, {"op": "redo", "master_t": 0.9},
+        {"op": "delete_layers", "ids": ["@0"], "master_t": 0.5},               # a key of a three-key chain
+        {"op": "undo"},
+    ]),
+    # Tweens inside groups (the engine's tween_frames / tween_source_correction): Animate inside nested placed
+    # groups, keys moved, the groups moved, ungrouped (input transforms), the master placed.
+    "animate-grouped": ("grouped", [
+        {"op": "animate_layer", "id": "@0", "master_t": 0.5},                  # rect in pair < outer: 0 B, 1 A, 2 master
+        {"op": "patch_layer", "id": "@0", "patch": {"transform": MOVE}, "master_t": 0.5},
+        {"op": "noop", "master_t": 1.0},
+        {"op": "noop"},
+        {"op": "transform_targets", "targets": [G("@g1")], "delta": TURN, "master_t": 0.25},
+        {"op": "transform_targets", "targets": [L("@2")], "delta": MOVE, "master_t": 0.75},
+        {"op": "add_chain_keyframe", "id": "@3", "master_t": 0.5},             # 0 C, 1 B, 2 A, 3 master
+        {"op": "patch_layer", "id": "@0", "patch": {"transform": TURN}, "master_t": 0.9},
+        {"op": "ungroup_targets", "targets": [G("@g0")], "master_t": 0.6},
+        {"op": "ungroup_targets", "targets": [G("@g0")], "master_t": 0.6},
+        {"op": "transform_targets", "targets": [L("@3")], "delta": MOVE, "master_t": 0.35},
+        {"op": "animate_layer", "id": "@6", "master_t": 0.5},                  # grid in tail
+        {"op": "patch_group", "id": "@g0", "patch": {"transform": TURN}, "master_t": 0.5},
+        {"op": "unanimate_layer", "id": "@3"},
+        {"op": "undo", "master_t": 0.2}, {"op": "undo"}, {"op": "redo", "master_t": 0.8},
     ]),
 }
 

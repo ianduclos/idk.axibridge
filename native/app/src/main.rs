@@ -34,6 +34,7 @@ mod pens;
 mod plotting;
 mod prompt;
 mod server;
+mod timeline;
 
 use craft::layers::ui::options::LayersSettings;
 use craft::theme::ModeChoice;
@@ -119,6 +120,15 @@ pub enum AppCmd {
     /// Document mode: the Pens dialog (`pens.rs`): the machine pen library, shared with the web app.
     #[command(label = "Pens…")]
     Pens,
+    /// Makes the selected layer an animation (keyframes A and B, a master following the timeline), one undo step.
+    #[command(label = "Animate Layer")]
+    Animate,
+    /// Appends a keyframe to the selected animation (a copy of its last key).
+    #[command(label = "Add Keyframe")]
+    AddKeyframe,
+    /// Keeps the selected animation's keyframe A as a plain layer and removes the rest.
+    #[command(label = "Un-animate")]
+    Unanimate,
     /// Opens a bench: the selected layer's when it was kept from one, else the one named by the `bench`
     /// parameter (`territory`, `gesture_studies`), else Territory.
     #[command(label = "Open in Bench", default = "Cmd+B")]
@@ -602,6 +612,11 @@ impl ShellApp for App {
         commands = commands.state(AppCmd::Ungroup, on(group)).state(AppCmd::NewLayer, on(matches!(self.phase, Phase::Ready(_))));
         let document = matches!(&self.phase, Phase::Ready(state) if state.scene.is_document());
         commands = commands.state(AppCmd::Plot, on(document)).state(AppCmd::Pens, on(document));
+        let anim = match &self.phase {
+            Phase::Ready(state) => timeline::commands(&state.scene),
+            _ => [false; 3],
+        };
+        commands = commands.state(AppCmd::Animate, on(anim[0])).state(AppCmd::AddKeyframe, on(anim[1])).state(AppCmd::Unanimate, on(anim[2]));
         let (tool, repeat, subtract) = match &self.phase {
             Phase::Ready(state) => (state.scene.tool, state.scene.repeat, state.scene.subtract),
             _ => (pen::Tool::Select, false, false),
@@ -638,6 +653,9 @@ impl ShellApp for App {
                 Some(AppCmd::Duplicate) => scene.duplicate_ids(&selection),
                 Some(AppCmd::DeleteLayer) => scene.delete_ids(&selection),
                 Some(AppCmd::Rename) => scene.ask_rename(selection.last()),
+                Some(AppCmd::Animate) => scene.animate_lead(),
+                Some(AppCmd::AddKeyframe) => scene.add_keyframe_lead(),
+                Some(AppCmd::Unanimate) => scene.unanimate_lead(),
                 Some(AppCmd::Group) => scene.group_ids(&selection),
                 Some(AppCmd::Ungroup) => scene.ungroup_selection(),
                 Some(AppCmd::RefreshDrawing) => scene.refresh_drawing(),
@@ -957,6 +975,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
     let edit = [EditCommands::Undo, EditCommands::Redo].map(|command| item(command.into()));
     let layer = [AppCmd::NewLayer, AppCmd::Duplicate, AppCmd::DeleteLayer, AppCmd::Rename, AppCmd::OpenBench].map(|command| item(command.into()));
     let group = [AppCmd::Group, AppCmd::Ungroup].map(|command| item(command.into()));
+    let animate = [AppCmd::Animate, AppCmd::AddKeyframe, AppCmd::Unanimate].map(|command| item(command.into()));
     let tools = [AppCmd::ToolSelect, AppCmd::ToolPen, AppCmd::ToolDraw, AppCmd::ToolRect, AppCmd::ToolEllipse, AppCmd::ToolLine, AppCmd::ToolKnife, AppCmd::ToolClosePath]
         .map(|command| item(command.into()));
     let clip = [EditCommands::Cut, EditCommands::Copy, EditCommands::Paste].map(|command| item(command.into()));
@@ -985,7 +1004,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
         )
         .role(MenuRole::File),
         Menu::new("Edit", edit.into_iter().chain([Node::Separator]).chain(clip).chain([item(EditCommands::Delete.into())]).collect()).role(MenuRole::Edit),
-        Menu::new("Layer", layer.into_iter().chain([Node::Separator]).chain(group).collect()),
+        Menu::new("Layer", layer.into_iter().chain([Node::Separator]).chain(group).chain([Node::Separator]).chain(animate).collect()),
         Menu::new("Tools", tools.into_iter().chain([Node::Separator, item(AppCmd::ToolRepeat.into()), item(AppCmd::ToolSubtract.into())]).collect()),
         Menu::new("View", zoom.into_iter().chain([Node::Separator]).chain(turn).chain([Node::Separator, item(AppCmd::RefreshDrawing.into())]).collect()).role(MenuRole::View),
         Menu::new("Window", Vec::new()).role(MenuRole::Window),
@@ -1035,7 +1054,13 @@ impl DockPanels<Panel> for Scene {
         // The tool rail at the canvas's start, the canvas beside it.
         let width = craft::ui::rails::ToolRail::<pen::Tool>::dock_grid(ui.ctx(), 3).first;
         let rail = egui::Rect::from_min_size(rect.min, egui::vec2(width, rect.height()));
-        let rest = egui::Rect::from_min_max(egui::pos2(rect.min.x + width, rect.min.y), rect.max);
+        let mut rest = egui::Rect::from_min_max(egui::pos2(rect.min.x + width, rect.min.y), rect.max);
+        // The timeline bar under the canvas, only while something animates (`timeline.rs`).
+        if timeline::wanted(self) {
+            let bar = egui::Rect::from_min_max(egui::pos2(rest.min.x, rest.max.y - timeline::HEIGHT), rest.max);
+            rest.max.y = bar.min.y;
+            ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| timeline::show(ui, self));
+        }
         ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| tool_rail(ui, self));
         ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
             CanvasPanel::new().show(ui, |ui, _| canvas::show(ui, self));

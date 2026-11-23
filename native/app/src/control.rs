@@ -72,7 +72,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Every method the channel answers; anything else is an error reply that names these.
-const METHODS: [&str; 26] = [
+const METHODS: [&str; 27] = [
     "app.bench",
     "app.command",
     "app.quit",
@@ -90,6 +90,7 @@ const METHODS: [&str; 26] = [
     "doc.save",
     "doc.save_as",
     "doc.state",
+    "doc.timeline",
     "methods",
     "ui.click",
     "ui.inspect",
@@ -519,6 +520,7 @@ fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value
             Ok(json!({ "modules": { "sources": c.sources, "effects": c.effects } }))
         }
         "doc.log" => Ok(json!(doc.published().log)),
+        "doc.timeline" => crate::timeline::control(doc, params),
         "doc.file" => {
             let p = doc.published();
             let root = crate::local::projects_root();

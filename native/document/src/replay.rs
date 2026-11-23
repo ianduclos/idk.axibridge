@@ -11,10 +11,11 @@ use crate::model::id_of;
 use crate::ops::{Applied, Coalesce, Document};
 
 /// Every operation name `apply` accepts.
-pub const OPS: [&str; 20] = [
+pub const OPS: [&str; 26] = [
     "keep_gesture_study_group", "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets", "duplicate_layer",
     "duplicate_targets", "group_targets", "ungroup_targets", "transform_targets", "patch_group", "reorder_layers",
     "reparent_targets", "update_project", "append_shape_op", "assign_pen", "undo", "redo", "noop",
+    "animate_layer", "unanimate_layer", "add_chain_keyframe", "remove_chain_keyframe", "reorder_chain_keyframes", "set_tween_params",
 ];
 
 /// `"@N"` / `"@gN"` references replaced by ids, everywhere in `v`.
@@ -87,6 +88,12 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
         "update_project" => doc.update_project(&obj(&op, "patch")?),
         "append_shape_op" => doc.append_shape_op(s(&op, "id")?, op.get("shape").ok_or("`shape`: a shape op object is required")?),
         "assign_pen" => doc.assign_pen(&strings(&op, "ids")?, op.get("pen_id").and_then(Value::as_str)),
+        "animate_layer" => doc.animate_layer(s(&op, "id")?),
+        "unanimate_layer" => doc.unanimate_layer(s(&op, "id")?),
+        "add_chain_keyframe" => doc.add_chain_keyframe(s(&op, "id")?),
+        "remove_chain_keyframe" => doc.remove_chain_keyframe(s(&op, "id")?, s(&op, "key")?),
+        "reorder_chain_keyframes" => doc.reorder_chain_keyframes(s(&op, "id")?, &strings(&op, "ids")?),
+        "set_tween_params" => doc.set_tween_params(s(&op, "id")?, &obj(&op, "values")?),
         "undo" => doc.undo(),
         "redo" => doc.redo(),
         "noop" => Ok(Applied { what: "noop", select: None, answer: Value::Null }),

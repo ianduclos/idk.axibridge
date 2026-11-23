@@ -22,9 +22,11 @@
 //! and Literals as given, undeclared keys dropped. A module with any other
 //! field type (structured fields: pen, drawing, brush, shape, mosca2's
 //! captured geometry, whose `_blend_geometry` deep-lerp is not ported) makes
-//! the tween unsupported, as does group placement (`tween_frames` /
-//! `tween_source_correction` with groups or tween input / reference
-//! transforms). Time offsets fold through `registry::fold_time_axis`.
+//! the tween unsupported. Group placement is `groups.tween_frames` and
+//! `groups.tween_source_correction`, ported literally ([`tween_frames`],
+//! [`source_correction`]); the compositor runs a grouped tween's effects from
+//! its `_effect_translation` (`Project::effect_origins`). Time offsets fold
+//! through `registry::fold_time_axis`.
 //!
 //! `materialize` never raises in Python: any exception makes the tween empty.
 //! Here a Python exception (invalid params, a missing reference, an
@@ -546,6 +548,144 @@ fn source_paths_at(sc: &Scene, la: &Value, lb: &Value, ga: &[Path], gb: &[Path],
     Ok(out)
 }
 
+/// `groups.inverse`: a singular or non-finite placement raises (the tween resolves empty).
+fn inverse(m: &Affine) -> R<Affine> {
+    let det = m.a * m.d - m.b * m.c;
+    let finite = [m.a, m.b, m.c, m.d, m.e, m.f].iter().all(|v| v.is_finite());
+    if !finite || !det.is_finite() || det.abs() < 1e-12 {
+        return Err(Fail::Py);
+    }
+    Ok(Affine { a: m.d / det, b: -m.b / det, c: -m.c / det, d: m.a / det,
+                e: (m.c * m.f - m.d * m.e) / det, f: (m.b * m.e - m.a * m.f) / det })
+}
+
+/// `groups.chain(project, gid)` as group ids, root first.
+fn chain_ids(sc: &Scene, gid: Option<&str>) -> R<Vec<String>> {
+    Ok(sc.project.chain(gid).map_err(|_| Fail::Py)?.into_iter().map(|g| g.id.clone()).collect())
+}
+
+/// `groups.world(project, gid)`
+fn world(sc: &Scene, gid: Option<&str>) -> R<Affine> {
+    let mut w = Affine::default();
+    for g in sc.project.chain(gid).map_err(|_| Fail::Py)? {
+        w = compose::mul(&w, &g.transform);
+    }
+    Ok(w)
+}
+
+fn affine_of(v: Option<&Value>) -> Affine {
+    match v {
+        None | Some(Value::Null) => Affine::default(),
+        v => Affine::from_json(v).unwrap_or_default(),
+    }
+}
+
+/// A layer's `tween_reference_transforms` / `tween_reference_baselines` entry.
+fn affine_entry(lj: &Value, field: &str, id: &str) -> Option<Affine> {
+    lj.get(field).and_then(Value::as_object).and_then(|m| m.get(id)).map(|v| affine_of(Some(v)))
+}
+
+/// The refs `tween_frames` reads: `keys or [a, b]` of the raw params.
+fn frame_refs(lj: &Value) -> Vec<String> {
+    let p = &lj["source"]["params"];
+    match p.get("keys").and_then(Value::as_array) {
+        Some(k) if !k.is_empty() => k.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect(),
+        _ => [p.get("a"), p.get("b")].iter().map(|v| v.and_then(Value::as_str).unwrap_or("").to_string()).collect(),
+    }
+}
+
+/// `groups.tween_frames(project, layer)`: the input frame, and per reference its frame with the ancestry it shares
+/// with the tween removed.
+fn tween_frames(sc: &Scene, tween: &CanvasLayer, tj: &Value) -> R<(Affine, Vec<(String, Affine)>)> {
+    let own = chain_ids(sc, tween.group_id.as_deref())?;
+    let refs = frame_refs(tj);
+    let mut layers = Vec::new();
+    for r in &refs {
+        layers.push((sc.layer(r).ok_or(Fail::Py)?, sc.layer_json(r).ok_or(Fail::Py)?));
+    }
+    let input_tf = affine_of(tj.get("tween_input_transform"));
+    let extra = tj.get("tween_reference_transforms").and_then(Value::as_object).filter(|m| !m.is_empty());
+    if own.is_empty() && layers.iter().all(|(l, _)| l.group_id.is_none()) && input_tf == Affine::default() && extra.is_none() {
+        return Ok((Affine::default(), refs.iter().zip(&layers).map(|(r, (l, _))| (r.clone(), l.transform)).collect()));
+    }
+    let input = compose::mul(
+        &compose::mul(&inverse(&tween.transform)?, &compose::mul(&world(sc, tween.group_id.as_deref())?, &tween.transform)),
+        &input_tf,
+    );
+    let mut out = Vec::new();
+    for (rid, (rl, rj)) in refs.iter().zip(&layers) {
+        let theirs = chain_ids(sc, rl.group_id.as_deref())?;
+        let shared = own.iter().zip(&theirs).take_while(|(a, b)| a == b).map(|(a, _)| a.clone()).last();
+        let shared_tf = world(sc, shared.as_deref())?;
+        let base = if rj["source"]["type"].as_str() == Some("tween") {
+            rl.transform
+        } else {
+            compose::mul(&world(sc, rl.group_id.as_deref())?, &rl.transform)
+        };
+        let ex = affine_entry(tj, "tween_reference_transforms", rid).unwrap_or_default();
+        out.push((rid.clone(), compose::mul(&ex, &compose::mul(&inverse(&shared_tf)?, &base))));
+    }
+    Ok((input, out))
+}
+
+/// `math.isclose(a, b, rel_tol=1e-10, abs_tol=1e-10)`
+fn isclose(a: f64, b: f64) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.is_infinite() || b.is_infinite() {
+        return false;
+    }
+    let d = (a - b).abs();
+    d <= 1e-10 * a.abs().max(b.abs()) || d <= 1e-10
+}
+
+/// `groups.tween_source_correction(project, layer, master_t, depth)`: the placement hierarchy edits introduced
+/// relative to a nested tween's parameter morph.
+fn source_correction(sc: &Scene, lj: &Value, master_t: Option<f64>, depth: u32) -> R<Affine> {
+    if lj["source"]["type"].as_str() != Some("tween") || depth > 8 {
+        return Ok(Affine::default());
+    }
+    let params = lj["source"].get("params").cloned().unwrap_or(Value::Null);
+    let params = if params.is_null() { Value::Object(Map::new()) } else { params };
+    let keys: Vec<String> = match params.get("keys").and_then(Value::as_array) {
+        Some(k) if k.len() > 2 => k.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect(),
+        _ => Vec::new(),
+    };
+    let u = resolve_local_t(&params, master_t);
+    let (a, b, t) = if !keys.is_empty() {
+        let (seg, t) = chain_segment(u.v, keys.len(), &master_driven_curve(&params, master_t));
+        (keys[seg].clone(), keys[seg + 1].clone(), t)
+    } else {
+        let s = |k: &str| params.get(k).and_then(Value::as_str).map(String::from).ok_or(Fail::Py);
+        (s("a")?, s("b")?, u.v)
+    };
+    let id = lj["id"].as_str().unwrap_or("");
+    let layer = sc.layer(id).ok_or(Fail::Py)?;
+    let (la, lb) = (sc.layer(&a).ok_or(Fail::Py)?, sc.layer(&b).ok_or(Fail::Py)?);
+    let (laj, lbj) = (sc.layer_json(&a).ok_or(Fail::Py)?, sc.layer_json(&b).ok_or(Fail::Py)?);
+    let (c, refs) = tween_frames(sc, layer, lj)?;
+    let frame = |k: &str| refs.iter().find(|(r, _)| r == k).map(|(_, f)| *f).ok_or(Fail::Py);
+    let ra = compose::mul(&frame(&a)?, &source_correction(sc, laj, master_t, depth + 1)?);
+    let rb = compose::mul(&frame(&b)?, &source_correction(sc, lbj, master_t, depth + 1)?);
+    let ba = affine_entry(lj, "tween_reference_baselines", &a).unwrap_or(la.transform);
+    let bb = affine_entry(lj, "tween_reference_baselines", &b).unwrap_or(lb.transform);
+    if c == Affine::default() && ra == ba && rb == bb {
+        return Ok(Affine::default());
+    }
+    let left = compose::mul(&ra, &inverse(&ba)?);
+    let right = compose::mul(&rb, &inverse(&bb)?);
+    let (l6, r6) = ([left.a, left.b, left.c, left.d, left.e, left.f], [right.a, right.b, right.c, right.d, right.e, right.f]);
+    if l6.iter().zip(&r6).all(|(x, y)| isclose(*x, *y)) {
+        return Ok(compose::mul(&c, &left));
+    }
+    let baseline = lerp_affine(&ba, &bb, t);
+    match inverse(&baseline) {
+        Ok(inv) => Ok(compose::mul(&compose::mul(&c, &lerp_affine(&ra, &rb, t)), &inv)),
+        Err(_) => Ok(compose::mul(&c, &lerp_affine(&left, &right, t))),
+    }
+}
+
 /// `materialize(layer, project, source_geometry, override_t, master_t, line_diameter_mm)`
 fn materialize_inner(sc: &Scene, tween: &CanvasLayer, tj: &Value, geo: &HashMap<String, Vec<Path>>,
                      override_t: Option<f64>, master_t: Option<f64>, line_diameter_mm: f64) -> R<Vec<Path>> {
@@ -576,17 +716,21 @@ fn materialize_inner(sc: &Scene, tween: &CanvasLayer, tj: &Value, geo: &HashMap<
     } else {
         (1..=p.sweep).map(|i| i as f64 / (p.sweep + 1) as f64).collect()
     };
-    // tween_frames without groups or tween transforms: identity input,
-    // each reference's own transform
-    if sc.needs_group_frames() {
-        return unsupported("tween-groups");
-    }
+    // `tween_frames`: the input frame and each reference's frame, shared group ancestry removed
+    let (input_tf, reference_tfs) = tween_frames(sc, tween, tj)?;
+    let grouped = sc.needs_group_frames();
     let page = sc.project.page;
     let mut out = Vec::new();
     for u in us {
         let (seg, t) = if !keys.is_empty() { chain_segment(u, ids.len(), &curve) } else { (0, u) };
         let paths = source_paths_at(sc, lj[seg], lj[seg + 1], geos[seg], geos[seg + 1], t, master_t)?;
-        let placement = compose::mul(&Affine::default(), &lerp_affine(&lc[seg].transform, &lc[seg + 1].transform, t));
+        let frame = |id: &str| reference_tfs.iter().find(|(k, _)| k == id).map(|(_, a)| *a).ok_or(Fail::Py);
+        let (mut ra, mut rb) = (frame(&ids[seg])?, frame(&ids[seg + 1])?);
+        if grouped {
+            ra = compose::mul(&ra, &source_correction(sc, lj[seg], master_t, 0)?);
+            rb = compose::mul(&rb, &source_correction(sc, lj[seg + 1], master_t, 0)?);
+        }
+        let placement = compose::mul(&input_tf, &lerp_affine(&ra, &rb, t));
         let mut placed = compose::transform_paths(&paths, &placement);
         let ctx = EffectContext {
             layer_id: tween.id.clone(),

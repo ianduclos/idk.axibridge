@@ -126,6 +126,11 @@ pub struct ProjectLayer {
     /// The group the layer is in; `None` at the top level.
     #[serde(default)]
     pub group_id: Option<String>,
+    /// A clip-backed generator's frame follows the master timeline, shifted by `frame_offset` (`timeline.rs`).
+    #[serde(default)]
+    pub frame_follow: bool,
+    #[serde(default)]
+    pub frame_offset: f64,
     /// False when an ungrouped hidden group left the layer hidden with it.
     #[serde(default = "yes")]
     pub inherited_visible: bool,
