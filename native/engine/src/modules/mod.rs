@@ -27,6 +27,7 @@ pub mod homeostat;
 pub mod image_threshold;
 pub mod invert;
 pub mod linedraw;
+pub mod lineart;
 pub mod magnetic_field;
 pub mod misremembered;
 pub mod multipass;
@@ -128,6 +129,12 @@ pub fn sources() -> Vec<DynSource> {
     // AXENGINE_RS2R=0 leaves it to the Python door.
     if second_reading::enabled() {
         v.push(erase_source::<second_reading::SecondReading>());
+    }
+    // Line art (RESULTS-rsline.md), on by default; AXENGINE_RSLINE=0 leaves both
+    // ids to the Python door.
+    if lineart::enabled() {
+        v.push(erase_source::<lineart::LineartEdges>());
+        v.push(erase_source::<lineart::LineartHatch>());
     }
     v
 }
