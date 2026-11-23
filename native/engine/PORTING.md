@@ -846,6 +846,15 @@ numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in
     integer offset, so any exact EDT gives its bits (`scipy::distance_transform_edt`, 120 of 120,
     `parity/gesture.py --listenf`); `binary_dilation(m, iterations=k)` is the 3 x 3 cross k times.
     `np.searchsorted` can return `len(a)`: a Python slice past the end clips, a Rust one panics.
+55. **Accelerate's `ddot` groups its sum by the pointers' alignment**, so a port must call it on the same
+    offsets numpy does. `np.convolve(x, k, "same")` (`_pyarray_correlate`): the end windows are `ddot`
+    with the kernel pointer starting `n_left - i` into the kernel on the left; the full windows are
+    `small_correlate`, a fused left fold from 0, for kernels up to 11 taps, `ddot` past that (900 of 900
+    end windows, 600 of 600 full ones; `gesture::kitarch::convolve_const_same`).
+56. **cKDTree's single-point `query_ball_point` is `tree.indices` filtered by distance** (its traversal is
+    in order), and the build is reproducible: libc++ `nth_element` at `(end - start) / 2` with a plain
+    `<`, scipy's `< split` Hoare partition, `nextafter(split, +inf)` when nothing is below the median, then
+    sliding midpoint (`gesture::kdtree`, 600 of 600 permutations, 12,000 of 12,000 queries, `--kdtree`).
 
 **Fast mode only** (`Exactness::Fast`):
 

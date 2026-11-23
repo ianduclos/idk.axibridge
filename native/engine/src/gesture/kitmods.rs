@@ -361,6 +361,7 @@ pub fn render(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<
         }
         "trail_gallery" => trail_gallery(ctx, r, marks),
         "nib" => super::kitnib::nib(r, marks),
+        "arch_ink" => super::kitarch::arch_ink(ctx, r, marks),
         "swell" => super::kitswell::swell(ctx, r, marks),
         "swell_dots" => super::kitswell::swell_dots(ctx, r, marks),
         "restate" => super::kitchorus::restate(ctx, r, marks),

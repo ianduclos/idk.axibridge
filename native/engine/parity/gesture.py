@@ -1002,7 +1002,7 @@ def machine_cases(quick: bool) -> list[tuple[str, dict]]:
 
 
 #: slice 6: the remaining arrangers and voices
-SLICE6_STUDIES = ("river_zoom", "limb_signs", "limb_signs_levitation", "found_ground", "listen")
+SLICE6_STUDIES = ("river_zoom", "limb_signs", "limb_signs_levitation", "found_ground", "listen", "arch")
 
 
 def slice6_cases(quick: bool) -> list[tuple[str, dict]]:
@@ -1135,6 +1135,21 @@ def slice6_cases(quick: bool) -> list[tuple[str, dict]]:
     add("fork: found_play hands only", fp([], 4, 3))
     add("fork: found_play machine only", fp([machine], 3, 3))
     add("fork: machine voice source_part 3", single({"id": "machine", "grammar": "stair", "hand": "meander69", "source_part": 3, "unit": 0.08}))
+    ar = lambda seed=None, frame=None, **kw: fork("arch", lambda r: (r["arranger"].update(**kw), seed is not None and r.update(seed=seed),
+                                                                   frame is not None and r.update(frame=list(frame))))
+    for fams in ("danced", "swell", "flicker", "passer", "danced,swell", "flicker,passer", "danced,passer", "swell,flicker", ""):
+        for seed in (15002, 21):
+            add(f"fork: arch families {fams or 'none'} seed {seed}", ar(seed, families=fams))
+    for kw in ({"acts": ""}, {"acts": "container"}, {"acts": "counter"}, {"duet": 1.0}, {"duet": 1.0, "pens": 1}, {"density": 0.0},
+               {"density": 1.0}, {"pens": 5, "mode": "pair"}, {"pens": 2, "mode": "lines"}, {"pens": 4, "mode": "registers"}):
+        for seed in (15002, 15010, 7):
+            add(f"fork: arch {kw} seed {seed}", ar(seed, **kw))
+    for frame in ((300.0, 125.0), (205.0, 205.0), (160.0, 215.0), (250.0, 175.0)):
+        for seed in (15002, 3):
+            add(f"fork: arch frame {frame} seed {seed}", ar(seed, frame))
+    for seed in range(100, 124):
+        add(f"fork: arch seed {seed}", ar(seed))
+    add("raises: arch unknown family", ar(families="danced,nope"))
     add("raises: river_zoom rank 3 (not frozen)", rz(rank=3))
     add("raises: river_zoom tile SB18 (not frozen)", rz(tile="SB18"))
     return out

@@ -397,8 +397,8 @@ pub(super) fn mode_int(v: &[f64]) -> i64 {
 }
 
 /// `np.convolve(x, np.ones(win), "same")` (numpy's `_pyarray_correlate`: partial windows through
-/// `DOUBLE_dot` at the ends, `small_correlate` (a left fold) for the full windows of a kernel up to
-/// 8, `DOUBLE_dot` past it).
+/// `DOUBLE_dot` at the ends, `small_correlate` (a fused left fold) for the full windows of a kernel up
+/// to 11, `DOUBLE_dot` past it).
 fn convolve_ones_same(x: &[f64], win: usize) -> Vec<f64> {
     let (n1, n2) = (x.len(), win);
     if n1 < n2 {
@@ -429,16 +429,18 @@ fn convolve_ones_same(x: &[f64], win: usize) -> Vec<f64> {
     let n_right = n2 - n_left - 1;
     let mut out = Vec::with_capacity(n1);
     let mut n = n2 - n_left;
-    for _ in 0..n_left {
-        out.push(accel::dot(&x[..n], &ones[..n]));
+    // the kernel slice starts where numpy's does (Accelerate's ddot groups by alignment: rule 55)
+    for i in 0..n_left {
+        let off = n_left - i;
+        out.push(accel::dot(&x[..n], &ones[off..off + n]));
         n += 1;
     }
     let mut ip1 = 0;
     for _ in 0..(n1 - n2 + 1) {
-        if n2 <= 8 {
-            let mut sm = 0.0;
+        if n2 <= 11 {
+            let mut sm = 0.0f64;
             for j in 0..n {
-                sm += x[ip1 + j] * 1.0;
+                sm = x[ip1 + j].mul_add(1.0, sm);
             }
             out.push(sm);
         } else {

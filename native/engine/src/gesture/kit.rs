@@ -33,10 +33,10 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 
 /// The modules this slice runs, by kind.
 const PORTED: &[(&str, &[&str])] = &[
-    ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus", "grid", "oehlen_found", "listen", "found_play"]),
+    ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus", "grid", "oehlen_found", "listen", "found_play", "arch"]),
     ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance", "diagram", "river_zoom", "revisit_glyph", "oehlen_found_river", "machine", "accrue_walk"]),
     ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody", "measure_pair", "measure_shadow", "measure_next", "measure_next_rechain", "handover", "annotate"]),
-    ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire", "revisit_nib", "oehlen_found_ink"]),
+    ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire", "revisit_nib", "oehlen_found_ink", "arch_ink"]),
 ];
 
 // ---------------------------------------------------------------------------
@@ -540,6 +540,13 @@ pub struct Meta {
     /// meta "text" (found_play: a found piece short enough to be lettering) and "line" (its made line)
     pub text: bool,
     pub line: Option<usize>,
+    /// arch / ccolour: meta "register", "obj", "draw" (wire / nib / swell), "nib_style", "voice_ink", "swell"
+    pub register: Option<&'static str>,
+    pub obj: Option<(&'static str, String)>,
+    pub draw: Option<&'static str>,
+    pub nib_style: Option<&'static str>,
+    pub voice_ink: Option<&'static str>,
+    pub swell: Option<Arc<Map<String, Value>>>,
 }
 
 /// `core.DEFAULT_CHANNELS`.
@@ -690,7 +697,7 @@ fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
     let f = |k: &str| p[k].as_f64().unwrap();
     match (kind, p["id"].as_str().unwrap()) {
         ("renderer", "wire") | ("renderer", "nib") | ("renderer", "revisit_nib") => 0.5 * f("pen"),
-        ("renderer", "oehlen_found_ink") => 0.5,
+        ("renderer", "oehlen_found_ink") | ("renderer", "arch_ink") => 0.5,
         ("modulator", "constant") => {
             let o = |k: &str| p[k].as_f64().filter(|&v| v != 0.0);
             let w = o("W").unwrap_or(0.0);
@@ -915,6 +922,7 @@ pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, St
         "oehlen_found" => super::kitfound::oehlen_found(&actx, &parts, arr)?,
         "listen" => super::kitlisten::listen(&actx, &parts, arr)?,
         "found_play" => super::kitplay::found_play(&actx, &parts, arr)?.0,
+        "arch" => super::kitarch::arch(&actx, &parts, arr)?,
         other => return Err(format!("kit arranger {other:?} is not ported")),
     };
     let mut inks = Vec::new();

@@ -20,6 +20,7 @@ pub mod handdrift;
 pub mod kit;
 pub mod kdtree;
 pub mod kitaccrue;
+pub mod kitarch;
 pub mod kitchorus;
 pub mod kitcorpus;
 pub mod kitdrawn;

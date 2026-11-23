@@ -40,7 +40,7 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
    `eigh` decides whether a part is turned 180°. The first measurement for each new facility
    is its bits against numpy's, before any module uses it.
 
-## Where things stand (read this first; updated 2026-11-23 after slice 6 part 2b, listen)
+## Where things stand (read this first; updated 2026-11-23 after slice 6 part 2c, arch)
 
 | slice | state | check |
 |---|---|---|
@@ -56,7 +56,7 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 | 6, part 1. river_zoom (`voices_rzoom`: every schedule, free / steer, linear / step headings, the window mode; the `river_stems` library kind; a study's first `modes` choice), limb_signs and limb_signs_levitation (`revisit_glyph`, `revisit_nib`, a voices study with its own `inks`) | **done**, bit-identical (168 cases) | `parity/gesture.py --slice6` |
 | 6, part 2a. found_ground (`oehlen_found` arranger: found parts pasted and cut, `negotiate` with grow / ride / ride_gap, explicit and searched covers, cut / tint / text words, late borrowing; the `oehlen_found_river` voice, the `oehlen_found_ink` renderer, the Flexoki 400 accents) | **done**, bit-identical (90 cases) | `parity/gesture.py --slice6` |
 | 6, part 2b. listen (`listen` arranger: speakers, the four spliced relations, echo / calm / nest / bind, the void, weave / yield); scipy's `distance_transform_edt`, `binary_dilation(iterations=)` | **done**, bit-identical (117 cases) | `parity/gesture.py --slice6 --only listen`, `--listenf` |
-| 6, part 2c. arch | **in progress**: foundation done (cKDTree order, eigvalsh, machine and accrue_walk voices); see "Slice 6, part 2c" | `--kdtree`, `--eigh` |
+| 6, part 2c. arch (ccolour's composer, the found_play core with rules and contagion, the danced traverse, the swell intruder and its duet, limb-sign flicker, the passer, `arch_ink`); scipy's cKDTree order, `eigvalsh`, `multivariate_normal`, numpy's `convolve` end windows | **done**, bit-identical (109 cases; 9 raise in both, as Python) | `parity/gesture.py --slice6 --only arch`, `--kdtree` |
 | 6, part 2d. the sampler; river_zoom's relay mode (`hdist_zoom`, `lcorp_ink`) | not started | |
 | 7 to 10 | not started | see (e) |
 
@@ -1367,7 +1367,7 @@ stream, so they are not built.
 3. `{"imitate": _u(..), "exaggerate": _u(..)}.get(kind, _u(..))` draws all three gaps, whatever the kind.
 4. `shapely.contains_xy` is a prepared point test: any exact test gives its answer.
 
-## Slice 6, part 2c: arch, in progress (foundation done 2026-11-23)
+## Slice 6, part 2c: arch (done 2026-11-23)
 
 arch is ccolour's whole composer (`decide`, `pen_plan`, the `found_play` core with `rules` and
 `contagion`, the colour events) plus its four revived roles. Traced over 16 settings: about 2,000
@@ -1392,10 +1392,55 @@ Measured, not yet used: `Generator.multivariate_normal(mean, cov)` (contagion's 
 `z @ (u * sqrt(s)).T + mean` with `u, s = svd(cov)` (numpy's full `dgesdd`), z two standard normals, the
 product plain (20,000 of 20,000; both fused forms miss).
 
-Next, in order: ccolour (`decide`, `pen_plan`, `act_core`, `act_counter`, `colour` with
-`nearest_other` in tree order, `_settle`, `_split`); then arch itself (`plan_arch`, `steer` / `tokens`,
-the danced traverse under `timing`, the swell intruder with its duet via `answer_mark`, the passer,
-`figures` / the flicker) and the `arch_ink` renderer.
+| ccolour (`decide`, `pen_plan` in every mode, `act_core`, `act_counter`, `container_polygon`, `colour` with every event and `nearest_other` in tree order, `_settle`, `_split`) and arch (`plan_arch`, `steer` / `tokens` / `turns`, the danced chain under `timing`, the swell intruder with its duet through `answer_mark`, the passer from free3966 / meander69 / belt, `figures` / the flicker), the `arch_ink` renderer | `kitarch.rs` | arch: its grid, every family alone and in pairs, acts, duet forced, density 0 / 1, pen modes forced, 4 frames, 24 more seeds: **100 identical, 9 raise in both** (the counterweight's `mutual` / `river_loops`, unregistered in this kit, raise in Python too), 0 FAIL of 109 |
+
+Counted from Python's log over these cases: every family (danced 78, swell 78, flicker 70, passer 59),
+every pen mode, counters accrue / knot (and the two that raise), 32 duets, 178 flicker figures, every
+colour event (carry 187, spill 107, ride 16, contact 14, reverse 6, answer 1), every passer source,
+river and machine found matter.
+
+### Traps found
+
+1. **cKDTree's single-point `query_ball_point` is in tree order**, and its traversal is in order, so it
+   is `tree.indices` filtered (PORTING rule 56). The build: libc++ `nth_element` at the middle with a
+   plain `<`, then scipy's own `< split` partition; on a tie at the median the split is nudged to
+   `nextafter(split, +inf)` and partitioned again, then the sliding-midpoint rule. ccolour's
+   `nearest_other` takes the FIRST hit, so this order decides pens.
+2. **Accelerate's `ddot` groups its sum by the pointers' alignment.** numpy's `np.convolve(x, k,
+   "same")` end windows are `ddot` calls whose kernel pointer starts `n_left - i` into the kernel; the
+   same values from offset 0 differ (560 of 900 end windows), numpy's offsets match 900 of 900. The full
+   windows are `small_correlate`, a FUSED left fold, for kernels up to 11 taps (not 8), `ddot` past that
+   (PORTING rule 55). Found as a one-step token shift in the passer (a straight line start: turning
+   ~1e-14, so the last bits decided `a[i] <= quantile`). `kitmeasure::convolve_ones_same` (slice 5)
+   now uses the same offsets and the fused fold up to 11 (its ones kernel made the fold the same).
+3. `Generator.multivariate_normal` is `z @ (u * sqrt(s)).T + mean`, plain, with numpy's full svd.
+4. `np.round(x, 4)` is `rint(x * 1e4) / 1e4`; `np.linalg.eigvalsh` is `dsyevd('N')`.
+5. Python raises for some arch settings (`unknown voice 'mutual'` / `'river_loops'`: the counterweight's
+   kinds only the Synthesis kit registers); Rust raises at the same point (`kit::module` of the voice).
+6. Not hit, recorded: `cKDTree.query(x)` indices on an exact distance tie (accrue's paper memory,
+   ccolour's contact event, found_play's emit under a cut cover) take the lowest index; cKDTree's own
+   best-first order there is not reproduced. A steered source shorter than its smoothing window (numpy
+   swaps the operands) raises "not ported" instead of guessing.
+
+### Full run after arch
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py` (every slice) | rng 51 / 51, linalg 600 / 600, tanh, eigh (with eigvalsh) 1,500 / 1,500, det 30,000 / 30,000. **2,139 identical, 87 raise in both, 5 not ported (expected), 1 known divergent (slice 2's timing mass_width 30), 0 FAIL, of 2,232 cases**: `NO FAILURES`. Python 3,223 s, Rust 871 s (median 8x) |
+| 2 | `parity.py` | `ALL BIT-IDENTICAL`, exit 0 |
+| 3 | `cargo test --release --lib` | 82 passed, 0 failed, 1 ignored |
+
+The run also re-checked slice 5 after `kitmeasure::convolve_ones_same` got numpy's offsets: still identical.
+
+### Speed (warm, this Mac, under load)
+
+| setting | Python | Rust |
+|---|---|---|
+| arch defaults (11,180 points) | 2.5 s | 0.6 s |
+| the 100 identical arch cases | 183 s | 49 s (median 4x) |
+
+What is left is mostly GEOS (nib and swell renderers, found_play's buffers) and the river grammar's
+calibration (three generated rivers of 1,500 mm measured again), exactly the calls Python makes.
 
 ## Slice 6: what to do
 
