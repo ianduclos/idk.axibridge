@@ -184,7 +184,7 @@ impl Workspace {
         }
     }
 
-    fn cancel(&mut self) {
+    pub fn cancel(&mut self) {
         if let Some(j) = self.job.take() {
             j.stop.store(true, Ordering::SeqCst);
         }

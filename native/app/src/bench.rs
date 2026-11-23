@@ -1511,11 +1511,12 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let column = 320.0;
     // The tries sit in a column between the paper and the controls (J10 B), folded to a narrow strip on demand (J5).
     let tries_w = if bench.tries_open { 150.0 } else { 30.0 };
-    let side = Rect::from_min_max(egui::pos2(full.max.x - column, full.min.y), full.max);
+    // The controls' column is the Inspector's place; under the Inspector, Layers keeps its foot (`window.rs`).
+    let (_, side) = crate::window::takeover_split(ui.ctx(), full, column);
     let tries_rect = Rect::from_min_max(egui::pos2(side.min.x - tries_w, full.min.y), egui::pos2(side.min.x, full.max.y));
     let stage = Rect::from_min_max(full.min, egui::pos2(tries_rect.min.x, full.max.y));
     ui.painter().rect_filled(side, 0.0, look.panel);
-    ui.painter().vline(side.min.x, side.y_range(), Stroke::new(1.0, look.rule));
+    ui.painter().vline(side.min.x, full.y_range(), Stroke::new(1.0, look.rule));
     ui.painter().vline(tries_rect.min.x, tries_rect.y_range(), Stroke::new(1.0, look.rule));
     let mut keep = false;
     let mut update: Option<(String, Value)> = None;

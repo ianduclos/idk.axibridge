@@ -54,6 +54,8 @@ mod sheets;
 mod show_only;
 mod tool_options;
 mod versions;
+// The window's arrangement, the title bar's switcher, the takeover (native/app/RESULTS-uiwindow.md).
+mod window;
 // Animation and sheets, what was left (native/app/RESULTS-motion.md).
 mod glyphs;
 mod gif;
@@ -63,11 +65,10 @@ use craft::layers::ui::options::LayersSettings;
 use craft::theme::ModeChoice;
 use craft::ui::bars::{Bar, BarKind, StatusItem, StatusValues};
 use craft::ui::canvas::{Momentary, NavigationOptions, ViewCommands};
-use craft::ui::contract::{Bind, BodyCx, CommandSet, Show as _, ShowContainer as _, SizeLimits};
+use craft::ui::contract::{BodyCx, CommandSet, Show as _, ShowContainer as _, SizeLimits};
 use craft::ui::display::{Divider, Text};
-use craft::ui::docking::{DockConfig, DockPanels, GroupAt, PanelSpec};
+use craft::ui::docking::{DockPanels, GroupAt, PanelSpec};
 use craft::ui::list::ThumbSize;
-use craft::ui::patterns::dock::DockArea;
 use craft::ui::runtime::commands::{self, CommandInput, CommandRef, CommandState, EditCommands, FireSource};
 use craft::ui::runtime::env::{RootEnv, WindowKey};
 use craft::ui::runtime::frame::{FrameInput, FrameOutput};
@@ -78,16 +79,17 @@ use craft::ui::shell::embed::CloseDecision;
 use craft::ui::shell::{AppShell, CanvasPanel, Title, TitleBar};
 use craft::window::Prefix;
 use craft::window::policy::{Backend, TitleBarPref, decide_for};
-use craft_behavior::dock::{Column, DockEdge, Group, Layout, Node, Permissions, SplitSize, Workspace};
+use craft_behavior::dock::{Permissions, Workspace};
 use craft_behavior::kurbo::Point;
 use craft_behavior::placement::Defaults;
-use craft_behavior::{Axis, CanvasView};
+use craft_behavior::CanvasView;
 use egui::{Color32, Ui};
 use serde_json::{Value, json};
 use craft::dialogs::{Answer, Dialogs};
 use edits::{Pending, dialogs, seed_now};
 use inspector::UploadTarget;
 use canvas::{Line, Plot, line};
+use window::Place;
 use server::{Catalog, Change, Loaded, Modules, Outcome, ProjectLayer, Worker};
 use std::collections::{HashSet, VecDeque};
 use std::sync::mpsc::{Receiver, channel};
@@ -232,6 +234,15 @@ pub enum AppCmd {
     /// The Pen's draft closes and is stored, wherever the pointer is (Shift+Enter does the same while drawing).
     #[command(label = "Close Path", default = "C")]
     ToolClosePath,
+    /// The Layers panel shown or hidden (`window.rs`); kept across launches.
+    #[command(label = "Show Layers", kind = "toggle", default = "F7")]
+    ShowLayers,
+    /// Layers under the Inspector at the window's end, shorter, instead of beside the tool rail (`window.rs`).
+    #[command(label = "Layers Under the Inspector", kind = "toggle")]
+    LayersUnder,
+    /// A step's parameters open in a palette beside the selection; off, in the Inspector's list (`inspector.rs`).
+    #[command(label = "Step Parameters in a Palette", kind = "toggle")]
+    StepPalette,
 }
 
 /// `ui.inspect`'s `canvas.tool.finder`: the open-from-Finder delegate (`finder.rs`).
@@ -354,6 +365,8 @@ struct Scene {
     versions_wanted: bool,
     /// The Pen's mode and Draw's brush (`pen_modes.rs`).
     modes: pen_modes::Modes,
+    /// The window's arrangement and its settings (`window.rs`).
+    window: window::Window,
 }
 
 impl Scene {
@@ -743,6 +756,14 @@ impl ShellApp for App {
             commands = commands.state(command, CommandState::new().checked(tool == which));
         }
         commands = commands.state(AppCmd::ToolRepeat, CommandState::new().checked(repeat)).state(AppCmd::ToolSubtract, CommandState::new().checked(subtract));
+        let settings = match &self.phase {
+            Phase::Ready(state) => state.scene.window.settings.clone(),
+            _ => window::Settings::default(),
+        };
+        commands = commands
+            .state(AppCmd::ShowLayers, CommandState::new().checked(!settings.layers_hidden))
+            .state(AppCmd::LayersUnder, CommandState::new().checked(settings.layers == window::LayersAt::Right))
+            .state(AppCmd::StepPalette, CommandState::new().checked(settings.palette));
         FrameInput::new(self.env.clone()).commands(commands)
     }
 
@@ -812,6 +833,21 @@ impl ShellApp for App {
                     let _ = scene.close_draft();
                 }
                 Some(AppCmd::ToolSubtract) => scene.flip_subtract(),
+                Some(AppCmd::ShowLayers) => {
+                    let hidden = !scene.window.settings.layers_hidden;
+                    scene.window.set_layers_hidden(hidden);
+                    scene.status = if hidden { "Layers hidden (View > Show Layers, F7)".to_owned() } else { "Layers shown".to_owned() };
+                }
+                Some(AppCmd::LayersUnder) => {
+                    let under = scene.window.settings.layers != window::LayersAt::Right;
+                    scene.window.set_layers_at(if under { window::LayersAt::Right } else { window::LayersAt::Left });
+                    scene.status = if under { "Layers under the Inspector".to_owned() } else { "Layers beside the tools".to_owned() };
+                }
+                Some(AppCmd::StepPalette) => {
+                    let on = !scene.window.settings.palette;
+                    scene.window.set_palette(on);
+                    scene.status = if on { "a step's parameters open in a palette beside the selection".to_owned() } else { "a step's parameters open in the Inspector's list".to_owned() };
+                }
                 Some(AppCmd::ToolRepeat) => {
                     scene.repeat = !scene.repeat;
                     scene.status = if scene.repeat { "the Pen stays after a path".to_owned() } else { "back to Select after a path".to_owned() };
@@ -956,6 +992,10 @@ impl ShellApp for App {
                 }
                 AppShell::new(WindowKey::main())
                     .title_bar_if(true, |ui, _, state: &mut State| title_bar(ui, state))
+                    // Always there, whatever the tool, so the canvas never jumps (`tool_options.rs`).
+                    .options_bar(true, |ui, _, state: &mut State| tool_options::bar(ui, &mut state.scene))
+                    // The tool rail at the window's start, under the options bar (W1 B: Layers stands beside it).
+                    .start(craft::ui::shell::Slot::new("tools"), |ui, _, state: &mut State| window::rail(ui, &mut state.scene))
                     .status(true, |ui, _, state: &mut State| status_bar(ui, state))
                     .body_label("AxiBridge")
                     .body(body)
@@ -1044,6 +1084,12 @@ impl ShellApp for App {
                     sheets: scene.sheets.report(scene.sheets_front),
                     pens: scene.library.report(),
                     library: json!({ "modules": scene.modlib.report(), "gallery": scene.gallery.report() }),
+                    layout: {
+                        let mut layout = scene.window.report(window::place(scene));
+                        let lead = scene.selected.last().and_then(|at| scene.layers.get(*at)).map(|layer| layer.id.as_str());
+                        layout["open_row"] = json!(lead.and_then(|id| scene.inspector.open_word(id)));
+                        layout
+                    },
                 });
             }
             control.pass_ended(ui.ctx());
@@ -1076,8 +1122,21 @@ fn title_bar(ui: &mut Ui, state: &mut State) {
         name.push_str(" (read-only)");
     }
     // Unsaved: the engine says the project changed since its last save, or an edit here has not reached it yet.
+    // Where the window is (W8): a takeover names itself after the document's name.
+    let place = window::place(scene);
+    match (&scene.bench_ws, place) {
+        (Some(bench), Place::Bench | Place::Plot) => name.push_str(&format!(" · {} bench", bench.title())),
+        (None, Place::Sheets) => name.push_str(" · Sheets"),
+        (None, Place::Plot) => name.push_str(" · Plot"),
+        _ => {}
+    }
     let title = if scene.dirty || scene.unsaved.is_some() { Title::unsaved(name) } else { Title::new(name) };
-    let _ = TitleBar::new().show_titled(ui, title, |_, _| {}, |_, _| {});
+    let document = scene.is_document();
+    let mut picked = None;
+    let _ = TitleBar::new().show_titled(ui, title, |ui, _| picked = window::switcher(ui, place, document), |_, _| {});
+    if let Some(to) = picked {
+        window::go(&mut state.scene, to);
+    }
 }
 
 /// The status bar: the zoom field, the bed's size and what the engine last did.
@@ -1162,44 +1221,26 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
         Menu::new("Edit", edit.into_iter().chain([Node::Separator]).chain(clip).chain([item(EditCommands::Delete.into())]).collect()).role(MenuRole::Edit),
         Menu::new("Layer", layer.into_iter().chain([Node::Separator]).chain(group).chain([Node::Separator]).chain(animate).chain([Node::Separator]).chain(library).collect()),
         Menu::new("Tools", tools.into_iter().chain([Node::Separator, item(AppCmd::ToolRepeat.into()), item(AppCmd::ToolSubtract.into())]).collect()),
-        Menu::new("View", zoom.into_iter().chain([Node::Separator]).chain(turn).chain([Node::Separator, item(AppCmd::RefreshDrawing.into())]).collect()).role(MenuRole::View),
+        Menu::new(
+            "View",
+            zoom.into_iter()
+                .chain([Node::Separator])
+                .chain(turn)
+                .chain([Node::Separator, item(AppCmd::ShowLayers.into()), item(AppCmd::LayersUnder.into()), item(AppCmd::StepPalette.into())])
+                .chain([Node::Separator, item(AppCmd::RefreshDrawing.into())])
+                .collect(),
+        )
+        .role(MenuRole::View),
         Menu::new("Window", Vec::new()).role(MenuRole::Window),
     ]);
     let keys = |chord: &craft::menu::Chord| commands::holder(ctx, chord);
     mac_layout(&bar, &LayoutOptions::new("AxiBridge").keys(&keys))
 }
 
+/// The rail, Layers, the canvas and the Inspector; a bench or Sheets in the canvas's and the Inspector's place
+/// (`window.rs`).
 fn body(ui: &mut Ui, _: &mut BodyCx<'_>, state: &mut State) {
-    // The Plot workspace takes over the body while it is open (`plotting.rs`, Z7 B): the drawing with the pen, the
-    // time left, the next pen, Stop. Editing controls are gone until it closes.
-    if state.scene.plot_dialog.is_some() {
-        plotting::workspace(ui, &mut state.scene);
-        return;
-    }
-    // A bench takes over the body: the canvas, its tool rail and the side panels.
-    if state.scene.bench_ws.is_some() {
-        bench::show(ui, &mut state.scene);
-        return;
-    }
-    let State { workspace, scene } = state;
-    // A tab beside Layers asked for (File > Sheets…, File > Versions…) comes to the front; then which tabs are.
-    if let Some(panel) = scene.tab_wanted.take() {
-        let _ = workspace.apply(craft_behavior::dock::Action::activate(panel), false, |_| Permissions::ALL);
-    }
-    let front = |panel: Panel| workspace.layout.panel_state(&panel) == craft_behavior::dock::PanelState::Front;
-    scene.sheets_front = front(Panel::Sheets);
-    scene.versions_front = front(Panel::Versions);
-    // While a sheet is on the canvas the Inspector has nothing of it to edit: its group folds to its tab, so the
-    // Sheets tab has the column's height; it opens again when the tab goes behind (unless it was folded already).
-    if scene.sheets_front != scene.inspector_folded {
-        let minimized = scene.sheets_front;
-        let was = workspace.layout.panel_state(&Panel::Inspector) != craft_behavior::dock::PanelState::Front;
-        if minimized && !was || !minimized {
-            let _ = workspace.apply(craft_behavior::dock::Action::set_minimized(Panel::Inspector, minimized), false, |_| Permissions::ALL);
-        }
-        scene.inspector_folded = minimized;
-    }
-    let _ = DockArea::new("Dock", Bind::bound(workspace), scene, DockConfig::default().native_windows(false)).show(ui);
+    window::body(ui, state);
 }
 
 impl DockPanels<Panel> for Scene {
@@ -1212,7 +1253,11 @@ impl DockPanels<Panel> for Scene {
             Panel::Versions => "Versions",
         };
         let spec = PanelSpec::new(name).limits(SizeLimits::default());
-        if *panel == Panel::Canvas { spec.canvas() } else { spec }
+        match panel {
+            Panel::Canvas => spec.canvas(),
+            Panel::Inspector => spec.heights(window::inspector_heights()),
+            Panel::Layers | Panel::Sheets | Panel::Versions => spec,
+        }
     }
 
     fn permissions(&self, panel: &Panel) -> Permissions {
@@ -1221,8 +1266,14 @@ impl DockPanels<Panel> for Scene {
 
     fn body(&mut self, panel: &Panel, ui: &mut Ui, _: &mut BodyCx<'_>) {
         match panel {
-            Panel::Layers => layers::show(ui, self),
-            Panel::Inspector => show_inspector(ui, self),
+            Panel::Layers => {
+                window::note_layers(self, ui.max_rect());
+                layers::show(ui, self);
+            }
+            Panel::Inspector => {
+                self.window.rects.inspector = Some(ui.max_rect());
+                show_inspector(ui, self);
+            }
             Panel::Sheets => sheets::column(ui, self),
             Panel::Versions => versions::panel(ui, self),
             Panel::Canvas => {}
@@ -1234,22 +1285,25 @@ impl DockPanels<Panel> for Scene {
         if !panels.contains(&Panel::Canvas) {
             return None;
         }
+        // A takeover in the canvas's place (the dock has hidden the Inspector for it).
+        if window::takeover_in(ui, self, rect) {
+            return Some(rect.height());
+        }
         // While the Sheets tab is in front the canvas shows the sheet (Z5): what Plot plots is what is shown.
         if self.sheets_front && self.sheets.ws.is_some() {
+            self.window.rects.canvas = Some(rect);
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| sheets::stage(ui, self));
             return Some(rect.height());
         }
-        // The tool rail at the canvas's start, the canvas beside it.
-        let width = craft::ui::rails::ToolRail::<pen::Tool>::dock_grid(ui.ctx(), 3).first;
-        let rail = egui::Rect::from_min_size(rect.min, egui::vec2(width, rect.height()));
-        let mut rest = egui::Rect::from_min_max(egui::pos2(rect.min.x + width, rect.min.y), rect.max);
+        // The tool rail stands at the window's start (`window.rs`), Layers between it and the canvas.
+        let mut rest = rect;
         // The timeline bar under the canvas, only while something animates (`timeline.rs`).
         if timeline::wanted(self) {
             let bar = egui::Rect::from_min_max(egui::pos2(rest.min.x, rest.max.y - timeline::height(self)), rest.max);
             rest.max.y = bar.min.y;
             ui.scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| timeline::show(ui, self));
         }
-        ui.scope_builder(egui::UiBuilder::new().max_rect(rail), |ui| tool_rail(ui, self));
+        self.window.rects.canvas = Some(rest);
         ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
             CanvasPanel::new().show(ui, |ui, _| canvas::show(ui, self));
         });
@@ -1269,10 +1323,10 @@ const TOOLS: [(AppCmd, pen::Tool); 8] = [
     (AppCmd::ToolFill, pen::Tool::Fill),
 ];
 
-/// The canvas's tools: Select, Pen, Draw, the shapes and the knife, and under them the Pen's Repeat toggle. A click runs the tool's command,
-/// which `ShellApp::output` turns into `Scene::set_tool`, as the keys do.
+/// The canvas's tools: Select, Pen, Draw, the shapes, the knife and Fill. A click runs the tool's command, which
+/// `ShellApp::output` turns into `Scene::set_tool`, as the keys do. Repeat and Subtract are not tools: they are words in
+/// the options bar of the tools they change (Q8, Q9 B; `tool_options.rs`), and stay in the Tools menu.
 fn tool_rail(ui: &mut Ui, scene: &mut Scene) {
-    use craft::ui::contract::Props as _;
     use craft::ui::rails::{RailTool, ToolRail, ToolSlot};
     use pen::{ShapeKind, Tool};
     let slots = [
@@ -1291,11 +1345,7 @@ fn tool_rail(ui: &mut Ui, scene: &mut Scene) {
         ToolSlot::ending_group(4, vec![RailTool::new(Tool::Knife, AppCmd::ToolKnife)]),
         ToolSlot::ending_group(5, vec![RailTool::new(Tool::Fill, AppCmd::ToolFill)]),
     ];
-    let (repeat, subtract) = (scene.repeat, scene.subtract);
-    let out = ToolRail::new("Tools", &slots, &scene.tool, &scene.rail_last).show_column(ui, |ui, _| {
-        let _ = craft::ui::buttons::IconButton::command(craft_behavior::IconId::new("pin"), AppCmd::ToolRepeat).selected(repeat).show(ui);
-        let _ = craft::ui::buttons::IconButton::command(craft_behavior::IconId::new("minus"), AppCmd::ToolSubtract).selected(subtract).show(ui);
-    });
+    let out = ToolRail::new("Tools", &slots, &scene.tool, &scene.rail_last).show_column(ui, |_, _| {});
     if let Some(last) = out.last_used {
         scene.rail_last = last;
     }
@@ -1320,9 +1370,11 @@ fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
         })
         .and_then(|at| scene.plot.layer_filled.get(at).copied()),
         starred: quick::starred(&scene.modlib.lib, "effect"),
+        palette: scene.window.settings.palette.then(|| window::palette_at(scene)).flatten(),
     };
     let layer = lead.map(|at| &mut scene.layers[at]);
     let edits = inspector::show(ui, &mut scene.inspector, layer, &input);
+    scene.window.rects.palette = scene.inspector.palette;
     if let Some(at) = lead {
         for edit in edits {
             scene.take(at, edit);
@@ -1330,12 +1382,6 @@ fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
     }
 }
 
-fn workspace() -> Workspace<Panel> {
-    // Sheets and Versions are tabs beside Layers (uiplot, Z5 and Z2).
-    let side = Column::new(vec![Group::new(vec![Panel::Layers, Panel::Sheets, Panel::Versions], 0), Group::new(vec![Panel::Inspector], 0)]).with_width(300.0);
-    let root = Node::split(Axis::X, SplitSize::Ratio(0.78), Node::tabs(vec![Panel::Canvas], 0), Node::dock(DockEdge::End, vec![side]));
-    Workspace::new(Layout::new(Some(root), Vec::new()))
-}
 
 /// The layer a project starts on: the one `named`, else the topmost visible layer with effects,
 /// else the topmost.
@@ -1367,8 +1413,9 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             woken.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         });
     }
+    let window = window::Window::load(Some(local::config_dir()));
     State {
-        workspace: workspace(),
+        workspace: window::workspace(window.settings.layers),
         scene: Scene {
             name: project.name,
             plot,
@@ -1435,6 +1482,7 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             modlib: library::LibraryUi::new(&local::config_dir()),
             gallery: gallery::GalleryUi::new(&local::config_dir()),
             assets_ui: Default::default(),
+            window,
         },
     }
 }

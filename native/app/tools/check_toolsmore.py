@@ -370,7 +370,7 @@ def step_toolsmore(run, g):
     kept = layers()[-1]["source"]["params"]
     check(kept.get(key) == value, f"the kept layer's {key}: {kept.get(key)}, the preset's {value}")
     g["bench_click"](run, "Close")
-    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]) and not s.get("workbench") and g["panel_rect"](s, "Inspector"), "the document's panels back")
     run.call("library.change", {"change": "delete", "id": made["id"]})
     notes.append(f"bench preset: {key} = {value} loaded and kept; agent use counted")
 

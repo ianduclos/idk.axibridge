@@ -33,6 +33,10 @@ fn has_bench(layer: &ProjectLayer) -> bool {
     layer.source.generator.as_deref().and_then(crate::bench::Kind::bench_for).is_some()
 }
 
+/// The row of a bench's try while a bench takes over the window (W2 B): not a layer of the document, so no event on it
+/// reaches the document.
+pub const TRY_ROW: &str = "axibridge:try";
+
 /// The project's layers and groups as the panel reads them. Ids are the server's layer and group ids.
 struct Tree<'a> {
     layers: &'a [ProjectLayer],
@@ -42,6 +46,8 @@ struct Tree<'a> {
     modules: &'a HashMap<String, Module>,
     fx_open: &'a HashSet<String>,
     groups_open: &'a HashSet<String>,
+    /// The bench's try, named, at the top of the list while a bench takes over (W2 B).
+    try_row: Option<String>,
 }
 
 impl Tree<'_> {
@@ -61,10 +67,18 @@ impl LayerTree for Tree<'_> {
         if parent.is_some_and(|id| self.group(id).is_none()) {
             return Vec::new();
         }
-        children(self.layers, self.groups, parent.map(String::as_str))
+        let mut rows = children(self.layers, self.groups, parent.map(String::as_str));
+        // Keep makes a new layer at the top: that is where the try would join.
+        if parent.is_none() && self.try_row.is_some() {
+            rows.insert(0, TRY_ROW.to_owned());
+        }
+        rows
     }
 
     fn parent(&self, id: &String) -> Option<String> {
+        if id == TRY_ROW {
+            return None;
+        }
         match self.group(id) {
             Some(group) => group.parent_id.clone(),
             None => self.get(id).and_then(|layer| layer.group_id.clone()),
@@ -80,6 +94,11 @@ impl LayerTree for Tree<'_> {
     }
 
     fn info(&self, id: &String) -> LayerInfo {
+        if let (true, Some(name)) = (id == TRY_ROW, &self.try_row) {
+            let mut info = LayerInfo::new(name.clone(), LayerKind::Pixel);
+            info.renamable = false;
+            return info;
+        }
         if let Some(group) = self.group(id) {
             let mut info = LayerInfo::new(group.name.clone(), LayerKind::Group);
             info.visible = group.visible;
@@ -98,6 +117,10 @@ impl LayerTree for Tree<'_> {
     }
 
     fn selection(&self) -> LayerSelection<String> {
+        // While a bench takes over, the try is what the window is working on.
+        if self.try_row.is_some() {
+            return LayerSelection::new(vec![TRY_ROW.to_owned()], Some(TRY_ROW.to_owned()), LayerPart::Pixels);
+        }
         LayerSelection::new(self.selection.clone(), self.lead.clone(), LayerPart::Pixels)
     }
 
@@ -139,6 +162,7 @@ fn srgba(color: Color32) -> Srgba {
 fn row_menu(target: &MenuTarget<String>, groups: &[Group], pens: &[crate::server::Pen], benched: &HashSet<String>) -> Vec<Entry<String>> {
     let entry = |id: &str, label: &str| Entry::new(id.to_owned(), label.to_owned());
     match &target.row {
+        Some(LayerRowKey::Layer(id)) if id == TRY_ROW => Vec::new(),
         Some(LayerRowKey::Layer(id)) => {
             let group = groups.iter().any(|group| group.id == *id);
             let mut rows = Vec::new();
@@ -161,6 +185,8 @@ fn row_menu(target: &MenuTarget<String>, groups: &[Group], pens: &[crate::server
 /// The catalogue button's size at the footer's start.
 const CATALOGUE_W: f32 = 92.0;
 const CATALOGUE_H: f32 = 24.0;
+/// The footer's working buttons at its end (group, new layer, delete): their width from the panel's end edge.
+const FOOTER_LIVE_W: f32 = 86.0;
 
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
     // A selection made on the canvas scrolls its row into view (opening its groups when it is a layer inside them).
@@ -175,6 +201,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             modules: &scene.modules.effects,
             fx_open: &scene.fx_open,
             groups_open: &scene.groups_open,
+            try_row: scene.bench_ws.as_ref().map(|bench| format!("{} (try)", bench.title())),
         };
         let (layers, pens, groups) = (&scene.layers, &scene.pens, &scene.groups);
         let library_pens = &scene.catalog.pens;
@@ -207,6 +234,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         // The catalogue's button, at the start of the footer's row, where the framework's own buttons leave room
         // (they sit at its end): New Layer… with its pictures, stars and presets (Z3).
         let rect = out.response.rect;
+        // The footer's start holds the framework's link, effects, mask and adjustment buttons, which do nothing here
+        // (W7): under them goes the catalogue's button, so they are painted over (group, new layer and delete, at the
+        // end, stay). In the 240-point Layers column of the split window they and the button overlapped.
+        let dead = egui::Rect::from_min_max(egui::pos2(rect.left() + 1.0, rect.bottom() - CATALOGUE_H - 5.0), egui::pos2((rect.right() - FOOTER_LIVE_W).max(rect.left() + CATALOGUE_W + 8.0), rect.bottom() - 1.0));
+        ui.painter().rect_filled(dead, 0.0, crate::look::Surfaces::of(ui.ctx()).panel);
         let at = egui::Rect::from_min_size(egui::pos2(rect.left() + 6.0, rect.bottom() - CATALOGUE_H - 2.0), egui::vec2(CATALOGUE_W, CATALOGUE_H));
         let mut slot = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::left_to_right(egui::Align::Center)));
         let clicked = craft::ui::buttons::Button::new("Library…")
@@ -222,7 +254,37 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         scene.open_browser();
     }
     for event in events {
-        apply(scene, event);
+        if crate::window::taken_over(scene) {
+            takeover_event(scene, event);
+        } else {
+            apply(scene, event);
+        }
+    }
+}
+
+/// An event of the list while a takeover has the window (W2 B): a click on a layer leaves the takeover and selects it;
+/// the try's own row does nothing; the eyes, groups and row menus work as in the document.
+fn takeover_event(scene: &mut Scene, event: LayersEvent<String>) {
+    let on_try = |row: &LayerRowKey<String>| row.layer() == TRY_ROW;
+    match event {
+        LayersEvent::Select(select) => {
+            let ids: Vec<String> = match select.change {
+                SelectionChange::Set(ids) => ids,
+                SelectionChange::Toggle(id) => vec![id],
+                _ => Vec::new(),
+            };
+            let ids: Vec<String> = ids.into_iter().filter(|id| id != TRY_ROW).collect();
+            if !ids.is_empty() {
+                crate::window::leave_takeover(scene);
+                scene.select_ids(&ids);
+                scene.status = format!("{}; back to the document", scene.status);
+            }
+        }
+        LayersEvent::Toggle(ref toggle) if toggle.rows.iter().any(on_try) => {}
+        LayersEvent::Activate { ref row, .. } if on_try(row) => {}
+        LayersEvent::Menu { ref target, .. } if target.row.as_ref().is_some_and(on_try) => {}
+        LayersEvent::Drop(_) | LayersEvent::FooterDrop { .. } => {}
+        event => apply(scene, event),
     }
 }
 
@@ -304,6 +366,8 @@ fn apply(scene: &mut Scene, event: LayersEvent<String>) {
                 scene.ask_rename(Some(&id));
             }
         }
+        // A double click on an effect row opens that step in the Inspector (W9); on the Effects row, the first step.
+        LayersEvent::Activate { row: LayerRowKey::Effects(id, at), .. } => scene.open_step(&id, at.unwrap_or(0)),
         LayersEvent::Drop(edit) => {
             if matches!(edit, EditEvent::Set { .. } | EditEvent::Commit { .. })
                 && let Some(LayerDrop::Layers(mv)) = edit.landed()

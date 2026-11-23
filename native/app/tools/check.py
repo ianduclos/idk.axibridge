@@ -330,6 +330,10 @@ class Run:
         # The projects folder is a machine setting; set it before the engine reads its settings.
         with open(os.path.join(self.config, "settings.json"), "w", encoding="utf-8") as handle:
             json.dump({"projects_root": self.projects}, handle)
+        # The window's own settings (`window.rs`): the walk edits steps in the Inspector's list, so it runs with the
+        # palette off (J1's old opening, a setting since 2026-11-23); `step_window` turns it on and judges it.
+        with open(os.path.join(self.config, "native-window.json"), "w", encoding="utf-8") as handle:
+            json.dump({"layers": "left", "layers_hidden": False, "palette": False}, handle)
         self.token_file = os.path.join(self.home, "token")
         self.images = os.path.join(self.home, "images")
         os.makedirs(self.images)
@@ -535,13 +539,25 @@ def heading(state, name):
     return found[0]
 
 
+def panel_rect(state, panel):
+    """A part of the window as the app reports it (`layout.panels`): [x, y, w, h], or None while it is not shown.
+    Layers, Inspector, Canvas, Rail, Options (the options bar), Takeover (a bench or Sheets), Palette (the step
+    palette)."""
+    return ((state.get("layout") or {}).get("panels") or {}).get(panel)
+
+
+def in_rect(text, rect, slack=2):
+    x, y, w, h = rect
+    cx, cy = centre(text)
+    return x - slack <= cx <= x + w + slack and y - slack <= cy <= y + h + slack
+
+
 def panel_texts(state, panel):
-    """The texts inside the Layers or Inspector panel: in the side column, below its heading and
-    above the next one."""
-    layers, inspector = heading(state, "Layers"), heading(state, "Inspector")
-    top, bottom = (layers["y"], inspector["y"]) if panel == "Layers" else (inspector["y"], state["window"]["h"] - 30)
-    left = min(layers["x"], inspector["x"]) - 20
-    return [text for text in state["texts"] if top < text["y"] < bottom and text["x"] >= left and text["text"] != panel]
+    """The texts inside the Layers or Inspector panel, by the panel's own rect: the window's arrangement (Layers beside
+    the rail or under the Inspector, `window.rs`) does not matter. The panel's dock heading sits above its body."""
+    rect = panel_rect(state, panel)
+    check(rect is not None, f"the {panel} panel is not shown")
+    return [text for text in state["texts"] if in_rect(text, rect) and text["text"] != panel]
 
 
 def find(state, panel, words):
@@ -553,6 +569,8 @@ def row_of(state, panel, words):
     text = find(state, panel, words)
     check(text is not None, f"`{words}` is not in the {panel} panel")
     return text
+
+
 
 
 def value_beside(state, label):
@@ -586,7 +604,8 @@ def drop_focus(run, state=None):
     may answer it "cancelled" because the focus moved, which is what it is for. With Shift, so the
     canvas keeps its selection (a plain click on empty paper clears it, as in the web app)."""
     state = state or run.inspect()
-    run.try_call("ui.click", {"x": heading(state, "Layers")["x"] - 60, "y": state["window"]["h"] - 60, "shift": True})
+    x, y, w, h = panel_rect(state, "Canvas")
+    run.try_call("ui.click", {"x": x + w - 60, "y": y + h - 36, "shift": True})
 
 
 def reveal(run, words, exact=True, below=None, picture=True, only=None):
@@ -1538,6 +1557,8 @@ def eye_of(row):
 # -- layer operations -----------------------------------------------------------------------
 
 ADDED = "Check added"
+# The Layers footer's line, from the panel body's foot.
+FOOTER_LIFT = 14
 GROUPED = "Check group"
 
 
@@ -1569,10 +1590,11 @@ def catalogue_row(state, label):
 
 
 def footer_button(state, which):
-    """A footer button of the Layers panel: icons without text, at fixed steps from the panel's end edge on the line
-    above the Inspector's heading (the framework's order, from the end: Delete, New Layer, New Group)."""
+    """A footer button of the Layers panel: icons without text, at fixed steps from the panel's end edge on its last
+    line (the framework's order, from the end: Delete, New Layer, New Group)."""
     offsets = {"delete": 20, "new layer": 48, "new group": 76}
-    return state["window"]["w"] - offsets[which], heading(state, "Inspector")["y"] - 33
+    x, y, w, h = panel_rect(state, "Layers")
+    return x + w - offsets[which], y + h - FOOTER_LIFT
 
 
 def eye_at(state, row):
@@ -2855,6 +2877,23 @@ def bench_dial(run, label, by, key=None):
     between them), released. Returns the statuses seen and the dial's value before and after."""
     state = run.settled(lambda s: bench_texts(s, label), f"the `{label}` dial")
     lab = bench_texts(state, label)[0]
+    # The column scrolls: a dial whose slider is past the window's foot (the options bar of 2026-11-23 took 36 pt of
+    # the column's height) is scrolled up first, the wheel over its label.
+    scrolled = False
+    for _ in range(6):
+        if centre(lab)[1] + 20 < state["window"]["h"] - 30:
+            break
+        scrolled = True
+        run.call("ui.wheel", {"x": lab["x"] + 4, "y": centre(lab)[1], "dx": 0, "dy": -120})
+        # The scroll animates: read the label again until it stands still.
+        last = None
+        for _ in range(40):
+            state = run.settled(lambda s: bench_texts(s, label), f"the `{label}` dial scrolled")
+            lab = bench_texts(state, label)[0]
+            if last is not None and abs(lab["y"] - last) < 0.5:
+                break
+            last = lab["y"]
+            time.sleep(0.1)
     field = bench_value(state, lab)
     before = field["text"]
     # The label beside the dial (2026-11-23, J2 B): the lock, the slider and its value on the label's line. The press
@@ -2874,6 +2913,12 @@ def bench_dial(run, label, by, key=None):
     run.call("ui.release", {"x": x0 + by, "y": y})
     state = run.settled(lambda s: bench_texts(s, label) and bench_value(s, bench_texts(s, label)[0])["text"] != before, f"the `{label}` value to move")
     after = bench_value(state, bench_texts(state, label)[0])["text"]
+    if scrolled:
+        # Back to the column's top, where Keep is.
+        lab = bench_texts(state, label)[0]
+        run.call("ui.wheel", {"x": lab["x"] + 4, "y": centre(lab)[1], "dx": 0, "dy": 3000})
+        run.settled(lambda s: bench_texts(s, "Close"), "the bench column back at its top")
+        time.sleep(0.8)
     return seen, before, after
 
 
@@ -2938,7 +2983,7 @@ def step_bench(run):
     check(surprised.startswith(f"seed {seed} "), f"kept seed {seed}, the bench showed {surprised!r}")
     check(kept["source"]["params"]["engine"] == "meander-v10-rust" and len(kept["source"]["params"]["strokes"]) > 0, "the kept layer carries no strokes")
     bench_click(run, "Close")
-    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]) and not s.get("workbench") and panel_rect(s, "Inspector"), "the document's panels back")
     run.ids["Territory"] = kept["id"]
     wait("the kept layer selected", lambda: run.inspect()["selected"] == [kept["id"]], timeout=10)
     # New Layer > Territory opens a NEW bench even with a kept Territory layer selected; only Territory and Gesture
@@ -2955,7 +3000,7 @@ def step_bench(run):
     check(fresh.startswith("seed 22 ") and bench_texts(run.inspect(), "Keep makes a new layer"), f"New Layer > Territory did not open a new bench: {fresh!r}")
     check(len(bench_layers(run, "territory")) == 1, "New Layer > Territory added a layer")
     bench_click(run, "Close")
-    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]) and not s.get("workbench") and panel_rect(s, "Inspector"), "the document's panels back")
     # Reopen the kept layer in its bench (Layer > Open in Bench on the selected layer).
     run.call("app.command", {"id": "axibridge.open_bench"})
     reopened = bench_ready(run, "the kept layer's recipe")
@@ -2966,7 +3011,7 @@ def step_bench(run):
     check((state.get("workbench") or {}).get("update"), "the reopened bench does not offer Update")
     run.shot("bench-territory-reopened")
     bench_click(run, "Close")
-    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]) and not s.get("workbench") and panel_rect(s, "Inspector"), "the document's panels back")
     rev = run.engine.rev()
     run.call("app.command", {"id": "edit.undo"})
     wait("the keep undone", lambda: len(run.engine.project()["layers"]) == before)
@@ -3062,7 +3107,7 @@ def step_bench(run):
     check(run.inspect()["pens"]["last"].startswith("saved through the engine"), f"the measure pens were not stored through the engine: {run.inspect()['pens']['last']}")
     share = g["values"].get("parts.0.modulators.0.share")
     bench_click(run, "Close")
-    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]) and not s.get("workbench") and panel_rect(s, "Inspector"), "the document's panels back")
     run.shot("bench-gesture-kept")
     # The group's red measure ink would sit under the next steps' pictures: the keep is undone (one step); its pens
     # stay in the machine library, which undo does not touch.
@@ -3195,7 +3240,7 @@ def step_gesture_rust(run):
     voices = [l["name"] for l in run.engine.project()["layers"] if l.get("group_id") == gid]
     check(len(voices) == len(wb["voices"]), f"the kept voices {voices} against the bench's {wb['voices']}")
     bench_click(run, "Close")
-    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]) and not s.get("workbench") and panel_rect(s, "Inspector"), "the document's panels back")
     # Hand Drift's own instrument: a hand_drift layer (added by an agent, in Rust), Cmd+B on it. What closing the bench
     # stores may land a moment later (seen twice under load, 2026-11-23): the revision is read once it holds still.
     rev = stable_rev(run)
@@ -3228,7 +3273,7 @@ def step_gesture_rust(run):
     check(k["source"]["params"].get("hand_2") == "hokusai" and k["source"]["params"].get("regimes") == "timing" and made_with(run, k["id"]).get("engine") == "rust",
           f"the kept hand_drift layer: {k['source']['params']} {made_with(run, k['id'])}")
     bench_click(run, "Close")
-    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]) and not s.get("workbench") and panel_rect(s, "Inspector"), "the document's panels back")
     # Leave the document as it was found: everything this step made, undone (keep, add, chorus group, keep).
     for _ in range(4):
         run.call("app.command", {"id": "edit.undo"})
@@ -3680,7 +3725,17 @@ def bar_texts(state):
 
 
 def bar_text(state, words):
-    found = [t for t in bar_texts(state) if t["text"] == words]
+    """A text of the timeline bar that reads `words`, or its elided form (`Un-...`): since the split window of
+    2026-11-23 the canvas, and so the bar under it, is narrower, and the bar's last button can be cut."""
+
+    def elided(text):
+        for mark in ("...", "…"):
+            if text.endswith(mark) and len(text) > len(mark) + 1 and words.startswith(text[: -len(mark)]):
+                return True
+        return False
+
+    texts = bar_texts(state)
+    found = [t for t in texts if t["text"] == words] or [t for t in texts if elided(t["text"])]
     check(found, f"no `{words}` in the timeline bar: {[t['text'] for t in bar_texts(state)][:40]}")
     return found[0]
 
@@ -4474,6 +4529,229 @@ def anim_report(run):
     return run.call("doc.animation")
 
 
+W_CURVE = "Window curve"
+W_POLYGON = "Window polygon"
+
+
+def layout_of(state):
+    return state.get("layout") or {}
+
+
+def texts_in(state, rect, words=None):
+    return [t for t in state["texts"] if in_rect(t, rect) and (words is None or t["text"] == words)]
+
+
+def window_command(run, cid, probe, what):
+    run.call("app.command", {"id": cid})
+    return run.settled(probe, what)
+
+
+def title_word(state, words):
+    """A word of the title bar's switcher: above the options bar."""
+    top = panel_rect(state, "Options")[1]
+    found = [t for t in state["texts"] if t["text"] == words and t["y"] + t["h"] <= top + 1]
+    check(found, f"no `{words}` in the title bar")
+    return found[0]
+
+
+def step_window(run):
+    """The window of 2026-11-23 (docs/design/2026-11-23-native-ui-ideas.md; `window.rs`): the split (rail, Layers,
+    canvas, Inspector full height), the options bar that is always there (the canvas keeps its place at every tool;
+    Repeat with Pen, Freehand, Shapes and Knife, Subtract and the shape kinds only with Shapes), Layers hidden and
+    under the Inspector (persisted), a bench taking over the canvas and the Inspector with its try a row of the list
+    and a click on a layer leaving it, the title bar's switcher (Compose, Bench, Sheets, Plot), a double click on an
+    effect row opening that step, and the step palette beside the selection, edited there."""
+    settings_file = os.path.join(run.config, "native-window.json")
+    # Its own small document: a curve with two steps (Smoothen, Coherent jitter) and a polygon.
+    run.call("doc.new", {"recovery_action": "discard"})
+    run.settled(lambda s: not run.engine.project()["layers"], "a new, empty document")
+
+    def add(module, params, name, effects=None):
+        run.call("doc.apply", {"op": "add_generator_layer", "module": module, "params": params})
+        lid = run.engine.project()["layers"][-1]["id"]
+        patch = {"name": name}
+        if effects:
+            patch["effects"] = effects
+        run.call("doc.apply", {"op": "patch_layer", "id": lid, "patch": patch})
+        return lid
+
+    polygon = add("polygon", {"radius": 30, "sides": 6}, W_POLYGON)
+    curve = add("lissajous", {}, W_CURVE, [
+        {"effect": "smoothen", "enabled": True, "params": {}},
+        {"effect": "coherent_jitter", "enabled": True, "params": {"amplitude": 1.0, "wavelength": 25.0, "detail": 2, "step": 1.0, "seed": 7}}])
+
+    def saved():
+        with open(settings_file, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def lay(s):
+        return layout_of(s)
+
+    run.call("app.command", {"id": "axibridge.tool_select"})
+    state = run.settled(lambda s: lay(s).get("place") == "Compose" and panel_rect(s, "Canvas") and panel_rect(s, "Layers") and panel_rect(s, "Inspector")
+                        and pen_of(s)["name"] == "select", "the document's window")
+    rail, layers, canvas, inspector, options = (panel_rect(state, k) for k in ("Rail", "Layers", "Canvas", "Inspector", "Options"))
+    # W1 B: rail | Layers | canvas | Inspector, the Inspector full height, the options bar over all of them.
+    check(rail[0] < layers[0] < canvas[0] < inspector[0], f"not rail, Layers, canvas, Inspector: {rail} {layers} {canvas} {inspector}")
+    check(abs((layers[0]) - (rail[0] + rail[2])) < 12, f"Layers is not beside the rail: {rail} {layers}")
+    # Full height: from under its dock column's bar and tab (as Layers) to the canvas's foot.
+    check(abs(inspector[1] - layers[1]) < 2 and inspector[1] < canvas[1] + 70 and inspector[1] + inspector[3] > canvas[1] + canvas[3] - 40,
+          f"the Inspector is not full height: {inspector} vs {canvas}")
+    check(options[1] + options[3] <= canvas[1] + 1 and options[1] + options[3] <= inspector[1] + 1, f"the options bar is not above the canvas: {options} {canvas}")
+    check(lay(state)["layers"] == "left" and not lay(state)["layers_hidden"], f"not the split: {lay(state)}")
+    # W3 B: the switcher's four words in the title bar.
+    for word in ("Compose", "Bench", "Sheets", "Plot"):
+        title_word(state, word)
+    run.shot("uiwindow-split")
+    # Q8, Q9 B, Q10 B, Q11: the options bar for each tool; the canvas never moves.
+    seen = {}
+    for cid, name in (("axibridge.tool_select", "select"), ("axibridge.tool_pen", "pen"), ("axibridge.tool_draw", "draw"),
+                      ("axibridge.tool_rect", "shape"), ("axibridge.tool_knife", "knife"), ("axibridge.tool_fill", "fill")):
+        state = window_command(run, cid, lambda s, name=name: pen_of(s)["name"] == name, f"the {name} tool")
+        bar = panel_rect(state, "Options")
+        words = {t["text"] for t in texts_in(state, bar)}
+        check(panel_rect(state, "Canvas") == canvas, f"the canvas moved with the {name} tool: {panel_rect(state, 'Canvas')} vs {canvas}")
+        check(bar == options, f"the options bar changed with the {name} tool: {bar} vs {options}")
+        repeat, subtract = "Repeat" in words, "Subtract" in words
+        check(repeat == (name in ("pen", "draw", "shape", "knife")), f"Repeat with the {name} tool: {repeat} ({sorted(words)})")
+        check(subtract == (name == "shape"), f"Subtract with the {name} tool: {subtract} ({sorted(words)})")
+        check(("Rectangle" in words) == (name == "shape"), f"the shape kinds with the {name} tool ({sorted(words)})")
+        seen[name] = sorted(words)
+        if name == "shape":
+            run.shot("uiwindow-options-shapes")
+            run.click(*centre(texts_in(state, bar, "Ellipse")[0]))
+            run.settled(lambda s: pen_of(s)["name"] == "shape" and pen_of(s)["shape"] == "ellipse", "Ellipse picked in the bar")
+            run.click(*centre(texts_in(state, bar, "Subtract")[0]))
+            run.settled(lambda s: pen_of(s)["subtract"], "Subtract on from the bar")
+            run.click(*centre(texts_in(state, bar, "Subtract")[0]))
+            run.settled(lambda s: not pen_of(s)["subtract"], "Subtract off from the bar")
+            run.click(*centre(texts_in(state, bar, "Repeat")[0]))
+            run.settled(lambda s: pen_of(s)["repeat"], "Repeat on from the bar")
+            run.click(*centre(texts_in(state, bar, "Repeat")[0]))
+            run.settled(lambda s: not pen_of(s)["repeat"], "Repeat off from the bar")
+            run.call("app.command", {"id": "axibridge.tool_rect"})
+    run.call("app.command", {"id": "axibridge.tool_select"})
+    run.settled(lambda s: pen_of(s)["name"] == "select", "back to Select")
+    # Layers hidden, then shown; kept in the window's settings.
+    state = window_command(run, "axibridge.show_layers", lambda s: lay(s).get("layers_hidden") and panel_rect(s, "Layers") is None, "Layers hidden")
+    wider = panel_rect(state, "Canvas")
+    check(wider[2] > canvas[2] + 100, f"the canvas did not take the Layers column: {wider} vs {canvas}")
+    check(saved()["layers_hidden"] is True, f"hidden Layers not kept: {saved()}")
+    run.shot("uiwindow-layers-hidden")
+    window_command(run, "axibridge.show_layers", lambda s: not lay(s).get("layers_hidden") and panel_rect(s, "Layers"), "Layers shown again")
+    # W2 B: a bench replaces the canvas and the Inspector; the list stays, the try is its row.
+    run.click(*centre(row_of(run.settled(lambda s: find(s, "Layers", W_CURVE), "the curve listed"), "Layers", W_CURVE)))
+    run.settled(lambda s: s["selected"] == [curve], "the curve selected")
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "territory"}})
+    state = run.settled(lambda s: lay(s).get("place") == "Bench" and panel_rect(s, "Takeover") and panel_rect(s, "Layers") and panel_rect(s, "Inspector") is None
+                        and find(s, "Layers", "Territory (try)"), "the bench in the canvas's and the Inspector's place, the try a row of Layers", 60)
+    bench_ready(run, "the takeover")
+    take, lrect = panel_rect(state, "Takeover"), panel_rect(state, "Layers")
+    check(take[0] >= lrect[0] + lrect[2] - 2 and take[0] + take[2] >= state["window"]["w"] - 4, f"the takeover is not the canvas's and the Inspector's room: {take} {lrect}")
+    check(find(state, "Layers", W_CURVE) is not None, "the document's layers left the list")
+    words = {t["text"] for t in texts_in(state, panel_rect(state, "Options"))}
+    check("Territory bench" in words, f"the options bar does not name the bench: {sorted(words)}")
+    run.shot("uiwindow-bench-takeover")
+    # A click on a layer leaves the takeover and selects that layer.
+    run.click(*centre(row_of(state, "Layers", W_POLYGON)))
+    state = run.settled(lambda s: lay(s).get("place") == "Compose" and not s.get("workbench") and s["selected"] == [polygon] and panel_rect(s, "Inspector"),
+                        "a click on a layer leaves the bench and selects it")
+    # W3 B: the switcher.
+    run.click(*centre(title_word(state, "Bench")))
+    state = run.settled(lambda s: lay(s).get("place") == "Bench" and s.get("workbench"), "Bench from the switcher", 60)
+    # Sheets is a tab beside Layers (uiplot, Z5): the switcher brings it to the front and the canvas shows the sheet.
+    run.click(*centre(title_word(state, "Sheets")))
+    state = run.settled(lambda s: lay(s).get("place") == "Sheets" and not s.get("workbench") and (s.get("sheets") or {}).get("open")
+                        and any(t["text"].startswith("Showing:") for t in s["texts"]), "Sheets from the switcher: the tab in front, the sheet on the canvas", 60)
+    run.shot("uiwindow-sheets-tab")
+    run.click(*centre(title_word(state, "Compose")))
+    state = run.settled(lambda s: lay(s).get("place") == "Compose" and not (s.get("sheets") or {}).get("open") and panel_rect(s, "Layers"), "Compose from the switcher: Layers in front")
+    # Plot is uiplot's Plot workspace (Z7 B), over the whole body; its Close brings the window back.
+    run.click(*centre(title_word(state, "Plot")))
+    state = run.settled(lambda s: lay(s).get("place") == "Plot" and s.get("plot") is not None and panel_rect(s, "Inspector") is None, "Plot from the switcher: the workspace")
+    state = run.settled(lambda s: [t for t in s["texts"] if t["text"] == "Close"], "the Plot workspace's Close")
+    run.shot("uiwindow-plot")
+    run.click(*centre(dialog_button(run.inspect(), "Close")))
+    run.settled(lambda s: lay(s).get("place") == "Compose" and s.get("plot") is None and panel_rect(s, "Inspector"), "the Plot workspace closed")
+    # The arrangement under the Inspector, persisted, and its takeover: Layers keeps the column's foot.
+    state = window_command(run, "axibridge.layers_under", lambda s: lay(s).get("layers") == "right" and panel_rect(s, "Layers") and panel_rect(s, "Inspector"), "Layers under the Inspector")
+    state = run.settled(lambda s: panel_rect(s, "Layers")[1] > panel_rect(s, "Inspector")[1] + 100, "the Layers panel laid out under the Inspector")
+    lrect, irect = panel_rect(state, "Layers"), panel_rect(state, "Inspector")
+    check(abs(lrect[0] - irect[0]) < 4 and lrect[3] < irect[3], f"Layers is not under the Inspector, shorter: {lrect} {irect}")
+    check(saved()["layers"] == "right", f"the arrangement not kept: {saved()}")
+    check(find(state, "Layers", W_CURVE) is not None, "the layers are not listed under the Inspector")
+    run.shot("uiwindow-layers-under")
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "territory"}})
+    state = run.settled(lambda s: lay(s).get("place") == "Bench" and panel_rect(s, "Layers") and find(s, "Layers", "Territory (try)"), "the bench with Layers at its column's foot", 60)
+    bench_ready(run, "the takeover under the Inspector")
+    lrect = panel_rect(run.inspect(), "Layers")
+    check(lrect[0] > state["window"]["w"] / 2 and lrect[1] > state["window"]["h"] / 3, f"Layers is not at the column's foot: {lrect}")
+    run.shot("uiwindow-bench-layers-under")
+    run.click(*centre(row_of(run.inspect(), "Layers", W_CURVE)))
+    run.settled(lambda s: lay(s).get("place") == "Compose" and s["selected"] == [curve], "back to the document from the foot list")
+    window_command(run, "axibridge.layers_under", lambda s: lay(s).get("layers") == "left" and panel_rect(s, "Layers"), "Layers beside the rail again")
+    run.settled(lambda s: panel_rect(s, "Layers")[0] < panel_rect(s, "Canvas")[0], "the split laid out again")
+    # W9: a double click on an effect row of Layers opens that step.
+    target = curve
+    steps = next(l for l in run.engine.project()["layers"] if l["id"] == target)["effects"]
+    check(len(steps) >= 1, "the curve has no effect steps")
+    last = len(steps) - 1
+    label = effect_label(run, steps[last]["effect"])
+    # The curve's effect rows open by the disclosure at its row's end (`fx ▸`).
+    state = run.inspect()
+    if not [t for t in panel_texts(state, "Layers") if t["text"] == label]:
+        lx, _, lw, _ = panel_rect(state, "Layers")
+        row = row_of(state, "Layers", W_CURVE)
+        for dx in (18, 38):
+            run.click(lx + lw - dx, centre(row)[1])
+            time.sleep(0.4)
+            if [t for t in panel_texts(run.inspect(), "Layers") if t["text"] == label]:
+                break
+    state = run.settled(lambda s: [t for t in panel_texts(s, "Layers") if t["text"] == label], f"`{label}` among the curve's effect rows in Layers")
+    row = [t for t in panel_texts(state, "Layers") if t["text"] == label][-1]
+    run.click(*centre(row), count=2)
+    state = run.settled(lambda s: lay(s).get("open_row") == f"effect:{last}:{steps[last]['effect']}" and s["selected"] == [target], f"the double click opens {label} in the Inspector")
+    # J1 D: the palette beside the selection, edited there.
+    state = window_command(run, "axibridge.step_palette", lambda s: lay(s).get("palette") and panel_rect(s, "Palette"), "the step palette shows")
+    pal, cv = panel_rect(state, "Palette"), panel_rect(state, "Canvas")
+    check(pal[0] >= cv[0] - 1 and pal[0] + pal[2] <= cv[0] + cv[2] + 1 and pal[1] >= cv[1] - 1, f"the palette is not inside the canvas: {pal} {cv}")
+    box = state["canvas"].get("box")
+    if box:
+        xs = [to_screen(state, x, y)[0] for x, y in box]
+        check(pal[0] >= max(xs) - 1 or pal[0] + pal[2] <= min(xs) + 1, f"the palette covers the selection: {pal} vs x {min(xs):.0f}..{max(xs):.0f}")
+    check(texts_in(state, pal, label), f"the palette is not titled `{label}`")
+    check(saved()["palette"] is True, f"the palette setting not kept: {saved()}")
+    run.shot("uiwindow-palette")
+    # The curve's Coherent jitter is edited in the palette: its Amplitude slider.
+    jit = next((i for i, step in enumerate(steps) if step["effect"] == "coherent_jitter"), None)
+    check(jit is not None, f"the curve has no Coherent jitter: {[step['effect'] for step in steps]}")
+    first = steps[jit]["effect"]
+    run.click(*centre([t for t in panel_texts(run.inspect(), "Layers") if t["text"] == effect_label(run, first)][0]), count=2)
+    state = run.settled(lambda s: lay(s).get("open_row") == f"effect:{jit}:{first}" and panel_rect(s, "Palette") and texts_in(s, panel_rect(s, "Palette"), "Amplitude (mm)"), "Amplitude in the palette")
+    check(not in_inspector(state, "Amplitude (mm)"), "the step's controls are in the Inspector too")
+    pal = panel_rect(state, "Palette")
+    lab = texts_in(state, pal, "Amplitude (mm)")[0]
+    # Labels beside their dials (J2 B), as in the Inspector: the slider runs from the label column to the value.
+    value = min((t for t in texts_in(state, pal) if abs(centre(t)[1] - centre(lab)[1]) < 6 and t["x"] > lab["x"] + lab["w"]), key=lambda t: t["x"])
+    column = [t for t in texts_in(state, pal) if abs(t["x"] - lab["x"]) < 3 and t["x"] + t["w"] < value["x"]]
+    end = max(t["x"] + t["w"] for t in column)
+    before = run.engine.effect_param(target, "amplitude", jit)
+    rev = run.engine.rev()
+    y, x0 = centre(lab)[1], end + max(12.0, (value["x"] - end) * 0.12)
+    run.drag(x0, y, x0 + 60, y)
+    after = wait("the engine to store the amplitude dragged in the palette", lambda: (v := run.engine.effect_param(target, "amplitude", jit)) != before and v)
+    one_step(run, rev, "the palette drag")
+    # Its close button: the palette goes, the row closes.
+    pal = panel_rect(run.inspect(), "Palette")
+    run.click(pal[0] + pal[2] - 22, pal[1] + 20)
+    run.settled(lambda s: panel_rect(s, "Palette") is None and lay(s).get("open_row") is None, "the palette closed by its button")
+    window_command(run, "axibridge.step_palette", lambda s: not lay(s).get("palette"), "the palette off again (the walk's setting)")
+    return (f"split rail|Layers|canvas|Inspector; options bar fixed at {options[3]:.0f} pt, canvas still at every tool; bar words "
+            f"{ {k: [w for w in v if w in ('Repeat', 'Subtract', 'Rectangle', 'Ellipse', 'Line')] for k, v in seen.items()} }; Layers hidden and under the "
+            f"Inspector, kept; bench and Sheets take over beside the list (try row), a layer click leaves; switcher Compose/Bench/Sheets/Plot; "
+            f"double click opens {label}; palette beside the selection, amplitude {before} -> {after:.3f} in one step")
+
+
 def step_motion(run):
     """Two layers made for the step: Interpolate Between Layers (one step, `A ⇄ B` selected, the bar's t and sweep),
     Explode (three baked layers, the tween hidden, undone); Animate with three keys and a key chip dragged to the end
@@ -4887,7 +5165,9 @@ DOCUMENT_STEPS = {
                                      ("14s gesture studies in Rust: live dials, when, routes, voices, Hand Drift instrument", step_gesture_rust),
                                      ("14v motion: manual tweens, keys dragged, the frame grid, the Animation dialog and its exports", step_motion),
                                      ("14w pen and knife: select a point, Delete, double click, one arm, 15 degrees, rubber band, knife preview", step_uipen),
-                                     ("14x the look: labels beside, no colon, bench colours, groups, locks, tries column, the document under the try, Update", step_uilook)],
+                                     ("14x the look: labels beside, no colon, bench colours, groups, locks, tries column, the document under the try, Update", step_uilook),
+
+                                     ("14y window: split, options bar, Layers hidden and under, takeover, switcher, double click, palette", step_window)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
                                 ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets),

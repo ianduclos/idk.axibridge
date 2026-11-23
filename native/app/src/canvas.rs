@@ -795,13 +795,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             crate::pen::Tool::Pen => {
                 crate::pen::pen_pass(ui, body.rect, scene, tool_pass(&body.env).as_ref());
                 paint(ui, scene, space);
-                crate::tool_options::overlay(ui, scene, body.rect);
                 return;
             }
             crate::pen::Tool::Draw => {
                 crate::pen::draw_pass(ui, scene, tool_pass(&body.env).as_ref());
                 paint(ui, scene, space);
-                crate::tool_options::overlay(ui, scene, body.rect);
                 return;
             }
             crate::pen::Tool::Shape(_) | crate::pen::Tool::Knife => {
@@ -812,7 +810,6 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             crate::pen::Tool::Fill => {
                 crate::fill::fill_pass(ui, scene, tool_pass(&body.env).as_ref());
                 paint(ui, scene, space);
-                crate::tool_options::overlay(ui, scene, body.rect);
                 return;
             }
             crate::pen::Tool::Select => {}

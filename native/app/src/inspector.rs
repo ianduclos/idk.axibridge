@@ -5,6 +5,11 @@
 //! the open one; the open row of each layer is kept for the session, and a layer seen for the first time opens the
 //! row of the kind that was open last (`State::open_row`).
 //!
+//! In the palette arrangement (J1 D, the default; View > Step Parameters in a Palette), the open step's controls (the
+//! generator's or an effect's) show in a palette beside the selection on the canvas, and the list stays one-line rows:
+//! the open row's disclosure says which step the palette shows. The layer's own rows (Layer, Placement, Pen) still
+//! open in the list. Off, every row opens in the list, as before.
+//!
 //! The inspector edits its copy of the layer in place and says what changed ([`Edit`]); the scene decides when the
 //! engine hears of it (`Scene::store_when_released`): a drag previews or waits, and one change is stored when the
 //! pointer lets go.
@@ -87,6 +92,8 @@ pub struct State {
     last: Option<RowKey>,
     /// Focus came by the keyboard (Tab) since the last press: it is not dropped when the pointer is elsewhere.
     keyboard: bool,
+    /// The step palette's rect on the last pass, while one shows.
+    pub palette: Option<egui::Rect>,
     /// The Random buttons' sequence.
     pub seed: u64,
 }
@@ -140,6 +147,21 @@ impl State {
         self.set_open(layer, Some(RowKey::Source));
     }
 
+    /// The row open on `layer` as `ui.inspect` reports it: `source`, `effect:{at}:{module}`, the fixed row's title, or
+    /// `None` when all are closed or the layer was not shown yet.
+    pub fn open_word(&self, layer: &str) -> Option<String> {
+        match self.rows.get(layer)?.as_ref()? {
+            RowKey::Source => Some("source".to_owned()),
+            RowKey::Effect { at, module } => Some(format!("effect:{at}:{module}")),
+            RowKey::Fixed(part) => Some(format!("{part:?}").to_lowercase()),
+        }
+    }
+
+    /// Opens the effect step `at` (of `module`) on `layer`: a double click on its row in the Layers panel (W9).
+    pub fn open_effect(&mut self, layer: &str, at: usize, module: String) {
+        self.set_open(layer, Some(RowKey::Effect { at, module }));
+    }
+
     /// Opens `row` on `layer` (or closes them all).
     fn set_open(&mut self, layer: &str, row: Option<RowKey>) {
         if row.is_some() {
@@ -166,7 +188,20 @@ pub struct Input<'a> {
     pub drawn_filled: Option<bool>,
     /// The starred effects of the module library: Add effect lists only those when any is starred (`quick.rs`).
     pub starred: std::collections::HashSet<String>,
+    /// The palette arrangement (J1 D): where a step's controls show, beside the selection; `None` opens them in the list.
+    pub palette: Option<PaletteAt>,
 }
+
+/// Where the step palette stands: beside `near` (the selection on screen, or the canvas's top end), inside `room`
+/// (the canvas).
+#[derive(Clone, Copy, Debug)]
+pub struct PaletteAt {
+    pub near: egui::Rect,
+    pub room: egui::Rect,
+}
+
+/// The palette's width.
+const PALETTE_W: f32 = 300.0;
 
 /// The effects that act on closed, filled paths only, passing everything else through unchanged; each keeps the
 /// filled outlines it fills unless its `outline` is off.
@@ -370,6 +405,30 @@ pub fn show(ui: &mut Ui, state: &mut State, layer: Option<&mut ProjectLayer>, in
             },
         );
     });
+    // The palette arrangement: the open step's controls beside the selection.
+    let mut palette_rect = None;
+    if let Some(at) = input.palette {
+        let title = match &open {
+            Some(RowKey::Source) => Some(if state.source.is_some() { "Generator".to_owned() } else { "Source".to_owned() }),
+            Some(RowKey::Effect { module, .. }) => Some(input.modules.effects.get(module).map_or_else(|| module.clone(), |m| m.label.clone())),
+            _ => None,
+        };
+        if let Some(title) = title {
+            let row = open.clone().unwrap_or(RowKey::Source);
+            let (rect, closed) = palette(ui.ctx(), &at, &title, &shown.name, |ui| match &row {
+                RowKey::Effect { at, .. } => {
+                    let State { effects: forms, open: groups, seed, .. } = &mut *state;
+                    effect_body(ui, forms, groups, seed, shown, *at, input, &intents);
+                }
+                _ => source_body(ui, state, shown, input, &intents),
+            });
+            palette_rect = Some(rect);
+            if closed {
+                intents.borrow_mut().toggled = Some((row, false));
+            }
+        }
+    }
+    state.palette = palette_rect;
     let intents = intents.into_inner();
     let mut now = open;
     match &intents.toggled {
@@ -388,7 +447,58 @@ pub fn show(ui: &mut Ui, state: &mut State, layer: Option<&mut ProjectLayer>, in
     apply_pen_paths(layer, input, pen_path, close_paths, &mut edits);
     state.set_open(&layer.id, now);
     guard_focus(ui.ctx(), state, area, typing, entered);
+    if let Some(rect) = palette_rect {
+        guard_focus(ui.ctx(), state, rect, typing, entered);
+    }
     edits
+}
+
+/// The step palette (J1 D): a floating panel beside the selection, inside the canvas, titled with the step and its
+/// layer, with the step's controls in a scroll. It stands still while a pointer is held (a slider dragged in it may
+/// move the selection's bounds). Returns its rect and whether its Close was clicked.
+fn palette(ctx: &egui::Context, at: &PaletteAt, title: &str, layer: &str, body: impl FnOnce(&mut Ui)) -> (egui::Rect, bool) {
+    let id = egui::Id::unique("axibridge-step-palette");
+    let held = egui::Id::unique("axibridge-step-palette-pos");
+    let size = ctx.memory(|m| m.area_rect(id)).map_or(egui::vec2(PALETTE_W, 240.0), |r| r.size());
+    let room = at.room.shrink(10.0);
+    let mut x = at.near.max.x + 18.0;
+    if x + size.x > room.max.x {
+        x = at.near.min.x - 18.0 - size.x;
+    }
+    let x = x.clamp(room.min.x, (room.max.x - size.x).max(room.min.x));
+    let y = at.near.min.y.clamp(room.min.y, (room.max.y - size.y).max(room.min.y));
+    let mut pos = egui::pos2(x, y);
+    if ctx.input(|i| i.pointer.any_down())
+        && let Some(kept) = ctx.data(|d| d.get_temp::<egui::Pos2>(held))
+    {
+        pos = kept;
+    }
+    ctx.data_mut(|d| d.insert_temp(held, pos));
+    let mut closed = false;
+    let shown = egui::Area::new(id).order(egui::Order::Middle).fixed_pos(pos).constrain(false).show(ctx, |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            let inner = PALETTE_W - 2.0 * ui.style().spacing.window_margin.leftf();
+            ui.set_width(inner);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(title).strong());
+                    Text::new(layer.to_owned()).shade(Shade::Faint).show(ui);
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    if craft::ui::buttons::IconButton::new(craft::ui::primitives::IconSpec::svg(craft::behavior::IconId::new("x"))).label("Close the palette").id_salt("palette-close").show(ui).clicked() {
+                        closed = true;
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().id_salt("palette-scroll").max_height((room.height() - 70.0).max(120.0)).show(ui, |ui| {
+                ui.set_width(inner);
+                // The Inspector's rows: labels beside their controls (`look.rs`).
+                crate::look::beside(ui, body);
+            });
+        });
+    });
+    (shown.response.rect, closed)
 }
 
 /// Keeps a focused control of the inspector from taking input meant elsewhere, which the framework's defaults give
@@ -490,64 +600,72 @@ fn pen_readout(ui: &mut Ui, pens: &[Pen], id: &str) {
 }
 
 fn source_row(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Input<'_>, open: &Option<RowKey>, intents: &RefCell<Intents>) {
-    let source = &layer.source;
-    let module = source.generator.as_ref().and_then(|id| input.modules.sources.get(id));
+    let module = layer.source.generator.as_ref().and_then(|id| input.modules.sources.get(id));
     let row = RowKey::Source;
     let was = open.as_ref() == Some(&row);
     let mut is_open = was;
     let kind = source_kind(layer, input.modules);
-    let State { source: form, open: groups, seed, .. } = state;
-    let (title, mut generator) = match (module, form.as_mut()) {
-        (Some(module), Some(form)) => ("Generator", Some((module, form))),
-        _ => ("Source", None),
-    };
-    let baked = source.kind == "baked";
-    let layer_id = layer.id.clone();
+    let title = if module.is_some() && state.source.is_some() { "Generator" } else { "Source" };
+    let in_palette = input.palette.is_some();
     let _ = Section::new(title).id_salt("row:source").open(Bind::bound(&mut is_open)).controls(|ui, _| readout(ui, &kind)).show(ui, |ui, _| {
-        let Some((_, form)) = generator.as_mut() else {
-            let line = match source.kind.as_str() {
-                "svg" => format!("Drawn from an SVG file{}", source.file.as_ref().map(|f| format!(": {f}")).unwrap_or_default()),
-                "baked" => "Baked geometry: transform and effects consolidated into the source".to_owned(),
-                "tween" => "An interpolation between two layers; its controls are not in this inspector yet".to_owned(),
-                "generator" => format!("Generator `{}` is not one the engine offers", source.generator.as_deref().unwrap_or("?")),
-                other => format!("Source: {other}"),
-            };
-            Text::new(line).shade(Shade::Muted).show(ui);
-            return;
-        };
-        if baked {
-            Text::new("baked: regenerating discards the bake").shade(Shade::Faint).show(ui);
+        // In the palette arrangement the controls are the palette's; the open row only says which step it shows.
+        if !in_palette {
+            source_body(ui, state, layer, input, intents);
         }
-        // (Gesture Studies and Hand Drift draw in Rust whenever the engine has the study: no blanket "made in Python".)
-        if source.generator.as_deref().is_some_and(|id| input.document && !axibridge_document::catalog::source_ported(id) && !axibridge_document::gesture_route::handles(id)) {
-            Text::new(axibridge_document::door::waiting_note()).shade(Shade::Faint).show(ui);
-        }
-        let shown = form.show(ui, groups, &format!("group:{layer_id}:src:"), seed);
-        {
-            let mut intents = intents.borrow_mut();
-            intents.source_changed |= shown.changed;
-            if let Some(key) = shown.upload {
-                intents.upload = Some(UploadTarget { layer: layer_id.clone(), form: FormRef::Source, key });
-            }
-        }
-        if let Some(line) = form.not_shown() {
-            Text::new(line).shade(Shade::Faint).show(ui);
-        }
-        if source.generator.as_deref() == Some("pen") {
-            pen_path_rows(ui, layer, intents);
-        }
-        let bench = source.generator.as_deref().and_then(crate::bench::Kind::bench_for).is_some();
-        ui.horizontal(|ui| {
-            if Button::new("Regenerate").id_salt("regenerate").show(ui).clicked() {
-                intents.borrow_mut().regenerate = true;
-            }
-            // Reopens this layer in its bench, where Update changes it (Layer > Open in Bench, Cmd+B).
-            if bench {
-                let _ = Button::command(crate::AppCmd::OpenBench).id_salt("inspector-open-bench").show(ui);
-            }
-        });
     });
     note_toggle(intents, row, was, is_open);
+}
+
+/// The source row's controls: the generator's form, its pen paths and Regenerate, or a line on what the layer is
+/// drawn from.
+fn source_body(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Input<'_>, intents: &RefCell<Intents>) {
+    let source = &layer.source;
+    let module = source.generator.as_ref().and_then(|id| input.modules.sources.get(id));
+    let State { source: form, open: groups, seed, .. } = state;
+    let baked = source.kind == "baked";
+    let layer_id = layer.id.clone();
+    let Some(form) = form.as_mut().filter(|_| module.is_some()) else {
+        let line = match source.kind.as_str() {
+            "svg" => format!("Drawn from an SVG file{}", source.file.as_ref().map(|f| format!(": {f}")).unwrap_or_default()),
+            "baked" => "Baked geometry: transform and effects consolidated into the source".to_owned(),
+            "tween" => "An interpolation between two layers; its controls are not in this inspector yet".to_owned(),
+            "generator" => format!("Generator `{}` is not one the engine offers", source.generator.as_deref().unwrap_or("?")),
+            other => format!("Source: {other}"),
+        };
+        Text::new(line).shade(Shade::Muted).show(ui);
+        return;
+    };
+    if baked {
+        Text::new("baked: regenerating discards the bake").shade(Shade::Faint).show(ui);
+    }
+    // (Gesture Studies and Hand Drift draw in Rust whenever the engine has the study: no blanket "made in Python".)
+    if source.generator.as_deref().is_some_and(|id| input.document && !axibridge_document::catalog::source_ported(id) && !axibridge_document::gesture_route::handles(id)) {
+        Text::new(axibridge_document::door::waiting_note()).shade(Shade::Faint).show(ui);
+    }
+    let shown = form.show(ui, groups, &format!("group:{layer_id}:src:"), seed);
+    {
+        let mut intents = intents.borrow_mut();
+        intents.source_changed |= shown.changed;
+        if let Some(key) = shown.upload {
+            intents.upload = Some(UploadTarget { layer: layer_id.clone(), form: FormRef::Source, key });
+        }
+    }
+    if let Some(line) = form.not_shown() {
+        Text::new(line).shade(Shade::Faint).show(ui);
+    }
+    if source.generator.as_deref() == Some("pen") {
+        pen_path_rows(ui, layer, intents);
+    }
+    let bench = source.generator.as_deref().and_then(crate::bench::Kind::bench_for).is_some();
+    ui.horizontal(|ui| {
+        if Button::new("Regenerate").id_salt("regenerate").show(ui).clicked() {
+            intents.borrow_mut().regenerate = true;
+        }
+        // Reopens this layer in its bench, where Update changes it (Layer > Open in Bench, Cmd+B).
+        if bench {
+            let _ = Button::command(crate::AppCmd::OpenBench).id_salt("inspector-open-bench").show(ui);
+        }
+    });
 }
 
 fn effect_rows(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Input<'_>, open: &Option<RowKey>, intents: &RefCell<Intents>) {
@@ -555,8 +673,8 @@ fn effect_rows(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inp
     if layer.region && !layer.effects.is_empty() {
         Text::new("region: the effects apply to the layers below").shade(Shade::Faint).show(ui);
     }
-    let layer_id = layer.id.clone();
     let State { effects: forms, open: groups, seed, .. } = state;
+    let in_palette = input.palette.is_some();
     let order: Vec<usize> = (0..layer.effects.len()).collect();
     let stack = SectionStack::new(&order);
     let rows = stack.rows();
@@ -594,29 +712,9 @@ fn effect_rows(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inp
                     }
                 })
                 .show(ui, |ui, _| {
-                    if empty {
-                        Text::new(NOTHING_TO_FILL_WHY).shade(Shade::Muted).show(ui);
-                        // A pen layer's open paths close (and closed outlines fill) in one stored change.
-                        if closable(layer)
-                            && Button::new("Close paths").id_salt(format!("close-paths-{at}")).tooltip("Close every open path of this pen layer and fill it: one undo step").show(ui).clicked()
-                        {
-                            intents.borrow_mut().close_paths = true;
-                        }
-                    }
-                    let Some(Some(form)) = forms.get_mut(at) else {
-                        let effect = &layer.effects[at].effect;
-                        Text::new(format!("unknown effect `{effect}`: its params are kept as they are")).shade(Shade::Faint).show(ui);
-                        return;
-                    };
-                    let shown = form.show(ui, groups, &format!("group:{layer_id}:fx{at}:"), seed);
-                    let mut intents = intents.borrow_mut();
-                    intents.params_changed |= shown.changed;
-                    if let Some(key) = shown.upload {
-                        intents.upload = Some(UploadTarget { layer: layer_id.clone(), form: FormRef::Effect(at), key });
-                    }
-                    drop(intents);
-                    if let Some(line) = form.not_shown() {
-                        Text::new(line).shade(Shade::Faint).show(ui);
+                    // In the palette arrangement the controls are the palette's (`palette`).
+                    if !in_palette {
+                        effect_body(ui, forms, groups, seed, layer, at, input, intents);
                     }
                 })
                 .output;
@@ -628,6 +726,45 @@ fn effect_rows(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inp
         if let Some(moved) = edit.value() {
             intents.borrow_mut().act(StepAction::Move(moved.key, moved.to));
         }
+    }
+}
+
+/// An effect row's controls: its form, and for a fill step with nothing to fill, why and Close paths.
+#[allow(clippy::too_many_arguments)]
+fn effect_body(
+    ui: &mut Ui,
+    forms: &mut [Option<Form>],
+    groups: &mut HashMap<String, bool>,
+    seed: &mut u64,
+    layer: &ProjectLayer,
+    at: usize,
+    input: &Input<'_>,
+    intents: &RefCell<Intents>,
+) {
+    let Some(step) = layer.effects.get(at) else { return };
+    let layer_id = &layer.id;
+    if nothing_to_fill(step, input.drawn_filled) {
+        Text::new(NOTHING_TO_FILL_WHY).shade(Shade::Muted).show(ui);
+        // A pen layer's open paths close (and closed outlines fill) in one stored change.
+        if closable(layer)
+            && Button::new("Close paths").id_salt(format!("close-paths-{at}")).tooltip("Close every open path of this pen layer and fill it: one undo step").show(ui).clicked()
+        {
+            intents.borrow_mut().close_paths = true;
+        }
+    }
+    let Some(Some(form)) = forms.get_mut(at) else {
+        Text::new(format!("unknown effect `{}`: its params are kept as they are", step.effect)).shade(Shade::Faint).show(ui);
+        return;
+    };
+    let shown = form.show(ui, groups, &format!("group:{layer_id}:fx{at}:"), seed);
+    let mut intents = intents.borrow_mut();
+    intents.params_changed |= shown.changed;
+    if let Some(key) = shown.upload {
+        intents.upload = Some(UploadTarget { layer: layer_id.clone(), form: FormRef::Effect(at), key });
+    }
+    drop(intents);
+    if let Some(line) = form.not_shown() {
+        Text::new(line).shade(Shade::Faint).show(ui);
     }
 }
 

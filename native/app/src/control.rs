@@ -143,6 +143,8 @@ pub struct AppState {
     pub sheets: Value,
     /// The module library and the gallery: their dialogs, counts and last actions (`library.rs`, `gallery.rs`).
     pub library: Value,
+    /// The window's arrangement: its settings, where it is, its parts' rects (`window::Window::report`).
+    pub layout: Value,
 }
 
 /// The flags as this app spells them, for usage errors.
@@ -313,6 +315,7 @@ impl Control {
                     "pens": state.pens,
                     "sheets": state.sheets,
                     "library": state.library,
+                    "layout": state.layout,
                     "window": window,
                 })))
             }
