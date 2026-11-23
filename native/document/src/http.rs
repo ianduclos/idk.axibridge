@@ -14,6 +14,7 @@ pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
     let op = match (method, parts.as_slice()) {
         ("PATCH", ["layers", id]) => json!({ "op": "patch_layer", "id": id, "patch": body }),
         ("POST", ["gesture-studies", "keep"]) => json!({ "op": "keep_gesture_study_group", "params": get("params") }),
+        ("POST", ["synthesis", "keep"]) => json!({ "op": "keep_synthesis_group", "params": get("params"), "replace": get("replace") }),
         ("POST", ["layers", "generate"]) => json!({ "op": "add_generator_layer", "module": get("module"), "params": get("params") }),
         ("POST", ["layers", "delete"]) => json!({ "op": "delete_layers", "ids": get("ids"), "cascade": body.get("cascade").cloned().unwrap_or(json!(true)) }),
         // Document mode only: the engine has no route that gives several layers one pen in one step.

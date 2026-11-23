@@ -225,6 +225,8 @@ pub struct Form {
     /// The first bounded number of the schema (a slider row; `frame` passed over), as `(key, decimals)`: the
     /// collapsed row's readout.
     readout: Option<(String, u32)>,
+    /// Sliders stacked (label and value on one line, the slider under them), as the bench lays every slider out.
+    pub stacked: bool,
 }
 
 /// The field that holds whether a group of a form is open.
@@ -278,6 +280,7 @@ impl Form {
             meta: HashMap::new(),
             skipped: Vec::new(),
             readout: None,
+            stacked: false,
         };
         for (key, spec) in properties {
             if truthy(spec.get("hidden")) {
@@ -473,9 +476,13 @@ impl Form {
             let held = *open.entry(format!("{prefix}{group}")).or_insert(*first);
             self.fields.set(group_key(group), FieldValue::Bool(held));
         }
-        let Form { salt, rows, fields, .. } = self;
+        let Form { salt, rows, fields, stacked, .. } = self;
         if !rows.is_empty() {
-            let shown = ParamRows::new(Label::from(salt.clone()), rows, Bind::bound(fields)).seed(Bind::bound(seed)).show(ui);
+            let mut list = ParamRows::new(Label::from(salt.clone()), rows, Bind::bound(fields)).seed(Bind::bound(seed));
+            if *stacked {
+                list = list.sliders(craft::ui::form::SliderFieldLayout::Stacked);
+            }
+            let shown = list.show(ui);
             out.changed |= shown.changed;
         }
         for (group, _, _) in &self.groups {

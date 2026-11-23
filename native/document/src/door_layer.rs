@@ -18,7 +18,7 @@ pub fn made_with_python(module: &str, rev: i64) -> Value {
 
 /// A door request's refusal as the status bar says it: Python's own reason, or that the layer
 /// waits for Python when the worker is not there.
-fn refused(label: &str, error: String) -> String {
+pub(super) fn refused(label: &str, error: String) -> String {
     if door::up() {
         format!("{label}: {error}")
     } else {
@@ -59,7 +59,7 @@ impl Document {
 
     /// The assets as the worker reads them: name -> file. Held bytes (an upload, a package's
     /// piece) are written once into a temporary folder named by their hash.
-    fn door_assets(&self) -> Result<Map<String, Value>, String> {
+    pub(super) fn door_assets(&self) -> Result<Map<String, Value>, String> {
         let mut out = Map::new();
         for (name, asset) in &self.assets {
             let path = match &asset.src {

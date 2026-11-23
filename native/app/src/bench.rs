@@ -23,6 +23,15 @@
 //! side panels (`main.rs`'s body); the title and status bars stay. Close (or Escape) goes back
 //! to the document as it was, the tool included.
 
+#[path = "bench_engine.rs"]
+pub mod engine;
+#[path = "bench_generic.rs"]
+pub mod generic;
+#[path = "bench_synthesis.rs"]
+pub mod synthesis;
+#[path = "bench_magnetic.rs"]
+pub mod magnetic;
+
 use crate::Scene;
 use crate::server::Pick;
 use axibridge_engine::territory::{self, DIALS, Recipe};
@@ -46,11 +55,24 @@ use std::time::{Duration, Instant};
 type P2 = [f64; 2];
 type Strokes = Arc<Vec<Vec<P2>>>;
 
+/// Whether New Layer lists `module` under Benches: an instrument of this app, or a bench of the web app's module
+/// library (each opens here, in its own instrument or the generic bench).
+pub fn listed_as_bench(module: &str) -> bool {
+    Kind::of(module).is_some()
+        || axibridge_document::catalog::SourceInfo::get(module)
+            .and_then(|i| i.entry.get("library_categories").and_then(Value::as_array).cloned())
+            .is_some_and(|c| c.iter().any(|x| x.as_str() == Some("bench")))
+}
+
 /// Which bench.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Territory,
     Gesture,
+    /// Any other generator, from its schema (`bench_generic.rs`).
+    Generic,
+    /// The score of layers and relations (`bench_synthesis.rs`).
+    Synthesis,
 }
 
 impl Kind {
@@ -58,13 +80,26 @@ impl Kind {
         match self {
             Kind::Territory => "territory",
             Kind::Gesture => "gesture_studies",
+            Kind::Generic => "",
+            Kind::Synthesis => "synthesis",
         }
     }
 
+    /// The bench of a generator: its own instrument where it has one, else the generic bench; `None` for the drawn
+    /// sources (pen, freehand, shape, brush), which have nothing to try.
+    pub fn bench_for(module: &str) -> Option<Kind> {
+        if generic::DRAWN.contains(&module) || module.is_empty() {
+            return None;
+        }
+        Some(Kind::of(module).unwrap_or(Kind::Generic))
+    }
+
+    /// A generator with an instrument of its own here (not the generic bench).
     pub fn of(module: &str) -> Option<Kind> {
         match module {
             "territory" => Some(Kind::Territory),
             "gesture_studies" => Some(Kind::Gesture),
+            "synthesis" => Some(Kind::Synthesis),
             _ => None,
         }
     }
@@ -73,6 +108,8 @@ impl Kind {
         match self {
             Kind::Territory => "Territory",
             Kind::Gesture => "Gesture Studies",
+            Kind::Generic => "Bench",
+            Kind::Synthesis => "Synthesis",
         }
     }
 }
@@ -81,6 +118,7 @@ impl Kind {
 struct Job {
     id: u64,
     kind: Kind,
+    module: String,
     recipe: Value,
 }
 
@@ -93,6 +131,7 @@ struct Made {
     inks: Option<Arc<Vec<Color32>>>,
     extra: Option<Value>,
     layers: usize,
+    process: Option<Value>,
 }
 
 /// What the thread answers.
@@ -111,6 +150,7 @@ struct Drawn {
     inks: Option<Arc<Vec<Color32>>>,
     extra: Option<Value>,
     layers: usize,
+    process: Option<Value>,
     ms: f64,
 }
 
@@ -147,6 +187,15 @@ const BED: (f64, f64) = (300.0, 218.0);
 
 pub struct Bench {
     kind: Kind,
+    /// The generator this bench draws (its kind's module, or the generic bench's).
+    module: String,
+    /// The generic bench's instrument, and what its rows' pickers choose from.
+    generic: Option<generic::Generic>,
+    /// The Synthesis bench's instrument.
+    pub syn: Option<synthesis::Synthesis>,
+    /// The Magnetic field's magnets and corners (the generic bench's rows do its other params).
+    mag: Option<magnetic::Magnetic>,
+    catalog: crate::server::Catalog,
     /// The recipe the controls show now.
     recipe: Value,
     /// The controls' rows and values (rebuilt when the recipe changes from outside the rows).
@@ -219,8 +268,9 @@ fn worker(ctx: egui::Context, running: Arc<AtomicU64>, latest: Arc<AtomicU64>) -
                 running.store(job.id, Ordering::SeqCst);
                 let start = std::time::Instant::now();
                 let result = match job.kind {
-                    Kind::Territory => Ok(Made { strokes: Arc::new(territory::run(&Recipe::from_json(&job.recipe))), inks: None, extra: None, layers: 1 }),
+                    Kind::Territory => Ok(Made { strokes: Arc::new(territory::run(&Recipe::from_json(&job.recipe))), inks: None, extra: None, layers: 1, process: None }),
                     Kind::Gesture => gesture_strokes(&job.recipe),
+                    Kind::Generic | Kind::Synthesis => engine::generate(&job.module, &job.recipe).map(made),
                 };
                 running.store(0, Ordering::SeqCst);
                 let ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -240,21 +290,12 @@ fn worker(ctx: egui::Context, running: Arc<AtomicU64>, latest: Arc<AtomicU64>) -
 /// the bed the way a kept layer is placed (landscape). Each stroke takes the ink the source's
 /// preview runs give it (the study's own inks, the devices' measure inks).
 fn gesture_strokes(recipe: &Value) -> Result<Made, String> {
-    let options = axibridge_document::door::GenOptions { keep: false, ..Default::default() };
-    let g = axibridge_document::door::generate("gesture_studies", &gesture_params(recipe), &options)?;
-    let (w, h) = (g.doc.width.unwrap_or(BED.0), g.doc.height.unwrap_or(BED.1));
-    let s = (BED.0 / w).min(BED.1 / h).min(1.0);
-    let (ox, oy) = ((BED.0 - s * w) / 2.0, (BED.1 - s * h) / 2.0);
-    let mut runs: Vec<Color32> = Vec::new();
-    for run in g.styles.as_ref().and_then(Value::as_array).into_iter().flatten() {
-        let c = run.get("color").and_then(Value::as_str).and_then(|c| Color32::from_hex(c).ok()).unwrap_or(INK);
-        let n = run.get("paths").and_then(Value::as_u64).unwrap_or(0) as usize;
-        runs.extend(std::iter::repeat_n(c, n));
-    }
-    let paths: Vec<&axibridge_engine::Path> = g.doc.layers.iter().flat_map(|l| l.paths.iter()).collect();
-    let inks = (runs.len() == paths.len()).then(|| Arc::new(paths.iter().zip(&runs).filter(|(p, _)| p.points.len() > 1).map(|(_, c)| *c).collect::<Vec<_>>()));
-    let strokes = paths.iter().filter(|p| p.points.len() > 1).map(|p| p.points.iter().map(|&(x, y)| [ox + s * x, oy + s * y]).collect()).collect();
-    Ok(Made { strokes: Arc::new(strokes), inks, extra: g.extra, layers: g.doc.layers.len() })
+    engine::generate("gesture_studies", &gesture_params(recipe)).map(made)
+}
+
+/// The engine's drawing as the bench keeps it.
+fn made(d: engine::Drawing) -> Made {
+    Made { strokes: d.strokes, inks: d.inks, extra: d.extra, layers: d.layers, process: d.process }
 }
 
 /// The gesture bench's recipe as the source's params: the study (the whole snapshot) and the values.
@@ -284,9 +325,14 @@ fn num(v: Option<&FieldValue>) -> Option<f64> {
 
 impl Bench {
     /// A bench of `kind` on `recipe` (a kept layer's, or none for a new drawing).
-    pub fn open(kind: Kind, params: Option<&Value>, origin: Option<String>) -> Bench {
+    pub fn open(kind: Kind, module: &str, params: Option<&Value>, origin: Option<String>, modules: &crate::server::Modules, catalog: &crate::server::Catalog) -> Bench {
         let mut b = Bench {
             kind,
+            module: if kind == Kind::Generic { module.to_owned() } else { kind.module().to_owned() },
+            generic: None,
+            syn: None,
+            mag: None,
+            catalog: catalog.clone(),
             recipe: Value::Null,
             rows: Vec::new(),
             fields: DialogFields::new(),
@@ -335,6 +381,29 @@ impl Bench {
                                       "library": p.get("library"), "pins": p.get("pins")}),
                     None => Value::Null,
                 };
+            }
+            Kind::Synthesis => {
+                b.recipe = synthesis::Synthesis::recipe(params);
+                b.syn = Some(synthesis::Synthesis::new(None));
+            }
+            Kind::Generic => {
+                if engine::engine_of(module) == "python" {
+                    axibridge_document::door::start();
+                }
+                let (mut g, mut recipe) = generic::Generic::new(module, modules, params);
+                if module == "magnetic_field" {
+                    // The magnets and corners have their own instrument; the form shows the field's other params.
+                    b.mag = Some(magnetic::Magnetic::default());
+                    g.quiet = true;
+                }
+                if params.is_none()
+                    && let (Some(m), Some(o)) = (modules.sources.get(module), recipe.as_object_mut())
+                {
+                    // A new bench starts on a fresh seed, as a new layer does.
+                    crate::form::roll_seed(&m.schema, o, &mut b.dice);
+                }
+                b.recipe = recipe;
+                b.generic = Some(g);
             }
         }
         b.note = if b.origin.is_some() { "Reopened from a kept layer · Keep makes a new layer".into() } else { "Keep makes a new layer".into() };
@@ -477,6 +546,20 @@ impl Bench {
                     let lk = format!("lock:{key}");
                     self.locks.push(Param::new(lk.clone(), Label::from(c.get("label").and_then(Value::as_str).unwrap_or(key).to_owned()), ParamKind::bool(false)));
                     lock_fields.set(lk.as_str(), FieldValue::Bool(self.lock_fields.bool(&lk).unwrap_or(false)));
+                }
+            }
+            Kind::Synthesis => {
+                if let Some(y) = self.syn.as_mut() {
+                    y.rebuild(&self.recipe);
+                }
+            }
+            Kind::Generic => {
+                if let Some(g) = self.generic.as_mut() {
+                    g.rebuild(&self.recipe, &self.catalog);
+                    for (key, param, default) in g.lock_rows() {
+                        lock_fields.set(key.as_str(), FieldValue::Bool(self.lock_fields.bool(&key).unwrap_or(default)));
+                        self.locks.push(param);
+                    }
                 }
             }
         }
@@ -641,7 +724,7 @@ impl Bench {
     fn keeps_group(&self, d: &Drawn) -> bool {
         let devices = d.recipe.get("devices").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
         let roles = d.extra.as_ref().and_then(|e| e.get("measure_roles")).and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-        self.kind == Kind::Gesture && (devices || roles || d.layers > 1)
+        self.kind == Kind::Synthesis || (self.kind == Kind::Gesture && (devices || roles || d.layers > 1))
     }
 
     /// The recipe the controls show.
@@ -704,6 +787,8 @@ impl Bench {
                 r["values"] = Value::Object(values);
                 r
             }
+            Kind::Generic => self.generic.as_ref().map_or_else(|| self.recipe.clone(), |g| g.read(&self.recipe)),
+            Kind::Synthesis => self.recipe.clone(),
         }
     }
 
@@ -734,7 +819,7 @@ impl Bench {
         self.since = Some(Instant::now());
         match &self.jobs {
             Some(jobs) => {
-                let _ = jobs.send(Job { id: self.sent, kind: self.kind, recipe: self.recipe.clone() });
+                let _ = jobs.send(Job { id: self.sent, kind: self.kind, module: self.module.clone(), recipe: self.recipe.clone() });
             }
             None => self.queued = true,
         }
@@ -763,7 +848,7 @@ impl Bench {
         for d in got {
             match d.result {
                 Ok(made) => {
-                    let drawn = Drawn { recipe: d.recipe, strokes: made.strokes, inks: made.inks, extra: made.extra, layers: made.layers, ms: d.ms };
+                    let drawn = Drawn { recipe: d.recipe, strokes: made.strokes, inks: made.inks, extra: made.extra, layers: made.layers, process: made.process, ms: d.ms };
                     self.cache.retain(|x| x.recipe != drawn.recipe);
                     self.cache.push_front(drawn.clone());
                     self.cache.truncate(CACHE);
@@ -789,7 +874,7 @@ impl Bench {
             self.watched = (now, Instant::now());
         }
         let held = ctx.input(|i| i.pointer.any_down());
-        if self.kind == Kind::Gesture && self.waiting && now != 0 && now < self.sent && now != self.stopped && !held && self.watched.1.elapsed() > STALE_AFTER {
+        if self.uses_door() && self.waiting && now != 0 && now < self.sent && now != self.stopped && !held && self.watched.1.elapsed() > STALE_AFTER {
             if let Some(thread) = self.thread {
                 axibridge_document::door::interrupt(thread);
             }
@@ -834,7 +919,7 @@ impl Bench {
             self.jump(r);
             return;
         }
-        let rebuild = r.get("study") != self.recipe.get("study") || r.get("fill") != self.recipe.get("fill");
+        let rebuild = r.get("study") != self.recipe.get("study") || r.get("fill") != self.recipe.get("fill") || self.kind == Kind::Synthesis;
         self.recipe = r;
         if rebuild {
             self.rebuild();
@@ -851,6 +936,8 @@ impl Bench {
         let seed = |v: &Value| match self.kind {
             Kind::Territory => v.get("seed").and_then(Value::as_f64),
             Kind::Gesture => v.get("values").and_then(|x| x.get("seed")).and_then(Value::as_f64).or_else(|| default_seed(v)),
+            Kind::Generic => v.get("seed").and_then(Value::as_f64),
+            Kind::Synthesis => v.pointer("/score/seed").and_then(Value::as_f64),
         };
         let study = |v: &Value| v.get("study").and_then(|s| s.get("id")).cloned();
         study(r) != study(&self.recipe) || (seed(r).is_some() && seed(r) != seed(&self.recipe))
@@ -862,7 +949,7 @@ impl Bench {
         if !self.waiting {
             return;
         }
-        if self.kind == Kind::Gesture
+        if self.uses_door()
             && let Some(thread) = self.thread
         {
             axibridge_document::door::interrupt(thread);
@@ -900,6 +987,63 @@ impl Bench {
         match self.kind {
             Kind::Gesture => self.recipe.get("study").and_then(|s| s.get("label")).and_then(Value::as_str).unwrap_or("the study").to_owned(),
             Kind::Territory => format!("seed {}", self.recipe.get("seed").and_then(Value::as_i64).unwrap_or(0)),
+            Kind::Synthesis => self.recipe.pointer("/score/label").and_then(Value::as_str).unwrap_or("the score").to_owned(),
+            Kind::Generic => {
+                let g = self.generic.as_ref();
+                match g.and_then(|g| Some((g.axis.as_ref()?.key.clone(), g.axis_value(&self.recipe)?))) {
+                    Some((key, v)) => format!("{} at {key} {}", self.title(), crate::layer_form::short(v, 2)),
+                    None => match self.recipe.get("seed").and_then(Value::as_i64) {
+                        Some(seed) => format!("{} seed {seed}", self.title()),
+                        None => self.title(),
+                    },
+                }
+            }
+        }
+    }
+
+    /// The bench's name: its instrument's, or the generator's for the generic bench.
+    pub fn title(&self) -> String {
+        match &self.generic {
+            Some(g) => g.label.clone(),
+            None => self.kind.title().to_owned(),
+        }
+    }
+
+    /// Whether this bench draws through the Python door (its stale requests are stopped there).
+    fn uses_door(&self) -> bool {
+        match self.kind {
+            Kind::Gesture | Kind::Synthesis => true,
+            Kind::Generic => engine::engine_of(&self.module) == "python",
+            Kind::Territory => false,
+        }
+    }
+
+    /// Play: the next step of the time axis once the step shown has landed; stops at the axis's end.
+    fn tick_play(&mut self) {
+        let Some(g) = self.generic.as_ref().filter(|g| g.playing) else { return };
+        if self.waiting || self.error.is_some() {
+            if self.error.is_some() {
+                self.generic.as_mut().expect("generic").playing = false;
+            }
+            return;
+        }
+        let (Some(a), Some(v)) = (g.axis.clone(), g.axis_value(&self.recipe)) else { return };
+        if v >= a.hi {
+            self.generic.as_mut().expect("generic").playing = false;
+            return;
+        }
+        let r = g.with_axis(&self.recipe, v + a.step());
+        self.recipe = r;
+        self.send();
+    }
+
+    /// The transport moved the axis to `v` (the current try changes in place).
+    fn scrub(&mut self, v: f64) {
+        let Some(g) = self.generic.as_ref() else { return };
+        let r = g.with_axis(&self.recipe, v);
+        if r != self.recipe {
+            self.recipe = r;
+            self.send();
         }
     }
 
@@ -910,7 +1054,26 @@ impl Bench {
     /// The bench for `ui.inspect` (`workbench`).
     pub fn report(&self) -> Value {
         json!({
-            "kind": self.kind.module(),
+            "kind": if self.kind == Kind::Generic { "generic" } else { self.kind.module() },
+            "module": self.module,
+            "engine": engine::engine_of(&self.module),
+            "axis": self.generic.as_ref().and_then(|g| g.axis.as_ref()).map(|a| json!({"key": a.key, "lo": a.lo, "hi": a.hi})),
+            "step": self.generic.as_ref().and_then(|g| g.axis_value(&self.recipe)),
+            "playing": self.generic.as_ref().is_some_and(|g| g.playing),
+            "seed": match self.kind { Kind::Generic | Kind::Territory => self.recipe.get("seed").cloned(), Kind::Gesture => self.recipe.get("values").and_then(|v| v.get("seed")).cloned(), Kind::Synthesis => self.recipe.pointer("/score/seed").cloned() },
+            "synthesis": self.syn.as_ref().map(|y| json!({
+                "catalogue": y.catalogue.is_some(),
+                "task": y.task.as_ref().map(|t| json!({"label": t.label, "elapsed": t.since.elapsed().as_secs_f64()})),
+                "error": y.error,
+                "ripple": y.ripple,
+                "group": y.group,
+                "layers": self.recipe.pointer("/score/layers").and_then(Value::as_array).map(|l| l.iter().filter_map(|x| x.get("id").cloned()).collect::<Vec<_>>()),
+                "locked": synthesis::locked_ids(self.recipe.get("score").unwrap_or(&Value::Null)),
+                "held": self.recipe.pointer("/score/decisions/bench/held").cloned(),
+                "devices": self.recipe.pointer("/score/devices").and_then(Value::as_array).map_or(0, Vec::len),
+                "label": self.recipe.pointer("/score/label"),
+            })),
+            "process": self.shown.as_ref().and_then(|d| d.process.clone()),
             "waiting": self.waiting,
             "elapsed": self.elapsed(),
             "drawing": self.waiting.then(|| self.pending_name()),
@@ -976,6 +1139,20 @@ impl Bench {
                 r["values"] = Value::Object(values);
                 self.jump(r);
             }
+            Kind::Synthesis => {
+                // A new sheet seed: the same structure played again; locked layers keep their lines.
+                let mut r = self.recipe.clone();
+                r["score"]["seed"] = json!(1 + crate::form::random_below(&mut self.dice, 99_999));
+                self.jump(r);
+            }
+            Kind::Generic => {
+                let Some(g) = self.generic.as_ref() else { return };
+                let locks = self.lock_fields.clone();
+                let mut dice = self.dice;
+                let r = g.surprise(&self.read(), &|k| locks.bool(&format!("lock:{k}")).unwrap_or(false), &mut || crate::form::random_below(&mut dice, 1_000_000) as f64 / 1_000_000.0);
+                self.dice = dice;
+                self.jump(r);
+            }
         }
     }
 
@@ -989,6 +1166,8 @@ impl Bench {
                 .and_then(|s| s.get("controls"))
                 .and_then(Value::as_array)
                 .is_some_and(|cs| cs.iter().any(|c| c.get("key").or_else(|| c.get("path")).and_then(Value::as_str) == Some("seed"))),
+            Kind::Generic => self.generic.as_ref().is_some_and(generic::Generic::has_seed),
+            Kind::Synthesis => true,
         }
     }
 
@@ -1008,6 +1187,15 @@ impl Bench {
                     v.insert("seed".into(), json!((s + by as i64).max(0)));
                 }
             }
+            Kind::Generic => {
+                if let Some(g) = self.generic.as_ref() {
+                    r = g.step_seed(&r, by as i64);
+                }
+            }
+            Kind::Synthesis => {
+                let s = r.pointer("/score/seed").and_then(Value::as_i64).unwrap_or(0);
+                r["score"]["seed"] = json!((s + by as i64).max(0));
+            }
         }
         self.jump(r);
     }
@@ -1019,13 +1207,24 @@ impl Bench {
 
     /// The shown drawing is the controls' recipe and can be kept.
     fn keepable(&self) -> bool {
-        self.shown.as_ref().is_some_and(|t| t.recipe == self.recipe) && !self.waiting
+        self.shown.as_ref().is_some_and(|t| t.recipe == self.recipe) && !self.waiting && !self.syn.as_ref().is_some_and(|y| y.task.is_some())
+    }
+
+    /// The badge's title and seconds while something is pending: a score operation first, else the drawing.
+    fn pending(&self) -> Option<(String, f64)> {
+        if let Some(t) = self.syn.as_ref().and_then(|y| y.task.as_ref()) {
+            return Some((format!("{}…", t.label), t.since.elapsed().as_secs_f64()));
+        }
+        self.waiting.then(|| (format!("Drawing {}…", self.pending_name()), self.elapsed()))
     }
 
     /// Keep: the request and its body. One stored change through the document (or the engine), one undo step: a new
     /// layer, or a group (Gesture Studies with devices, its own measurements or voices: `/api/gesture-studies/keep`).
     fn keep_request(&self) -> Option<(&'static str, Value, bool)> {
         let t = self.shown.as_ref()?;
+        if self.kind == Kind::Synthesis {
+            return Some(("/api/synthesis/keep", json!({"params": t.recipe}), true));
+        }
         if self.keeps_group(t) {
             let mut p = gesture_params(&t.recipe);
             if let Some(o) = p.as_object_mut() {
@@ -1053,8 +1252,9 @@ impl Bench {
                 }
                 p
             }
+            Kind::Generic | Kind::Synthesis => t.recipe.clone(),
         };
-        Some(json!({"module": self.kind.module(), "params": params}))
+        Some(json!({"module": self.module, "params": params}))
     }
 
     /// One line for the status: the drawing shown, or what the bench waits for.
@@ -1068,16 +1268,35 @@ impl Bench {
                 _ => "starting Python…".into(),
             };
         }
+        if self.uses_door()
+            && self.shown.is_none()
+            && let axibridge_document::door::Status::Down(why) = axibridge_document::door::status()
+        {
+            return format!("{} waits for Python: {why}", self.title());
+        }
         let what = match &self.shown {
             Some(t) => {
                 let seed = match self.kind {
                     Kind::Territory => t.recipe.get("seed").and_then(Value::as_i64).unwrap_or(0),
                     Kind::Gesture => t.recipe.get("values").and_then(|v| v.get("seed")).and_then(Value::as_i64).unwrap_or(0),
+                    Kind::Generic => t.recipe.get("seed").and_then(Value::as_i64).unwrap_or(0),
+                    Kind::Synthesis => t.recipe.pointer("/score/seed").and_then(Value::as_i64).unwrap_or(0),
                 };
-                format!("seed {seed} · {:.1} m ink · {} strokes · {:.0} ms", ink_mm(&t.strokes) / 1000.0, t.strokes.len(), t.ms)
+                let step = match self.generic.as_ref().and_then(|g| Some((g.axis.clone()?, g.axis_value(&t.recipe)?))) {
+                    Some((a, v)) => format!("{} {} · ", a.key, crate::layer_form::short(v, 2)),
+                    None => String::new(),
+                };
+                let by = if self.kind == Kind::Generic { if engine::engine_of(&self.module) == "rust" { " · Rust" } else { " · Python" } } else { "" };
+                format!("{step}seed {seed} · {:.1} m ink · {} strokes · {:.0} ms{by}", ink_mm(&t.strokes) / 1000.0, t.strokes.len(), t.ms)
             }
             None => String::new(),
         };
+        if let Some(t) = self.syn.as_ref().and_then(|y| y.task.as_ref()) {
+            return format!("{}… {:.0} s · Cancel or Escape stops it", t.label, t.since.elapsed().as_secs_f64());
+        }
+        if let Some(e) = self.syn.as_ref().and_then(|y| y.error.as_ref()) {
+            return e.clone();
+        }
         if self.waiting {
             return format!("drawing {}… {:.0} s · Cancel or Escape stops it", self.pending_name(), self.elapsed());
         }
@@ -1099,32 +1318,53 @@ fn strip_study(s: &Value) -> Value {
 }
 
 impl Scene {
-    /// Opens a bench: on the lead selected layer when it was kept from one, else a new `kind`.
+    /// Opens a bench: on the lead selected layer when it is a generator's (its own bench, or the generic one), else
+    /// a new `kind` (Territory when none is named).
     pub fn open_bench(&mut self, kind: Option<Kind>) {
-        let lead = self.selected.last().and_then(|at| self.layers.get(*at));
+        // The lead layer; with a group selected instead (as after a group keep), its first member.
+        let lead = self.selected.last().and_then(|at| self.layers.get(*at)).or_else(|| {
+            let gid = self.groups_selected.last()?;
+            self.layers.iter().find(|l| l.group_id.as_deref() == Some(gid.as_str()))
+        });
         let had_lead = lead.is_some();
         let from_layer = lead.and_then(|l| {
             let generator = l.source.generator.as_deref()?;
-            let k = Kind::of(generator)?;
-            (kind.is_none() || kind == Some(k)).then(|| (k, l.source.params.clone().unwrap_or_default(), l.id.clone()))
+            let k = Kind::bench_for(generator)?;
+            (kind.is_none() || kind == Some(k)).then(|| (k, generator.to_owned(), l.source.params.clone().unwrap_or_default(), l.id.clone(), l.group_id.clone()))
         });
         let bench = match (from_layer, kind) {
-            (Some((k, params, id)), _) => Bench::open(k, Some(&Value::Object(params)), Some(id)),
-            (None, Some(k)) => Bench::open(k, None, None),
-            (None, None) => Bench::open(Kind::Territory, None, None),
+            (Some((k, module, params, id, group)), _) => {
+                let mut b = Bench::open(k, &module, Some(&Value::Object(params)), Some(id), &self.modules, &self.catalog);
+                // A member of a kept synthesis group: Replace group swaps that group.
+                if let Some(y) = b.syn.as_mut() {
+                    y.group = group;
+                }
+                b
+            }
+            (None, Some(k)) => Bench::open(k, k.module(), None, None, &self.modules, &self.catalog),
+            (None, None) => Bench::open(Kind::Territory, "territory", None, None, &self.modules, &self.catalog),
         };
         self.status = match (&bench.origin, had_lead) {
-            (Some(_), _) => format!("{} bench, reopened from the selected layer", bench.kind.title()),
-            (None, true) => format!("{} bench (the selected layer was not kept from a bench)", bench.kind.title()),
-            (None, false) => format!("{} bench", bench.kind.title()),
+            (Some(_), _) => format!("{} bench, reopened from the selected layer", bench.title()),
+            (None, true) => format!("{} bench (the selected layer was not made by a generator)", bench.title()),
+            (None, false) => format!("{} bench", bench.title()),
         };
         self.bench_ws = Some(Box::new(bench));
     }
 
     /// A new bench of `kind`, whatever is selected: New Layer's choice of a generator that has a bench.
     pub fn open_new_bench(&mut self, kind: Kind) {
-        let bench = Bench::open(kind, None, None);
-        self.status = format!("{} bench", bench.kind.title());
+        self.open_module_bench(kind.module());
+    }
+
+    /// A new bench for the generator `module`: its own instrument, else the generic bench.
+    pub fn open_module_bench(&mut self, module: &str) {
+        let Some(kind) = Kind::bench_for(module) else {
+            self.status = format!("{module} is drawn on the canvas; it has no bench");
+            return;
+        };
+        let bench = Bench::open(kind, module, None, None, &self.modules, &self.catalog);
+        self.status = format!("{} bench", bench.title());
         self.bench_ws = Some(Box::new(bench));
     }
 }
@@ -1133,11 +1373,25 @@ impl Scene {
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let Some(bench) = scene.bench_ws.as_mut() else { return };
     bench.receive(ui.ctx());
+    bench.tick_play();
+    if let Some(y) = bench.syn.as_mut() {
+        let had = y.catalogue.is_some();
+        y.want_catalogue(ui.ctx());
+        let asked = y.poll(&bench.recipe);
+        let arrived = !had && y.catalogue.is_some();
+        match asked {
+            synthesis::Asked::Edited(r) => bench.edited(r),
+            synthesis::Asked::Jump(r) => bench.jump(r),
+            synthesis::Asked::Nothing if arrived => bench.rebuild(),
+            synthesis::Asked::Nothing => {}
+        }
+    }
     if bench.kind == Kind::Gesture && bench.studies.is_empty() && bench.gesture_catalog() {
         bench.rebuild();
         bench.begin();
     }
-    if bench.waiting || (bench.kind == Kind::Gesture && bench.studies.is_empty()) {
+    let playing = bench.generic.as_ref().is_some_and(|g| g.playing);
+    if bench.pending().is_some() || playing || (bench.kind == Kind::Gesture && bench.studies.is_empty()) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
     }
     let full = ui.max_rect();
@@ -1147,6 +1401,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let side = Rect::from_min_max(egui::pos2(full.max.x - column, full.min.y), full.max);
     ui.painter().rect_filled(side, 0.0, ui.visuals().panel_fill);
     let mut keep = false;
+    let mut replace: Option<String> = None;
     let mut close = false;
     let mut pick: Option<usize> = None;
     let mut cancel = false;
@@ -1156,9 +1411,12 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let strip_h = 118.0;
     let gap = 16.0;
     let margin = 24.0;
-    let room = Rect::from_min_max(stage.min + vec2(margin, margin), stage.max - vec2(margin, margin + strip_h + gap));
+    // A time axis has its transport between the drawing and the strip.
+    let axis = bench.generic.as_ref().and_then(|g| g.axis.clone());
+    let transport_h = if axis.is_some() { 40.0 } else { 0.0 };
+    let room = Rect::from_min_max(stage.min + vec2(margin, margin), stage.max - vec2(margin, margin + strip_h + gap + transport_h));
     let fitted = fit(room, BED.0 / BED.1);
-    let block_h = fitted.height() + gap + strip_h;
+    let block_h = fitted.height() + gap + strip_h + transport_h;
     let top = stage.min.y + ((stage.height() - block_h) / 2.0).max(margin);
     let paper = Rect::from_min_size(egui::pos2(stage.center().x - fitted.width() / 2.0, top), fitted.size());
     let painter = ui.painter_at(stage);
@@ -1167,11 +1425,10 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     if let Some(t) = &shown {
         paint(&painter, paper, &t.strokes, t.inks.as_deref().map(Vec::as_slice), if t.recipe == bench.recipe && !bench.waiting { 1.0 } else { 0.45 }, 1);
     }
-    if bench.waiting {
+    if let Some((title, secs)) = bench.pending() {
         // The drawing below is the last one: a veil fades it, and a badge says what is being drawn and for how long.
         painter.rect_filled(paper, 0.0, PAPER.gamma_multiply(0.72));
-        let title = format!("Drawing {}…", bench.pending_name());
-        let elapsed = format!("{:.0} s", bench.elapsed());
+        let elapsed = format!("{secs:.0} s");
         let under = if shown.is_some() { "the faded drawing is the previous one" } else { "" };
         let font = egui::FontId::proportional(17.0);
         let small = egui::FontId::proportional(12.0);
@@ -1188,7 +1445,16 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             }
         });
     }
-    let strip = Rect::from_min_max(egui::pos2(paper.min.x, paper.max.y + gap), egui::pos2(paper.max.x, paper.max.y + gap + strip_h - 6.0));
+    // The magnets on the sheet, placed and edited there (the Magnetic field).
+    if let Some(m) = bench.mag.as_mut()
+        && let Some(r) = m.stage(ui, paper, &bench.recipe)
+    {
+        bench.edited(r);
+    }
+    if let Some(a) = &axis {
+        transport(ui, bench, a, Rect::from_min_size(egui::pos2(paper.min.x, paper.max.y + 8.0), vec2(paper.width(), transport_h - 8.0)));
+    }
+    let strip = Rect::from_min_max(egui::pos2(paper.min.x, paper.max.y + gap + transport_h), egui::pos2(paper.max.x, paper.max.y + gap + transport_h + strip_h - 6.0));
     painter.text(strip.left_top(), egui::Align2::LEFT_TOP, "Recent tries", egui::FontId::proportional(12.0), ui.visuals().weak_text_color());
     let tw = 128.0;
     for (i, t) in bench.tries.iter().enumerate() {
@@ -1216,7 +1482,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     // ---- the column: title, seed and dice, the controls, locks, Keep
     let mut ui_side = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(vec2(12.0, 10.0))));
     egui::ScrollArea::vertical().id_salt("bench-column").show(&mut ui_side, |ui| {
-        ui.label(egui::RichText::new(bench.kind.title()).strong().size(16.0));
+        ui.label(egui::RichText::new(bench.title()).strong().size(16.0));
         Text::new(bench.note.clone()).shade(Shade::Faint).show(ui);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -1229,6 +1495,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 close = true;
             }
         });
+        if let Some(gid) = bench.syn.as_ref().and_then(|y| y.group.clone())
+            && Button::new("Replace group").id_salt("bench-replace").enabled(bench.keepable()).show(ui).clicked()
+        {
+            replace = Some(gid);
+        }
         if bench.kept > 0 {
             Text::new(format!("kept {} layer(s) from this bench", bench.kept)).shade(Shade::Faint).show(ui);
         }
@@ -1249,7 +1520,45 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             }
         });
         ui.add_space(4.0);
-        if !bench.rows.is_empty() {
+        if bench.kind == Kind::Synthesis {
+            let played = bench.shown.as_ref().filter(|d| d.recipe == bench.recipe).and_then(|d| d.extra.as_ref()).and_then(|e| e.get("synthesis")).cloned();
+            let recipe = bench.recipe.clone();
+            let Bench { syn, dice, .. } = &mut **bench;
+            let mut asked = syn.as_mut().map_or(synthesis::Asked::Nothing, |y| y.show(ui, &recipe, played.as_ref(), dice));
+            ui.add_space(8.0);
+            if let (synthesis::Asked::Nothing, Some(y)) = (&asked, syn.as_mut()) {
+                asked = y.show_measure(ui, &recipe);
+            }
+            match asked {
+                synthesis::Asked::Edited(r) => bench.edited(r),
+                synthesis::Asked::Jump(r) => bench.jump(r),
+                synthesis::Asked::Nothing => {}
+            }
+        } else if bench.kind == Kind::Generic {
+            let Bench { generic, dice, .. } = &mut **bench;
+            let changed = generic.as_mut().is_some_and(|g| g.show_rows(ui, dice));
+            if changed {
+                let r = bench.read();
+                if r != bench.recipe {
+                    bench.edited(r);
+                }
+            }
+            if let Some(m) = bench.mag.as_mut() {
+                ui.add_space(8.0);
+                let recipe = bench.recipe.clone();
+                if let Some(r) = m.column(ui, &recipe) {
+                    bench.edited(r);
+                    bench.rebuild();
+                }
+            }
+            if let Some(process) = bench.shown.as_ref().filter(|d| d.recipe == bench.recipe).and_then(|d| d.process.clone()) {
+                ui.add_space(6.0);
+                Text::new("This step").shade(Shade::Muted).show(ui);
+                for line in generic::Generic::process_lines(&process) {
+                    Text::new(line).shade(Shade::Faint).show(ui);
+                }
+            }
+        } else if !bench.rows.is_empty() {
             // One layout for every slider, whatever its label's length: the label and the value on one line, the
             // slider across the column under them.
             let changed = ParamRows::new(Label::from("Bench"), &bench.rows, Bind::bound(&mut bench.fields))
@@ -1321,17 +1630,23 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     }
     let escape = ui.input(|i| i.key_pressed(egui::Key::Escape)) && !craft::ui::runtime::windows::WindowHost::of(ui.ctx()).typing();
     // Escape stops a drawing being made; with none, it closes the bench.
-    let escape = if escape && bench.waiting {
+    let escape = if escape && bench.pending().is_some() {
         cancel = true;
         false
     } else {
         escape
     };
-    if cancel {
+    if cancel && !bench.syn.as_mut().is_some_and(|y| y.cancel()) {
         bench.cancel();
     }
     let readout = bench.readout();
-    let request = if keep && bench.keepable() { bench.keep_request() } else { None };
+    let mut request = if keep && bench.keepable() { bench.keep_request() } else { None };
+    if let (Some(gid), true) = (replace, bench.keepable())
+        && let Some(("/api/synthesis/keep", mut body, _)) = bench.keep_request()
+    {
+        body["replace"] = json!(gid);
+        request = Some(("/api/synthesis/keep", body, true));
+    }
     if let Some((path, body, group)) = request {
         bench.kept += 1;
         if group {
@@ -1348,6 +1663,51 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     } else if !readout.is_empty() && readout != bench.said {
         scene.status = readout.clone();
         bench.said = readout;
+    }
+}
+
+/// The time axis's transport under the drawing: Play or Pause, a step back and on, and the scrub. Moving it edits the
+/// current try in place (the step is part of what Keep keeps).
+fn transport(ui: &mut Ui, bench: &mut Bench, axis: &generic::Axis, rect: Rect) {
+    let now = bench.generic.as_ref().and_then(|g| g.axis_value(&bench.recipe)).unwrap_or(axis.lo);
+    let playing = bench.generic.as_ref().is_some_and(|g| g.playing);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+    let mut to: Option<f64> = None;
+    let mut toggle = false;
+    child.horizontal(|ui| {
+        if Button::new(if playing { "Pause" } else { "Play" }).id_salt("bench-play").show(ui).clicked() {
+            toggle = true;
+        }
+        if Button::new("Step −").id_salt("bench-step-back").show(ui).clicked() {
+            to = Some(now - axis.step());
+        }
+        if Button::new("Step +").id_salt("bench-step-on").show(ui).clicked() {
+            to = Some(now + axis.step());
+        }
+        let row = Param::new("axis", Label::from(axis.key.replace('_', " ")), ParamKind::range(axis.lo, axis.hi, now, SliderScale::Linear)).decimals(if axis.integer { 0 } else { 2 });
+        let mut fields = DialogFields::new();
+        fields.set("axis", FieldValue::Number(now));
+        let rows = [row];
+        if ParamRows::new(Label::from("Bench transport"), &rows, Bind::bound(&mut fields)).show(ui).changed
+            && let Some(v) = num(fields.get("axis"))
+        {
+            to = Some(if axis.integer { v.round() } else { v });
+        }
+    });
+    if let Some(g) = bench.generic.as_mut() {
+        if toggle {
+            g.playing = !g.playing;
+            // Playing from the end starts again from the start.
+            if g.playing && now >= axis.hi {
+                to = Some(axis.lo);
+            }
+        }
+        if to.is_some() && !toggle {
+            g.playing = false;
+        }
+    }
+    if let Some(v) = to {
+        bench.scrub(v);
     }
 }
 

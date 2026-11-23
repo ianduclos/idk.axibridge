@@ -36,8 +36,13 @@ Commands:
 - `keep_group`: header `{params, view, assets}`: a Gesture Studies study kept as a group
   (`Session.keep_gesture_study_group`); the reply's payload holds each member's geometry, its header the pens the
   group uses and those the machine's library lacks (`pens_new`), which the door does not store.
+- `keep_synthesis`: header `{params, view, assets}`: a Synthesis score kept as a group (`Session.keep_synthesis`,
+  a new group), in `keep_group`'s reply shape. Swapping a kept group (`replace`) is the document's own work.
+- `synthesis`: header `{op, body}`: the Synthesis bench's score operations as `/api/synthesis/*` answers them
+  (`catalogue`, `start`, `compose`, `recompose`, `lock`, `unlock`, `hold`, `validate`); nothing is saved.
 - The door is stateless: it never writes a machine-level store (`_stateless`).
-  `generate` without `keep` also answers the source's preview report (`styles`, `extra`).
+  `generate` without `keep` also answers the source's preview report (`styles`, `extra`; a time-axis process adds
+  `extra.process`: the step's turn, telemetry and metadata).
 - `placement_frame`: header `{module, params}`: the source's declared frame (`set_view` turns a
   layer placed by its frame through it).
 
@@ -268,6 +273,16 @@ class Door:
                 header["styles"] = runs
             if extra is not None and (more := extra(doc)):
                 header["extra"] = more
+            # A time-axis process: the step's own report (turn, telemetry, metadata), as /api/generators/preview
+            # answers it, for the bench's trace.
+            from .process import ProcessModule
+            if isinstance(src, ProcessModule):
+                pp = src.Params(**effective)
+                run = src.trajectory(pp)
+                turn = min(int(getattr(pp, src.time_axis)), len(run.steps) - 1)
+                if turn >= 0:
+                    meta = run.metadata[turn] if run.metadata else {}
+                    header.setdefault("extra", {})["process"] = {**meta, "turn": turn, "telemetry": run.telemetry[turn]}
         if keep and h.get("placement", True):
             s = Session()
             s.project.view = "portrait" if h.get("view") == "portrait" else "landscape"
@@ -329,6 +344,57 @@ class Door:
                   "pens_new": [p.model_dump(mode="json") for p in new],
                   "pens_used": {pid: pen.model_dump(mode="json") for pid, pen in s.project.pens_used.items() if pid in used},
                   "rev": int(getattr(type(get_source("gesture_studies")), "output_rev", 1))}
+        doc = PathDocument(layers=[Layer(id=i + 1, name=x.id, paths=list(s.source_geometry[x.id])) for i, x in enumerate(layers)])
+        return header, encode_doc(doc)
+
+    def synthesis(self, h: dict) -> dict:
+        """The Synthesis bench's score operations, as `/api/synthesis/*` answers them (`synthesis_api`): `op` is
+        `catalogue`, `start`, `compose`, `recompose`, `lock`, `unlock`, `hold` or `validate`, `body` that route's
+        body. Whole scores in, whole scores out; nothing is saved (saved syntheses are only listed)."""
+        from fastapi import HTTPException
+        from . import synthesis_api as A
+        routes = {"start": (A.start, A.Start), "compose": (A.compose, A.Compose), "recompose": (A.recompose, A.Recompose),
+                  "lock": (A.lock, A.Ids), "unlock": (A.unlock, A.Ids), "hold": (A.hold, A.Hold), "validate": (A.validate, A.Ids)}
+        op = h.get("op")
+        try:
+            if op == "catalogue":
+                return A.catalogue()
+            if op not in routes:
+                raise ValueError(f"unknown synthesis op: {op!r}")
+            fn, body = routes[op]
+            return fn(body(**(h.get("body") or {})))
+        except HTTPException as e:
+            raise ValueError(str(e.detail)) from e
+
+    def keep_synthesis(self, h: dict) -> tuple[dict, bytes]:
+        """`Session.keep_synthesis(params)` in a throwaway session: a score kept as a group, one member per score
+        layer that drew (and Measure), exactly as the web bench's Keep makes it, in `keep_group`'s reply shape. The
+        document swaps a kept group itself (`replace`): Python's session holds no such group here."""
+        from . import gesture_studies_session as GSS
+        from . import synthesis_session as SS
+        from .model import Layer, PathDocument
+        from .registry import get_source
+        from .session import Session
+        from .stores import PenLibrary
+        self.use_assets(h.get("assets"))
+        s = Session()
+        s.project.view = "portrait" if h.get("view") == "portrait" else "landscape"
+        held = PenLibrary()
+        held._persist = lambda: None
+        known = {p.id for p in held.all()}
+        machine = (GSS.pen_library, SS.pen_library)
+        GSS.pen_library = SS.pen_library = held
+        try:
+            group, layers = s.keep_synthesis(dict(h["params"]))
+        finally:
+            GSS.pen_library, SS.pen_library = machine
+        new = [p for p in held.all() if p.id not in known]
+        used = {x.pen_id for x in layers if x.pen_id}
+        header = {"group": group.model_dump(mode="json"), "layers": [x.model_dump(mode="json") for x in layers],
+                  "minted": [x.id for x in layers], "pens_minted": len(new),
+                  "pens_new": [p.model_dump(mode="json") for p in new],
+                  "pens_used": {pid: pen.model_dump(mode="json") for pid, pen in s.project.pens_used.items() if pid in used},
+                  "rev": int(getattr(type(get_source("synthesis")), "output_rev", 1))}
         doc = PathDocument(layers=[Layer(id=i + 1, name=x.id, paths=list(s.source_geometry[x.id])) for i, x in enumerate(layers)])
         return header, encode_doc(doc)
 
@@ -432,6 +498,10 @@ def serve(inp, out) -> None:
                 reply, data = getattr(door, command)(header, payload)
             elif command == "keep_group":
                 reply, data = door.keep_group(header)
+            elif command == "keep_synthesis":
+                reply, data = door.keep_synthesis(header)
+            elif command == "synthesis":
+                reply, data = door.synthesis(header), b""
             elif command in ("hello", "catalog", "complete_effect", "placement_frame"):
                 reply, data = getattr(door, command)(header), b""
             elif command == "quit":

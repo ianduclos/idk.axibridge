@@ -43,6 +43,9 @@ def study(sid: str) -> dict:
 def scripts() -> dict[str, tuple[str, list]]:
     hd = study("hand_drift")
     shape = study("shape_atlas")
+    from axibridge.registry import get_source
+    score1 = get_source("synthesis").Params().model_dump(mode="json")["score"]
+    score2 = {**score1, "seed": score1["seed"] + 7, "label": "one line, again"}
     return {
         # Gesture Studies: completes its params (pins the library), placed by its frame.
         "door-gesture": ("family", [
@@ -93,6 +96,17 @@ def scripts() -> dict[str, tuple[str, list]]:
             {"op": "patch_layer", "id": "@-1", "patch": {"visible": False}},
             {"op": "keep_gesture_study_group", "params": {"study": hd, "values": {}}},  # refused: keeps as one layer
             {"op": "keep_gesture_study_group", "params": {"study": hd, "values": {}, "devices": [{"id": "nope"}]}},  # refused
+        ]),
+        # Keep a Synthesis score as a group (the Synthesis bench), and Replace group: the kept group's members swapped
+        # in place, one undo step each; replacing a group that is not a kept synthesis is refused on both sides.
+        "door-keep-synthesis": ("grouped", [
+            {"op": "keep_synthesis_group", "params": {"score": score1}},
+            {"op": "undo"},
+            {"op": "redo"},
+            {"op": "keep_synthesis_group", "params": {"score": score2}, "replace": "@g-1"},
+            {"op": "undo"},
+            {"op": "redo"},
+            {"op": "keep_synthesis_group", "params": {"score": score1}, "replace": "@g0"},  # refused: not a synthesis
         ]),
         "door-synthesis": ("family", [
             {"op": "add_generator_layer", "module": "synthesis", "params": {}},

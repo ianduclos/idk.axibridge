@@ -384,11 +384,27 @@ pub struct KeptGroup {
 
 /// `keep_group {params, view, assets}`: `Session.keep_gesture_study_group` through the worker.
 pub fn keep_group(params: &Value, view: &str, assets: Option<&serde_json::Map<String, Value>>) -> Result<KeptGroup, String> {
+    kept_group("keep_group", params, view, assets)
+}
+
+/// `keep_synthesis {params, view, assets}`: `Session.keep_synthesis` (a new group) through the worker.
+pub fn keep_synthesis(params: &Value, view: &str, assets: Option<&serde_json::Map<String, Value>>) -> Result<KeptGroup, String> {
+    kept_group("keep_synthesis", params, view, assets)
+}
+
+/// `synthesis {op, body}`: one of the Synthesis bench's score operations (`/api/synthesis/*`: `catalogue`, `start`,
+/// `compose`, `recompose`, `lock`, `unlock`, `hold`, `validate`), its answer as that route answers.
+pub fn synthesis(op: &str, body: &Value) -> Result<Value, String> {
+    let (head, _) = call("synthesis", &json!({"op": op, "body": body}), &[], START_WAIT)?;
+    Ok(head)
+}
+
+fn kept_group(command: &str, params: &Value, view: &str, assets: Option<&serde_json::Map<String, Value>>) -> Result<KeptGroup, String> {
     let mut header = json!({"params": params, "view": view});
     if let Some(a) = assets {
         header["assets"] = Value::Object(a.clone());
     }
-    let (head, rest) = call("keep_group", &header, &[], START_WAIT)?;
+    let (head, rest) = call(command, &header, &[], START_WAIT)?;
     let doc = axibridge_engine::io::read_doc(&mut Reader::new(&rest))?;
     let layers: Vec<Value> = head.get("layers").and_then(Value::as_array).cloned().unwrap_or_default();
     if layers.len() != doc.layers.len() {

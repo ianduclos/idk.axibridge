@@ -1552,7 +1552,7 @@ def step_layer_ops(run):
     before = {layer["id"] for layer in engine.project()["layers"]}
     rev = engine.rev()
     run.click(*footer_button(run.inspect(), "new layer"))
-    run.settled(lambda s: in_dialog(s, "New Layer") and in_dialog(s, "Benches") and in_dialog(s, "Image-driven"), "the module browser")
+    run.settled(lambda s: in_dialog(s, "New Layer") and in_dialog(s, "Benches") and in_dialog(s, "Procedural"), "the module browser")
     run.shot("module-browser")
     # Linescan: image-driven (it starts on the project's first image), light, and its `rotate` is view-tagged.
     label = module_labels(run)[1]["linescan"]
@@ -2826,7 +2826,9 @@ def step_bench(run):
     # Studies stand under Benches (the generators with a bench here).
     run.click(*footer_button(run.inspect(), "new layer"))
     benches = browser_benches(run)
-    check(len(benches) == 2 and all(b.split(" (")[0] in ("Gesture Studies", "Territory") for b in benches), f"under Benches: {benches}")
+    # Every bench of the module library is listed (each opens here, in its own instrument or the generic bench).
+    named = {b.split(" (")[0] for b in benches}
+    check(len(benches) == 10 and {"Gesture Studies", "Territory", "Synthesis", "Homeostat", "Venation"} <= named, f"under Benches: {benches}")
     run.call("ui.type", {"text": "territory"})
     run.settled(lambda s: in_dialog(s, "Territory") and not in_dialog(s, "Procedural"), "the browser narrowed to Territory")
     run.key("Enter")
@@ -2948,6 +2950,161 @@ def step_bench(run):
             f"the first as left, kept seed {seed} (one step), New Layer > Territory a new bench with it selected, Open in Bench reopened it, undone; "
             f"Gesture Studies: {g0} -> Shape atlas pending at once ({pend['status']}), cancelled back, picked again and passed over in {picked_again:.1f} s "
             f"-> {g1} -> share {s0} -> {s1} (kept {share}), one try -> Scale ruler on, Keep refused ({refused[:60]}…) -> Pen's flight on -> {g3}, kept as a group {names} (one step), its pens stored through the engine, undone")
+
+
+# -- benches for every generator (document mode): the generic bench, a time axis, Synthesis --------------------------
+
+GENERIC_READY = re.compile(r"^(\w+ [\d.]+ · )?seed \d+ · [\d.]+ m ink · \d+ strokes · \d+ ms · (Rust|Python)$")
+
+
+def generic_ready(run, what, timeout=60.0, other=None):
+    """Waits for the generic bench to show a finished drawing (not `other`); returns the status line."""
+    return run.settled(lambda s: GENERIC_READY.match(s["status"]) and s["status"] != other and not (s.get("workbench") or {}).get("waiting"),
+                       f"the bench to draw ({what})", timeout)["status"]
+
+
+def bench_closed(run):
+    bench_click(run, "Close")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]) and not s.get("workbench"), "the document's panels back")
+
+
+def stage_button(run, words):
+    """A button of the stage (left of the column), e.g. the transport's Play."""
+    def find(s):
+        w = s["window"]["w"]
+        return [t for t in s["texts"] if t["text"] == words and t["x"] < w - 330 and t["layer"] == "Background"]
+    state = run.settled(find, f"`{words}` under the drawing")
+    run.click(*centre(find(state)[0]))
+
+
+def step_benches_every_generator(run):
+    """The generic bench on a Rust generator (Flow field): opened from New Layer's Open in Bench, a dial edits the try in
+    place, Surprise makes a new try with a new seed, Keep keeps exactly what is shown (one step), Cmd+B reopens the kept
+    layer, undone. A time axis through the door (Homeostat): the transport steps back, plays and pauses, the step's
+    process report shows, Keep keeps the step shown, undone. Synthesis: the catalogue and the default score through
+    Python, Seed + draws another sheet, a layer locked through Python, Keep as group (one step), reopened from a member,
+    Seed +, Replace group swaps the members in place (same group, one step), undone twice."""
+    before = len(run.engine.project()["layers"])
+    # -- the generic bench, Rust: New Layer > Flow field > Open in Bench
+    run.click(*footer_button(run.inspect(), "new layer"))
+    run.settled(lambda s: in_dialog(s, "Procedural"), "the browser")
+    run.call("ui.type", {"text": "flow field"})
+    # The dialog shrinks as the list narrows: wait for the narrowed list before reading where the button is.
+    state = run.settled(lambda s: in_dialog(s, "Flow field") and in_dialog(s, "Open in Bench") and not in_dialog(s, "Benches") and not in_dialog(s, "Draw"),
+                        "the list narrowed to Flow field")
+    time.sleep(0.3)
+    state = run.inspect()
+    run.click(*centre(in_dialog(state, "Open in Bench")[0]))
+    f0 = generic_ready(run, "Flow field in Rust")
+    wb = workbench(run)
+    check(wb.get("kind") == "generic" and wb.get("module") == "flowfield" and wb.get("engine") == "rust" and wb.get("tries") == 1, f"the generic bench: {wb}")
+    check(len(run.engine.project()["layers"]) == before, "Open in Bench added a layer")
+    run.shot("bench-generic-flowfield")
+    _, w0, w1 = bench_dial(run, "Wavelength (mm)", 90)
+    f1 = generic_ready(run, "after the wavelength drag", other=f0)
+    check(workbench(run).get("tries") == 1, f"a dial drag made a new try: {workbench(run)}")
+    seed1 = workbench(run).get("seed")
+    bench_click(run, "Surprise")
+    f2 = generic_ready(run, "a surprise", other=f1)
+    wb = workbench(run)
+    check(wb.get("tries") == 2 and wb.get("seed") != seed1, f"Surprise: {wb}")
+    run.shot("bench-generic-surprise")
+    rev = run.engine.rev()
+    bench_click(run, "Keep as layer")
+    wait("the kept flow field", lambda: len(bench_layers(run, "flowfield")) == 1)
+    one_step(run, rev, "the generic keep")
+    kept = bench_layers(run, "flowfield")[0]
+    check(kept["source"]["params"].get("seed") == wb.get("seed"), f"kept seed {kept['source']['params'].get('seed')}, shown {wb.get('seed')}")
+    bench_closed(run)
+    wait("the kept flow field selected", lambda: run.inspect()["selected"] == [kept["id"]], timeout=10)
+    run.call("app.command", {"id": "axibridge.open_bench"})
+    f3 = generic_ready(run, "the kept flow field reopened")
+    untimed = lambda t: re.sub(r" · \d+ ms", "", t)  # noqa: E731
+    check(untimed(f3) == untimed(f2) and bench_texts(run.inspect(), "Reopened from a kept layer · Keep makes a new layer"), f"reopened on {f3!r}, kept {f2!r}")
+    bench_closed(run)
+    rev = run.engine.rev()
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the generic keep undone", lambda: len(run.engine.project()["layers"]) == before)
+    one_step(run, rev, "the undo")
+    # -- a time axis through the door: Homeostat
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"module": "homeostat"}})
+    h0 = generic_ready(run, "Homeostat through Python", timeout=120)
+    wb = workbench(run)
+    check(wb.get("engine") == "python" and (wb.get("axis") or {}).get("key") == "steps" and wb.get("step") == 300, f"the Homeostat bench: {wb}")
+    check(bench_texts(run.inspect(), "This step"), "the step's process report is not shown")
+    run.shot("bench-homeostat-open")
+    stage_button(run, "Step −")
+    h1 = run.settled(lambda s: (s.get("workbench") or {}).get("step") == 299 and GENERIC_READY.match(s["status"]) and not s["workbench"]["waiting"], "step 299", 60)["status"]
+    stage_button(run, "Step −")
+    run.settled(lambda s: (s.get("workbench") or {}).get("step") == 298 and not s["workbench"]["waiting"], "step 298", 60)
+    # Play runs on by itself from the step shown (300 of 0 to 1200); Pause stops it where it is.
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"module": "homeostat"}})
+    generic_ready(run, "Homeostat again", timeout=60)
+    stage_button(run, "Play")
+    run.settled(lambda s: (s.get("workbench") or {}).get("playing") and ((s.get("workbench") or {}).get("step") or 0) > 305, "playing on by itself", 30)
+    playing = workbench(run)
+    stage_button(run, "Pause")
+    paused = run.settled(lambda s: not (s.get("workbench") or {}).get("playing") and not s["workbench"]["waiting"], "paused", 30)["workbench"]
+    check(300 < paused["step"] < 1200 and paused["tries"] == 1, f"play and pause: {playing} -> {paused}")
+    run.shot("bench-homeostat-paused")
+    step_kept = paused["step"]
+    rev = run.engine.rev()
+    bench_click(run, "Keep as layer")
+    wait("the kept homeostat", lambda: len(bench_layers(run, "homeostat")) == 1, timeout=60)
+    one_step(run, rev, "the homeostat keep")
+    kept = bench_layers(run, "homeostat")[0]
+    check(kept["source"]["params"].get("steps") == step_kept, f"kept at step {kept['source']['params'].get('steps')}, shown {step_kept}")
+    bench_closed(run)
+    rev = run.engine.rev()
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the homeostat keep undone", lambda: len(run.engine.project()["layers"]) == before)
+    # -- Synthesis
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "synthesis"}})
+    run.settled(lambda s: ((s.get("workbench") or {}).get("synthesis") or {}).get("task") or BENCH_READY.match(s["status"]), "the Synthesis bench pending or drawn", 20)
+    pend = run.inspect()
+    s0 = run.settled(lambda s: BENCH_READY.match(s["status"]) and (s["workbench"].get("synthesis") or {}).get("catalogue") and not s["workbench"]["waiting"],
+                     "the catalogue and the default score", 180)["status"]
+    run.shot("bench-synthesis-open")
+    bench_click(run, "Seed +")
+    s1 = run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"] != s0 and not s["workbench"]["waiting"], "the next sheet seed", 120)["status"]
+    check(workbench(run).get("tries") == 2, f"Seed + made no new try: {workbench(run)}")
+    layer0 = workbench(run)["synthesis"]["layers"][0]
+    state = run.settled(lambda s: bench_texts(s, "Locked"), "a score layer's lock")
+    run.click(*centre(bench_texts(state, "Locked")[0]))
+    run.settled(lambda s: s["workbench"]["synthesis"]["locked"] == [layer0] and not s["workbench"]["synthesis"]["task"] and not s["workbench"]["waiting"], f"{layer0} locked through Python", 120)
+    run.settled(lambda s: bench_texts(s, "Keep as group") and BENCH_READY.match(s["status"]), "Keep as group", 120)
+    groups = len(run.engine.project().get("groups", []))
+    rev = run.engine.rev()
+    bench_click(run, "Keep as group")
+    wait("the kept synthesis group", lambda: len(run.engine.project().get("groups", [])) == groups + 1, timeout=120)
+    one_step(run, rev, "the synthesis keep")
+    gid = run.engine.project()["groups"][-1]["id"]
+    members = [l for l in bench_layers(run, "synthesis") if l.get("group_id") == gid]
+    check(members and all(l["source"]["params"].get("show") in ("layer", "measure") for l in members), f"the kept members: {[l['name'] for l in members]}")
+    run.shot("bench-synthesis-kept")
+    bench_closed(run)
+    # The keep selects the group: Open in Bench reopens the score from its first member.
+    run.call("app.command", {"id": "axibridge.open_bench"})
+    run.settled(lambda s: ((s.get("workbench") or {}).get("synthesis") or {}).get("group") == gid and BENCH_READY.match(s["status"]) and not s["workbench"]["waiting"],
+                "the bench reopened from a member", 180)
+    bench_click(run, "Seed +")
+    run.settled(lambda s: BENCH_READY.match(s["status"]) and not s["workbench"]["waiting"] and (s["workbench"].get("tries") or 0) == 2, "a new sheet to replace with", 120)
+    rev = run.engine.rev()
+    ids_before = {l["id"] for l in members}
+    bench_click(run, "Replace group")
+    wait("the group replaced", lambda: {l["id"] for l in run.engine.project()["layers"] if l.get("group_id") == gid} not in (ids_before, set()), timeout=120)
+    one_step(run, rev, "Replace group")
+    project = run.engine.project()
+    check(len(project.get("groups", [])) == groups + 1, "Replace group made another group")
+    run.shot("bench-synthesis-replaced")
+    bench_closed(run)
+    for _ in range(2):
+        run.call("app.command", {"id": "edit.undo"})
+    wait("the synthesis keeps undone", lambda: len(run.engine.project().get("groups", [])) == groups and len(run.engine.project()["layers"]) == before, timeout=20)
+    return (f"generic Flow field (Rust): {f0} -> wavelength {w0} -> {w1} in place -> Surprise {f2}, kept (one step), reopened, undone; "
+            f"Homeostat (Python): {h0} -> Step − {h1} -> play/pause at step {step_kept}, kept at it, undone; "
+            f"Synthesis: pending at once ({pend['status'][:50]}), {s0} -> Seed + {s1}, {layer0} locked, kept as a group of {len(members)}, "
+            f"reopened from a member, replaced in place (one step), undone")
 
 
 # -- pens (document mode): the library editor, a pen on two layers, registration in the Plot dialog -----------------
@@ -3180,6 +3337,7 @@ DOCUMENT_STEPS = {
                                      ("14d document: save, reopen, undo, recovery", step_document_save_reopen),
                                      ("14e pen tools: pen, bend, undo, draw, save and reopen", step_pen_tools),
                                      ("14f bench: Territory live, Gesture Studies through the door", step_bench),
+                                     ("14h benches for every generator: generic, a time axis, Synthesis", step_benches_every_generator),
                                      ("14g pens: editor, a pen on two layers, registration, save and reopen", step_pens)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot)],
