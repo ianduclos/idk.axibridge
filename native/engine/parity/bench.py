@@ -35,6 +35,7 @@ BENCH: dict[str, list[tuple[str, dict | None, str | None]]] = {
                   ("200 soup glyphs, size 5, 4 echoes", {"soup_glyphs": 200, "size": 5.0, "echoes": 4}, None)],
     "ribbon": [("synthetic 200k, steps 1 (defaults exceed 1M points)", {"steps": 1}, "syn200k"),
                ("largest real call", None, "real")],
+    "contract_expand": [("synthetic 200k, defaults", {}, "syn200k"), ("synthetic 200k, -2 mm", {"offset": -2.0}, "syn200k")],
     "multipass": [("synthetic 200k, count 4", {"count": 4}, "syn200k")],
     "perspective": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],
     "smoothen": [("synthetic 200k, defaults", {}, "syn200k"), ("largest real call", None, "real")],

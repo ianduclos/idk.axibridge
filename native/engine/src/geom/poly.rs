@@ -114,6 +114,7 @@ extern "C" {
     fn GEOSBufferParams_setQuadrantSegments_r(h: H, p: *mut GEOSBufParams, q: c_int) -> c_int;
     fn GEOSBufferParams_setSingleSided_r(h: H, p: *mut GEOSBufParams, s: c_int) -> c_int;
     fn GEOSBufferWithParams_r(h: H, g: CG, p: *const GEOSBufParams, width: c_double) -> G;
+    fn GEOSOffsetCurve_r(h: H, g: CG, width: c_double, quadsegs: c_int, join: c_int, mitre: c_double) -> G;
     fn GEOSGeomTypeId_r(h: H, g: CG) -> c_int;
     fn GEOSGetNumGeometries_r(h: H, g: CG) -> c_int;
     fn GEOSGetGeometryN_r(h: H, g: CG, n: c_int) -> CG;
@@ -643,6 +644,19 @@ pub trait GeomOps: GeomLike {
             GEOSBufferParams_destroy_r(h(), p);
             Geom::own(r, "buffer")
         }
+    }
+    /// `line.offset_curve(d, quad_segs=, join_style=, mitre_limit=)`
+    /// (`GEOSOffsetCurve`), with the method's guards: a zero mitre limit and
+    /// a non-finite distance raise before GEOS is called.
+    fn offset_curve(&self, distance: f64, quad_segs: i32, join: Join, mitre_limit: f64) -> Result<Geom, String> {
+        if mitre_limit == 0.0 {
+            return Err("ValueError: Cannot compute offset from zero-length line segment".into());
+        }
+        if !distance.is_finite() {
+            return Err("ValueError: offset_curve distance must be finite".into());
+        }
+        Geom::own(unsafe { GEOSOffsetCurve_r(h(), self.raw(), distance, quad_segs, join as c_int, mitre_limit) },
+                  "offset_curve")
     }
     fn union(&self, other: &impl GeomLike) -> Result<Geom, String> {
         Geom::own(unsafe { GEOSUnion_r(h(), self.raw(), other.raw()) }, "union")

@@ -7,6 +7,7 @@ use crate::registry::{erase_effect, erase_source, DynEffect, DynSource};
 pub mod brush;
 pub mod coherent_jitter;
 pub mod continue_strokes;
+pub mod contract_expand;
 pub mod depth_displace;
 pub mod drawing;
 pub mod eyelets;
@@ -52,6 +53,7 @@ pub fn effects() -> Vec<DynEffect> {
         erase_effect::<invert::Invert>(),
         erase_effect::<hatch_fill::HatchFill>(),
         erase_effect::<ribbon::Ribbon>(),
+        erase_effect::<contract_expand::ContractExpand>(),
     ]
 }
 

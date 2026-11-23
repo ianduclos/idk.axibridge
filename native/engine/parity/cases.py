@@ -118,7 +118,7 @@ def effect_inputs(eid: str, real: bool = True) -> list[dict]:
         loop = [(100.0 + 25 * math.cos(a / 10), 140.0 + 25 * math.sin(a / 10)) for a in range(0, 70)]
         out.append({"label": "sharp turns / reversal / loop", "ctx": CTX_SYN,
                     "paths": [(zig, False), (hair, False), (loop, False), ([(5.0, 5.0), (5.4, 5.1)], False)]})
-    if eid in ("hatch_fill",):
+    if eid in ("hatch_fill", "contract_expand"):
         out.append({"label": "nested / concave / invalid rings", "paths": nested_shapes(), "ctx": CTX_SYN})
     if real:
         import capture
