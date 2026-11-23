@@ -54,8 +54,11 @@ pub mod prosody;
 pub mod regime;
 pub mod scipy;
 pub mod study;
+pub mod synlisten;
 pub mod synrel;
 pub mod synth;
+
+pub(crate) use synth::truthy as synth_truthy;
 
 use serde_json::{Map, Value};
 

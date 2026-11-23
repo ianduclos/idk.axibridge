@@ -290,8 +290,74 @@ def raise_cases(quick: bool) -> list[tuple[str, dict]]:
     ]
 
 
+def writer_scores(writer: str, seeds) -> list[tuple[str, dict]]:
+    """Scores a writer composes (Python: writers stay behind the door), at these seeds."""
+    from axibridge.sources._synthesis import engine as EN
+    from axibridge.sources._synthesis import frozen_library as FL
+    lib = FL.FrozenLibrary()
+    out = []
+    for sd in seeds:
+        try:
+            score = EN.compose(writer, lib=lib, frame=FRAME, seed=sd, params={})
+        except Exception as e:  # noqa: BLE001 — a writer that raises is Python's (GESTURE-PORT.md (a))
+            print(f"  note: writer {writer} seed {sd} raises in Python: {type(e).__name__}: {str(e)[:80]}")
+            continue
+        score.setdefault("label", writer)
+        out.append((f"writer {writer} seed {sd}", {"score": score}))
+    return out
+
+
+def listen_cases(quick: bool) -> list[tuple[str, dict]]:
+    out = writer_scores("listen", [1, 2, 3] if quick else [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597,
+                                                           15102, 15105, 15106, 99999])
+    # one relation at a time, its params forked, on a speaker + listener score
+    base = {"version": 2, "frame": FRAME, "seed": 333, "label": "listen relations",
+            "layers": [{"id": "S", "role": "speaker", "pen": "black", "part": {**hand("hokusai", length=4.0),
+                                                                                "modulators": [{"id": "place", "centre": [125, 87]}]}},
+                       {"id": "T", "role": "speaker", "pen": "blue", "part": hand("matisse", length=3.0)},
+                       {"id": "L", "role": "listener", "pen": "red", "part": hand("trail_miner", length=2.0)}],
+            "relations": []}
+    forks = [("imitate", {}), ("imitate", {"heard": "src"}), ("imitate", {"heard": "orange", "gap_mm": [8.0, 12.0]}),
+             ("imitate", {"box": [20, 20, 200, 130], "margin": 2.0, "flow_deg": 90.0}),
+             ("exaggerate", {}), ("exaggerate", {"gain": [3.0, 5.0], "scale": [1.0, 1.1], "heard": "src"}),
+             ("translate", {}), ("translate", {"style": "ruled"}), ("translate", {"style": "meander"}),
+             ("translate", {"style": "hand", "heard": "green"}), ("refuse", {}), ("refuse", {"halo": [8.0, 12.0], "heard": "src"}),
+             ("refuse", {"box": [30, 30, 150, 100], "margin": 0.0, "heard": "magenta"})]
+    for kind, params in (forks[:4] if quick else forks):
+        s = copy.deepcopy(base)
+        s["relations"] = [{"id": "R", "kind": kind, "src": "S", "dst": "L", "params": params},
+                          {"id": "X", "kind": "crossing", "src": "*", "dst": "*"}]
+        out.append((f"listen {kind} {json.dumps(params, sort_keys=True)}", {"score": s}))
+    later = [("echo", {}), ("echo", {"len_mm": [10.0, 30.0], "dist_mm": [10.0, 200.0], "margin": 0.0}),
+             ("calm", {}), ("calm", {"gain": [0.0, 0.05], "len_mm": [60.0, 150.0]}),
+             ("nest", {}), ("nest", {"crook_mm": [3.0, 40.0], "len_mm": [10.0, 30.0]}),
+             ("bind", {}), ("bind", {"second": "src", "dist_mm": [2.0, 400.0]}), ("bind", {"second": "red", "dist_mm": [2.0, 600.0]})]
+    for kind, params in (later[:3] if quick else later):
+        s = copy.deepcopy(base)
+        s["layers"].append({"id": "E", "role": kind, "pen": "purple"})
+        src = ["S", "T"] if kind == "bind" else "S"
+        s["relations"] = [{"id": "R", "kind": kind, "src": src, "dst": "E", "params": params},
+                          {"id": "X", "kind": "crossing", "src": "*", "dst": "*"}]
+        out.append((f"listen {kind} {json.dumps(params, sort_keys=True)}", {"score": s}))
+    for flip in ("", "S", "L"):
+        s = copy.deepcopy(base)
+        s["layers"].insert(2, {"id": "V", "role": "mask", "pen": "black", "lines": [[[100, 50], [160, 60], [150, 120]]]})
+        s["relations"] = [{"id": "M", "kind": "mask", "src": "V", "dst": "*", "not_roles": ["mask"],
+                           "params": {"polygon": [90, 40, 170, 50, 160, 130, 95, 120], "flip": flip}}]
+        out.append((f"listen mask flip {flip!r}", {"score": s}))
+    # a listener whose source was cut first (pieces rejoined by mid), and an unplaced one
+    s = copy.deepcopy(base)
+    s["relations"] = [{"id": "X", "kind": "crossing", "src": "S", "dst": "T", "params": {"weights": {"gap_under": 0.5, "gap_over": 0.5}}},
+                      {"id": "R", "kind": "imitate", "src": "T", "dst": "L"}]
+    out.append(("listen imitate a cut source", {"score": s}))
+    s = copy.deepcopy(base)
+    s["relations"] = [{"id": "R", "kind": "imitate", "src": "S", "dst": "L", "params": {"len_mm": [390.0, 400.0]}}]
+    out.append(("listen unplaced", {"score": s}))
+    return out
+
+
 GROUPS = {"fixtures": fixture_cases, "aware": aware_cases, "score": score_cases, "pins": pin_cases,
-          "sealed": sealed_cases, "raise": raise_cases}
+          "sealed": sealed_cases, "raise": raise_cases, "listen": listen_cases}
 
 
 def all_cases(quick: bool, group: str | None) -> list[tuple[str, dict]]:

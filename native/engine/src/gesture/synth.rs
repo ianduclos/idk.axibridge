@@ -124,7 +124,7 @@ pub const PORTED_MODULES: &[(&str, &str)] = &[("modulator", "place")];
 // small Python semantics
 // ---------------------------------------------------------------------------
 
-fn truthy(v: &Value) -> bool {
+pub(crate) fn truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
         Value::Bool(b) => *b,
@@ -341,6 +341,7 @@ impl Ground {
 fn call(kind: &str, rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<RelOut, String> {
     match kind {
         "cross" | "yield" | "crossing" | "sympathy" | "hesitate" | "accompany" | "make_room" => super::synrel::call(kind, rctx, src, dst, p),
+        k if super::synlisten::PORTED.contains(&k) => super::synlisten::call(kind, rctx, src, dst, p),
         other => np(format!("relation {other:?}")),
     }
 }
@@ -1627,7 +1628,7 @@ fn generate_inner(params: &Value, data: &Data) -> Result<Drawn, String> {
     }
     for r in rec["relations"].as_array().unwrap() {
         let kind = r["kind"].as_str().unwrap();
-        if !super::synrel::PORTED.contains(&kind) {
+        if !super::synrel::PORTED.contains(&kind) && !super::synlisten::PORTED.contains(&kind) {
             return np(format!("relation {kind:?}"));
         }
     }
