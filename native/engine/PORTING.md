@@ -35,6 +35,8 @@ Rust WITHOUT bit-identity (`src/fm/`), ~15x the app's Python, drawings Ian could
 to the Python door. The one deliberate exception to the bit-for-bit rule below: `parity/common.py`
 sets `AXENGINE_RSFM=0` for the bit-identical harnesses, so the counts above and `parity.py` are
 unchanged; `parity/rsfm.py` is their evidence (times, fields, stroke statistics, contact sheets).
+2026-11-23: **41 of 64** with `magnetic_field` (bit-identical, registered by default, `AXENGINE_RSMAG=0`
+opts out; `RESULTS-rsmag.md`).
 
 ## Commands
 
@@ -65,6 +67,7 @@ native/engine/geos/fetch.sh                                   # once per machine
 .venv/bin/python native/engine/parity/export_ziggurat.py --check  # data/ziggurat.bin still numpy's tables
 .venv/bin/python native/engine/parity/rsfm.py           # the fast marching experiment (sets AXENGINE_RSFM=1 itself): times, fields, contact sheets (~7 min)
 .venv/bin/python native/engine/parity/bench.py          # Python vs Rust, min of 5, single thread (~70 s)
+.venv/bin/python native/engine/parity/rsmag.py          # magnetic_field: times over magnet counts, 4 contact sheets, the AXENGINE_RSMAG switch (~2 min)
 .venv/bin/python native/engine/parity/survey.py --md    # regenerate the table below
 .venv/bin/python native/engine/parity/capture.py ID...  # (re)capture real effect inputs
 ```
@@ -350,6 +353,8 @@ All bit-identical on every case. Times are min of 5, single thread, module body 
 | 39 | `ribbon` | effect | 163 (2) | 17,794,900 | synthetic 200k, steps 1 | 5271 ms | 1234 ms | 4x |
 | 40 | `glyphgram` | source | 715 (102) | 2,306,410 | soup, defaults | 6.4 ms | 0.37 ms | 18x |
 | | | | | | 200 glyphs, size 5, 4 echoes | 190 ms | 13.4 ms | 14x |
+| 41 | `magnetic_field` | source | 429 (312) | 8,744,478 | defaults (2 bars) | 113 ms | 6.4 ms | 18x |
+| | | | | | 16 magnets, chains | 1336 ms | 21.7 ms | 62x |
 
 Image rows are warm (the asset store's caches hit, as min-of-5 makes them on both sides);
 `bench.py` also prints a cold row per case (first call on a fresh store). Cold, the plotterfun
@@ -401,7 +406,7 @@ too; it is not used by the modules themselves.
 | 17 | `grammar` | source | pure-loop | 0 | 325/325 | - +random | ported, bit-identical, 23x |
 | 18 | `grid` | source | pure-loop | 0 | 67/67 | - | ported, bit-identical, 29x |
 | 19 | `lissajous` | source | pure-loop | 0 | 59/59 | - | ported, bit-identical, 31x |
-| 20 | `magnetic_field` | source | numpy | 0 | 589/589 | numpy |  |
+| 20 | `magnetic_field` | source | numpy | 0 | 589/589 | numpy | ported, bit-identical, 18-62x (63-157x threaded); opt out with `AXENGINE_RSMAG=0` (RESULTS-rsmag.md) |
 | 21 | `invert` | effect | shapely | 3 | 127/127 | shapely | ported, bit-identical, 3x (GEOS-bound) |
 | 22 | `offset_fill` | effect | shapely | 3 | 296/296 | shapely | ported, bit-identical, 1.5x (GEOS-bound) |
 | 23 | `fat_tube` | effect | shapely | 2 | 72/72 | shapely | ported, bit-identical, 2x (GEOS-bound) |
@@ -480,7 +485,10 @@ does (a 12 MP photo: ~0.6 s cold vs ~1.9 s in Python; warm calls hit the caches 
 
 ### B. numpy modules
 
-`magnetic_field` (0 uses) is numpy maths plus `np.random.default_rng`. Needs: numpy's
+`magnetic_field`: DONE (2026-11-23, `RESULTS-rsmag.md`), bit-identical on the numpy RNG of
+`gesture::nprandom`, with the filings' `matmul` made as numpy makes it (Accelerate `cblas_dgemm`);
+registered by default, `AXENGINE_RSMAG=0` leaves the id to the door. What it needed (kept for
+`homeostat` and `venation`): numpy maths plus `np.random.default_rng`. Needs: numpy's
 `SeedSequence` mixing and PCG64 (128-bit LCG, XSL-RR output), `Generator.random/uniform`,
 and `Generator.normal`, which is numpy's 256-region ziggurat with its precomputed `ki/wi/fi`
 tables (those must be copied from numpy's source, `ziggurat_constants.h`, not regenerated).

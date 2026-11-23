@@ -1,0 +1,1275 @@
+{
+ "switch": {
+  "default_lists_it": true,
+  "rsmag0_lists_it": false
+ },
+ "sheets": [
+  {
+   "set": "A",
+   "seed": 0,
+   "py_s": 0.11725966702215374,
+   "rs_s": 0.001535417,
+   "py": {
+    "strokes": 223,
+    "points": 45021,
+    "length_mm": 18767.431,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 223,
+    "points": 45021,
+    "length_mm": 18767.431,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "A",
+   "seed": 1,
+   "py_s": 0.11198062502080575,
+   "rs_s": 0.001554125,
+   "py": {
+    "strokes": 216,
+    "points": 42919,
+    "length_mm": 17889.554,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 216,
+    "points": 42919,
+    "length_mm": 17889.554,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "A",
+   "seed": 2,
+   "py_s": 0.10986508295172825,
+   "rs_s": 0.001779834,
+   "py": {
+    "strokes": 214,
+    "points": 42641,
+    "length_mm": 17773.084,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 214,
+    "points": 42641,
+    "length_mm": 17773.084,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "A",
+   "seed": 3,
+   "py_s": 0.1137359999702312,
+   "rs_s": 0.001456792,
+   "py": {
+    "strokes": 217,
+    "points": 43466,
+    "length_mm": 18118.303,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 217,
+    "points": 43466,
+    "length_mm": 18118.303,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "A",
+   "seed": 4,
+   "py_s": 0.1192812499939464,
+   "rs_s": 0.001781166,
+   "py": {
+    "strokes": 219,
+    "points": 43924,
+    "length_mm": 18312.303,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 219,
+    "points": 43924,
+    "length_mm": 18312.303,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "A",
+   "seed": 5,
+   "py_s": 0.11465316696558148,
+   "rs_s": 0.001459042,
+   "py": {
+    "strokes": 215,
+    "points": 42983,
+    "length_mm": 17918.214,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 215,
+    "points": 42983,
+    "length_mm": 17918.214,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "A",
+   "seed": 6,
+   "py_s": 0.11330629204167053,
+   "rs_s": 0.001532292,
+   "py": {
+    "strokes": 220,
+    "points": 43973,
+    "length_mm": 18330.932,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 220,
+    "points": 43973,
+    "length_mm": 18330.932,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "A",
+   "seed": 7,
+   "py_s": 0.12178137496812269,
+   "rs_s": 0.001496458,
+   "py": {
+    "strokes": 219,
+    "points": 43699,
+    "length_mm": 18215.259,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 219,
+    "points": 43699,
+    "length_mm": 18215.259,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "B",
+   "seed": 0,
+   "py_s": 0.6471510840347037,
+   "rs_s": 0.004847792,
+   "py": {
+    "strokes": 11479,
+    "points": 58760,
+    "length_mm": 15075.052,
+    "bbox": [
+     0.1463,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 11479,
+    "points": 58760,
+    "length_mm": 15075.052,
+    "bbox": [
+     0.1463,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "B",
+   "seed": 1,
+   "py_s": 0.7510592920007184,
+   "rs_s": 0.005816208,
+   "py": {
+    "strokes": 14275,
+    "points": 73083,
+    "length_mm": 18711.912,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 14275,
+    "points": 73083,
+    "length_mm": 18711.912,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "B",
+   "seed": 2,
+   "py_s": 0.7435862920247018,
+   "rs_s": 0.006243375,
+   "py": {
+    "strokes": 13486,
+    "points": 70274,
+    "length_mm": 18218.087,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 13486,
+    "points": 70274,
+    "length_mm": 18218.087,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "B",
+   "seed": 3,
+   "py_s": 0.5706978750531562,
+   "rs_s": 0.004925833,
+   "py": {
+    "strokes": 10713,
+    "points": 55165,
+    "length_mm": 14192.613,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 10713,
+    "points": 55165,
+    "length_mm": 14192.613,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "B",
+   "seed": 4,
+   "py_s": 0.6103965840302408,
+   "rs_s": 0.005023417,
+   "py": {
+    "strokes": 11436,
+    "points": 59443,
+    "length_mm": 15412.284,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 11436,
+    "points": 59443,
+    "length_mm": 15412.284,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "B",
+   "seed": 5,
+   "py_s": 0.6623352500027977,
+   "rs_s": 0.00484625,
+   "py": {
+    "strokes": 11828,
+    "points": 61249,
+    "length_mm": 15805.559,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 11828,
+    "points": 61249,
+    "length_mm": 15805.559,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "B",
+   "seed": 6,
+   "py_s": 0.5764689170173369,
+   "rs_s": 0.0044025,
+   "py": {
+    "strokes": 10359,
+    "points": 53112,
+    "length_mm": 13608.469,
+    "bbox": [
+     0.0,
+     0.0,
+     239.9201,
+     169.9272
+    ]
+   },
+   "rs": {
+    "strokes": 10359,
+    "points": 53112,
+    "length_mm": 13608.469,
+    "bbox": [
+     0.0,
+     0.0,
+     239.9201,
+     169.9272
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "B",
+   "seed": 7,
+   "py_s": 0.6271620830520988,
+   "rs_s": 0.005447292,
+   "py": {
+    "strokes": 11427,
+    "points": 60427,
+    "length_mm": 15790.635,
+    "bbox": [
+     0.0144,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 11427,
+    "points": 60427,
+    "length_mm": 15790.635,
+    "bbox": [
+     0.0144,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "C",
+   "seed": 0,
+   "py_s": 0.7471740000182763,
+   "rs_s": 0.00644525,
+   "py": {
+    "strokes": 11389,
+    "points": 48710,
+    "length_mm": 10903.467,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 11389,
+    "points": 48710,
+    "length_mm": 10903.467,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "C",
+   "seed": 1,
+   "py_s": 0.6571199999889359,
+   "rs_s": 0.005420583,
+   "py": {
+    "strokes": 10070,
+    "points": 43422,
+    "length_mm": 9805.325,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 10070,
+    "points": 43422,
+    "length_mm": 9805.325,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "C",
+   "seed": 2,
+   "py_s": 0.832409083028324,
+   "rs_s": 0.006669167,
+   "py": {
+    "strokes": 12510,
+    "points": 53919,
+    "length_mm": 12141.895,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 12510,
+    "points": 53919,
+    "length_mm": 12141.895,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "C",
+   "seed": 3,
+   "py_s": 0.8580520420218818,
+   "rs_s": 0.007237334,
+   "py": {
+    "strokes": 13281,
+    "points": 57395,
+    "length_mm": 13003.057,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 13281,
+    "points": 57395,
+    "length_mm": 13003.057,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "C",
+   "seed": 4,
+   "py_s": 0.7448112089768983,
+   "rs_s": 0.006557583,
+   "py": {
+    "strokes": 11508,
+    "points": 49063,
+    "length_mm": 10973.571,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 11508,
+    "points": 49063,
+    "length_mm": 10973.571,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "C",
+   "seed": 5,
+   "py_s": 0.8164040410192683,
+   "rs_s": 0.006635833,
+   "py": {
+    "strokes": 11860,
+    "points": 50945,
+    "length_mm": 11432.005,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 11860,
+    "points": 50945,
+    "length_mm": 11432.005,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "C",
+   "seed": 6,
+   "py_s": 0.7936002080095932,
+   "rs_s": 0.006580083,
+   "py": {
+    "strokes": 11825,
+    "points": 50862,
+    "length_mm": 11459.92,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 11825,
+    "points": 50862,
+    "length_mm": 11459.92,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "C",
+   "seed": 7,
+   "py_s": 0.6803031250019558,
+   "rs_s": 0.005459834,
+   "py": {
+    "strokes": 10545,
+    "points": 45402,
+    "length_mm": 10188.589,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "rs": {
+    "strokes": 10545,
+    "points": 45402,
+    "length_mm": 10188.589,
+    "bbox": [
+     0.0,
+     0.0,
+     240.0,
+     170.0
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "D",
+   "seed": 0,
+   "py_s": 0.6547558330348693,
+   "rs_s": 0.004166916,
+   "py": {
+    "strokes": 33,
+    "points": 8338,
+    "length_mm": 3488.1,
+    "bbox": [
+     4.7823,
+     1.3377,
+     291.3384,
+     210.8976
+    ]
+   },
+   "rs": {
+    "strokes": 33,
+    "points": 8338,
+    "length_mm": 3488.1,
+    "bbox": [
+     4.7823,
+     1.3377,
+     291.3384,
+     210.8976
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "D",
+   "seed": 1,
+   "py_s": 0.6621372920344584,
+   "rs_s": 0.004400458,
+   "py": {
+    "strokes": 46,
+    "points": 5007,
+    "length_mm": 2083.62,
+    "bbox": [
+     18.6595,
+     2.1747,
+     277.2029,
+     215.0895
+    ]
+   },
+   "rs": {
+    "strokes": 46,
+    "points": 5007,
+    "length_mm": 2083.62,
+    "bbox": [
+     18.6595,
+     2.1747,
+     277.2029,
+     215.0895
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "D",
+   "seed": 2,
+   "py_s": 0.6575535829761066,
+   "rs_s": 0.004313166,
+   "py": {
+    "strokes": 55,
+    "points": 7932,
+    "length_mm": 3308.34,
+    "bbox": [
+     56.5988,
+     3.0204,
+     280.8287,
+     187.067
+    ]
+   },
+   "rs": {
+    "strokes": 55,
+    "points": 7932,
+    "length_mm": 3308.34,
+    "bbox": [
+     56.5988,
+     3.0204,
+     280.8287,
+     187.067
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "D",
+   "seed": 3,
+   "py_s": 0.6468740839627571,
+   "rs_s": 0.004011667,
+   "py": {
+    "strokes": 48,
+    "points": 6150,
+    "length_mm": 2562.84,
+    "bbox": [
+     9.6451,
+     10.3214,
+     299.9349,
+     214.081
+    ]
+   },
+   "rs": {
+    "strokes": 48,
+    "points": 6150,
+    "length_mm": 2562.84,
+    "bbox": [
+     9.6451,
+     10.3214,
+     299.9349,
+     214.081
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "D",
+   "seed": 4,
+   "py_s": 0.7935643750242889,
+   "rs_s": 0.005029959,
+   "py": {
+    "strokes": 42,
+    "points": 8849,
+    "length_mm": 3698.94,
+    "bbox": [
+     0.1014,
+     21.1927,
+     293.045,
+     196.6955
+    ]
+   },
+   "rs": {
+    "strokes": 42,
+    "points": 8849,
+    "length_mm": 3698.94,
+    "bbox": [
+     0.1014,
+     21.1927,
+     293.045,
+     196.6955
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "D",
+   "seed": 5,
+   "py_s": 0.6780907500069588,
+   "rs_s": 0.004311625,
+   "py": {
+    "strokes": 44,
+    "points": 6730,
+    "length_mm": 2808.12,
+    "bbox": [
+     42.551,
+     5.4042,
+     299.5072,
+     206.2968
+    ]
+   },
+   "rs": {
+    "strokes": 44,
+    "points": 6730,
+    "length_mm": 2808.12,
+    "bbox": [
+     42.551,
+     5.4042,
+     299.5072,
+     206.2968
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "D",
+   "seed": 6,
+   "py_s": 0.7322972919791937,
+   "rs_s": 0.004841917,
+   "py": {
+    "strokes": 51,
+    "points": 6229,
+    "length_mm": 2594.76,
+    "bbox": [
+     32.2368,
+     14.8367,
+     298.4971,
+     179.2667
+    ]
+   },
+   "rs": {
+    "strokes": 51,
+    "points": 6229,
+    "length_mm": 2594.76,
+    "bbox": [
+     32.2368,
+     14.8367,
+     298.4971,
+     179.2667
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  },
+  {
+   "set": "D",
+   "seed": 7,
+   "py_s": 0.6177240840042941,
+   "rs_s": 0.004029666,
+   "py": {
+    "strokes": 49,
+    "points": 5411,
+    "length_mm": 2252.04,
+    "bbox": [
+     1.6159,
+     0.5729,
+     276.698,
+     188.0002
+    ]
+   },
+   "rs": {
+    "strokes": 49,
+    "points": 5411,
+    "length_mm": 2252.04,
+    "bbox": [
+     1.6159,
+     0.5729,
+     276.698,
+     188.0002
+    ]
+   },
+   "distance": {
+    "matched": true,
+    "max_mm": 0.0,
+    "mean_mm": 0.0,
+    "coords_differ": 0
+   },
+   "magnets_layer_same": true
+  }
+ ],
+ "bench": [
+  {
+   "label": "1 mixed magnets, continuous",
+   "py_s": 0.11019700003089383,
+   "rs_s": 0.001394833,
+   "rs_1thread_s": 0.007226125,
+   "strokes": 196,
+   "points": 59281
+  },
+  {
+   "label": "2 mixed magnets, continuous",
+   "py_s": 0.12106450001010671,
+   "rs_s": 0.001614042,
+   "rs_1thread_s": 0.006900916,
+   "strokes": 209,
+   "points": 50103
+  },
+  {
+   "label": "4 mixed magnets, continuous",
+   "py_s": 0.17593054100871086,
+   "rs_s": 0.001769709,
+   "rs_1thread_s": 0.008055208,
+   "strokes": 311,
+   "points": 58249
+  },
+  {
+   "label": "8 mixed magnets, continuous",
+   "py_s": 0.30570224998518825,
+   "rs_s": 0.002851375,
+   "rs_1thread_s": 0.010603,
+   "strokes": 386,
+   "points": 56887
+  },
+  {
+   "label": "16 mixed magnets, continuous",
+   "py_s": 0.635782667028252,
+   "rs_s": 0.004040042,
+   "rs_1thread_s": 0.0169035,
+   "strokes": 594,
+   "points": 67644
+  },
+  {
+   "label": "2 mixed magnets, chains",
+   "py_s": 0.5316593750030734,
+   "rs_s": 0.004518958,
+   "rs_1thread_s": 0.009607709,
+   "strokes": 10806,
+   "points": 56221
+  },
+  {
+   "label": "8 mixed magnets, chains",
+   "py_s": 0.8377608339651488,
+   "rs_s": 0.00596325,
+   "rs_1thread_s": 0.014493125,
+   "strokes": 12169,
+   "points": 63439
+  },
+  {
+   "label": "16 mixed magnets, chains",
+   "py_s": 1.3356362920021638,
+   "rs_s": 0.008984792,
+   "rs_1thread_s": 0.0216755,
+   "strokes": 14796,
+   "points": 74963
+  },
+  {
+   "label": "2 mixed magnets, filings",
+   "py_s": 0.5274336249567568,
+   "rs_s": 0.00481875,
+   "rs_1thread_s": 0.009964542,
+   "strokes": 9372,
+   "points": 40515
+  },
+  {
+   "label": "8 mixed magnets, filings",
+   "py_s": 0.7954937919857912,
+   "rs_s": 0.006177916,
+   "rs_1thread_s": 0.014535709,
+   "strokes": 10625,
+   "points": 45687
+  },
+  {
+   "label": "16 mixed magnets, filings",
+   "py_s": 1.2726334580220282,
+   "rs_s": 0.009057209,
+   "rs_1thread_s": 0.021610792,
+   "strokes": 12615,
+   "points": 53725
+  },
+  {
+   "label": "defaults (2 bars)",
+   "py_s": 0.11297124996781349,
+   "rs_s": 0.00144325,
+   "rs_1thread_s": 0.006419084,
+   "strokes": 216,
+   "points": 43374
+  },
+  {
+   "label": "defaults, density 24",
+   "py_s": 0.09422145900316536,
+   "rs_s": 0.00114125,
+   "rs_1thread_s": 0.005517291,
+   "strokes": 176,
+   "points": 35638
+  },
+  {
+   "label": "defaults, density 100",
+   "py_s": 0.11488991603255272,
+   "rs_s": 0.001837708,
+   "rs_1thread_s": 0.006788708,
+   "strokes": 213,
+   "points": 43106
+  },
+  {
+   "label": "defaults, 300 x 218",
+   "py_s": 0.17180187499616295,
+   "rs_s": 0.002148666,
+   "rs_1thread_s": 0.010036459,
+   "strokes": 275,
+   "points": 71401
+  },
+  {
+   "label": "defaults, pole spacing 1.0",
+   "py_s": 0.12689383298857138,
+   "rs_s": 0.001530541,
+   "rs_1thread_s": 0.006677291,
+   "strokes": 26,
+   "points": 4302
+  },
+  {
+   "label": "16 magnets, pole spacing 3, density 100",
+   "py_s": 0.8594111669808626,
+   "rs_s": 0.005514458,
+   "rs_1thread_s": 0.020985417,
+   "strokes": 86,
+   "points": 7782
+  },
+  {
+   "label": "8 poles hidden, no silhouettes",
+   "py_s": 0.2810381249873899,
+   "rs_s": 0.002157291,
+   "rs_1thread_s": 0.010193167,
+   "strokes": 372,
+   "points": 63690
+  }
+ ],
+ "load": "15:24  up 10 days,  8:24, 1 user, load averages: 5.32 6.36 6.99"
+}

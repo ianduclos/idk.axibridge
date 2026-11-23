@@ -21,6 +21,7 @@ pub mod hatch_fill;
 pub mod image_threshold;
 pub mod invert;
 pub mod linedraw;
+pub mod magnetic_field;
 pub mod misremembered;
 pub mod multipass;
 pub mod offset_fill;
@@ -90,6 +91,10 @@ pub fn sources() -> Vec<DynSource> {
     if crate::fm::enabled() {
         v.push(erase_source::<fast_marching::FastMarchingTopo>());
         v.push(erase_source::<fast_marching::FastMarchingContours>());
+    }
+    // on by default; AXENGINE_RSMAG=0 leaves the id to the Python door
+    if magnetic_field::enabled() {
+        v.push(erase_source::<magnetic_field::MagneticField>());
     }
     v
 }
