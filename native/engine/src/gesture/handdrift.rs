@@ -680,7 +680,7 @@ pub fn drift_line_full(hands: &[Arc<Grammar>], rng: &mut Rng, total: f64, interp
         };
         let cut = (4.0 * clear / step) as usize;
         let tree = pts.len() as f64 > 8.0 * clear / step;
-        let cutoff = pts.len() - cut;
+        let cutoff = pts.len().saturating_sub(cut); // only read when `tree` holds, where it cannot underflow; saturating so a short drawing does not panic in debug builds
         let mut best: Option<(f64, Vec<Tok>, Vec<Pt>, Vec<(f64, usize)>)> = None;
         for _ in 0..kk {
             hy.s_offset = s_done;
