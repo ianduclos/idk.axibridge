@@ -59,6 +59,7 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 | 6, part 2c. arch (ccolour's composer, the found_play core with rules and contagion, the danced traverse, the swell intruder and its duet, limb-sign flicker, the passer, `arch_ink`); scipy's cKDTree order, `eigvalsh`, `multivariate_normal`, numpy's `convolve` end windows | **done**, bit-identical (109 cases; 9 raise in both, as Python) | `parity/gesture.py --slice6 --only arch`, `--kdtree` |
 | 6, part 2d. the sampler (with `poly_scatter`, `coil`, field `bands` / `radial`); river_zoom's relay mode (`hdist_zoom`, `lcorp_ink`) | **done**, bit-identical: all 31 built-in studies draw in Rust | `parity/gesture.py --slice6`, `--sampler` |
 | 7 to 10 | not started | see (e) |
+| 9. Synthesis play (branch native/rssyn): the executor, pins, the aware relations, `place`, listen's relations | **slices A and B done**, bit-identical (227 cases); ccolour / arch writers' relations next. See "Synthesis (slice 9)" at the end and RESULTS-rssyn.md | `parity/rssyn.py`, `parity/rssyn_gfast.py` |
 | fast mode (branch native/gspeed) | **the default since 2026-11-23** (Ian approved the contact sheets); `AXENGINE_GFAST=0` restores the exact path. Hairs on nib / union studies (p95 <= 0.11 mm), identical elsewhere; 3 to 10x on the slow studies. See `RESULTS-gspeed.md` | `parity/gspeed_check.py` (drift limits), `parity/gspeed_sheets.py` (sheets) |
 
 **Two paths since 2026-11-23.** Gesture Studies draw in the fast mode by default (`src/gesture/gfast.rs`,
@@ -1543,3 +1544,57 @@ fit, slice 5 part 3b) and nib inks, as in the studies they come from.
 - `cKDTree.query(x)` (k = 1) indices on an exact distance tie and the k = 64 query order are still not
   reproduced (slice 2's one known divergence); `kdtree.rs` has the build, so the k-NN traversal is the
   remaining piece if anyone wants that last divergence gone.
+
+## Synthesis (slice 9, branch native/rssyn, 2026-11-23): handoff
+
+**State.** `src/gesture/synth.rs` plays a v2 score exactly as `SynthesisSource().generate(SynthesisParams(**p))`
+does, with its preview styles and extra; `synrel.rs` and `synlisten.rs` hold the relations. Bit-identical on every
+case drawn (227; 31 raise in both), the fast mode pinned off. Results, speed, the fast mode and the app change:
+`RESULTS-rssyn.md`.
+
+| slice | what | state |
+|---|---|---|
+| A | `_synth.validate` / `run` / pins / `_keep_meta` / own-pen jobs, sealed composer layers (`kit::run_sheet`), `engine.layer_paths` / `clip_to_frame` / `played_summary`, `relations_base`, `relations_aware`, `relations_aware_more`, `modulators_place` | **done**, bit-identical |
+| B | `relations_listen` (all nine), on `kitlisten`'s helpers (made `pub(crate)`) | **done**, bit-identical, 20 listen-writer scores among the cases |
+| C | `relations_ccolour` (paste, answer, catch, cover, cover_cut, carry, ride, reverse, contain, spill, touch, steer, flicker), the `passage` voice (`voices_passage.py`, in the Gesture Studies kit too but never reached by a study), `voices_rivers` (river_loops, river_braid: Synthesis-only, specs in `data/syn_specs.json`) | **next**: ccolour-4545, arch-15045 and every ccolour / arch writer score answer "not ported" |
+| D | devices (slice 7 of Gesture Studies, then the `mdoc_*` process documents), `relations_dig`, `mdoc_outcomes`, `complete_params` | not started |
+
+**How a fresh helper continues.**
+
+1. `.venv/bin/python native/engine/parity/rssyn.py` (about 15 min under load, Python is most of it; `--group NAME`
+   for one of fixtures, aware, score, pins, sealed, raise, listen; `-v` per case; `--only TEXT`). It must end
+   `NO FAILURES`. Add a `ccolour_cases` group the way `listen_cases` was added: `writer_scores("ccolour", seeds)`
+   and `writer_scores("arch", seeds)` (arch raises `unknown voice 'mutual'` at some seeds in Python itself; the
+   harness notes and skips those), the two fixtures, and one score per relation with its params forked.
+2. Port slice C into a new `synccolour.rs`, dispatched from `synth::call` and listed in its `PORTED` (the check in
+   `generate_inner` refuses unported relation kinds up front). Python imports its geometry from
+   `arrangers_arch` (`steer`, `tokens`, `turns`, `_core_depth`), `arrangers_contagion` (`contagion_walk`,
+   `river_grammar`), `arrangers_found_play` (`answer_bridge`, `chart_grammar`, `chart_needles`, `hand_gen`,
+   `HAND_CODE`, `HAND_RIDE`, `_NEG`), `arrangers_rules` (`densest`, `entry`, `finish_line`, `turning`,
+   `_merge_short`, `_runs`) and `arrangers_oehlen_found` (`Ground`, `clip_rect`, `cover_polygon`, `rect_polygon`,
+   `tangents`): all ported inside `kitarch.rs` / `kitplay.rs` / `kitfound.rs`; open them up as `kitlisten` was
+   (`pub(crate)`), never copy them. The relations read and write mark meta through `synth::sget` / `with_meta`
+   (the score's JSON meta on the mark) and the kit's typed meta (`ink`, `pen`, `register`, `draw`, ...); channel
+   `neg` (found_play's codes) rides in `Mark.ch`.
+3. Then the passage voice (`kitmods::voice` dispatch + `kit::PORTED`), the river voices (`kitmods::voice`, and
+   `synth::PORTED_MODULES` since only the Synthesis kit registers them).
+
+**Traps found.**
+
+1. scipy's multi-point `query_ball_point` (a 2-D array of points) returns each list **sorted by index**
+   (`return_sorted=None` sorts multi-point queries); the single-point query is in tree order (rule 56). sympathy
+   uses the multi-point form. `query(k=1, distance_upper_bound=r)` is strict: `d < r`, else (inf, n).
+2. Python decides two things by object identity: a sealed layer whose marks no relation replaced keeps its
+   composer's own inks, and `_keep_meta` keeps a mark whose tags already match. Marks travel as `Arc<Mark>` and
+   `Arc::ptr_eq` is that test; every relation returns the input `Arc` for a mark it leaves alone, exactly where
+   Python returns the same object.
+3. `_tag` overwrites the kit's own `of_role` with the layer's role (`{**meta, **tags}`), and the kit's renderers
+   read the typed `meta.of_role`: the executor sets both (`synth::tagged_mark`).
+4. `_piece` (listen) builds marks with FRESH meta: the kit's typed meta is reset with it (`Meta::default()`).
+5. engine.py rebinds `INK` to a tuple after reading it, so a layer whose pen is not a Flexoki name raises at
+   `Layer(color=...)`; Rust raises there too.
+6. Debug builds only: `nprandom::choice_noreplace` underflowed at `j - pop + size` (release wraps to the right
+   index); now `j + size - pop`, same values.
+
+**Not reproduced, recorded.** cKDTree's k = 1 index on an exact distance tie (the lowest index is taken, as in
+slice 2); never seen in these cases.

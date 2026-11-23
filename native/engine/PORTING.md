@@ -43,6 +43,11 @@ grid cases in `parity.py`, the bench's step report equal too), about 10x faster 
 55x at 12 turns. Registered by default; `AXENGINE_RS2R=0` leaves it to the door. See
 `RESULTS-rs2r.md`. Its step report goes through the same `registry::process_report(id, params)`
 and `axengine process ID PARAMS_FILE [ITERS]` as homeostat's.
+2026-11-23 (rssyn): **Synthesis's player** (`src/gesture/synth.rs`, `synrel.rs`, `synlisten.rs`): the executor,
+pins, the aware relations and listen's, bit-identical (227 cases in `parity/rssyn.py`, document, styles, extra and
+the normalised score), about 8x. Not in `modules::sources()` (a score with devices or a ccolour / arch relation answers
+"not ported" and needs the door); registered per request in `native/document/src/gesture_route.rs`, `AXENGINE_RSSYN=0`
+opts out. See `RESULTS-rssyn.md` and GESTURE-PORT.md "Synthesis".
 
 ## Commands
 
@@ -77,6 +82,9 @@ native/engine/geos/fetch.sh                                   # once per machine
 .venv/bin/python native/engine/parity/export_ziggurat.py --check  # data/ziggurat.bin still numpy's tables
 .venv/bin/python native/engine/parity/rsfm.py           # the fast marching experiment (sets AXENGINE_RSFM=1 itself): times, fields, contact sheets (~7 min)
 .venv/bin/python native/engine/parity/bench.py          # Python vs Rust, min of 5, single thread (~70 s)
+.venv/bin/python native/engine/parity/rssyn.py          # Synthesis (exact path) vs Python: document, styles, extra, score (~15 min); --group NAME
+.venv/bin/python native/engine/parity/rssyn_gfast.py --sheets  # Synthesis with the fast mode on vs exact; sheets -> parity/sheets-rssyn/
+.venv/bin/python native/engine/parity/export_syn_specs.py [--check]  # data/syn_specs.json from the frozen Synthesis kit
 .venv/bin/python native/engine/parity/rsmag.py          # magnetic_field: times over magnet counts, 4 contact sheets, the AXENGINE_RSMAG switch (~2 min)
 .venv/bin/python native/engine/parity/survey.py --md    # regenerate the table below
 .venv/bin/python native/engine/parity/capture.py ID...  # (re)capture real effect inputs

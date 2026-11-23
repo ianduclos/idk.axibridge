@@ -415,14 +415,14 @@ impl Rng {
                 }
                 if hash[loc as usize] == u64::MAX {
                     hash[loc as usize] = val;
-                    idx[(j - pop + size) as usize] = val;
+                    idx[(j + size - pop) as usize] = val;
                 } else {
                     loc = j & mask;
                     while hash[loc as usize] != u64::MAX {
                         loc = (loc + 1) & mask;
                     }
                     hash[loc as usize] = j;
-                    idx[(j - pop + size) as usize] = j;
+                    idx[(j + size - pop) as usize] = j;
                 }
             }
             for i in (1..size).rev() {

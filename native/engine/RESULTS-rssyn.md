@@ -1,0 +1,103 @@
+# Synthesis's player in Rust: results (branch `native/rssyn`, 2026-11-23)
+
+**State.** The score executor and the relations of the **listen writer** run in Rust, **bit-identical** to
+`SynthesisSource().generate(SynthesisParams(**p))` on every case drawn: the document (layers, ids, names, colours,
+frame, `source`, every coordinate's IEEE-754 bits), the preview's style runs, its extra (the bench's layer rows and
+played relations, less the timing) and the normalised score. **227 identical, 0 differ, 31 raise in both** (as
+Python), with the Gesture Studies fast mode pinned off. What the **ccolour and arch writers** write (their relations,
+the `passage` voice), measuring devices, and the dig / mdoc relations answer "not ported", and the caller keeps the
+Python door for that score. Like for like Rust is **about 8x faster** at the median (2 to 24x).
+
+Code: `src/gesture/synth.rs` (the executor and the app side), `synrel.rs` (relation helpers, the aware relations),
+`synlisten.rs` (listen's relations), `data/syn_specs.json` (the Synthesis kit's relation and module specs). Proof:
+`parity/rssyn.py` (exact path), `parity/rssyn_gfast.py` (the fast mode). Handoff: GESTURE-PORT.md, "Synthesis".
+
+## Per module
+
+| module (Python) | Rust | identical | differs | speed (median, like for like) |
+|---|---|---|---|---|
+| `_synth.validate` (every check: keys, frame, seed, margin, ids, regions, locks, layer seeds, pins with shared finals, relation params through the frozen specs, wildcard and side filters, budgets, budget groups, own seeds), `check_bounds`, `SynthesisParams` (show / layer / library / pins) | `synth::validate`, `check_bounds`, `generate_inner` | the normalised score equals Python's on every drawn case; 30 refusals raise in both | none | (part of the play) |
+| `_synth.run`: layers as part / lines / sealed composer / relation-grown, grow relations after the layer's part, contact relations every step (`_pairs`), `p`, `budget`, `budget_group`, a relation's own seed, `_keep_meta`, the event log with stable refs, pins (grown marks, then final), `own_pen` render jobs, a sealed layer's own inks while no relation touched it (object identity, kept with `Arc`) | `synth::run`, `Play::apply` | yes | none | |
+| `engine.layer_paths` (simplified at 0.01 mm, clipped at the frame path by path), `played_summary`, `_generate` (layers, Flexoki colours, the `source` tag, style runs, extra) | `synth::generate_inner`, `clip_to_frame`, `played_summary` | yes | none | |
+| `relations_base`: `cross`, `yield` | `synrel` | yes | none | 9x |
+| `relations_aware`: `crossing` (every outcome, streaks, tangles, stops, sympathy bends, pen from marks, budgets), `sympathy` (every `bends`) | `synrel` | yes | none | 9x |
+| `relations_aware_more`: `hesitate`, `accompany`, `make_room` | `synrel` | yes | none | 9x |
+| `modulators_place`: `place` | `synth::place` | yes | none | 8x |
+| `relations_listen`: `imitate`, `exaggerate`, `translate` (every style), `refuse`, `echo`, `calm`, `nest`, `bind`, `mask` (flip) | `synlisten` | yes | none | 8x (writer scores 2 to 5x: their river voices) |
+| a sealed composer layer (every built-in kit study the gallery offers) | the Rust kit (`kit::run_sheet`) | yes, 52 of 52 | none | 7x (1.3x to 24x) |
+| `relations_ccolour` (paste, answer, catch, cover, cover_cut, carry, ride, reverse, contain, spill, touch, steer, flicker), `voices_passage.passage`, `voices_rivers` (river_loops, river_braid), `relations_dig`, `relations_mdoc`, measuring devices, `complete_params` | not ported: "not ported", the door draws | | | |
+
+## Checks run (this Mac, shared and loaded)
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/rssyn.py --group fixtures` | 5 identical (base-lines, listen-15102, listen-15105-speakers, recompose-15106 with its pinned layer, sealed-leaf_miner), 3 not ported (arch-15045, ccolour-4545, listen-devices), 0 FAIL |
+| 2 | `--group aware` | 46 of 46 identical: 12 random scores over the seven relations, every relation at its defaults, each param forked (bends, weights, streak, pen_from, tangle, min_sep, budget 0 / 3, p, own seed, gap, amp, reach, chance, room, join), budget groups with side filters, unseen layers, `show: layer` |
+| 3 | `--group score` | 17 identical, 1 raises in both: base layer, regions, layer seeds, renderers (wire with pen, nib, swell, restate, dev_beads), the default params, five sheet seeds, `place` five ways |
+| 4 | `--group pins` | 6 of 6 identical: scores locked by Python's own `pin` (one layer, another, two), and each with a new sheet seed |
+| 5 | `--group sealed` | 53 of 53 identical: every gallery study (26) as one sealed layer at its seed and at 7, and a sealed layer cut by a line (its marks re-rendered by inner part) |
+| 6 | `--group listen` | 47 of 47 identical: 20 scores the listen writer composes (seeds 1 to 99999), every listen relation with its params forked (heard src / a pen, gap, box, flow, gain, scale, the four styles, halo, len, dist, crook, bind's second pen), the void three ways, a listener of a source already cut, an unplaced listener |
+| 7 | `--group raise` | 30 of 30 raise in both |
+| 8 | `cargo test --lib synthesis_members` (native/document) | passes: a member draws in Rust, `show: all` and devices go to the door |
+| 9 | `parity/rssyn_gfast.py --sheets` | 144 of 174 identical with the fast mode on, 30 sealed-study cases moved (see below), 16 sheets |
+| 10 | `cargo test --release --lib` (engine) | 115 passed, 0 failed, 1 ignored |
+| 10b | `parity/gesture.py --quick` (Gesture Studies, after the shared kit edits) | rng 51 / 51, 13 identical, 1 raise in both, 1 not ported (expected), 0 FAIL. The full `gesture.py` (about an hour) was not re-run: the kit edits act only while a score plays (`kit::SynthesisKit`), and the nprandom change gives the same values |
+| 11 | `cargo test --lib gesture` (native/document) | the new test passes; 2 failures there predate this branch: `unported_studies_go_to_the_door` still expects shape_atlas to go to the door (it draws in Rust since slice 5), and `builtin_studies_route` hit a debug-only u64 underflow in `nprandom::choice_noreplace`, fixed here (`j + size - pop`, same values; trap 6 in GESTURE-PORT.md) |
+
+Python times are `generate` with every cache cleared (the executor's per-layer cache changes `cache_hits`, never a
+line); Rust is one `synth::generate` call.
+
+| group | Python | Rust | median |
+|---|---|---|---|
+| aware (46) | 59.2 s | 6.3 s | 9x (4.8 to 17x) |
+| score (17) | 11.9 s | 1.5 s | 8x |
+| pins (6) | 12.7 s | 1.1 s | 11x |
+| sealed (52) | 121 s | 42.7 s | 7x (shape_atlas 52 s to 24 s, ledger_straight 16 s to 7.2 s: the exact clothoid fit) |
+| listen (47) | 40.7 s | 10.0 s | 8x; writer scores 0.5 to 2.1 s in Python, 0.17 to 0.76 s in Rust |
+
+## With the fast mode on (the app's default)
+
+Synthesis plays on the Rust kit, so it follows `AXENGINE_GFAST` like Gesture Studies: on by default, `=0` exact.
+`parity/rssyn_gfast.py --sheets` drew all 174 drawable cases both ways in Rust (the exact drawing is Python's):
+
+- **144 identical**: every score built from parts, lines and relations (aware, listen, pins, the listen writer's 20
+  scores, the place cases, every fixture but sealed-leaf_miner). Their kit voices and renderers (hand, river_zoom,
+  hdist_zoom, wire, place) have no fast variant, and no relation reads anything the fast mode changes.
+- **30 moved**, all of them sealed composer layers (and the fixture that holds one) of the studies Gesture Studies'
+  fast mode already moves: the same hairs RESULTS-gspeed.md shows (nib, swell, union inks), **p95 0.07 to 0.12 mm, max
+  0.05 to 0.39 mm**, ink length within 0.5 %, stroke counts +-13 (danced_chain, two_voices: hairs split or join).
+  Same drawings, so this is Ian's already-approved fast-mode drift, now inside a sealed layer.
+- Time over the 174: exact 112.6 s, fast 34.8 s (3.2x), almost all of it the sealed nib and swell studies.
+- Contact sheets, one per moved family, 8 sheet seeds each (Python = the exact path on the left, Rust fast on the
+  right, red square = not identical): `parity/sheets-rssyn/*.png` (16 sheets).
+
+Recommendation: keep Synthesis on the shared `AXENGINE_GFAST` switch (no separate one); with it off, every
+Synthesis drawing is Python's bit for bit.
+
+## Registration and what the app needs
+
+- **Where.** Not `modules::sources()`: the registry has no "not ported" answer (a score with devices would raise
+  where Python draws), and the bench needs the preview's extra beside the drawing, which a registry runner does not
+  return. Synthesis registers where Gesture Studies does, in `native/document/src/gesture_route.rs` (`MODULES` gains
+  `synthesis`, a `draw` arm, `synthesis_preview`), with `gesture_layer.rs` sending a new layer's `complete_params` to
+  the door. `AXENGINE_RSSYN=0` sends everything to the door (`synth::enabled()`).
+- **What draws in Rust today.** A kept group's members (`show: layer`) whenever their score is in reach: regenerating
+  a member in document mode is Rust. The bench's preview (`show: all`) still goes to the door, because
+  `bench_engine::generate` drops `extra` on the Rust path, and the Synthesis column reads its rows from it.
+- **The app change (not made, about ten lines in `native/app/src/bench_engine.rs`):** for `module == "synthesis"`,
+  call `axibridge_document::gesture_route::synthesis_preview(params)` first; on `Ok(d)`, build the `Drawing` from
+  `d.doc` with `inks` from `d.styles` (the runs, as the door branch already expands them) and `extra: Some(d.extra)`,
+  engine "rust"; on `Err`, fall through to the door. Then the `show == "all"` door rule in `gesture_route::draw` can go.
+  Keep as group / Replace group stay Python (`keep_synthesis`); so do Lock, Hold, Recompose and Start (writers).
+- **Data.** Same as Gesture Studies: the engine reads `axibridge/sources/` (the frozen kit's library and studies)
+  through `Data::locate`.
+
+## Not done
+
+1. The ccolour / arch writers' relations, the `passage` voice and the Synthesis-only river voices: ccolour-4545 and
+   arch-15045 (and every score those writers write) go to the door. They sit on the arch / found_play / contagion
+   ports (`kitarch.rs`, `kitplay.rs`), which would need their internals opened (as `kitlisten` was).
+2. Measuring devices (Gesture Studies slice 7, not ported anywhere) and the round-16 process documents (`mdoc_*`).
+3. `relations_dig`, `mdoc_outcomes`: no writer uses them.
+4. `complete_params` (Keep) and the executor's per-layer cache (Rust plays the whole score each time; fast enough).
+5. Contact sheets: none for the exact path (nothing differs). For the fast mode see above.
