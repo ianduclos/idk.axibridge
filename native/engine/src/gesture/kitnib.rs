@@ -329,6 +329,26 @@ pub fn nib(r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<Ink>, String> 
     let style = r["style"].as_str().unwrap();
     let pen = f(r, "pen");
     let per: Vec<Result<Vec<Ink>, String>> = marks.par_iter().filter(|m| m.points.len() >= 2).map(|m| {
+        let key = super::gfast::on().then(|| super::gfast::nib_key(style, pen, m));
+        if let Some(v) = key.and_then(super::gfast::memo_get) {
+            return Ok(v);
+        }
+        let out = nib_mark(style, pen, m)?;
+        if let Some(k) = key {
+            super::gfast::memo_put(k, &out);
+        }
+        Ok(out)
+    }).collect();
+    let mut out = Vec::new();
+    for p in per {
+        out.extend(p?);
+    }
+    Ok(out)
+}
+
+/// One mark of [`nib`].
+fn nib_mark(style: &str, pen: f64, m: &Mark) -> Result<Vec<Ink>, String> {
+    {
         let st = regime::make(m.points.clone(), m.chan("r"), m.chan("phi"), m.chan("W"), Some(m.chan("M")));
         let t0 = std::time::Instant::now();
         let (paths, parts) = regime::render_kit(std::slice::from_ref(&st), pen)?;
@@ -348,10 +368,5 @@ pub fn nib(r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<Ink>, String> 
         }
         kitpen::tick("closed / on_outline", t0);
         Ok(out)
-    }).collect();
-    let mut out = Vec::new();
-    for p in per {
-        out.extend(p?);
     }
-    Ok(out)
 }

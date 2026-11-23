@@ -59,6 +59,13 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 | 6, part 2c. arch (ccolour's composer, the found_play core with rules and contagion, the danced traverse, the swell intruder and its duet, limb-sign flicker, the passer, `arch_ink`); scipy's cKDTree order, `eigvalsh`, `multivariate_normal`, numpy's `convolve` end windows | **done**, bit-identical (109 cases; 9 raise in both, as Python) | `parity/gesture.py --slice6 --only arch`, `--kdtree` |
 | 6, part 2d. the sampler (with `poly_scatter`, `coil`, field `bands` / `radial`); river_zoom's relay mode (`hdist_zoom`, `lcorp_ink`) | **done**, bit-identical: all 31 built-in studies draw in Rust | `parity/gesture.py --slice6`, `--sampler` |
 | 7 to 10 | not started | see (e) |
+| fast mode (branch native/gspeed) | **the default since 2026-11-23** (Ian approved the contact sheets); `AXENGINE_GFAST=0` restores the exact path. Hairs on nib / union studies (p95 <= 0.11 mm), identical elsewhere; 3 to 10x on the slow studies. See `RESULTS-gspeed.md` | `parity/gspeed_check.py` (drift limits), `parity/gspeed_sheets.py` (sheets) |
+
+**Two paths since 2026-11-23.** Gesture Studies draw in the fast mode by default (`src/gesture/gfast.rs`,
+`clothoid_fast.rs`; RESULTS-gspeed.md); everything below about bit-identity is the exact path, which
+`AXENGINE_GFAST=0` selects and which every parity harness pins (`parity/common.py`). A port of a new
+study ports the exact path first, as before; a fast variant is optional, lives in a `*fast*` file behind
+one `gfast::on()` line, and must keep `parity/gspeed_check.py` green.
 
 **How a fresh agent picks this up:**
 

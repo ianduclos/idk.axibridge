@@ -72,6 +72,8 @@ native/engine/geos/fetch.sh                                   # once per machine
 .venv/bin/python native/engine/parity/gesture.py --pildraw  # Pillow's ImageDraw vs src/gesture/pildraw.rs, pixel for pixel (--both: also the unfused form)
 .venv/bin/python native/engine/parity/export_kit_specs.py [--check]  # data/kit_specs.json from the frozen kit's kit.describe()
 .venv/bin/python native/engine/parity/gesture_sheets.py NAME VALUES_JSON  # Python vs Rust contact sheet + 50-seed statistics
+.venv/bin/python native/engine/parity/gspeed_check.py [-v]   # Gesture Studies fast mode (the default) within the approved drift of the exact path (~8 min)
+.venv/bin/python native/engine/parity/gspeed_sheets.py        # exact vs fast contact sheets per study -> parity/sheets-gspeed/ (RESULTS-gspeed.md)
 .venv/bin/python native/engine/parity/export_ziggurat.py --check  # data/ziggurat.bin still numpy's tables
 .venv/bin/python native/engine/parity/rsfm.py           # the fast marching experiment (sets AXENGINE_RSFM=1 itself): times, fields, contact sheets (~7 min)
 .venv/bin/python native/engine/parity/bench.py          # Python vs Rust, min of 5, single thread (~70 s)

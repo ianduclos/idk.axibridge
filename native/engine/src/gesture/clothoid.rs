@@ -549,7 +549,12 @@ struct Model {
     fixed_s: Vec<f64>,
     cache: HashMap<(bool, usize, bool, bool, bool, i64, i64, i64), (std::rc::Rc<Vec<f64>>, f64)>,
     sse_cache: HashMap<Knots, f64>,
+    /// the fast mode's Gram memo (`clothoid_fast.rs`); unused when it is off
+    fm: fast::Memo,
 }
+
+#[path = "clothoid_fast.rs"]
+mod fast;
 
 /// A constraint map P (rows: knots, columns: free parameters), 0 / 1.
 struct PMap {
@@ -600,7 +605,7 @@ impl Model {
         }
         let fixed_n: Vec<f64> = (0..n * nf).map(|k| fw[k] / fs[k % nf]).collect();
         Model { n, step, pieces, prior, d, t: [t0, t1, t2, t3], sw, yw, nf, fixed_n, fixed_s: fs, cache: HashMap::new(),
-                sse_cache: HashMap::new() }
+                sse_cache: HashMap::new(), fm: Default::default() }
     }
 
     /// `_ramps(p, K, j)` (open pieces): (table, position, coef); table 2 = value jump, 3 = slope change.
@@ -747,7 +752,11 @@ impl Model {
         if let Some(&e) = self.sse_cache.get(knots) {
             return Ok(e);
         }
-        let e = self.solve(knots, None)?.0;
+        let fast = if super::gfast::on() { self.sse_fast(knots) } else { None };
+        let e = match fast {
+            Some(e) => e,
+            None => self.solve(knots, None)?.0,
+        };
         if self.sse_cache.len() > 200000 {
             self.sse_cache.clear();
         }

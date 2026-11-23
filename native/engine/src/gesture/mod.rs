@@ -11,11 +11,15 @@
 //! returns, bit for bit (`parity/gesture.py`), or [`Outcome::NotPorted`] for anything a later
 //! slice ports, so a caller can fall back to the Python door. Errors are the cases Python raises.
 //!
+//! Bit for bit means the exact path (`AXENGINE_GFAST=0`). The default since 2026-11-23 is the fast
+//! mode ([`gfast`], RESULTS-gspeed.md): the same drawings within ~0.1 mm, several times faster.
+//!
 //! Not in the module registry yet: the registry has no "not ported" answer, and
 //! `parity.py` checks every registered module on its whole schema grid (GESTURE-PORT.md (f)).
 
 pub mod accel;
 pub mod clothoid;
+pub mod gfast;
 pub mod handdrift;
 pub mod kit;
 pub mod kdtree;

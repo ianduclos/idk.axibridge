@@ -195,6 +195,9 @@ pub fn prep(st: &Stroke, pen: f64) -> Prep {
 fn hulls(c: &[Pt], u: &[Pt], a: &[f64], rr: &[f64], pairs: &[(usize, usize)], pen: f64) -> Result<Vec<Geom>, String> {
     let rmax = rr.iter().fold(0.0f64, |m, &v| maximum(m, v));
     let kk = clip((2.0 * std::f64::consts::PI * rmax / (0.3 * pen)).ceil(), K_ARC as f64, 160.0) as usize;
+    if super::gfast::on() {
+        return super::gfast::hulls(c, u, a, rr, pairs, kk);
+    }
     let ang = npmath::linspace_open(0.0, 2.0 * std::f64::consts::PI, kk);
     let circ: Vec<Pt> = ang.iter().map(|&t| (libm_cos(t), libm_sin(t))).collect();
     let ends = |i: usize| -> Vec<Pt> {
@@ -339,8 +342,8 @@ fn geom_parts(strokes: &[Stroke], pen: f64) -> Result<(Option<Geom>, Option<Geom
             }
         }
     }
-    let g = if polys_.is_empty() { None } else { polygonal(poly::unary_union(polys_.iter())?)? };
-    let f = if !fills.is_empty() && g.is_some() { polygonal(poly::unary_union(fills.iter())?)? } else { None };
+    let g = if polys_.is_empty() { None } else { polygonal(super::gfast::unary_union(&polys_)?)? };
+    let f = if !fills.is_empty() && g.is_some() { polygonal(super::gfast::unary_union(&fills)?)? } else { None };
     if let Some(gg) = g.as_ref().filter(|g| !g.is_empty()) {
         let gi = gg.buffer(-1e-6, &Buffer::METHOD)?;
         let mut out = Vec::new();
@@ -550,6 +553,9 @@ pub fn densify(c: &[Pt], step: f64) -> Vec<Pt> {
 
 /// `_fill_paths(G, F, pen, samples)`.
 fn fill_paths(g: &Geom, f: &Geom, pen: f64, samples: &[Sample]) -> Result<Vec<Vec<Pt>>, String> {
+    if super::gfast::on() {
+        return super::gfast::fill_paths(g, f, pen, samples);
+    }
     let p: Vec<Pt> = samples.iter().flat_map(|s| s.p.iter().copied()).collect();
     let fw: Vec<f64> = samples.iter().flat_map(|s| s.f.iter().copied()).collect();
     let hh: Vec<f64> = samples.iter().flat_map(|s| s.h.iter().copied()).collect();

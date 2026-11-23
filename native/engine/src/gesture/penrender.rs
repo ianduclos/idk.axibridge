@@ -339,11 +339,13 @@ pub fn touch_up(paths: &[Vec<Pt>], ink: &Option<Geom>, pen: f64) -> Result<Vec<V
         return Ok(vec![]);
     }
     let b6 = Buffer { quad_segs: 6, ..Buffer::METHOD };
-    let bufs: Vec<Geom> = paths.iter().filter(|p| p.len() >= 2)
-        .map(|p| Geom::line_string(p)?.buffer(0.49 * pen, &b6)).collect::<Result<_, _>>()?;
-    let cov = poly::unary_union(bufs.iter())?;
+    let bufs: Vec<Geom> = super::gfast::buffer_lines(paths, 0.49 * pen, &b6)?;
+    let cov = super::gfast::unary_union(&bufs)?;
     let hole = ink.buffer(-0.05 * pen, &Buffer::METHOD)?.difference(&cov)?;
     let ma = crate::pyfloat::pow(0.35 * pen, 2.0);   // Python `x ** 2`: libm pow (PORTING rule 4)
+    if super::gfast::on() {
+        return super::gfast::touch_up_lanes(&hole, pen, ma);
+    }
     let mut out = Vec::new();
     for h in polys(&hole) {
         if h.area() < ma {

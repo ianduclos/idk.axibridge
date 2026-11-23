@@ -87,6 +87,9 @@ pub fn hand_drawn(polys: Vec<Vec<Pt>>, g: &Grammar, rng: &mut Rng, amount: f64, 
     }
     let k = 1000.0 / diag;
     let r = 1000.0 / 0.9;
+    if super::gfast::on() {
+        super::gfast::prefetch_fits(&polys, lo, k, keep);
+    }
     let mut out = Vec::with_capacity(polys.len());
     for (i, p) in polys.into_iter().enumerate() {
         if seg_len_sum(&p) < 1.5 {
