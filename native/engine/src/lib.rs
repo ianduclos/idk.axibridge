@@ -27,6 +27,8 @@
 pub mod cache;
 pub mod compose;
 pub mod context;
+pub mod curvefit;
+pub mod face;
 pub mod fasthash;
 pub mod geom;
 pub mod image;

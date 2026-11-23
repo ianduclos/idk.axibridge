@@ -42,6 +42,7 @@ pub mod plot;
 pub mod replay;
 pub mod resolve;
 pub mod versions;
+pub mod version_ops;
 
 pub use ops::{Applied, Coalesce, Document};
 /// Pens: the library, `pens_used`, and the library file (`ops::pens`).

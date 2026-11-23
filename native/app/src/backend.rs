@@ -54,6 +54,14 @@ impl Backend {
     }
 
     /// The handle an agent uses to read and edit the open document.
+    /// Document mode: the revision of the state the window shows.
+    pub fn shown_rev(&self) -> Option<u64> {
+        match self {
+            Backend::Document(w) => w.shown_rev(),
+            Backend::Engine(_) => None,
+        }
+    }
+
     pub fn remote(&self) -> Option<axibridge_document::host::Remote> {
         match self {
             Backend::Document(w) => Some(w.remote()),

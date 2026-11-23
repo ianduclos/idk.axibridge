@@ -73,3 +73,12 @@ def test_other_edits_still_go_through_doc_request():
     c = Recorder()
     c.patch("/api/layers/x", {"name": "y"})
     assert c.calls == [("doc.request", {"method": "PATCH", "path": "/api/layers/x", "body": {"name": "y"}})]
+
+
+
+def test_fill_and_versions_go_through_doc_request():
+    c = Recorder()
+    c.post("/api/layers/fill", {"point": [10, 20], "fill_effect": "hatch_fill"})
+    c.post("/api/versions/list", {})
+    assert c.calls == [("doc.request", {"method": "POST", "path": "/api/layers/fill", "body": {"point": [10, 20], "fill_effect": "hatch_fill"}}),
+                       ("doc.request", {"method": "POST", "path": "/api/versions/list", "body": {}})]

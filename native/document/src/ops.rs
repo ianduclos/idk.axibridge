@@ -32,6 +32,10 @@ use crate::model::{
 mod door_layer;
 pub use door_layer::made_with_python;
 
+// The Fill tool: a found face frozen as a styled pen layer (`add_fill_layer`).
+#[path = "fill_ops.rs"]
+pub mod fill_ops;
+
 // Pens: several layers given one pen in one step, the machine library replaced, its file written (DOCUMENT.md B1).
 #[path = "pens.rs"]
 pub mod pens;

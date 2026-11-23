@@ -137,6 +137,8 @@ extern "C" {
     fn GEOSWKBWriter_setByteOrder_r(h: H, w: *mut GEOSWKBWriter, o: c_int);
     fn GEOSWKBWriter_write_r(h: H, w: *mut GEOSWKBWriter, g: CG, size: *mut usize) -> *mut u8;
     fn GEOSGeom_getCoordinateDimension_r(h: H, g: CG) -> c_int;
+    fn GEOSPolygonize_r(h: H, geoms: *const CG, n: c_uint) -> G;
+    fn GEOSHausdorffDistance_r(h: H, a: CG, b: CG, d: *mut c_double) -> c_int;
 }
 
 /// GEOS geometry type ids (`GEOSGeomTypeId`, = shapely `get_type_id`).
@@ -802,6 +804,22 @@ impl<'a> GeomRef<'a> {
 pub fn unary_union<I>(geoms: I) -> Result<Geom, String> where I: IntoIterator, I::Item: GeomLike {
     let c = Geom::collection(geoms);
     Geom::own(unsafe { GEOSUnaryUnion_r(h(), c.g) }, "unary_union")
+}
+
+/// `shapely.polygonize(geoms)` (what `shapely.ops.polygonize` calls on the parts of its input):
+/// `GEOSPolygonize`, a GEOMETRYCOLLECTION of the faces the lines enclose (the Fill tool).
+pub fn polygonize<T: GeomLike>(geoms: &[T]) -> Result<Geom, String> {
+    let raw: Vec<CG> = geoms.iter().map(|g| g.raw()).collect();
+    Geom::own(unsafe { GEOSPolygonize_r(h(), raw.as_ptr(), raw.len() as c_uint) }, "polygonize")
+}
+
+/// `a.hausdorff_distance(b)` (`GEOSHausdorffDistance`, the discrete one shapely calls).
+pub fn hausdorff_distance(a: &impl GeomLike, b: &impl GeomLike) -> Result<f64, String> {
+    let mut d = 0.0;
+    if unsafe { GEOSHausdorffDistance_r(h(), a.raw(), b.raw(), &mut d) } == 0 {
+        return Err(take_error("hausdorff_distance"));
+    }
+    Ok(d)
 }
 
 #[cfg(test)]

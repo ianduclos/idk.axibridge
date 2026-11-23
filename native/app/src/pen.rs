@@ -27,7 +27,7 @@ use crate::server::{Change, Pick, ProjectLayer};
 use craft::behavior::{CancelReason, EditEvent, PointerButton};
 use craft::draw::ui::pen::{
     AnchorDelete, BezierOverlay, EditPath, EditSubpath, HandleSide, HandlesShown, Knot, KnotRef, PathMode, PathOptionsSettings, PathSelection,
-    PathTool, PenDraft, PenEnd, PenEvent, PenStyle, PenTool,
+    PenDraft, PenEnd, PenEvent, PenStyle, PenTool,
 };
 use craft::ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolHost, ToolPass, ToolPath, ToolPointer};
 use craft::ui::contract::{Bind, Show as _};
@@ -51,6 +51,8 @@ pub enum Tool {
     Shape(ShapeKind),
     /// A straight cut across the selected pen layer.
     Knife,
+    /// A click fills the face under it (`fill.rs`).
+    Fill,
 }
 
 impl Tool {
@@ -61,6 +63,7 @@ impl Tool {
             Tool::Draw => "draw",
             Tool::Shape(_) => "shape",
             Tool::Knife => "knife",
+            Tool::Fill => "fill",
         }
     }
 }
@@ -298,6 +301,9 @@ impl Scene {
         }
         self.shape.start = None;
         self.knife.start = None;
+        if self.tool == Tool::Fill {
+            self.fill.reset();
+        }
         self.tool = tool;
         self.status = format!("{} tool", tool.word());
     }
@@ -337,7 +343,7 @@ impl Scene {
 
     /// Edit › Delete under the Pen: the anchors selected on the pen layer go (one undo step); the layers stay.
     pub fn tool_delete(&mut self) -> bool {
-        if matches!(self.tool, Tool::Select | Tool::Shape(_) | Tool::Knife) {
+        if matches!(self.tool, Tool::Select | Tool::Shape(_) | Tool::Knife | Tool::Fill) {
             return false;
         }
         if self.tool == Tool::Pen && self.pen.selection.path == Some(LAYER_KEY) && !self.pen.selection.anchors.is_empty() {
@@ -517,7 +523,8 @@ impl Scene {
             }
             None => {
                 let points: Vec<Value> = stroke.iter().map(|p| json!(clamp(*p))).collect();
-                self.call("POST", "/api/layers/generate", json!({ "module": "drawing", "params": { "strokes": [points] } }), "drawing layer", Pick::Layer);
+                let params = self.brush_params(json!({ "strokes": [points] }));
+                self.call("POST", "/api/layers/generate", json!({ "module": "drawing", "params": params }), "drawing layer", Pick::Layer);
             }
         }
         self.draw.stored += 1;
@@ -821,7 +828,7 @@ pub fn pen_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Option<&
     scene.refresh_pen_paths();
     let mods = craft::keymap::Mods::from_egui(&ui.input(|i| i.modifiers), craft::keymap::Platform::current());
     let drawing = scene.pen.draft.is_some();
-    let mode = PathMode::resolve(PathTool::Pen, mods, drawing, true);
+    let mode = PathMode::resolve(scene.pen_path_tool(), mods, drawing, true);
     // The overlay edits the draft too when it does not sense (⌘ while drawing): one more path, last.
     let mut paths = scene.pen.paths.clone();
     if drawing && !mode.draft_senses
@@ -925,7 +932,7 @@ fn overlay_line() -> egui::Color32 {
 /// The pen tools' look, from the theme: every line they draw over the paper (the pen draft and its arms, the freehand
 /// stroke, the shape and knife previews, the landing line) is `line`, the accent the selection box and the anchor
 /// overlay use, which reads on the paper and on the dark surround alike.
-fn line_look(style: &craft::ui::style::StyleCx<'_>) -> PenStyle {
+pub(crate) fn line_look(style: &craft::ui::style::StyleCx<'_>) -> PenStyle {
     let look = PenStyle::of(style, &PathOptionsSettings::default());
     OVERLAY_LINE.store(u32::from_be_bytes(look.line.egui().to_array()), std::sync::atomic::Ordering::Relaxed);
     look

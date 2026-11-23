@@ -3173,6 +3173,13 @@ def step_pens(run):
             "library, kept by the document; saved, reopened without it, drawn and named")
 
 
+def step_tools(run):
+    """Fill, occlusion on the canvas, versions, the Pen's modes, Draw's brushes, Finder (`check_tools.py`)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_tools
+    return check_tools.step_tools(run, globals())
+
+
 DOCUMENT_STEPS = {
     "14 file basics and live sync": [("14 document: agent edit, unkept", step_document_file),
                                      ("14b agents through the MCP native target", step_agent),
@@ -3180,7 +3187,8 @@ DOCUMENT_STEPS = {
                                      ("14d document: save, reopen, undo, recovery", step_document_save_reopen),
                                      ("14e pen tools: pen, bend, undo, draw, save and reopen", step_pen_tools),
                                      ("14f bench: Territory live, Gesture Studies through the door", step_bench),
-                                     ("14g pens: editor, a pen on two layers, registration, save and reopen", step_pens)],
+                                     ("14g pens: editor, a pen on two layers, registration, save and reopen", step_pens),
+                                     ("14h tools: fill, occlusion, versions, pen modes, brushes, Finder", step_tools)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot)],
     "g open project": [("g document: open another, re-import", step_document_open)],

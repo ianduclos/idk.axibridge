@@ -794,16 +794,24 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             crate::pen::Tool::Pen => {
                 crate::pen::pen_pass(ui, body.rect, scene, tool_pass(&body.env).as_ref());
                 paint(ui, scene, space);
+                crate::tool_options::overlay(ui, scene, body.rect);
                 return;
             }
             crate::pen::Tool::Draw => {
                 crate::pen::draw_pass(ui, scene, tool_pass(&body.env).as_ref());
                 paint(ui, scene, space);
+                crate::tool_options::overlay(ui, scene, body.rect);
                 return;
             }
             crate::pen::Tool::Shape(_) | crate::pen::Tool::Knife => {
                 crate::pen::other_pass(ui, scene, tool_pass(&body.env).as_ref());
                 paint(ui, scene, space);
+                return;
+            }
+            crate::pen::Tool::Fill => {
+                crate::fill::fill_pass(ui, scene, tool_pass(&body.env).as_ref());
+                paint(ui, scene, space);
+                crate::tool_options::overlay(ui, scene, body.rect);
                 return;
             }
             crate::pen::Tool::Select => {}
@@ -817,6 +825,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             let _ = Marquee::rect("Selection rectangle", *rect).look(MarqueeLook::Band).show_at(ui, body.rect);
         }
         selection_box(ui, body.rect, scene, &transforms);
+        // What the selected layer occludes, or what occludes it (`occlusion.rs`).
+        crate::occlusion::paint(ui, scene, body.rect);
         if let Some(pass) = tool_pass(&body.env) {
             let mut momentary = std::mem::replace(&mut scene.momentary, craft::ui::canvas::Momentary::new(craft::ui::canvas::NavigationOptions::default()));
             let mut picker = Picker { scene: &mut *scene };

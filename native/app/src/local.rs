@@ -188,6 +188,11 @@ pub struct Worker {
 }
 
 impl Worker {
+    /// The revision of the state the window shows (the Fill tool's face is found on its drawing).
+    pub fn shown_rev(&self) -> Option<u64> {
+        self.shown.as_ref().map(|(rev, _)| *rev)
+    }
+
     pub fn start(document: Document, wake: impl Fn() + Send + Sync + Clone + 'static) -> Worker {
         // The recovery timer (30 s; `AXIBRIDGE_RECOVERY_SECONDS` for a scripted check) runs because the window offers
         // its points back (`file.rs`).
