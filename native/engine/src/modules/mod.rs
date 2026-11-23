@@ -10,6 +10,7 @@ pub mod continue_strokes;
 pub mod depth_displace;
 pub mod drawing;
 pub mod eyelets;
+pub mod fast_marching;
 pub mod fat_tube;
 pub mod flowfield;
 pub mod freehand;
@@ -56,7 +57,7 @@ pub fn effects() -> Vec<DynEffect> {
 }
 
 pub fn sources() -> Vec<DynSource> {
-    vec![
+    let mut v = vec![
         erase_source::<shapes::Polygon>(),
         erase_source::<glyphgram::GlyphGram>(),
         erase_source::<shapes::Rectangle>(),
@@ -83,5 +84,12 @@ pub fn sources() -> Vec<DynSource> {
         erase_source::<misremembered::Misremembered>(),
         erase_source::<brush::Brush>(),
         erase_source::<shape::Shape>(),
-    ]
+    ];
+    // Fast marching: not bit-identical (crate::fm, RESULTS-rsfm.md), registered by
+    // default; AXENGINE_RSFM=0 leaves both ids to the Python door.
+    if crate::fm::enabled() {
+        v.push(erase_source::<fast_marching::FastMarchingTopo>());
+        v.push(erase_source::<fast_marching::FastMarchingContours>());
+    }
+    v
 }

@@ -23,6 +23,11 @@ REPO = ENGINE.parents[1]
 APP_BUILD = os.environ.get("AXENGINE_BUILD") == "app"
 BIN = ENGINE / "target" / ("app" if APP_BUILD else "release") / "axengine"
 
+#: The bit-identical harnesses (parity, compose, project, bench, ...) prove only the bit-identical
+#: ports. Fast marching is registered by default but is NOT bit-identical (RESULTS-rsfm.md); every
+#: axengine these harnesses start leaves it to Python. `rsfm.py` measures it, passing "1" itself.
+os.environ["AXENGINE_RSFM"] = "0"
+
 _cfg = tempfile.mkdtemp(prefix="axb-engine-parity-cfg-")
 os.environ["AXIBRIDGE_CONFIG_DIR"] = _cfg
 os.environ["AXIBRIDGE_NO_AUTOCONNECT"] = "1"

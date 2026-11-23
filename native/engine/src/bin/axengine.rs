@@ -16,6 +16,10 @@
 //!   axengine tolcmp REF GOT REPORT PICS  compare two resolved files as drawn linework (parity --fast)
 //!   axengine svg FILE OUT              the snapshot SVG reader alone (parity/svgread.py)
 //!
+//!   axengine fmfield SPEC OUT          the fast marching experiment's solver alone (parity/rsfm.py):
+//!                                      SPEC JSON {speed, w, h, seeds, queue, iters, levels?}; speed is
+//!                                      raw little-endian f64; OUT gets the travel times the same way
+//!
 //! `run` times the module body only (params are parsed once, before timing),
 //! single-threaded, ITERS times (default 1).
 
@@ -66,6 +70,7 @@ fn main() {
         Some("stress") if args.len() >= 4 => stress_cmd(&args[2..]),
         Some("tolcmp") if args.len() >= 6 => tolcmp_cmd(&args[2], &args[3], &args[4], &args[5]),
         Some("svg") if args.len() >= 4 => svg_cmd(&args[2], &args[3]),
+        Some("fmfield") if args.len() >= 4 => fmfield_cmd(&args[2], &args[3]),
         _ => Err("usage: axengine list | schema | run REQ OUT [ITERS] | image SPEC OUT | poly SPEC OUT | compose REQ OUT [ITERS] | resolve DIR [--t T] --out FILE | svg FILE OUT".to_string()),
     };
     if let Err(e) = res {
@@ -666,5 +671,46 @@ fn svg_cmd(file: &str, out: &str) -> Result<(), String> {
         }
         Err(e) => println!("{}", json!({"err": e})),
     }
+    Ok(())
+}
+
+/// `fmfield SPEC OUT`: solve one speed field (raw f64, row-major) from flat-index
+/// seeds; time the solve and, given `levels` (a count), the contour tracing.
+fn fmfield_cmd(spec_path: &str, out_path: &str) -> Result<(), String> {
+    use axibridge_engine::fm;
+    let spec: Value = serde_json::from_str(&std::fs::read_to_string(spec_path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let w = spec["w"].as_u64().ok_or("w")? as usize;
+    let h = spec["h"].as_u64().ok_or("h")? as usize;
+    let raw = std::fs::read(spec["speed"].as_str().ok_or("speed")?).map_err(|e| e.to_string())?;
+    let speed: Vec<f64> = raw.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
+    if speed.len() != w * h {
+        return Err(format!("speed has {} samples, want {}", speed.len(), w * h));
+    }
+    let seeds: Vec<usize> = spec["seeds"].as_array().ok_or("seeds")?.iter().filter_map(Value::as_u64).map(|v| v as usize).collect();
+    let queue = fm::Queue::parse(spec["queue"].as_str().unwrap_or("heap"))?;
+    let iters = spec["iters"].as_u64().unwrap_or(3).max(1) as usize;
+    let mut solve = Vec::new();
+    let mut times = Vec::new();
+    for _ in 0..iters {
+        let t0 = Instant::now();
+        times = fm::travel_time(&speed, w, h, &seeds, queue);
+        solve.push(t0.elapsed().as_secs_f64());
+    }
+    let mut trace = Vec::new();
+    let mut n_lines = 0usize;
+    if let Some(count) = spec["levels"].as_i64() {
+        for _ in 0..iters {
+            let t0 = Instant::now();
+            let lv = fm::levels_for(&times, count);
+            let out = fm::iso_levels(&times, w, h, &lv);
+            trace.push(t0.elapsed().as_secs_f64());
+            n_lines = out.iter().map(Vec::len).sum();
+        }
+    }
+    let bytes: Vec<u8> = times.iter().flat_map(|t| t.to_le_bytes()).collect();
+    std::fs::write(out_path, bytes).map_err(|e| e.to_string())?;
+    let minf = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
+    println!("{}", json!({"solve_s": minf(&solve), "trace_s": if trace.is_empty() { Value::Null } else { json!(minf(&trace)) }, "lines": n_lines}));
     Ok(())
 }

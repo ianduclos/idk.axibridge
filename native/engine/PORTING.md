@@ -29,6 +29,13 @@ identical-output work run in parallel (paths, levels, layers; any thread count g
 bytes), and a `compose::Resolver` that keeps Python's caches across resolves. See "Two modes,
 parallelism and caching".
 
+Fast marching, 2026-11-23 (`RESULTS-rsfm.md`): `fast_marching_topo` / `fast_marching_contours` in
+Rust WITHOUT bit-identity (`src/fm/`), ~15x the app's Python, drawings Ian could not tell apart;
+**the default** (registered under the Python ids, so documents use it), `AXENGINE_RSFM=0` opts out
+to the Python door. The one deliberate exception to the bit-for-bit rule below: `parity/common.py`
+sets `AXENGINE_RSFM=0` for the bit-identical harnesses, so the counts above and `parity.py` are
+unchanged; `parity/rsfm.py` is their evidence (times, fields, stroke statistics, contact sheets).
+
 ## Commands
 
 ```bash
@@ -56,6 +63,7 @@ native/engine/geos/fetch.sh                                   # once per machine
 .venv/bin/python native/engine/parity/export_kit_specs.py [--check]  # data/kit_specs.json from the frozen kit's kit.describe()
 .venv/bin/python native/engine/parity/gesture_sheets.py NAME VALUES_JSON  # Python vs Rust contact sheet + 50-seed statistics
 .venv/bin/python native/engine/parity/export_ziggurat.py --check  # data/ziggurat.bin still numpy's tables
+.venv/bin/python native/engine/parity/rsfm.py           # the fast marching experiment (sets AXENGINE_RSFM=1 itself): times, fields, contact sheets (~7 min)
 .venv/bin/python native/engine/parity/bench.py          # Python vs Rust, min of 5, single thread (~70 s)
 .venv/bin/python native/engine/parity/survey.py --md    # regenerate the table below
 .venv/bin/python native/engine/parity/capture.py ID...  # (re)capture real effect inputs
