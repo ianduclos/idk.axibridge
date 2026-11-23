@@ -31,6 +31,10 @@ pub mod generic;
 pub mod synthesis;
 #[path = "bench_magnetic.rs"]
 pub mod magnetic;
+#[path = "bench_gesture.rs"]
+pub mod gesture;
+#[path = "bench_hand_drift.rs"]
+pub mod hand_drift;
 
 use crate::Scene;
 use crate::server::Pick;
@@ -139,6 +143,9 @@ struct Made {
     extra: Option<Value>,
     layers: usize,
     process: Option<Value>,
+    /// Which engine drew it ("rust" or "python") and, for a voices study, each voice's name and ink.
+    engine: &'static str,
+    voices: Vec<(String, Color32)>,
 }
 
 /// What the thread answers.
@@ -159,6 +166,8 @@ struct Drawn {
     layers: usize,
     process: Option<Value>,
     ms: f64,
+    engine: &'static str,
+    voices: Vec<(String, Color32)>,
 }
 
 /// One try of the strip: the recipe as it was last left, and the last drawing made of it.
@@ -202,6 +211,8 @@ pub struct Bench {
     pub syn: Option<synthesis::Synthesis>,
     /// The Magnetic field's magnets and corners (the generic bench's rows do its other params).
     mag: Option<magnetic::Magnetic>,
+    /// Hand Drift's route, line and regimes (in place of the generic bench's form).
+    hd: Option<hand_drift::HandDrift>,
     catalog: crate::server::Catalog,
     /// The recipe the controls show now.
     recipe: Value,
@@ -236,7 +247,9 @@ pub struct Bench {
     queued: bool,
     /// A kept layer this bench was opened from (Keep still makes a new layer).
     pub origin: Option<String>,
-    /// Gesture Studies: every study of the door's catalog and the library entries for the pickers.
+    /// Gesture Studies: the instrument's rows (`bench_gesture.rs`), every study of the door's catalog and the library
+    /// entries for the pickers.
+    gs: gesture::Rows,
     studies: Vec<Value>,
     library: Value,
     /// Gesture Studies' measuring devices (the door's catalogue, in its order), their rows and values, and each
@@ -275,7 +288,7 @@ fn worker(ctx: egui::Context, running: Arc<AtomicU64>, latest: Arc<AtomicU64>) -
                 running.store(job.id, Ordering::SeqCst);
                 let start = std::time::Instant::now();
                 let result = match job.kind {
-                    Kind::Territory => Ok(Made { strokes: Arc::new(territory::run(&Recipe::from_json(&job.recipe))), inks: None, extra: None, layers: 1, process: None }),
+                    Kind::Territory => Ok(Made { strokes: Arc::new(territory::run(&Recipe::from_json(&job.recipe))), inks: None, extra: None, layers: 1, process: None, engine: "rust", voices: Vec::new() }),
                     Kind::Gesture => gesture_strokes(&job.recipe),
                     Kind::Generic | Kind::Synthesis => engine::generate(&job.module, &job.recipe).map(made),
                 };
@@ -302,7 +315,7 @@ fn gesture_strokes(recipe: &Value) -> Result<Made, String> {
 
 /// The engine's drawing as the bench keeps it.
 fn made(d: engine::Drawing) -> Made {
-    Made { strokes: d.strokes, inks: d.inks, extra: d.extra, layers: d.layers, process: d.process }
+    Made { strokes: d.strokes, inks: d.inks, extra: d.extra, layers: d.layers, process: d.process, engine: d.engine, voices: d.voices }
 }
 
 /// The gesture bench's recipe as the source's params: the study (the whole snapshot) and the values.
@@ -339,6 +352,7 @@ impl Bench {
             generic: None,
             syn: None,
             mag: None,
+            hd: None,
             catalog: catalog.clone(),
             recipe: Value::Null,
             rows: Vec::new(),
@@ -362,6 +376,7 @@ impl Bench {
             cancelled: false,
             queued: false,
             origin,
+            gs: gesture::Rows::default(),
             studies: Vec::new(),
             library: Value::Null,
             devices: Vec::new(),
@@ -402,6 +417,9 @@ impl Bench {
                     // The magnets and corners have their own instrument; the form shows the field's other params.
                     b.mag = Some(magnetic::Magnetic::default());
                     g.quiet = true;
+                }
+                if module == "hand_drift" {
+                    b.hd = Some(hand_drift::HandDrift::default());
                 }
                 if params.is_none()
                     && let (Some(m), Some(o)) = (modules.sources.get(module), recipe.as_object_mut())
@@ -483,76 +501,10 @@ impl Bench {
                     self.lock_fields = lock_fields;
                     return;
                 }
-                let study = self.recipe.get("study").cloned().unwrap_or(Value::Null);
-                let sid = study.get("id").and_then(Value::as_str).unwrap_or("").to_owned();
-                let mut choices: Vec<(String, Label)> = self
-                    .studies
-                    .iter()
-                    .filter_map(|s| Some((s.get("id")?.as_str()?.to_owned(), Label::from(s.get("label").and_then(Value::as_str).unwrap_or("?").to_owned()))))
-                    .collect();
-                if !choices.iter().any(|(id, _)| *id == sid) {
-                    choices.insert(0, (sid.clone(), Label::from(study.get("label").and_then(Value::as_str).unwrap_or(&sid).to_owned())));
-                }
-                self.rows.push(Param::new("study", Label::from("Study"), ParamKind::choice(choices, None)));
-                self.fields.set("study", FieldValue::Text(sid));
-                let values = self.recipe.get("values").and_then(Value::as_object).cloned().unwrap_or_default();
-                let defaults = self.studies.iter().find(|s| s.get("id") == study.get("id")).and_then(|s| s.get("defaults")).and_then(Value::as_object).cloned().unwrap_or_default();
-                for c in study.get("controls").and_then(Value::as_array).into_iter().flatten() {
-                    let Some(key) = c.get("key").and_then(Value::as_str).or_else(|| c.get("path").and_then(Value::as_str)) else { continue };
-                    let label = c.get("label").and_then(Value::as_str).unwrap_or(key).to_owned();
-                    let v = values.get(key).or_else(|| defaults.get(key)).cloned().unwrap_or(Value::Null);
-                    let ty = c.get("type").and_then(Value::as_str).unwrap_or("");
-                    let row = match ty {
-                        "int" | "float" => {
-                            let lo = c.get("min").and_then(Value::as_f64).unwrap_or(0.0);
-                            let hi = c.get("max").and_then(Value::as_f64).unwrap_or(1.0);
-                            let x = v.as_f64().unwrap_or(lo).clamp(lo, hi);
-                            if ty == "int" && (hi - lo > 1000.0 || key == "seed") {
-                                self.fields.set(key, FieldValue::Int(x as i64));
-                                Param::new(key, Label::from(label), ParamKind::int(Some(lo as i64), Some(hi as i64), x as i64))
-                            } else {
-                                self.fields.set(key, FieldValue::Number(x));
-                                Param::new(key, Label::from(label), ParamKind::range(lo, hi, x, SliderScale::Linear)).decimals(if ty == "int" { 0 } else { 2 })
-                            }
-                        }
-                        "bool" => {
-                            self.fields.set(key, FieldValue::Bool(v.as_bool().unwrap_or(false)));
-                            Param::new(key, Label::from(label), ParamKind::bool(false))
-                        }
-                        "choice" | "hand" | "tempo" | "trail" => {
-                            let mut opts: Vec<(String, Label)> = Vec::new();
-                            if ty == "choice" {
-                                for o in c.get("choices").and_then(Value::as_array).into_iter().flatten() {
-                                    opts.push((o.to_string(), Label::from(o.as_str().map_or_else(|| o.to_string(), String::from))));
-                                }
-                            } else {
-                                if c.get("allow_none").and_then(Value::as_bool) == Some(true) {
-                                    let nl = c.get("none_label").and_then(Value::as_str).unwrap_or("none").to_owned();
-                                    opts.push((c.get("none_value").cloned().unwrap_or(Value::Null).to_string(), Label::from(nl)));
-                                }
-                                let kind = match ty {
-                                    "hand" => "hand",
-                                    "tempo" => "tempo",
-                                    _ => "dance_trail",
-                                };
-                                for o in self.library.get(kind).and_then(Value::as_array).into_iter().flatten() {
-                                    let Some(id) = o.get("id").and_then(Value::as_str) else { continue };
-                                    let lab = o.get("label").and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or(id);
-                                    opts.push((Value::from(id).to_string(), Label::from(lab.to_owned())));
-                                }
-                            }
-                            let cur = v.to_string();
-                            if !opts.iter().any(|(id, _)| *id == cur) {
-                                opts.insert(0, (cur.clone(), Label::from(v.as_str().map_or_else(|| cur.clone(), String::from))));
-                            }
-                            self.fields.set(key, FieldValue::Text(cur));
-                            Param::new(key, Label::from(label), ParamKind::choice(opts, None))
-                        }
-                        _ => continue, // lists (several hands, toggles): the study's own value stays
-                    };
-                    self.rows.push(row);
-                    let lk = format!("lock:{key}");
-                    self.locks.push(Param::new(lk.clone(), Label::from(c.get("label").and_then(Value::as_str).unwrap_or(key).to_owned()), ParamKind::bool(false)));
+                let (fields, locks) = self.gs.rebuild(&self.recipe, &self.studies, &self.library);
+                self.fields = fields;
+                for (lk, label) in locks {
+                    self.locks.push(Param::new(lk.clone(), Label::from(label), ParamKind::bool(false)));
                     lock_fields.set(lk.as_str(), FieldValue::Bool(self.lock_fields.bool(&lk).unwrap_or(false)));
                 }
             }
@@ -753,48 +705,7 @@ impl Bench {
                 }
                 r.to_json()
             }
-            Kind::Gesture => {
-                let mut r = self.recipe.clone();
-                if r.is_null() {
-                    return r;
-                }
-                if let Some(FieldValue::Text(sid)) = self.fields.get("study") {
-                    if r.get("study").and_then(|s| s.get("id")).and_then(Value::as_str) != Some(sid.as_str()) {
-                        // Another study: its own controls, none of the old values.
-                        if let Some(s) = self.studies.iter().find(|s| s.get("id").and_then(Value::as_str) == Some(sid.as_str())) {
-                            return json!({"study": strip_study(s), "values": {}});
-                        }
-                    }
-                }
-                let mut values = r.get("values").and_then(Value::as_object).cloned().unwrap_or_default();
-                let study = r.get("study").cloned().unwrap_or(Value::Null);
-                for c in study.get("controls").and_then(Value::as_array).into_iter().flatten() {
-                    let Some(key) = c.get("key").and_then(Value::as_str).or_else(|| c.get("path").and_then(Value::as_str)) else { continue };
-                    match (c.get("type").and_then(Value::as_str).unwrap_or(""), self.fields.get(key)) {
-                        ("int", Some(f)) => {
-                            if let Some(v) = num(Some(f)) {
-                                values.insert(key.into(), json!(v.round() as i64));
-                            }
-                        }
-                        ("float", Some(f)) => {
-                            if let Some(v) = num(Some(f)) {
-                                values.insert(key.into(), json!(v));
-                            }
-                        }
-                        ("bool", Some(FieldValue::Bool(b))) => {
-                            values.insert(key.into(), json!(b));
-                        }
-                        (_, Some(FieldValue::Text(t))) => {
-                            if let Ok(v) = serde_json::from_str::<Value>(t) {
-                                values.insert(key.into(), v);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                r["values"] = Value::Object(values);
-                r
-            }
+            Kind::Gesture => self.gs.read(&self.recipe, &self.fields, &self.studies),
             Kind::Generic => self.generic.as_ref().map_or_else(|| self.recipe.clone(), |g| g.read(&self.recipe)),
             Kind::Synthesis => self.recipe.clone(),
         }
@@ -856,7 +767,7 @@ impl Bench {
         for d in got {
             match d.result {
                 Ok(made) => {
-                    let drawn = Drawn { recipe: d.recipe, strokes: made.strokes, inks: made.inks, extra: made.extra, layers: made.layers, process: made.process, ms: d.ms };
+                    let drawn = Drawn { recipe: d.recipe, strokes: made.strokes, inks: made.inks, extra: made.extra, layers: made.layers, process: made.process, ms: d.ms, engine: made.engine, voices: made.voices };
                     self.cache.retain(|x| x.recipe != drawn.recipe);
                     self.cache.push_front(drawn.clone());
                     self.cache.truncate(CACHE);
@@ -927,7 +838,9 @@ impl Bench {
             self.jump(r);
             return;
         }
-        let rebuild = r.get("study") != self.recipe.get("study") || r.get("fill") != self.recipe.get("fill") || self.kind == Kind::Synthesis;
+        let shown = |v: &Value| gesture::active(v.get("study").unwrap_or(&Value::Null), v.get("values").and_then(Value::as_object).unwrap_or(&Map::new()));
+        let rebuild = r.get("study") != self.recipe.get("study") || r.get("fill") != self.recipe.get("fill") || self.kind == Kind::Synthesis
+            || (self.kind == Kind::Gesture && shown(&r) != shown(&self.recipe));
         self.recipe = r;
         if rebuild {
             self.rebuild();
@@ -1090,6 +1003,11 @@ impl Bench {
                 "mix_active": self.recipe.get("mix_active"),
             })),
             "waiting": self.waiting,
+            "veiled": self.veiled(),
+            "dimmed": if self.kind == Kind::Gesture { json!(self.gs.dimmed(&self.recipe)) } else { Value::Null },
+            "drawn_by": self.shown.as_ref().map(|d| d.engine),
+            "drawn_ms": self.shown.as_ref().map(|d| d.ms),
+            "voices": self.shown.as_ref().filter(|d| d.recipe == self.recipe).map(|d| d.voices.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>()),
             "elapsed": self.elapsed(),
             "drawing": self.waiting.then(|| self.pending_name()),
             "study": self.recipe.get("study").and_then(|s| s.get("id")),
@@ -1128,30 +1046,10 @@ impl Bench {
                 self.jump(r.to_json());
             }
             Kind::Gesture => {
-                let mut r = self.recipe.clone();
-                let study = r.get("study").cloned().unwrap_or(Value::Null);
-                let mut values = r.get("values").and_then(Value::as_object).cloned().unwrap_or_default();
-                for c in study.get("controls").and_then(Value::as_array).into_iter().flatten() {
-                    let Some(key) = c.get("key").and_then(Value::as_str).or_else(|| c.get("path").and_then(Value::as_str)) else { continue };
-                    if self.locked(key) {
-                        continue;
-                    }
-                    let (lo, hi) = (c.get("min").and_then(Value::as_f64).unwrap_or(0.0), c.get("max").and_then(Value::as_f64).unwrap_or(1.0));
-                    let u = self.roll();
-                    match c.get("type").and_then(Value::as_str) {
-                        Some("int") if key == "seed" || hi - lo > 1000.0 => {
-                            values.insert(key.into(), json!((u * 99_999.0).floor() as i64));
-                        }
-                        Some("int") => {
-                            values.insert(key.into(), json!((lo + (hi - lo) * u).round() as i64));
-                        }
-                        Some("float") => {
-                            values.insert(key.into(), json!(((lo + (hi - lo) * u) * 100.0).round() / 100.0));
-                        }
-                        _ => {}
-                    }
-                }
-                r["values"] = Value::Object(values);
+                let locks = self.lock_fields.clone();
+                let mut dice = self.dice;
+                let r = self.gs.surprise(&self.recipe, &self.library, &|k| locks.bool(&format!("lock:{k}")).unwrap_or(false), &mut || crate::form::random_below(&mut dice, 1_000_000) as f64 / 1_000_000.0);
+                self.dice = dice;
                 self.jump(r);
             }
             Kind::Synthesis => {
@@ -1233,6 +1131,26 @@ impl Bench {
         self.waiting.then(|| (format!("Drawing {}…", self.pending_name()), self.elapsed()))
     }
 
+    /// Whether the drawing being made is shown as pending (the veil and the badge): at once when it is expected to be
+    /// slow (Python), after a grace when the Rust engine is expected to draw it, so dials redraw under the hand with
+    /// no veil (`gesture_route`, Territory). Anything still out after the grace is shown, whoever draws it.
+    fn veiled(&self) -> bool {
+        if self.syn.as_ref().is_some_and(|y| y.task.is_some()) {
+            return true;
+        }
+        if !self.waiting {
+            return false;
+        }
+        let study = |v: &Value| v.get("study").and_then(|s| s.get("id")).cloned();
+        let fast = match self.kind {
+            Kind::Territory => true,
+            Kind::Generic => engine::engine_of(&self.module) == "rust",
+            Kind::Gesture => self.shown.as_ref().is_some_and(|d| d.engine == "rust" && study(&d.recipe) == study(&self.recipe)),
+            Kind::Synthesis => false,
+        };
+        self.elapsed() > if fast { 0.6 } else { 0.15 }
+    }
+
     /// Keep: the request and its body. One stored change through the document (or the engine), one undo step: a new
     /// layer, or a group (Gesture Studies with devices, its own measurements or voices: `/api/gesture-studies/keep`).
     fn keep_request(&self) -> Option<(&'static str, Value, bool)> {
@@ -1301,8 +1219,8 @@ impl Bench {
                     Some((a, v)) => format!("{} {} · ", a.key, crate::layer_form::short(v, 2)),
                     None => String::new(),
                 };
-                let by = if self.kind == Kind::Generic { if engine::engine_of(&self.module) == "rust" { " · Rust" } else { " · Python" } } else { "" };
-                format!("{step}seed {seed} · {:.1} m ink · {} strokes · {:.0} ms{by}", ink_mm(&t.strokes) / 1000.0, t.strokes.len(), t.ms)
+                let who = if t.engine == "rust" { "Rust" } else { "Python" };
+                format!("{step}seed {seed} · {:.1} m ink · {} strokes · {:.0} ms · {who}", ink_mm(&t.strokes) / 1000.0, t.strokes.len(), t.ms)
             }
             None => String::new(),
         };
@@ -1320,6 +1238,12 @@ impl Bench {
         }
         what
     }
+}
+
+/// Which engine drew `d` and how long it took, as the bench's column says it: "Rust in 23 ms", "Python in 1.4 s".
+fn drawn_by(d: &Drawn) -> String {
+    let who = if d.engine == "rust" { "Rust" } else { "Python" };
+    if d.ms >= 1000.0 { format!("{who} in {:.1} s", d.ms / 1000.0) } else { format!("{who} in {:.0} ms", d.ms) }
 }
 
 /// The study as a layer stores it: the study object without the catalog's extras.
@@ -1438,9 +1362,9 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     painter.rect_filled(paper, 0.0, PAPER);
     let shown = bench.shown.clone();
     if let Some(t) = &shown {
-        paint(&painter, paper, &t.strokes, t.inks.as_deref().map(Vec::as_slice), if t.recipe == bench.recipe && !bench.waiting { 1.0 } else { 0.45 }, 1);
+        paint(&painter, paper, &t.strokes, t.inks.as_deref().map(Vec::as_slice), if t.recipe == bench.recipe && !bench.waiting || !bench.veiled() { 1.0 } else { 0.45 }, 1);
     }
-    if let Some((title, secs)) = bench.pending() {
+    if let Some((title, secs)) = bench.pending().filter(|_| bench.veiled()) {
         // The drawing below is the last one: a veil fades it, and a badge says what is being drawn and for how long.
         painter.rect_filled(paper, 0.0, PAPER.gamma_multiply(0.72));
         let elapsed = format!("{secs:.0} s");
@@ -1497,7 +1421,12 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     // ---- the column: title, seed and dice, the controls, locks, Keep
     let mut ui_side = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(vec2(12.0, 10.0))));
     egui::ScrollArea::vertical().id_salt("bench-column").show(&mut ui_side, |ui| {
-        ui.label(egui::RichText::new(bench.title()).strong().size(16.0));
+        // Which engine drew the drawing shown, and in how long, is the status bar's last words ("… 23 ms · Rust") and
+        // the title's tooltip: a line of its own here pushed the generic bench's rows below the fold.
+        let title = ui.label(egui::RichText::new(bench.title()).strong().size(16.0));
+        if let Some(d) = bench.shown.as_ref() {
+            title.on_hover_text(format!("drawn by {}", drawn_by(d)));
+        }
         Text::new(bench.note.clone()).shade(Shade::Faint).show(ui);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -1559,8 +1488,19 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 }
                 ui.add_space(8.0);
             }
-            let Bench { generic, dice, .. } = &mut **bench;
-            let changed = generic.as_mut().is_some_and(|g| g.show_rows(ui, dice));
+            let recipe = bench.recipe.clone();
+            let Bench { generic, dice, hd, .. } = &mut **bench;
+            let mut changed = false;
+            let mut by_hand: Option<Value> = None;
+            match hd.as_mut() {
+                // Hand Drift's own instrument takes the place of the form.
+                Some(h) => by_hand = h.column(ui, &recipe, dice),
+                None => changed = generic.as_mut().is_some_and(|g| g.show_rows(ui, dice)),
+            }
+            if let Some(r) = by_hand {
+                bench.edited(r);
+                bench.rebuild();
+            }
             if changed {
                 let r = bench.read();
                 if r != bench.recipe {
@@ -1572,6 +1512,16 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 Text::new("This step").shade(Shade::Muted).show(ui);
                 for line in generic::Generic::process_lines(&process) {
                     Text::new(line).shade(Shade::Faint).show(ui);
+                }
+            }
+        } else if bench.kind == Kind::Gesture && bench.gs.ready {
+            let voices = bench.shown.as_ref().filter(|d| d.recipe == bench.recipe).map(|d| d.voices.clone()).unwrap_or_default();
+            let recipe = bench.recipe.clone();
+            let Bench { gs, fields, dice, .. } = &mut **bench;
+            if gs.show(ui, &recipe, fields, dice, &voices) {
+                let r = bench.read();
+                if r != bench.recipe {
+                    bench.edited(r);
                 }
             }
         } else if !bench.rows.is_empty() {

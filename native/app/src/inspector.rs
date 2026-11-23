@@ -512,7 +512,8 @@ fn source_row(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inpu
         if baked {
             Text::new("baked: regenerating discards the bake").shade(Shade::Faint).show(ui);
         }
-        if source.generator.as_deref().is_some_and(|id| input.document && !axibridge_document::catalog::source_ported(id)) {
+        // (Gesture Studies and Hand Drift draw in Rust whenever the engine has the study: no blanket "made in Python".)
+        if source.generator.as_deref().is_some_and(|id| input.document && !axibridge_document::catalog::source_ported(id) && !axibridge_document::gesture_route::handles(id)) {
             Text::new(axibridge_document::door::waiting_note()).shade(Shade::Faint).show(ui);
         }
         let shown = form.show(ui, groups, &format!("group:{layer_id}:src:"), seed);

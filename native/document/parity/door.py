@@ -175,12 +175,13 @@ def no_python() -> bool:
         {"op": "regenerate", "id": "@0", "params": {"study": study("shape_atlas"), "values": {"seed": 6}}},  # waits
         {"op": "regenerate", "id": "@1", "params": None},                                                   # waits
         {"op": "patch_layer", "id": "@1", "patch": {"effects": [{"effect": "freehand", "params": {}}]}},    # ok
-        {"op": "add_generator_layer", "module": "gesture_studies", "params": {}},                           # waits
+        {"op": "add_generator_layer", "module": "gesture_studies", "params": {"study": study("shape_atlas")}},  # waits
+        {"op": "add_generator_layer", "module": "gesture_studies", "params": {}},                           # ok (Hand Drift, in Rust)
         {"op": "add_generator_layer", "module": "rectangle", "params": {"width": 20, "height": 20}},        # ok (Rust)
         {"op": "delete_layers", "ids": ["@2"]},                                                             # ok
         {"op": "undo"},                                                                                     # ok
     ]
-    want = [True, True, False, False, True, False, True, True, True]
+    want = [True, True, False, False, True, False, True, True, True, True]
     os.environ["AXIBRIDGE_NO_DOOR"] = "1"
     try:
         rs = docops.run_rust(folder, ops, True)

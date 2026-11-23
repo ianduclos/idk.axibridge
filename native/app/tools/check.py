@@ -2707,7 +2707,7 @@ def step_plot(run):
 
 # -- the bench (document mode) ----------------------------------------------------------------
 
-BENCH_READY = re.compile(r"^seed \d+ · [\d.]+ m ink · \d+ strokes · \d+ ms$")
+BENCH_READY = re.compile(r"^seed \d+ · [\d.]+ m ink · \d+ strokes · \d+ ms · (Rust|Python)$")
 
 
 def bench_texts(state, words):
@@ -2954,6 +2954,163 @@ def step_bench(run):
             f"the first as left, kept seed {seed} (one step), New Layer > Territory a new bench with it selected, Open in Bench reopened it, undone; "
             f"Gesture Studies: {g0} -> Shape atlas pending at once ({pend['status']}), cancelled back, picked again and passed over in {picked_again:.1f} s "
             f"-> {g1} -> share {s0} -> {s1} (kept {share}), one try -> Scale ruler on, Keep refused ({refused[:60]}…) -> Pen's flight on -> {g3}, kept as a group {names} (one step), its pens stored through the engine, undone")
+
+
+# -- Gesture Studies and Hand Drift on the Rust engine (document mode) -----------------------------------------------
+
+def bench_select_row(run, label, choice):
+    """`bench_select` for a label a group heading shares (Regimes): the label with a select's face on its line."""
+    def face_of(s):
+        for lab in bench_texts(s, label):
+            right = [t for t in s["texts"] if abs(centre(t)[1] - centre(lab)[1]) < 6 and t["x"] > lab["x"] + lab["w"]]
+            if right:
+                return min(right, key=lambda t: t["x"])
+        return None
+    state = run.settled(face_of, f"the `{label}` select")
+    face = face_of(state)
+    run.click(*centre(face))
+    # The open list's entry, never anything in the window's own layers (a bench hides the Layers panel, which
+    # `popup_text`'s fallback reads).
+    entry = lambda s: next((t for t in s["texts"] if t["text"] == choice and t["layer"] not in ("Background", "Middle")), None)  # noqa: E731
+    listed = lambda s: [t for t in s["texts"] if t["layer"] not in ("Background", "Middle")]  # noqa: E731
+    state = run.settled(listed, f"the `{label}` list to open")
+    for i in range(45):  # a long list shows part of itself: the wheel over it, down then up, until the entry shows
+        if entry(state) is not None:
+            break
+        rows = listed(state)
+        run.call("ui.wheel", {"x": sum(centre(t)[0] for t in rows) / len(rows), "y": sum(centre(t)[1] for t in rows) / len(rows), "dx": 0, "dy": -120 if i < 15 else 120})
+        time.sleep(0.1)
+        state = run.inspect()
+    state = run.settled(entry, f"`{choice}` in the `{label}` list")
+    run.click(*centre(entry(state)))
+
+
+def made_with(run, layer_id):
+    return (run.call("doc.state").get("made_with") or {}).get(layer_id) or {}
+
+
+def step_gesture_rust(run):
+    """Gesture Studies on the Rust engine, decided per request: Hand Drift draws in Rust and says so; a dial redraws
+    while it moves with no veil; a `when` control is dimmed with its reason until its condition holds; a route of hands
+    shows one picker per slot and a slot changed redraws in Rust; Keep as layer is one step and the layer records
+    made_with rust; a study Rust does not draw (Shape atlas) goes to Python and says so; the chorus lists its voices and
+    keeps them as a group; Hand Drift's own instrument (a new Hand Drift bench) names the route and keeps in Rust.
+    Everything it makes is undone."""
+    had = {l["id"] for l in run.engine.project()["layers"]}
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "gesture_studies"}})
+    g0 = bench_ready(run, "Hand Drift", timeout=90)
+    wb = workbench(run)
+    check(wb.get("study") == "hand_drift" and wb.get("drawn_by") == "rust" and g0.endswith("· Rust"), f"Hand Drift not drawn in Rust: {g0!r} {wb.get('drawn_by')}")
+    # `when`: the tempo acts only on the timing regime; its reason shows under its group.
+    dimmed = lambda s: (s.get("workbench") or {}).get("dimmed") or []  # noqa: E731
+    run.settled(lambda s: "Tempo" in dimmed(s), "the tempo dimmed")
+    run.shot("bench-rust-hand-drift")
+    # A dial redraws while it moves, with no veil, each drawing by Rust.
+    state = run.settled(lambda s: bench_texts(s, "Plateau"), "the Plateau dial")
+    lab = bench_texts(state, "Plateau")[0]
+    y, x0 = centre(lab)[1] + 27, lab["x"] + 14
+    run.call("ui.click", {"x": x0, "y": y, "hold": True})
+    statuses, veils, engines = [], 0, set()
+    for i in range(1, 13):
+        run.call("ui.move", {"x": x0 + 150 * i / 12, "y": y})
+        time.sleep(0.1)
+        s = run.inspect()
+        statuses.append(s["status"])
+        w = s.get("workbench") or {}
+        veils += bool(w.get("veiled"))
+        engines.add(w.get("drawn_by"))
+    run.call("ui.release", {"x": x0 + 150, "y": y})
+    g1 = run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"] != g0 and not (s.get("workbench") or {}).get("waiting"), "the plateau's drawing")["status"]
+    redraws = len({t for t in statuses if BENCH_READY.match(t)})
+    check(redraws >= 3, f"the drawing followed the dial only {redraws} times mid-drag: {statuses}")
+    check(veils == 0, f"the veil showed {veils} times during a Rust drag")
+    check(engines == {"rust"}, f"engines during the drag: {engines}")
+    run.shot("bench-rust-plateau")
+    bench_select_row(run, "Regimes", "timing")
+    run.settled(lambda s: "Tempo" not in dimmed(s) and (s.get("workbench") or {}).get("drawn_by") == "rust" and not (s.get("workbench") or {}).get("waiting"),
+                "the tempo acting on timing, drawn in Rust", 30)
+    # Keep as layer: one step, made in Rust, pinned to the library as Python pins it.
+    rev = run.engine.rev()
+    bench_click(run, "Keep as layer")
+    wait("the kept Hand Drift layer", lambda: [l for l in bench_layers(run, "gesture_studies") if l["id"] not in had], timeout=30)
+    one_step(run, rev, "the Rust keep")
+    kept = [l for l in bench_layers(run, "gesture_studies") if l["id"] not in had][-1]
+    mw = made_with(run, kept["id"])
+    p = kept["source"]["params"]
+    check(mw.get("engine") == "rust" and mw.get("module") == "gesture_studies", f"the kept layer's made_with: {mw}")
+    check(p.get("library") and isinstance(p.get("pins"), list) and p["values"].get("regimes") == "timing", f"the kept params: { {k: p.get(k) for k in ('library', 'pins', 'values')} }")
+    # A route of hands: one picker per slot (Danced chain), a slot changed redraws in Rust.
+    bench_select_row(run, "Study", "Danced chain")
+    d0 = bench_ready(run, "Danced chain", timeout=60)
+    state = run.settled(lambda s: bench_texts(s, "Route 1") and bench_texts(s, "Route 2"), "the route's pickers")
+    slots = sorted(t["text"] for t in state["texts"] if re.match(r"^Route \d$", t["text"]) and t["x"] > state["window"]["w"] - 330)
+    check(workbench(run).get("drawn_by") == "rust", f"Danced chain not in Rust: {workbench(run)}")
+    bench_select_row(run, "Route 1", "Hokusai")
+    d1 = run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"] != d0 and not (s.get("workbench") or {}).get("waiting"), "the new route's drawing", 60)["status"]
+    check(d1.endswith("· Rust"), f"the new route was not drawn in Rust: {d1!r}")
+    run.shot("bench-rust-route")
+    # A study Rust does not draw goes to Python, and says so.
+    bench_select_row(run, "Study", "Leaf miner gallery")
+    bench_ready(run, "Leaf miner", timeout=60)
+    bench_select_row(run, "Study", "Drawing and its measure")
+    m0 = run.settled(lambda s: BENCH_READY.match(s["status"]) and (s.get("workbench") or {}).get("study") == "drawing_and_measure" and not (s.get("workbench") or {}).get("waiting"),
+                     "Drawing and its measure", 90)["status"]
+    check(m0.endswith("· Python") and workbench(run).get("drawn_by") == "python", f"Drawing and its measure: {m0!r}")
+    # The chorus: its voices listed in their inks, drawn in Rust; Keep as group makes one layer per voice (Python's session).
+    bench_select_row(run, "Study", "Chorus, several pens")
+    c0 = run.settled(lambda s: BENCH_READY.match(s["status"]) and (s.get("workbench") or {}).get("study") == "chorus" and not (s.get("workbench") or {}).get("waiting"),
+                     "the chorus", 60)["status"]
+    wb = workbench(run)
+    check(c0.endswith("· Rust") and len(wb.get("voices") or []) >= 2, f"the chorus: {c0!r} voices {wb.get('voices')}")
+    run.settled(lambda s: bench_texts(s, "Voices and their pens") and bench_texts(s, "Keep as group"), "the voices listed, Keep as group")
+    run.shot("bench-rust-chorus")
+    groups = len(run.engine.project().get("groups", []))
+    rev = run.engine.rev()
+    bench_click(run, "Keep as group")
+    wait("the chorus kept as a group", lambda: len(run.engine.project().get("groups", [])) == groups + 1, timeout=90)
+    one_step(run, rev, "the chorus keep")
+    gid = run.engine.project()["groups"][-1]["id"]
+    voices = [l["name"] for l in run.engine.project()["layers"] if l.get("group_id") == gid]
+    check(len(voices) == len(wb["voices"]), f"the kept voices {voices} against the bench's {wb['voices']}")
+    bench_click(run, "Close")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    # Hand Drift's own instrument: a hand_drift layer (added by an agent, in Rust), Cmd+B on it.
+    rev = run.engine.rev()
+    run.call("doc.apply", {"op": "add_generator_layer", "module": "hand_drift", "params": {"seed": 31, "lines": 2}})
+    wait("the hand_drift layer", lambda: bench_layers(run, "hand_drift"))
+    one_step(run, rev, "the hand_drift add")
+    hd = bench_layers(run, "hand_drift")[-1]
+    check(made_with(run, hd["id"]).get("engine") == "rust", f"the hand_drift layer's made_with: {made_with(run, hd['id'])}")
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"module": "hand_drift"}})
+    h0 = generic_ready(run, "Hand Drift's instrument")
+    state = run.settled(lambda s: bench_texts(s, "Matisse → Shikasta → Lichtenberg") and bench_texts(s, "Hand 4") and bench_texts(s, "Regimes"),
+                        "the route named, the hands and regimes")
+    check(not bench_texts(state, "Tempo"), "the tempo shows with regimes off")
+    bench_select_row(run, "Hand 2", "Hokusai")
+    h1 = generic_ready(run, "the new route", other=h0)
+    check(h1.endswith("· Rust"), f"Hand Drift's route drawn by {h1!r}")
+    run.settled(lambda s: bench_texts(s, "Matisse → Hokusai → Lichtenberg"), "the route renamed")
+    bench_select_row(run, "Regimes", "Timing")
+    run.settled(lambda s: bench_texts(s, "Tempo") and bench_texts(s, "Wrist holds the nib"), "the timing rows")
+    run.shot("bench-rust-hand-drift-instrument")
+    generic_ready(run, "the timing regime", other=h1)
+    rev = run.engine.rev()
+    bench_click(run, "Keep as layer")
+    wait("the kept hand_drift layer", lambda: len(bench_layers(run, "hand_drift")) == 2, timeout=30)
+    one_step(run, rev, "the instrument's keep")
+    k = bench_layers(run, "hand_drift")[-1]
+    check(k["source"]["params"].get("hand_2") == "hokusai" and k["source"]["params"].get("regimes") == "timing" and made_with(run, k["id"]).get("engine") == "rust",
+          f"the kept hand_drift layer: {k['source']['params']} {made_with(run, k['id'])}")
+    bench_click(run, "Close")
+    run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
+    # Leave the document as it was found: everything this step made, undone (keep, add, chorus group, keep).
+    for _ in range(4):
+        run.call("app.command", {"id": "edit.undo"})
+        time.sleep(0.3)
+    wait("this step's layers undone", lambda: not [l for l in run.engine.project()["layers"] if l["id"] not in had], timeout=20)
+    return (f"Hand Drift in Rust ({g0}); plateau drag redrew {redraws} times, no veil; tempo dimmed until timing; kept in Rust "
+            f"(made_with {mw.get('engine')}, library {p.get('library')}); Danced chain slots {slots} -> Hokusai in Rust ({d1}); "
+            f"Drawing and its measure through Python ({m0}); chorus {c0} kept as {len(voices)} voice layers; Hand Drift instrument {h0} -> {h1}, kept in Rust; all undone")
 
 
 # -- benches for every generator (document mode): the generic bench, a time axis, Synthesis --------------------------
@@ -3951,7 +4108,8 @@ DOCUMENT_STEPS = {
                                      ("14h library and gallery: stars, presets, apply, save, preview, insert", step_library),
                                      ("14i animation: animate, scrub, keys, play, a group, save, un-animate", step_animation),
                                      ("14j tools: fill, occlusion, versions, pen modes, brushes, Finder", step_tools),
-                                     ("14k benches for every generator: generic, a time axis, Magnetic field, Synthesis", step_benches_every_generator)],
+                                     ("14k benches for every generator: generic, a time axis, Magnetic field, Synthesis", step_benches_every_generator),
+                                     ("14s gesture studies in Rust: live dials, when, routes, voices, Hand Drift instrument", step_gesture_rust)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
                                 ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets)],

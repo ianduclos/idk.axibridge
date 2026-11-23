@@ -34,15 +34,37 @@ pub struct Drawing {
     pub layers: usize,
     /// The engine that drew it: "rust" or "python".
     pub engine: &'static str,
+    /// Each document layer's name and ink when the source draws several (a voices study's voices).
+    pub voices: Vec<(String, Color32)>,
+}
+
+/// The document's layers as (name, ink), when it has several.
+fn voices(doc: &axibridge_engine::PathDocument) -> Vec<(String, Color32)> {
+    if doc.layers.len() < 2 {
+        return Vec::new();
+    }
+    doc.layers.iter().map(|l| (l.name.clone(), Color32::from_hex(&l.color).unwrap_or(INK))).collect()
 }
 
 /// Which engine draws `module` today.
 pub fn engine_of(module: &str) -> &'static str {
-    if source_ported(module) { "rust" } else { "python" }
+    // Hand Drift: the Rust engine draws every setting the generator takes (`gesture_route`).
+    if source_ported(module) || module == "hand_drift" { "rust" } else { "python" }
 }
 
 /// The preview of `module` at `params` (the full params: defaults with the bench's values over them).
 pub fn generate(module: &str, params: &Value) -> Result<Drawing, String> {
+    // Gesture Studies and Hand Drift: the Rust engine when it draws this request, else the door (`gesture_route`).
+    if axibridge_document::gesture_route::handles(module)
+        && let axibridge_document::gesture_route::Route::Drawn(doc, _) = axibridge_document::gesture_route::draw(module, params)
+    {
+        let paths: Vec<&axibridge_engine::Path> = doc.layers.iter().flat_map(|l| l.paths.iter()).collect();
+        let inks = layer_inks(&doc);
+        let place = placement(module, params, doc.width, doc.height);
+        let mut d = finish(&paths, inks, place, None, None, doc.layers.len(), "rust");
+        d.voices = voices(&doc);
+        return Ok(d);
+    }
     if source_ported(module) {
         let doc = axibridge_engine::registry::run_source(module, params)?;
         let paths: Vec<&axibridge_engine::Path> = doc.layers.iter().flat_map(|l| l.paths.iter()).collect();
@@ -63,7 +85,9 @@ pub fn generate(module: &str, params: &Value) -> Result<Drawing, String> {
     let inks = if runs.len() == paths.len() { Some(runs) } else { layer_inks(&g.doc) };
     let place = placement(module, params, g.doc.width, g.doc.height);
     let process = g.extra.as_ref().and_then(|e| e.get("process")).cloned();
-    Ok(finish(&paths, inks, place, g.extra, process, g.doc.layers.len(), "python"))
+    let mut d = finish(&paths, inks, place, g.extra, process, g.doc.layers.len(), "python");
+    d.voices = voices(&g.doc);
+    Ok(d)
 }
 
 /// Each path's colour from its document layer, when the document has several layers of different colours.
@@ -102,7 +126,7 @@ fn finish(paths: &[&axibridge_engine::Path], inks: Option<Vec<Color32>>, (s, dx,
     let keep: Vec<bool> = paths.iter().map(|p| p.points.len() > 1).collect();
     let inks = inks.map(|c| Arc::new(c.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(c, _)| c).collect::<Vec<_>>()));
     let strokes = paths.iter().filter(|p| p.points.len() > 1).map(|p| p.points.iter().map(|&(x, y)| [dx + s * x, dy + s * y]).collect()).collect();
-    Drawing { strokes: Arc::new(strokes), inks, extra, process, layers, engine }
+    Drawing { strokes: Arc::new(strokes), inks, extra, process, layers, engine, voices: Vec::new() }
 }
 
 #[cfg(test)]
