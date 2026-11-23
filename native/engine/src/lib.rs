@@ -15,6 +15,7 @@
 //! * [`io`]        the binary request format of the parity CLI
 //! * [`image`]     PIL-exact decoding, resampling, blur and the asset store
 //! * [`marching`]  marching squares (`axibridge/marching.py`)
+//! * [`fm`]        fast marching (topo / contours), NOT bit-identical, behind `AXENGINE_RSFM=1`
 //! * [`geom::poly`] GEOS 3.13.1 (static), called exactly as shapely 2.1.2 calls it
 //! * [`compose`]   the compositor (`compose.resolve_project`), uncached
 //! * [`svg`]       the project folder's SVG reader (`svg_io.doc_from_svg` on snapshot SVGs)
@@ -33,6 +34,7 @@ pub mod context;
 pub mod curvefit;
 pub mod face;
 pub mod fasthash;
+pub mod fm;
 pub mod geom;
 pub mod gesture;
 pub mod image;
