@@ -4,6 +4,7 @@
 
 use crate::registry::{erase_effect, erase_source, DynEffect, DynSource};
 
+pub mod arcpoly;
 pub mod brush;
 pub mod coherent_jitter;
 pub mod continue_strokes;
@@ -24,6 +25,7 @@ pub mod linedraw;
 pub mod misremembered;
 pub mod multipass;
 pub mod offset_fill;
+pub mod offset_fill_v2;
 pub mod parasite_line;
 pub mod pen;
 pub mod ribbon;
@@ -54,6 +56,7 @@ pub fn effects() -> Vec<DynEffect> {
         erase_effect::<hatch_fill::HatchFill>(),
         erase_effect::<ribbon::Ribbon>(),
         erase_effect::<contract_expand::ContractExpand>(),
+        erase_effect::<offset_fill_v2::OffsetFillV2>(),
     ]
 }
 

@@ -105,6 +105,29 @@ def nested_shapes() -> list[tuple[list, bool]]:
             (circle(120, 170, 20), True), (circle(135, 175, 18), True)]
 
 
+def spiral_shapes() -> list[tuple[list, bool]]:
+    """Filled shapes a spiral fill walks: a 120 mm square, a C (long and
+    thin), a 96-gon circle (the arc engine's case), an annulus (a hole) and a
+    dumbbell that splits in two as it erodes."""
+    def circle(cx, cy, r, n=96):
+        pts = [(cx + r * math.cos(2 * math.pi * i / n), cy + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
+        return pts + [pts[0]]
+    sq = [(10.0, 10.0), (130.0, 10.0), (130.0, 130.0), (10.0, 130.0), (10.0, 10.0)]
+    c_shape = []
+    for i in range(41):
+        a = math.radians(40 + 280 * i / 40)
+        c_shape.append((200 + 45 * math.cos(a), 60 + 45 * math.sin(a)))
+    for i in range(41):
+        a = math.radians(320 - 280 * i / 40)
+        c_shape.append((200 + 30 * math.cos(a), 60 + 30 * math.sin(a)))
+    c_shape.append(c_shape[0])
+    bell = [(150.0, 150.0), (190.0, 150.0), (190.0, 165.0), (200.0, 165.0), (200.0, 150.0), (240.0, 150.0),
+            (240.0, 200.0), (200.0, 200.0), (200.0, 185.0), (190.0, 185.0), (190.0, 200.0), (150.0, 200.0),
+            (150.0, 150.0)]
+    return [(sq, True), (c_shape, True), (circle(70, 175, 30), True), (circle(270, 160, 25, 64), True),
+            (circle(270, 160, 9, 64), True), (bell, True)]
+
+
 def effect_inputs(eid: str, real: bool = True) -> list[dict]:
     """[{label, paths, ctx, stored}] for an effect: synthetic + edge + captured real."""
     small = synthetic(3_000, seed=1) + edge_paths()
@@ -118,8 +141,10 @@ def effect_inputs(eid: str, real: bool = True) -> list[dict]:
         loop = [(100.0 + 25 * math.cos(a / 10), 140.0 + 25 * math.sin(a / 10)) for a in range(0, 70)]
         out.append({"label": "sharp turns / reversal / loop", "ctx": CTX_SYN,
                     "paths": [(zig, False), (hair, False), (loop, False), ([(5.0, 5.0), (5.4, 5.1)], False)]})
-    if eid in ("hatch_fill", "contract_expand"):
+    if eid in ("hatch_fill", "contract_expand", "offset_fill_v2"):
         out.append({"label": "nested / concave / invalid rings", "paths": nested_shapes(), "ctx": CTX_SYN})
+    if eid == "offset_fill_v2":
+        out.append({"label": "spiral shapes", "paths": spiral_shapes(), "ctx": CTX_SYN})
     if real:
         import capture
         for c in capture.load(eid):
@@ -221,7 +246,27 @@ def params_grid(Params, mid: str) -> list[tuple[str, dict]]:
             elif k == "literal":
                 s[name] = rng.choice(typing.get_args(f.annotation))
         grid.append((f"random {i}", s))
+    grid += EXTRA_GRID.get(mid, [])
     return grid
+
+
+#: per-module settings added to the generic grid (combinations it does not reach)
+EXTRA_GRID: dict[str, list[tuple[str, dict]]] = {
+    "offset_fill_v2": [
+        ("arc, spacing 4", {"engine": "arc", "spacing": 4.0}),
+        ("arc, round joins, rings", {"engine": "arc", "join_style": "round", "spiral": False}),
+        ("arc, bevel, round centre .6", {"engine": "arc", "join_style": "bevel", "round_center": 0.6}),
+        ("arc, fine tol, blend 0", {"engine": "arc", "tolerance": 0.01, "blend": 0.0, "spacing": 3.0}),
+        ("arc, coarse tol, no tail", {"engine": "arc", "tolerance": 0.5, "medial_tail": False}),
+        ("arc, 1 mm, 60 rings", {"engine": "arc", "spacing": 1.0, "max_rings": 60}),
+        ("round joins, round centre 1", {"join_style": "round", "round_center": 1.0}),
+        ("1 mm spiral, blend 1", {"spacing": 1.0, "max_rings": 80, "blend": 1.0}),
+        ("0.5 mm spiral, fine tol (budget)", {"spacing": 0.5, "max_rings": 200, "tolerance": 0.01}),
+        ("spiral, no simplify, blend .9", {"simplify": 0.0, "blend": 0.9, "spacing": 3.0}),
+        ("rings, round centre .5, bevel", {"spiral": False, "round_center": 0.5, "join_style": "bevel"}),
+        ("coarse eps", {"pos_eq_eps": 0.01, "simplify": 0.3}),
+    ],
+}
 
 
 #: params Python must REJECT (and so must the port): a value beyond a bound,
