@@ -230,7 +230,7 @@ Built as `native/DOCUMENT.md` stage 1 describes. To keep in view:
 - A stale resolve is not cancelled mid-flight; it finishes and is discarded.
 - Opening a project the Rust engine cannot resolve from the Open menu restarts the window in
   engine mode. (An old folder's stored undo history is imported since stage 2.)
-- Tweens in a project with groups do not resolve in Rust yet.
+- Tweens in a project with groups resolve in Rust since 2026-11-23 (branch `native/animation`, `app/RESULTS-animation.md`).
 - Agent operations run on the UI thread. The MCP's `native` target expects the app started with
   `--control-port` (default 2943, token in `~/.axibridge/native-control-token`); the bundle does
   not pass that flag yet.

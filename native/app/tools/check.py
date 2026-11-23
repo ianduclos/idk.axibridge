@@ -3173,6 +3173,195 @@ def step_pens(run):
             "library, kept by the document; saved, reopened without it, drawn and named")
 
 
+# -- animation (timeline.rs, animate.rs): Animate, the bar, scrub, keys, play, a group, save and reopen ---------------
+
+
+def timeline_at(run, t, what, timeout=30.0):
+    """Waits until the document's newest drawing is of the current revision at master `t` (None = rest)."""
+    def drawn():
+        tl = run.call("doc.timeline")
+        same = (tl["drawn_t"] is None) if t is None else (tl["drawn_t"] is not None and abs(tl["drawn_t"] - t) < 1e-9)
+        return tl if same and tl["drawing"] and tl["drawing"]["rev"] == tl["rev"] else None
+    return wait(what, drawn, timeout)
+
+
+def centroid_of(run, layer_id):
+    paths = run.engine.paths_of(layer_id) or []
+    pts = [p for path in paths for p in path["points"]]
+    check(pts, f"layer {layer_id} draws nothing")
+    return (sum(p[0] for p in pts) / len(pts), sum(p[1] for p in pts) / len(pts))
+
+
+def bar_texts(state):
+    """Texts the timeline bar painted: under the canvas, above the status bar."""
+    rest = [t for t in state["texts"] if t["text"] == "Rest"]
+    check(rest, "the timeline bar is not on screen (no Rest)")
+    top = rest[0]["y"] - 8
+    return [t for t in state["texts"] if t["y"] >= top and t["y"] < top + 70]
+
+
+def bar_text(state, words):
+    found = [t for t in bar_texts(state) if t["text"] == words]
+    check(found, f"no `{words}` in the timeline bar: {[t['text'] for t in bar_texts(state)][:40]}")
+    return found[0]
+
+
+def bar_track(state):
+    """The track's ends in points: from the right of its `0` label to the left of its `1` label."""
+    zero, one = bar_text(state, "0"), bar_text(state, "1")
+    left = zero["x"] + zero["w"] + 4
+    right = one["x"] - 4
+    return left, right, centre(zero)[1]
+
+
+def bar_icon(state, k):
+    """The k-th transport icon (0 start, 1 back, 2 play, 3 forward, 4 end): evenly between Rest and the track's `0`."""
+    rest, zero = bar_text(state, "Rest"), bar_text(state, "0")
+    span = zero["x"] - (rest["x"] + rest["w"] + 8)
+    return rest["x"] + rest["w"] + 8 + span * (k + 0.5) / 5 - 2, centre(rest)[1]
+
+
+def step_animation(run):
+    """Animate a layer from the Layer menu (one undo step, the bar appears), its keyframe moved, the drawing at several
+    master t (B at t=1, half way at the middle), a scrub that snaps to frames and never edits the document, frame
+    steps, Play and Pause, a third key from the bar (a chain, isometric), easing, undo; the animation in a group
+    (resolves in Rust), saved and reopened (the bar at rest, the family kept), Un-animate."""
+    polygon = run.ids[POLYGON]
+    select_layer(run, POLYGON)
+    before = run.engine.state()
+    rev = before["rev"]
+    run.call("app.command", {"id": "axibridge.animate"})
+    state = run.settled(lambda s: any(t["text"] == "Rest" for t in s["texts"]) and find(s, "Layers", POLYGON + " ▸ A"), "the animation and its bar")
+    check(run.engine.rev() - rev == 1, f"Animate took {run.engine.rev() - rev} steps, not one")
+    layers = run.engine.project()["layers"]
+    master = next(l for l in layers if l["source"]["type"] == "tween" and l["name"] == POLYGON)
+    keys = [l["id"] for l in layers if l.get("animation_owner_id") == master["id"]]
+    check(polygon in keys and len(keys) == 2 and master["source"]["params"]["follow_master"], f"not a family of A and B: {keys}")
+    key_b = next(k for k in keys if k != polygon)
+    check(state["selected"] == [master["id"]], f"the master is not selected: {state['selected']}")
+    bar_text(state, "at rest")
+    bar_text(state, "8 frames")
+    run.shot("anim-bar")
+    # Key B moved 60 mm right: the master draws A at t=0, B at t=1, half way at t=0.5.
+    b = run.engine.layer(key_b)["transform"]
+    run.engine.request("PATCH", f"/api/layers/{key_b}", {"transform": {**b, "e": b["e"] + 60.0}})
+    at = {}
+    for t in (0.0, 1.0, 0.5):
+        run.call("doc.timeline", {"t": t})
+        timeline_at(run, t, f"the drawing at t={t}")
+        at[t] = centroid_of(run, master["id"])
+    check(abs(at[1.0][0] - at[0.0][0] - 60.0) < 0.05 and abs(at[0.5][0] - at[0.0][0] - 30.0) < 0.05,
+          f"the master does not travel A to B: {at}")
+    # Clicking key B's button selects it and jumps to it (t=1).
+    state = run.inspect()
+    run.click(*centre(bar_text(state, "B")))
+    run.settled(lambda s: s["selected"] == [key_b], "key B selected from the bar")
+    timeline_at(run, 1.0, "the jump to key B")
+    # A scrub snaps to the 8-frame grid and never edits the document.
+    rev, dirty = run.engine.rev(), run.engine.state()["dirty"]
+    state = run.inspect()
+    left, right, y = bar_track(state)
+    run.drag(left + 2, y, left + (right - left) * 0.44, y)
+    tl = timeline_at(run, 3 / 7, "the scrub snapped to frame 4 of 8")
+    state = run.settled(lambda s: any(t["text"].endswith("frame 4/8") for t in bar_texts(s)), "the readout at frame 4/8")
+    check(abs(centroid_of(run, master["id"])[0] - at[0.0][0] - 60.0 * 3 / 7) < 0.05, "the scrubbed drawing is not at 3/7")
+    check(run.engine.rev() == rev and run.engine.state()["dirty"] == dirty, "the scrub edited the document")
+    run.shot("anim-scrubbed")
+    # A frame forward, a frame back.
+    run.click(*bar_icon(state, 3))
+    timeline_at(run, 4 / 7, "a frame forward")
+    run.click(*bar_icon(state, 1))
+    timeline_at(run, 3 / 7, "a frame back")
+    # Play steps through the frames (each drawn before the next), Pause stops it.
+    seen = set()
+    run.click(*bar_icon(state, 2))
+    deadline = time.monotonic() + 15
+    while len(seen) < 4 and time.monotonic() < deadline:
+        t = run.call("doc.timeline")["master_t"]
+        if t is not None:
+            seen.add(round(t, 6))
+        time.sleep(0.03)
+    run.click(*bar_icon(run.inspect(), 2))
+    check(len(seen) >= 4, f"Play showed {len(seen)} positions")
+    time.sleep(0.5)
+    stopped = run.call("doc.timeline")["master_t"]
+    time.sleep(0.6)
+    check(run.call("doc.timeline")["master_t"] == stopped, "Pause did not stop the timeline")
+    check(run.engine.rev() == rev, "Play edited the document")
+    # A third key from the bar: a copy of B, selected; moved down 40 mm, the chain is A at 0, B at 0.5, C at 1.
+    state = run.inspect()
+    run.click(*centre(bar_text(state, "Add key")))
+    state = run.settled(lambda s: any(t["text"] == "C" for t in bar_texts(s)), "key C in the bar")
+    check(run.engine.rev() == rev + 1, "Add key was not one step")
+    master = run.engine.layer(master["id"])
+    chain = master["source"]["params"]["keys"]
+    check(len(chain) == 3 and chain[:2] == [polygon, key_b], f"not a chain A, B, C: {chain}")
+    key_c = chain[2]
+    c = run.engine.layer(key_c)["transform"]
+    run.engine.request("PATCH", f"/api/layers/{key_c}", {"transform": {**c, "f": c["f"] + 40.0}})
+    for t, dx, dy in ((0.5, 60.0, 0.0), (1.0, 60.0, 40.0), (0.25, 30.0, 0.0)):
+        run.call("doc.timeline", {"t": t})
+        timeline_at(run, t, f"the chain at t={t}")
+        cx, cy = centroid_of(run, master["id"])
+        check(abs(cx - at[0.0][0] - dx) < 0.05 and abs(cy - at[0.0][1] - dy) < 0.05, f"the chain at t={t}: {cx - at[0.0][0]:.2f}, {cy - at[0.0][1]:.2f}")
+    tl = run.call("doc.timeline")
+    check([round(k["t"], 6) for k in tl["keys"] if k["tween"] == master["id"]] == [0.0, 0.5, 1.0], f"key positions: {tl['keys']}")
+    run.shot("anim-chain")
+    # Easing from the bar, one step; undone.
+    state = run.inspect()
+    rev = run.engine.rev()
+    run.click(*centre(bar_text(state, "Ease")))
+    wait("the easing stored", lambda: run.engine.layer(master["id"])["source"]["params"]["time_curve"] == "cosine")
+    check(run.engine.rev() == rev + 1, "Ease was not one step")
+    run.call("app.command", {"id": "edit.undo"})
+    wait("the easing undone", lambda: run.engine.layer(master["id"])["source"]["params"]["time_curve"] == "linear")
+    # The animation in a placed group resolves in Rust (tween_frames), moved with its group.
+    select_layer_id = master["id"]
+    run.engine.request("POST", "/api/compose/groups", {"targets": [{"kind": "layer", "id": select_layer_id}], "name": "Check anim group"})
+    gid = next(g["id"] for g in run.engine.project()["groups"] if g["name"] == "Check anim group")
+    run.call("doc.timeline", {"t": 0.5})
+    timeline_at(run, 0.5, "the grouped animation drawn")
+    grouped = centroid_of(run, master["id"])
+    check(abs(grouped[0] - at[0.0][0] - 60.0) < 0.05, f"grouping moved the animation: {grouped}")
+    run.engine.request("PATCH", f"/api/compose/groups/{gid}", {"transform": {"a": 1, "b": 0, "c": 0, "d": 1, "e": 10.0, "f": 5.0}})
+    timeline_at(run, 0.5, "the moved group drawn")
+    moved = centroid_of(run, master["id"])
+    check(abs(moved[0] - grouped[0] - 10.0) < 0.05 and abs(moved[1] - grouped[1] - 5.0) < 0.05, f"the group's placement did not move the animation: {moved} vs {grouped}")
+    run.shot("anim-grouped")
+    # Un-animate from the bar (the lead is key C of the family): keyframe A comes back as the layer, in the group,
+    # one step; with nothing animating and a plain layer selected the bar goes. Undone.
+    rev = run.engine.rev()
+    run.click(*centre(bar_text(run.inspect(), "Un-animate")))
+    run.settled(lambda s: not any(l.get("animation_owner_id") for l in run.engine.project()["layers"]), "the animation gone")
+    a = run.engine.layer(polygon)
+    check(a["name"] == POLYGON and a["visible"] and a["group_id"] == gid and run.engine.rev() == rev + 1,
+          f"keyframe A did not come back as the layer in one step: {a['name']} {a['group_id']}")
+    run.settled(lambda s: not any(t["text"] == "Rest" for t in s["texts"]), "the bar gone with nothing animating")
+    run.shot("anim-unanimated")
+    run.call("app.command", {"id": "edit.undo"})
+    run.settled(lambda s: any(t["text"] == "Rest" for t in s["texts"]), "the animation back after undo")
+    check(sum(1 for l in run.engine.project()["layers"] if l.get("animation_owner_id") == master["id"]) == 3, "undo did not bring the family back")
+    # Saved at a frame, quit, reopened: the family is kept and the timeline is at rest.
+    run.call("doc.timeline", {"t": 0.5})
+    timeline_at(run, 0.5, "a frame before saving")
+    run.call("app.command", {"id": "axibridge.save"})
+    run.settled(lambda s: s["status"].startswith("saved") and not s["dirty"], "saved")
+    run.call("app.quit")
+    run.app.wait(20)
+    run.start(open_name="check-doc")
+    run.settled(lambda s: s["status"].startswith("opened") and find(s, "Layers", "Check anim group"), "the document reopened")
+    layers = run.engine.project()["layers"]
+    check(sum(1 for l in layers if l.get("animation_owner_id") == master["id"]) == 3, "the reopened family lost keys")
+    tl = timeline_at(run, None, "the reopened document at rest")
+    check(tl["master_t"] is None and tl["follows"], f"reopened timeline: {tl}")
+    state = run.settled(lambda s: any(t["text"] == "at rest" for t in s["texts"]), "the bar at rest after reopening")
+    run.shot("anim-reopened")
+    return (f"Animate one step (master + A, B); B moved 60 mm: master at t=0, 0.5, 1 = 0, 30, 60 mm; key B button jumped to "
+            f"t=1; scrub snapped to 3/7 (frame 4/8), no revision; frame steps; Play showed {len(seen)} positions, Pause held; "
+            "Add key (chain A B C at 0, 0.5, 1, drawn exactly); Ease one step, undone; grouped and moved with its group "
+            "(Rust resolve); Un-animate from the bar kept A in the group, one step, bar gone, undone; saved at t=0.5, reopened at rest with the family")
+
+
 DOCUMENT_STEPS = {
     "14 file basics and live sync": [("14 document: agent edit, unkept", step_document_file),
                                      ("14b agents through the MCP native target", step_agent),
@@ -3180,7 +3369,8 @@ DOCUMENT_STEPS = {
                                      ("14d document: save, reopen, undo, recovery", step_document_save_reopen),
                                      ("14e pen tools: pen, bend, undo, draw, save and reopen", step_pen_tools),
                                      ("14f bench: Territory live, Gesture Studies through the door", step_bench),
-                                     ("14g pens: editor, a pen on two layers, registration, save and reopen", step_pens)],
+                                     ("14g pens: editor, a pen on two layers, registration, save and reopen", step_pens),
+                                     ("14h animation: animate, scrub, keys, play, a group, save, un-animate", step_animation)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot)],
     "g open project": [("g document: open another, re-import", step_document_open)],

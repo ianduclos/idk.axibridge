@@ -22,6 +22,13 @@ pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
         ("POST", ["layers", id, "regenerate"]) => json!({ "op": "regenerate", "id": id, "params": get("params"), "coalesce": get("coalesce") }),
         ("POST", ["layers", id, "shape_op"]) => json!({ "op": "append_shape_op", "id": id, "shape": get("op") }),
         ("POST", ["layers", id, "duplicate"]) => json!({ "op": "duplicate_layer", "id": id }),
+        // Animation (animate.rs): the web app's routes.
+        ("POST", ["layers", id, "animate"]) => json!({ "op": "animate_layer", "id": id }),
+        ("POST", ["layers", id, "unanimate"]) => json!({ "op": "unanimate_layer", "id": id }),
+        ("POST", ["layers", id, "chain", "keyframe"]) => json!({ "op": "add_chain_keyframe", "id": id }),
+        ("DELETE", ["layers", id, "chain", "keyframe", key]) => json!({ "op": "remove_chain_keyframe", "id": id, "key": key }),
+        ("PUT", ["layers", id, "chain", "order"]) => json!({ "op": "reorder_chain_keyframes", "id": id, "ids": get("order") }),
+        ("PUT", ["layers", id, "tween"]) => json!({ "op": "set_tween_params", "id": id, "values": body }),
         ("POST", ["compose", "groups"]) => {
             json!({ "op": "group_targets", "targets": get("targets"), "name": body.get("name").cloned().unwrap_or(json!("Group")) })
         }

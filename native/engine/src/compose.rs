@@ -127,6 +127,8 @@ pub struct CanvasLayer {
     pub region: bool,
     pub region_continuous: bool,
     pub occlusion_margin_mm: f64,
+    /// A tween's `tween_input_transform` (its effect origin inside groups: [`Project::effect_origins`]).
+    pub tween_input_transform: Affine,
 }
 
 pub struct LayerGroup {
@@ -197,6 +199,10 @@ impl Project {
                 region: bool_or(l.get("region"), false),
                 region_continuous: l.get("region_boundary").and_then(Value::as_str) == Some("continuous"),
                 occlusion_margin_mm: l.get("occlusion_margin_mm").and_then(Value::as_f64).unwrap_or(0.0),
+                tween_input_transform: match l.get("tween_input_transform") {
+                    None | Some(Value::Null) => Affine::default(),
+                    v => Affine::from_json(v)?,
+                },
             });
         }
         let mut groups = Vec::new();
@@ -225,7 +231,7 @@ impl Project {
     }
 
     /// `groups.chain`: root first.
-    fn chain(&self, gid: Option<&str>) -> Result<Vec<&LayerGroup>, String> {
+    pub(crate) fn chain(&self, gid: Option<&str>) -> Result<Vec<&LayerGroup>, String> {
         let mut out: Vec<&LayerGroup> = Vec::new();
         let mut cur = gid.map(String::from);
         while let Some(id) = cur {
@@ -253,6 +259,24 @@ impl Project {
             let tf = if l.source_type == "tween" { l.transform } else { mul(&world, &l.transform) };
             let vis = l.visible && l.inherited_visible && ch.iter().all(|g| g.visible && g.inherited_visible);
             out.push((tf, vis));
+        }
+        Ok(out)
+    }
+
+    /// `placed_project`'s `_effect_translation`: a tween inside groups (or with an input transform) runs its
+    /// effects from `mul(world(group), mul(transform, tween_input_transform))`'s translation when that differs from
+    /// its own; layer id -> origin, only for those.
+    pub fn effect_origins(&self) -> Result<HashMap<String, (f64, f64)>, String> {
+        let mut out = HashMap::new();
+        for l in self.layers.iter().filter(|l| l.source_type == "tween") {
+            let mut world = Affine::default();
+            for g in self.chain(l.group_id.as_deref())? {
+                world = mul(&world, &g.transform);
+            }
+            let o = mul(&world, &mul(&l.transform, &l.tween_input_transform));
+            if (o.e, o.f) != (l.transform.e, l.transform.f) {
+                out.insert(l.id.clone(), (o.e, o.f));
+            }
         }
         Ok(out)
     }
@@ -1070,9 +1094,10 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
     let diameter = |l: &CanvasLayer| -> f64 {
         diameters.get(l.pen_id.as_deref().unwrap_or("")).copied().unwrap_or(DEFAULT_LINE_DIAMETER_MM)
     };
+    let origins = project.effect_origins()?;
     let ctx_for = |l: &CanvasLayer, tf: &Affine| EffectContext {
         layer_id: l.id.clone(),
-        translation: (tf.e, tf.f),
+        translation: origins.get(&l.id).copied().unwrap_or((tf.e, tf.f)),
         seed: layer_effect_seed(l),
         page: Some(page),
         line_diameter_mm: diameter(l),
@@ -1094,6 +1119,9 @@ fn resolve_inner(project: &Project, source: &HashMap<String, Vec<Path>>, diamete
                 h.f64(v);
             }
             effects_key(&mut h, &l.effects);
+            if let Some(&(x, y)) = origins.get(&l.id) {
+                h.str("origin").f64(x).f64(y);
+            }
             if l.effects.iter().any(|s| s.enabled) {
                 h.f64(diameter(l)).u64(layer_effect_seed(l) as u64).u64(asset_version).u64(ex as u64);
             }

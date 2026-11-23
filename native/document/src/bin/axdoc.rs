@@ -129,6 +129,11 @@ fn pin(doc: &mut Document) {
 }
 
 fn step_json(doc: &Document, step: usize, op: &str, error: Option<String>, resolver: Option<&mut Resolver>) -> Result<Value, String> {
+    step_json_at(doc, step, op, error, resolver, None)
+}
+
+/// [`step_json`] with the resolve at a master timeline position (a script step's `master_t`).
+fn step_json_at(doc: &Document, step: usize, op: &str, error: Option<String>, resolver: Option<&mut Resolver>, master_t: Option<f64>) -> Result<Value, String> {
     let st = doc.state();
     let mut geometry = Map::new();
     for l in &st.layers {
@@ -139,7 +144,7 @@ fn step_json(doc: &Document, step: usize, op: &str, error: Option<String>, resol
     }
     let resolved = match resolver {
         None => Value::Null,
-        Some(r) => match resolve(st, &doc.pens, &doc.unreadable, r, None)? {
+        Some(r) => match resolve(st, &doc.pens, &doc.unreadable, r, master_t)? {
             Ok(drawing) => {
                 let mut m = Map::new();
                 for (id, paths) in &drawing.layers {
@@ -177,7 +182,8 @@ fn replay(script: &str, folder: &str, pens: Vec<Value>, with_resolve: bool, pinn
         let name = op.get("op").and_then(Value::as_str).unwrap_or("?").to_string();
         let error = apply(&mut doc, op).err();
         let want = op.get("resolve").and_then(Value::as_bool).unwrap_or(true);
-        println!("{}", step_json(&doc, i + 1, &name, error, if want { resolver.as_mut() } else { None })?);
+        let master_t = op.get("master_t").and_then(Value::as_f64);
+        println!("{}", step_json_at(&doc, i + 1, &name, error, if want { resolver.as_mut() } else { None }, master_t)?);
     }
     Ok(())
 }

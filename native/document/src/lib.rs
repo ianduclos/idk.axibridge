@@ -41,6 +41,7 @@ pub mod pieces;
 pub mod plot;
 pub mod replay;
 pub mod resolve;
+pub mod timeline;
 pub mod versions;
 
 pub use ops::{Applied, Coalesce, Document};

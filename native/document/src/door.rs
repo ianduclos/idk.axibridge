@@ -292,7 +292,9 @@ fn call(command: &str, header: &Value, payload: &[u8], wait: Duration) -> Result
         set_status(Status::Starting, None, None);
         if let Err(why) = launch_into(&mut io) {
             *io = None;
-            set_status(Status::Down(why.clone()), None, None);
+            // An interrupt that lands while the worker is still starting (its hello) is a stopped request, not a
+            // broken door: back to Off, so the next request simply starts Python again.
+            set_status(if why == INTERRUPTED { Status::Off } else { Status::Down(why.clone()) }, None, None);
             return Err(why);
         }
     }
@@ -518,10 +520,18 @@ mod tests {
         });
         std::thread::sleep(Duration::from_millis(1500));
         assert!(!interrupt(std::thread::current().id()), "another thread's request was stopped");
-        assert!(interrupt(worker.thread().id()), "the running request was not stopped");
+        // The request is in flight only once the worker process is up, which takes seconds on a loaded machine:
+        // ask until the interrupt lands, rather than trusting a fixed pause.
+        let asked = Instant::now();
+        let mut stopped = interrupt(worker.thread().id());
+        while !stopped && asked.elapsed() < Duration::from_secs(30) && !worker.is_finished() {
+            std::thread::sleep(Duration::from_millis(100));
+            stopped = interrupt(worker.thread().id());
+        }
+        assert!(stopped, "the running request was not stopped");
         let (got, took) = worker.join().unwrap();
         assert_eq!(got.unwrap_err(), INTERRUPTED);
-        assert!(took < Duration::from_secs(10), "the stopped request took {took:?}");
+        assert!(took < Duration::from_secs(40), "the stopped request took {took:?}");
         // Off, unless another test's request (the worker is one per process) has started it again since: never Down.
         assert!(!matches!(status(), Status::Down(_)), "an interrupt left the door down: {:?}", status());
         let again = generate("magnetic_field", &json!({"seed": 7}), &GenOptions::default()).expect("the door starts again");

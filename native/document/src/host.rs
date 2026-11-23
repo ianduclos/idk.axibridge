@@ -54,6 +54,9 @@ pub enum Command {
     Replace { doc: Box<Document>, tag: u64 },
     /// Asks for a `Changed` of the current state (a reload).
     Reload { tag: u64 },
+    /// The master timeline's position (`timeline.rs`): `None` is at rest. Outside the document: no revision, no undo
+    /// step, never dirty; the resolver draws the current state at it.
+    SetMasterT { t: Option<f64> },
     /// The machine pen library changed (`pens.json` re-read): the document resolves and plots with these pens
     /// from now on (`Document::set_library`); a `Changed` ("pens") follows when anything changed.
     SetPens { pens: Vec<Value> },
@@ -175,6 +178,11 @@ pub struct Published {
     /// The newest exact drawing (a newer fast one may be in `drawing`), its revision and the
     /// state it was resolved from: what a save writes (H6).
     pub exact: Option<(u64, Drawing, State)>,
+    /// The master timeline as last set (`Command::SetMasterT`), and the position `drawing` and `exact` were resolved
+    /// at (`timeline::effective`: `None` at rest, and always for a state nothing in which follows the timeline).
+    pub master_t: Option<f64>,
+    pub drawn_t: Option<f64>,
+    pub exact_t: Option<f64>,
 }
 
 impl Published {
@@ -229,6 +237,18 @@ impl Remote {
         answer.recv_timeout(timeout).map_err(|_| "the document host did not answer".to_string())?
     }
 
+    /// The master timeline moved (`Command::SetMasterT`); does not wait. Never edits the document.
+    pub fn set_master_t(&self, t: Option<f64>) {
+        let _ = self.commands.send(Command::SetMasterT { t });
+    }
+
+    /// The master timeline as set, and the position the newest drawing was resolved at (a cheap read, for a bar
+    /// drawn every frame): `(set, drawn)`.
+    pub fn master_t(&self) -> (Option<f64>, Option<f64>) {
+        let p = self.shared.published.lock().unwrap_or_else(PoisonError::into_inner);
+        (p.master_t, p.drawn_t)
+    }
+
     /// The machine pen library changed: the document takes it (`Command::SetPens`); does not wait.
     pub fn set_pens(&self, pens: Vec<Value>) {
         let _ = self.commands.send(Command::SetPens { pens });
@@ -255,6 +275,8 @@ struct Shared {
     hold: Mutex<Hold>,
     /// The host's own inbox, for the resolver's `Landed`.
     to_host: Mutex<Sender<Command>>,
+    /// The master timeline's position (`Command::SetMasterT`).
+    master_t: Mutex<Option<f64>>,
 }
 
 /// D6 (a): the saved drawing of the package last opened, the revision whose exact resolve
@@ -286,6 +308,7 @@ impl Handle {
             published: Mutex::new(Published::default()),
             hold: Mutex::new(Hold::default()),
             to_host: Mutex::new(commands.clone()),
+            master_t: Mutex::new(None),
         });
         let wake = Arc::new(wake);
         // The resolver.
@@ -445,7 +468,8 @@ fn drawing_to_save(shared: &Shared, doc: &Document) -> (Option<(Drawing, bool, V
     let p = shared.published.lock().unwrap_or_else(PoisonError::into_inner);
     match &p.exact {
         Some((rev, d, drawn)) => {
-            let current = *rev == doc.rev() || same_drawing(drawn, doc.state());
+            // A frame away from rest is not the document's drawing: saved as stale, rewritten once at rest.
+            let current = (*rev == doc.rev() || same_drawing(drawn, doc.state())) && p.exact_t.is_none();
             (Some((d.clone(), current, p.held.clone())), current)
         }
         None => (None, false),
@@ -540,7 +564,11 @@ impl Host {
             p.drawn = None;
             p.exact = None;
             p.unsupported = None;
+            p.master_t = None;
+            p.drawn_t = None;
+            p.exact_t = None;
         }
+        *self.shared.master_t.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.shared.hold.lock().unwrap_or_else(PoisonError::into_inner) = Hold::default();
         let rev = self.doc.rev();
         let stored = self.doc.last_resolved.clone();
@@ -772,6 +800,16 @@ fn host_loop(doc: Document, inbox: Receiver<Command>, report: Sender<Event>, sha
                 None
             }
             Command::Reload { tag } => Some(host.changed("reloaded", None, Value::Null, tag, false, None)),
+            Command::SetMasterT { t } => {
+                let t = t.filter(|t| t.is_finite()).map(|t| t.clamp(0.0, 1.0));
+                let before = crate::timeline::effective(host.doc.state(), *shared.master_t.lock().unwrap_or_else(PoisonError::into_inner));
+                *shared.master_t.lock().unwrap_or_else(PoisonError::into_inner) = t;
+                shared.published.lock().unwrap_or_else(PoisonError::into_inner).master_t = t;
+                if crate::timeline::effective(host.doc.state(), t) != before {
+                    post(&shared, host.doc.rev(), host.doc.state().clone(), false);
+                }
+                None
+            }
             Command::SetPens { pens } => {
                 if host.doc.set_library(pens) {
                     *shared.context.lock().unwrap_or_else(PoisonError::into_inner) = (host.doc.pens.clone(), host.doc.unreadable.clone());
@@ -973,9 +1011,11 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
         resolver.opts.exactness = if exact { Exactness::Exact } else { Exactness::Fast };
         let (pens, unreadable) = shared.context.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let start = Instant::now();
-        let result = resolve(&state, &pens, &unreadable, &mut resolver, None);
-        // A newer state was posted meanwhile: this drawing is stale, nobody sees it.
-        if shared.wanted.load(Ordering::SeqCst) != rev {
+        let at = |shared: &Shared| crate::timeline::effective(&state, *shared.master_t.lock().unwrap_or_else(PoisonError::into_inner));
+        let t = at(&shared);
+        let result = resolve(&state, &pens, &unreadable, &mut resolver, t);
+        // A newer state was posted meanwhile, or the timeline moved: this drawing is stale, nobody sees it.
+        if shared.wanted.load(Ordering::SeqCst) != rev || at(&shared) != t {
             continue;
         }
         let mut events = Vec::new();
@@ -989,7 +1029,7 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
                 }
                 let mut hold = shared.hold.lock().unwrap_or_else(PoisonError::into_inner);
                 let mut silent = false;
-                if !preview && exact && hold.checking == Some(rev) {
+                if !preview && exact && t.is_none() && hold.checking == Some(rev) {
                     // The opened package's saved drawing against today's exact one (D6 (a)).
                     hold.checking = None;
                     let differ: BTreeSet<String> = drawing
@@ -1016,8 +1056,10 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
                     let mut p = shared.published.lock().unwrap_or_else(PoisonError::into_inner);
                     p.drawing = Some((rev, exact, drawing.clone()));
                     p.drawn = Some(state.clone());
+                    p.drawn_t = t;
                     if exact {
                         p.exact = Some((rev, drawing.clone(), state.clone()));
+                        p.exact_t = t;
                     }
                     p.unsupported = None;
                     p.held = held;
