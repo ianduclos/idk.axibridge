@@ -118,10 +118,17 @@ pub fn run_source(id: &str, params: &Value) -> Result<PathDocument, String> {
     (m.prepare)(params)?()
 }
 
+/// A time-axis source's step report beside its drawing (the door's
+/// `extra.process`: `turn`, `telemetry`, `trace`); `None` when the engine has
+/// none for `id`.
+pub fn process_report(id: &str, params: &Value) -> Option<Result<Value, String>> {
+    crate::modules::process_report(id, params)
+}
+
 /// Sources that declare `time_axis` (registry `effective_time_axis`); every
 /// other source with a `frame` field falls back to it. Of the ported sources
-/// only `grammar` declares one.
-const DECLARED_TIME_AXES: &[(&str, &str)] = &[("grammar", "iterations")];
+/// `grammar` and `homeostat` (a `ProcessModule`) declare one.
+const DECLARED_TIME_AXES: &[(&str, &str)] = &[("grammar", "iterations"), ("homeostat", "steps")];
 
 /// `registry.effective_time_axis(src)` for a ported source.
 pub fn effective_time_axis(source_id: &str) -> Option<&'static str> {
