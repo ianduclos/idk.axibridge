@@ -362,20 +362,24 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             .first_place(egui::pos2(76.0, 64.0))
             .buttons([FooterButton::new("Close", DialogRole::Cancel)])
             .show(ui, |ui, _| {
-                Text::new(format!("{}: in blue on the canvas, centred on the paper guide, where Add as layer puts it", p.name)).show(ui);
+                ui.set_max_width(340.0);
+                ui.label(egui::RichText::new(p.name.clone()).strong());
+                Text::new("In blue on the canvas, centred on the paper guide, where Add as layer puts it.").shade(Shade::Muted).show(ui);
+                ui.add_space(4.0);
                 let mut opacity = p.opacity;
                 let _ = craft::ui::form::SliderField::new("Overlay opacity", Bind::bound(&mut opacity), 0.1..=1.0).id_salt("gallery-opacity").show(ui);
                 p.opacity = opacity;
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    let hidden = p.hidden;
-                    if ToggleButton::new("Hide overlay", Bind::given(hidden)).id_salt("gallery-hide").show(ui).value().is_some() {
-                        p.hidden = !hidden;
+                    if crate::look::main_button("Add as layer").id_salt("gallery-insert").show(ui).clicked() {
+                        acts.push(Act::Insert(p.id.clone()));
                     }
                     if Button::new("Back to gallery").id_salt("gallery-back").show(ui).clicked() {
                         acts.push(Act::Back);
                     }
-                    if Button::new("Add as layer").id_salt("gallery-insert").show(ui).clicked() {
-                        acts.push(Act::Insert(p.id.clone()));
+                    let hidden = p.hidden;
+                    if ToggleButton::new("Hide overlay", Bind::given(hidden)).id_salt("gallery-hide").show(ui).value().is_some() {
+                        p.hidden = !hidden;
                     }
                 });
             });
@@ -396,8 +400,13 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     }
 }
 
+/// Width of the grid's column and of the details' column.
+const GRID_W: f32 = 400.0;
+const DETAILS_W: f32 = 300.0;
+
 fn browse(ui: &mut Ui, g: &mut GalleryUi, acts: &mut Vec<Act>) {
     let _ = TextField::search("Search names, notes, tags and origins", Bind::bound(&mut g.query)).id_salt("gallery-search").show(ui);
+    // The four filters on one line, under the search.
     ui.horizontal(|ui| {
         let mut tags = vec![Entry::new(String::new(), "All tags".to_owned())];
         tags.extend(g.index.tag_counts().into_iter().map(|(t, n)| Entry::new(t.clone(), format!("{t} ({n})"))));
@@ -409,8 +418,6 @@ fn browse(ui: &mut Ui, g: &mut GalleryUi, acts: &mut Vec<Act>) {
         if let Some(m) = Select::new("Generator", Bind::given(g.generator.clone()), &gens).id_salt("gallery-gen").show(ui).value() {
             g.generator = m.clone();
         }
-    });
-    ui.horizontal(|ui| {
         let types = [Entry::new(String::new(), "All types"), Entry::new("line".to_owned(), "Line-based"), Entry::new("shape".to_owned(), "Shape-based"), Entry::new("mixed".to_owned(), "Mixed")];
         if let Some(t) = Select::new("Type", Bind::given(g.geometry.clone()), &types).id_salt("gallery-type").show(ui).value() {
             g.geometry = t.clone();
@@ -420,6 +427,7 @@ fn browse(ui: &mut Ui, g: &mut GalleryUi, acts: &mut Vec<Act>) {
             g.size = *s as f32;
         }
     });
+    ui.add_space(6.0);
     let query = g.query.trim().to_lowercase();
     let items: Vec<store::Entry> = g
         .index
@@ -434,7 +442,7 @@ fn browse(ui: &mut Ui, g: &mut GalleryUi, acts: &mut Vec<Act>) {
     let selected = g.selected.clone().filter(|id| items.iter().any(|e| e.id() == id));
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            ui.set_width(380.0);
+            ui.set_width(GRID_W);
             egui::ScrollArea::vertical().id_salt("gallery-grid").max_height(420.0).auto_shrink([false, false]).show(ui, |ui| {
                 if items.is_empty() {
                     let empty = if g.index.items().is_empty() { "The gallery is empty. Layer > Save to Gallery… keeps a layer here." } else { "No assets match these filters." };
@@ -455,15 +463,18 @@ fn browse(ui: &mut Ui, g: &mut GalleryUi, acts: &mut Vec<Act>) {
         });
         ui.separator();
         ui.vertical(|ui| {
-            ui.set_width(300.0);
+            ui.set_width(DETAILS_W);
             let Some(e) = selected.as_deref().and_then(|id| items.iter().find(|e| e.id() == id)) else {
-                Text::new("Select an asset to see it, edit its details or add it as a layer.").shade(Shade::Muted).show(ui);
+                ui.add_space(150.0);
+                ui.vertical_centered(|ui| {
+                    Text::new("Select a piece to see it, edit its details or add it as a layer.").shade(Shade::Faint).show(ui);
+                });
                 return;
             };
             details(ui, g, e, acts);
         });
     });
-    let mut foot = format!("{} of {} asset{} · {}", items.len(), g.index.items().len(), if g.index.items().len() == 1 { "" } else { "s" }, g.dir.display());
+    let mut foot = format!("{} of {} piece{}", items.len(), g.index.items().len(), if g.index.items().len() == 1 { "" } else { "s" });
     for w in &g.index.warnings {
         foot.push_str(&format!(" · {w}"));
     }
@@ -474,7 +485,7 @@ fn browse(ui: &mut Ui, g: &mut GalleryUi, acts: &mut Vec<Act>) {
 }
 
 fn details(ui: &mut Ui, g: &mut GalleryUi, e: &store::Entry, acts: &mut Vec<Act>) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(290.0, 170.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(DETAILS_W - 10.0, 170.0), Sense::hover());
     Picture::of_lines(&e.picture).paint(ui, rect, Color32::from_rgb(0x10, 0x0f, 0x0f));
     let m = &e.meta;
     let num = |k: &str| m[k].as_f64().unwrap_or(0.0);
@@ -496,15 +507,19 @@ fn details(ui: &mut Ui, g: &mut GalleryUi, e: &store::Entry, acts: &mut Vec<Act>
     tag_editor(ui, &g.index, &id, &mut edit.2);
     let _ = TextField::new("Note", Bind::bound(&mut edit.3)).id_salt(("gallery-note", id.as_str())).show(ui);
     let changed = edit.1 != e.name() || edit.2 != e.tags() || edit.3 != m["note"].as_str().unwrap_or("");
+    // The main action first, then looking, then the details' own Save, then Delete.
+    ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        if Button::new("Save details").id_salt("gallery-save-details").enabled(changed).show(ui).clicked() {
-            acts.push(Act::SaveDetails(id.clone(), edit.1.clone(), edit.2.clone(), edit.3.clone()));
-        }
-        if Button::new("Add as layer").id_salt("gallery-add").tooltip("An independent copy at its own size, centred on the paper guide: one undo step").show(ui).clicked() {
+        if crate::look::main_button("Add as layer").id_salt("gallery-add").tooltip("An independent copy at its own size, centred on the paper guide: one undo step").show(ui).clicked() {
             acts.push(Act::Insert(id.clone()));
         }
         if Button::new("Preview on canvas").id_salt("gallery-preview").tooltip("Shows it over the drawing, in blue, where Add as layer would put it").show(ui).clicked() {
             acts.push(Act::Preview(id.clone()));
+        }
+    });
+    ui.horizontal_wrapped(|ui| {
+        if Button::new("Save details").id_salt("gallery-save-details").enabled(changed).show(ui).clicked() {
+            acts.push(Act::SaveDetails(id.clone(), edit.1.clone(), edit.2.clone(), edit.3.clone()));
         }
         let delete = if g.confirm_delete { "Delete: click again" } else { "Delete" };
         if Button::new(delete).id_salt("gallery-delete").show(ui).clicked() {

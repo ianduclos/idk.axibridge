@@ -333,6 +333,12 @@ pub struct LibraryUi {
     pub last: String,
     /// The list scrolls to the selected module at the next pass (the dialog opened on the selected layer's).
     scroll: bool,
+    /// Opened as New Layer (the catalogue, Z3): the search field takes the focus, so typing and Enter add a layer.
+    pub as_new_layer: bool,
+    /// The rows shown last pass (id, label), for `ui.inspect`.
+    shown: Vec<(String, String)>,
+    /// The search field had the focus at the end of the last pass (Enter there adds the lead row).
+    search_focused: bool,
 }
 
 fn stamp_of(path: &Path) -> Option<(SystemTime, u64)> {
@@ -359,6 +365,9 @@ impl LibraryUi {
             confirm: None,
             last: String::new(),
             scroll: false,
+            as_new_layer: false,
+            shown: Vec::new(),
+            search_focused: false,
         };
         ui.reread();
         ui
@@ -420,6 +429,8 @@ impl LibraryUi {
             "problem": self.problem,
             "last": self.last,
             "pictures": { "ready": self.pictures.ready(), "pending": self.pictures.pending() },
+            "as_new_layer": self.as_new_layer, "filter": format!("{:?}", st.filter), "category": st.category,
+            "rows": self.shown.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
         })
     }
 }
@@ -492,6 +503,33 @@ struct Row {
     presets: Vec<(String, String)>,
 }
 
+/// The catalogue's first entries (New Layer > Pen, Freehand, Shape): an empty layer of a drawn kind, its tool taken.
+/// Id, label, what it is.
+pub const DRAW_ROWS: [(&str, &str, &str); 3] = [
+    ("draw:pen", "Pen", "An empty pen layer: the Pen is taken, so the next click on the paper places an anchor."),
+    ("draw:freehand", "Freehand", "An empty drawing layer: Draw is taken, so the next stroke on the paper draws into it."),
+    ("draw:shape", "Shape", "An empty shape layer: the Shape tool is taken, so the next drag on the paper makes a rectangle."),
+];
+
+/// A small picture of a drawn kind, for its row and its detail: a curve, a scribble, a rectangle.
+fn draw_glyph(ui: &Ui, rect: Rect, id: &str) {
+    let ink = Stroke::new(1.5, Color32::from_rgb(0x10, 0x0f, 0x0f));
+    ui.painter().rect_filled(rect, 3.0, Color32::from_rgb(0xe6, 0xe4, 0xd9));
+    let at = |x: f32, y: f32| Pos2::new(rect.left() + x * rect.width(), rect.top() + y * rect.height());
+    let points: Vec<Pos2> = match id {
+        "draw:pen" => (0..=24).map(|i| {
+            let t = i as f32 / 24.0;
+            at(0.15 + 0.7 * t, 0.7 - 0.45 * (std::f32::consts::PI * t).sin())
+        }).collect(),
+        "draw:freehand" => (0..=40).map(|i| {
+            let t = i as f32 / 40.0;
+            at(0.15 + 0.7 * t, 0.5 + 0.18 * (t * 19.0).sin() * (1.0 - 0.5 * t))
+        }).collect(),
+        _ => vec![at(0.25, 0.25), at(0.75, 0.25), at(0.75, 0.75), at(0.25, 0.75), at(0.25, 0.25)],
+    };
+    ui.painter().add(egui::Shape::line(points, ink));
+}
+
 fn category_label(c: &str) -> &str {
     match c {
         "procedural" => "Procedural",
@@ -513,7 +551,7 @@ fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 
 /// The rows a browser shows, filtered, searched and sorted as the web's `render()` does.
-fn rows(library: &Library, kind: Kind, st: &BrowserState) -> Vec<Row> {
+fn rows(library: &Library, kind: Kind, st: &BrowserState, catalogue: bool) -> Vec<Row> {
     let c = catalog();
     let all = if kind == SOURCE { &c.sources } else { &c.effects };
     let query = st.query.trim().to_lowercase();
@@ -535,7 +573,10 @@ fn rows(library: &Library, kind: Kind, st: &BrowserState) -> Vec<Row> {
         })
         .filter(|r| {
             let tags: Vec<&str> = r.pref["tags"].as_array().map(|t| t.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-            let passes = match st.filter {
+            // The catalogue (New Layer): a typed search looks through every generator; stars narrow only what is
+            // browsed, never what is asked for by name (as New Layer's quick list did).
+            let filter = if catalogue && !query.is_empty() { Filter::All } else { st.filter };
+            let passes = match filter {
                 Filter::All => true,
                 Filter::Starred => r.pref["starred"].as_bool().unwrap_or(false),
                 Filter::Tagged => !tags.is_empty(),
@@ -546,6 +587,13 @@ fn rows(library: &Library, kind: Kind, st: &BrowserState) -> Vec<Row> {
             passes && in_category && found
         })
         .collect();
+    // The catalogue: a match by name hides the matches found only in a description or a tag.
+    if catalogue && !query.is_empty() {
+        let named = |r: &Row| r.label.to_lowercase().contains(&query) || r.id.to_lowercase().contains(&query);
+        if out.iter().any(named) {
+            out.retain(named);
+        }
+    }
     let num = |r: &Row, k: &str| r.pref[k].as_i64().unwrap_or(-1);
     out.sort_by(|a, b| {
         let by_name = a.label.to_lowercase().cmp(&b.label.to_lowercase());
@@ -558,12 +606,22 @@ fn rows(library: &Library, kind: Kind, st: &BrowserState) -> Vec<Row> {
         };
         first.then(by_name)
     });
+    // The catalogue (Z3): New Layer's drawn kinds first, while nothing narrows the generators to a kind of module.
+    if kind == SOURCE && st.filter != Filter::Tagged && st.category.is_empty() {
+        let drawn = DRAW_ROWS.iter().filter(|(_, label, _)| query.is_empty() || label.to_lowercase().contains(&query));
+        let drawn: Vec<Row> = drawn
+            .map(|(id, label, what)| Row { id: (*id).to_owned(), label: (*label).to_owned(), description: (*what).to_owned(), categories: Vec::new(), available: true, pref: Value::Null, presets: Vec::new() })
+            .collect();
+        out.splice(0..0, drawn);
+    }
     out
 }
 
 /// What a click in the dialog asks for, done once the dialog is drawn.
 enum Act {
     Kind(Kind),
+    /// Open in Bench: the generator in its bench (its own, else the generic one).
+    Bench(String),
     Select(String),
     Star(String, bool),
     Rate(String, Option<u8>),
@@ -603,14 +661,26 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         scene.modlib.wanted = Some(EFFECT);
     }
     if let Some(kind) = scene.modlib.wanted.take() {
+        scene.modlib.as_new_layer = std::mem::take(&mut scene.modlib_new_layer);
         if scene.worker.remote().is_none() {
             scene.status = "the module library is for documents; in engine mode the web app's browsers edit it".into();
         } else {
             scene.modlib.open = true;
             scene.modlib.kind = kind;
+            // The catalogue starts afresh: no search, no category, the first row; stars narrow it while any
+            // generator is starred, as New Layer's quick list did (`quick.rs`).
+            if scene.modlib.as_new_layer {
+                let stars = crate::quick::starred(&scene.modlib.lib, "source");
+                let any = scene.modules.source_order.iter().any(|id| stars.contains(id));
+                let st = scene.modlib.state();
+                st.query.clear();
+                st.category.clear();
+                st.selected = None;
+                st.filter = if any { Filter::Starred } else { Filter::All };
+            }
             // The selected layer's generator is the module shown first, as the web's browser keeps the current one.
             let own = scene.selected.last().and_then(|at| scene.layers.get(*at)).and_then(|l| l.source.generator.clone());
-            if let Some(own) = own.filter(|_| kind == SOURCE) {
+            if let Some(own) = own.filter(|_| kind == SOURCE && !scene.modlib.as_new_layer) {
                 scene.modlib.states[0].selected = Some(own);
                 scene.modlib.scroll = true;
             }
@@ -624,7 +694,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     ctx.request_repaint_after(WATCH_EVERY);
     let kind = scene.modlib.kind;
     let st = scene.modlib.state().clone();
-    let list = rows(&scene.modlib.lib, kind, &st);
+    let list = rows(&scene.modlib.lib, kind, &st, scene.modlib.as_new_layer);
     let mut selected = st.selected.clone().filter(|id| list.iter().any(|r| r.id == *id)).or_else(|| list.first().map(|r| r.id.clone()));
     let keyed = crate::library_keys::step(ui, &list.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), &mut selected);
     let lead = selected.as_deref().and_then(|m| lead_of(scene, kind, m));
@@ -646,10 +716,18 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     };
     let modlib = &mut scene.modlib;
     let scroll = std::mem::take(&mut modlib.scroll) || keyed;
-    let _ = Dialog::new("Module Library")
+    // Enter in the search field (a single-line field gives the focus up on Enter, so the last pass's focus says where
+    // it was pressed), or with nothing focused.
+    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+    let nothing_focused = ctx.memory(|m| m.focused().is_none());
+    let mut submitted = enter && (modlib.search_focused || nothing_focused);
+    // New Layer opens it with the search field focused (Z3's fast keyboard route: type, arrows, Enter adds).
+    let focus = if modlib.as_new_layer { Initial::FirstField } else { Initial::Keep };
+    let title = if modlib.as_new_layer { "New Layer" } else { "Module Library" };
+    let _ = Dialog::new(title)
         .opened(Bind::bound(&mut open))
         .close_on_enter(false)
-        .initial_focus(Initial::Keep)
+        .initial_focus(focus)
         .buttons([FooterButton::new("Close", DialogRole::Cancel)])
         .show(ui, |ui, _| {
             ui.horizontal(|ui| {
@@ -660,7 +738,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 }
             });
             let search = if kind == SOURCE { "Search generators, tags and presets" } else { "Search effects, tags and presets" };
-            let _ = TextField::search(search, Bind::bound(&mut state.query)).id_salt(("lib-search", kind)).show(ui);
+            let typed = TextField::search(search, Bind::bound(&mut state.query)).id_salt(("lib-search", kind)).show(ui);
+            submitted |= typed.submitted;
+            // The field's own response is its frame; the focus is on the text inside it.
+            let frame = typed.response.rect;
+            modlib.search_focused = ui.ctx().memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id)).is_some_and(|r| frame.expand(1.0).contains_rect(r.rect));
             ui.horizontal(|ui| {
                 let filters = [Entry::new(Filter::All, "All"), Entry::new(Filter::Starred, "Starred"), Entry::new(Filter::Tagged, "Tagged")];
                 if let Some(f) = Select::new("Show", Bind::given(state.filter), &filters).id_salt("lib-filter").show(ui).value() {
@@ -696,8 +778,14 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                         }
                         for row in &list {
                             let on = selected.as_deref() == Some(row.id.as_str());
-                            if module_row(ui, &mut modlib.pictures, kind, row, on, scroll && on) {
+                            let (clicked, double) = module_row(ui, &mut modlib.pictures, kind, row, on, scroll && on);
+                            if clicked {
                                 acts.push(Act::Select(row.id.clone()));
+                            }
+                            // A double click uses it with its chosen settings, as Add as layer (Add to selected) does.
+                            if double {
+                                let preset = state.preset.get(&row.id).cloned().unwrap_or_default();
+                                acts.push(Act::Use(row.id.clone(), preset));
                             }
                         }
                     });
@@ -729,7 +817,18 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 Text::new(modlib.last.clone()).shade(Shade::Muted).show(ui);
             }
         });
+    // Enter in the search field adds the module the list leads with, with its chosen settings: a layer (or a drawn
+    // kind with its tool, or a bench) for a generator, a step on the selected layer for an effect.
+    if submitted
+        && prompt.is_none()
+        && acts.is_empty()
+        && let Some(id) = selected.clone()
+    {
+        let preset = state.preset.get(&id).cloned().unwrap_or_default();
+        acts.push(Act::Use(id, preset));
+    }
     state.selected = selected.clone();
+    scene.modlib.shown = list.iter().map(|r| (r.id.clone(), r.label.clone())).collect();
     *scene.modlib.state() = state;
     scene.modlib.open = open;
     scene.modlib.prompt = prompt;
@@ -741,15 +840,26 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     }
 }
 
-/// One browser row: the identifier picture, the name, and a line of stars, rating, use and presets. True when
-/// clicked.
-fn module_row(ui: &mut Ui, pictures: &mut Pictures, kind: Kind, row: &Row, on: bool, scroll: bool) -> bool {
+/// One browser row: the identifier picture, the name, and a line of stars, rating, use and presets. Whether it was
+/// clicked, and double clicked.
+fn module_row(ui: &mut Ui, pictures: &mut Pictures, kind: Kind, row: &Row, on: bool, scroll: bool) -> (bool, bool) {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(290.0, 46.0), Sense::click());
     if scroll {
         response.scroll_to_me(Some(egui::Align::Center));
     }
+    // A second click on the same row within half a second is a double click, however its presses fell into passes
+    // (two in one pass, a scripted pair, or egui's own double click).
+    let presses = ui.input(|i| i.events.iter().filter(|e| matches!(e, egui::Event::PointerButton { pressed: true, button: egui::PointerButton::Primary, pos, .. } if rect.contains(*pos))).count());
+    let mut double = response.double_clicked() || presses >= 2;
+    if response.clicked() && !double {
+        let key = egui::Id::new("library-last-row-click");
+        let now = ui.input(|i| i.time);
+        let last: Option<(String, f64)> = ui.ctx().data(|d| d.get_temp(key));
+        double = last.is_some_and(|(id, at)| id == row.id && now - at < 0.5);
+        ui.ctx().data_mut(|d| d.insert_temp(key, (row.id.clone(), if double { f64::NEG_INFINITY } else { now })));
+    }
     if !ui.is_rect_visible(rect) {
-        return response.clicked();
+        return (response.clicked(), double);
     }
     let visuals = ui.visuals();
     if on {
@@ -758,7 +868,9 @@ fn module_row(ui: &mut Ui, pictures: &mut Pictures, kind: Kind, row: &Row, on: b
         ui.painter().rect_filled(rect, 4.0, visuals.widgets.hovered.weak_bg_fill);
     }
     let pic_rect = Rect::from_min_size(rect.min + Vec2::new(4.0, 3.0), Vec2::new(64.0, 40.0));
-    match pictures.get(ui.ctx(), kind, &row.id) {
+    if row.id.starts_with("draw:") {
+        draw_glyph(ui, pic_rect, &row.id);
+    } else { match pictures.get(ui.ctx(), kind, &row.id) {
         Pic::Ready(p) => p.paint(ui, pic_rect, Color32::from_rgb(0x10, 0x0f, 0x0f)),
         Pic::Waiting(_) => {
             ui.painter().rect_filled(pic_rect, 3.0, Color32::from_rgb(0xe6, 0xe4, 0xd9));
@@ -767,7 +879,7 @@ fn module_row(ui: &mut Ui, pictures: &mut Pictures, kind: Kind, row: &Row, on: b
         Pic::None(_) => {
             ui.painter().rect_stroke(pic_rect, 3.0, Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color), egui::StrokeKind::Inside);
         }
-    }
+    } }
     let text = visuals.text_color();
     let x = pic_rect.right() + 8.0;
     let label = if row.available { row.label.clone() } else { format!("{} (unavailable)", row.label) };
@@ -788,7 +900,7 @@ fn module_row(ui: &mut Ui, pictures: &mut Pictures, kind: Kind, row: &Row, on: b
     if !meta.is_empty() {
         ui.painter().text(Pos2::new(x, rect.top() + 25.0), egui::Align2::LEFT_TOP, meta.join(" · "), egui::FontId::proportional(11.0), visuals.weak_text_color());
     }
-    response.clicked()
+    (response.clicked(), double)
 }
 
 /// The detail pane of the selected module.
@@ -805,6 +917,17 @@ fn detail(
     tag_counts: &[(String, usize)],
     acts: &mut Vec<Act>,
 ) {
+    if row.id.starts_with("draw:") {
+        ui.heading(row.label.clone());
+        let (pic_rect, _) = ui.allocate_exact_size(Vec2::new(340.0, 120.0), Sense::hover());
+        draw_glyph(ui, pic_rect, &row.id);
+        Text::new(row.description.clone()).shade(Shade::Muted).show(ui);
+        ui.add_space(6.0);
+        if crate::look::main_button("Add as layer").id_salt("lib-use").tooltip("A new empty layer, selected, with its tool: one undo step").show(ui).clicked() {
+            acts.push(Act::Use(row.id.clone(), String::new()));
+        }
+        return;
+    }
     let starred = row.pref["starred"].as_bool().unwrap_or(false);
     ui.horizontal(|ui| {
         ui.heading(row.label.clone());
@@ -848,8 +971,11 @@ fn detail(
             ("Add to selected", "A new step of this effect on the selected layer, with the chosen settings: one undo step")
         };
         let can_use = row.available && (kind == SOURCE || lead.is_some());
-        if Button::new(use_label).id_salt("lib-use").enabled(can_use).tooltip(use_tip).show(ui).clicked() {
+        if crate::look::main_button(use_label).id_salt("lib-use").enabled(can_use).tooltip(use_tip).show(ui).clicked() {
             acts.push(Act::Use(row.id.clone(), chosen.clone()));
+        }
+        if kind == SOURCE && Button::new("Open in Bench").id_salt("lib-bench").enabled(row.available).tooltip("Try it in its bench before keeping a layer (its own bench, else the generic one)").show(ui).clicked() {
+            acts.push(Act::Bench(row.id.clone()));
         }
         let apply_label = match (kind, confirm) {
             (SOURCE, Some("apply")) => "Replace the bake: click again",
@@ -1012,6 +1138,16 @@ fn perform(scene: &mut Scene, kind: Kind, act: Act) {
             if scene.modlib.write(Change::Preference { kind, module: m.clone(), starred: None, tags: Some(tags), rating: None }).is_ok() {
                 scene.modlib.state().tags = None;
                 said(scene, format!("tags of {m} saved"));
+            }
+        }
+        Act::Bench(m) => {
+            scene.modlib.open = false;
+            scene.open_module_bench(&m);
+        }
+        Act::Use(m, _) if kind == SOURCE && m.starts_with("draw:") => {
+            scene.modlib.open = false;
+            if let Some((_, label, _)) = DRAW_ROWS.iter().find(|(id, _, _)| *id == m) {
+                scene.new_drawn_layer(label);
             }
         }
         Act::Use(m, preset) if kind == SOURCE => {

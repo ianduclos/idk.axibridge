@@ -115,7 +115,7 @@ pub enum AppCmd {
     /// Saves the project under a new name, which renames it.
     #[command(label = "Save As…", default = "Cmd+Shift+S")]
     SaveAs,
-    /// Opens the module browser to add a generator layer.
+    /// Opens the catalogue (the Module Library's generators, the drawn kinds first) to add a layer.
     #[command(label = "New Layer…")]
     NewLayer,
     /// Duplicates the selected layers and groups (the web app's Cmd+D).
@@ -136,8 +136,8 @@ pub enum AppCmd {
     /// Document mode: opens a document or an old project folder anywhere, through the macOS panel.
     #[command(label = "Open Other Location…")]
     OpenOther,
-    /// Document mode: the Plot dialog (`plotting.rs`): the machine, the estimate, the passes and Start. Opening it
-    /// starts nothing on the machine.
+    /// Document mode: the Plot workspace (`plotting.rs`): the drawing with the pen, the machine and Connect, the
+    /// passes, Start and Stop. Opening it starts nothing on the machine, and no engine.
     #[command(label = "Plot…")]
     Plot,
     /// Document mode: the Pens dialog (`pens.rs`): the machine pen library, shared with the web app.
@@ -257,8 +257,8 @@ struct Scene {
     group_lead: bool,
     /// The groups open in the Layers panel.
     groups_open: HashSet<String>,
-    /// The New Layer module browser while it is open.
-    browser: Option<browser::Browser>,
+    /// New Layer asked for the catalogue (the Module Library opened as New Layer, `browser.rs`).
+    modlib_new_layer: bool,
     /// The name prompt of a rename or Save As while it is open.
     prompt: Option<prompt::NamePrompt>,
     /// The file dialog (unsaved changes, Open, the recovery offer) while it is open.
@@ -329,6 +329,13 @@ struct Scene {
     plot_shows: Option<plotting::Shown>,
     /// Sheets, the tray and the exports (`sheets.rs`, `output.rs`).
     sheets: sheets::Sheets,
+    /// A tab beside Layers to bring to the front on the next pass (File > Sheets…, File > Versions…, a Close).
+    tab_wanted: Option<Panel>,
+    /// The Sheets and Versions tabs are in front this pass.
+    sheets_front: bool,
+    versions_front: bool,
+    /// The Inspector's group was folded because the Sheets tab came to the front.
+    inspector_folded: bool,
     /// The Animation dialog's preview (`motion.rs`).
     motion: motion::Motion,
     /// The machine pen library (`CONFIG_DIR/pens.json`), its writes and the Pens dialog (`pens.rs`).
@@ -540,6 +547,10 @@ enum Panel {
     Canvas,
     Layers,
     Inspector,
+    /// Tabs beside Layers (uiplot, Z5 and Z2): Sheets shows the sheet on the canvas while it is in front, so Plot
+    /// plots what is shown; Versions lists the document's versions, and undo works while it is open.
+    Sheets,
+    Versions,
 }
 
 struct State {
@@ -949,7 +960,6 @@ impl ShellApp for App {
                     .body_label("AxiBridge")
                     .body(body)
                     .show(ui, state.as_mut());
-                browser::show(ui, &mut state.scene);
                 prompt::show(ui, &mut state.scene);
                 file::show(ui, &mut state.scene);
                 sheets::tick(ui, &mut state.scene);
@@ -1031,7 +1041,7 @@ impl ShellApp for App {
                     bench: self.bench.as_ref().map(Bench::report),
                     plot: scene.plot_dialog.as_ref().map(plotting::PlotDialog::report),
                     workbench: scene.bench_ws.as_ref().map(|b| b.report()),
-                    sheets: scene.sheets.report(),
+                    sheets: scene.sheets.report(scene.sheets_front),
                     pens: scene.library.report(),
                     library: json!({ "modules": scene.modlib.report(), "gallery": scene.gallery.report() }),
                 });
@@ -1160,17 +1170,35 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
 }
 
 fn body(ui: &mut Ui, _: &mut BodyCx<'_>, state: &mut State) {
+    // The Plot workspace takes over the body while it is open (`plotting.rs`, Z7 B): the drawing with the pen, the
+    // time left, the next pen, Stop. Editing controls are gone until it closes.
+    if state.scene.plot_dialog.is_some() {
+        plotting::workspace(ui, &mut state.scene);
+        return;
+    }
     // A bench takes over the body: the canvas, its tool rail and the side panels.
     if state.scene.bench_ws.is_some() {
         bench::show(ui, &mut state.scene);
         return;
     }
-    // So does the Sheets workspace.
-    if state.scene.sheets.ws.is_some() {
-        sheets::show(ui, &mut state.scene);
-        return;
-    }
     let State { workspace, scene } = state;
+    // A tab beside Layers asked for (File > Sheets…, File > Versions…) comes to the front; then which tabs are.
+    if let Some(panel) = scene.tab_wanted.take() {
+        let _ = workspace.apply(craft_behavior::dock::Action::activate(panel), false, |_| Permissions::ALL);
+    }
+    let front = |panel: Panel| workspace.layout.panel_state(&panel) == craft_behavior::dock::PanelState::Front;
+    scene.sheets_front = front(Panel::Sheets);
+    scene.versions_front = front(Panel::Versions);
+    // While a sheet is on the canvas the Inspector has nothing of it to edit: its group folds to its tab, so the
+    // Sheets tab has the column's height; it opens again when the tab goes behind (unless it was folded already).
+    if scene.sheets_front != scene.inspector_folded {
+        let minimized = scene.sheets_front;
+        let was = workspace.layout.panel_state(&Panel::Inspector) != craft_behavior::dock::PanelState::Front;
+        if minimized && !was || !minimized {
+            let _ = workspace.apply(craft_behavior::dock::Action::set_minimized(Panel::Inspector, minimized), false, |_| Permissions::ALL);
+        }
+        scene.inspector_folded = minimized;
+    }
     let _ = DockArea::new("Dock", Bind::bound(workspace), scene, DockConfig::default().native_windows(false)).show(ui);
 }
 
@@ -1180,6 +1208,8 @@ impl DockPanels<Panel> for Scene {
             Panel::Canvas => "Canvas",
             Panel::Layers => "Layers",
             Panel::Inspector => "Inspector",
+            Panel::Sheets => "Sheets",
+            Panel::Versions => "Versions",
         };
         let spec = PanelSpec::new(name).limits(SizeLimits::default());
         if *panel == Panel::Canvas { spec.canvas() } else { spec }
@@ -1193,6 +1223,8 @@ impl DockPanels<Panel> for Scene {
         match panel {
             Panel::Layers => layers::show(ui, self),
             Panel::Inspector => show_inspector(ui, self),
+            Panel::Sheets => sheets::column(ui, self),
+            Panel::Versions => versions::panel(ui, self),
             Panel::Canvas => {}
         }
     }
@@ -1201,6 +1233,11 @@ impl DockPanels<Panel> for Scene {
         let GroupAt::Show(rect) = at else { return None };
         if !panels.contains(&Panel::Canvas) {
             return None;
+        }
+        // While the Sheets tab is in front the canvas shows the sheet (Z5): what Plot plots is what is shown.
+        if self.sheets_front && self.sheets.ws.is_some() {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| sheets::stage(ui, self));
+            return Some(rect.height());
         }
         // The tool rail at the canvas's start, the canvas beside it.
         let width = craft::ui::rails::ToolRail::<pen::Tool>::dock_grid(ui.ctx(), 3).first;
@@ -1294,7 +1331,8 @@ fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
 }
 
 fn workspace() -> Workspace<Panel> {
-    let side = Column::new(vec![Group::new(vec![Panel::Layers], 0), Group::new(vec![Panel::Inspector], 0)]).with_width(300.0);
+    // Sheets and Versions are tabs beside Layers (uiplot, Z5 and Z2).
+    let side = Column::new(vec![Group::new(vec![Panel::Layers, Panel::Sheets, Panel::Versions], 0), Group::new(vec![Panel::Inspector], 0)]).with_width(300.0);
     let root = Node::split(Axis::X, SplitSize::Ratio(0.78), Node::tabs(vec![Panel::Canvas], 0), Node::dock(DockEdge::End, vec![side]));
     Workspace::new(Layout::new(Some(root), Vec::new()))
 }
@@ -1341,7 +1379,7 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             groups_selected: Vec::new(),
             group_lead: false,
             groups_open: HashSet::new(),
-            browser: None,
+            modlib_new_layer: false,
             prompt: None,
             file: None,
             dirty: project.dirty,
@@ -1387,6 +1425,10 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             plot_wanted: false,
             plot_shows: None,
             sheets: sheets::Sheets::default(),
+            tab_wanted: None,
+            sheets_front: false,
+            versions_front: false,
+            inspector_folded: false,
             motion: motion::Motion::default(),
             library: pens::Library::new(local::config_dir().join("pens.json")),
             pens_to_store: Vec::new(),

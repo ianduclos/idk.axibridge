@@ -193,6 +193,7 @@ pub struct Module {
     #[serde(default = "yes")]
     pub listed: bool,
     #[serde(default)]
+    #[allow(dead_code)]
     pub description: String,
 }
 

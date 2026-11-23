@@ -14,7 +14,7 @@ use craft::layers::ui::tree::{
 };
 use craft::theme::Srgba;
 use craft::ui::choice::Swatch;
-use craft::ui::contract::Entry;
+use craft::ui::contract::{Entry, Props as _, Show as _};
 use egui::{Color32, Ui};
 use std::collections::{HashMap, HashSet};
 
@@ -158,6 +158,10 @@ fn row_menu(target: &MenuTarget<String>, groups: &[Group], pens: &[crate::server
     }
 }
 
+/// The catalogue button's size at the footer's start.
+const CATALOGUE_W: f32 = 92.0;
+const CATALOGUE_H: f32 = 24.0;
+
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
     // A selection made on the canvas scrolls its row into view (opening its groups when it is a layer inside them).
     let reveal = scene.edit.reveal.take();
@@ -199,8 +203,24 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             Some((id, groups)) => panel.reveal(id, groups),
             None => panel,
         };
-        panel.show(ui).events
+        let out = panel.show(ui);
+        // The catalogue's button, at the start of the footer's row, where the framework's own buttons leave room
+        // (they sit at its end): New Layer… with its pictures, stars and presets (Z3).
+        let rect = out.response.rect;
+        let at = egui::Rect::from_min_size(egui::pos2(rect.left() + 6.0, rect.bottom() - CATALOGUE_H - 2.0), egui::vec2(CATALOGUE_W, CATALOGUE_H));
+        let mut slot = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let clicked = craft::ui::buttons::Button::new("Library…")
+            .variant(craft::theme::Variant::GHOST)
+            .id_salt("layers-catalogue")
+            .tooltip("New Layer from the catalogue: generators with pictures, stars and presets, and the drawn kinds")
+            .show(&mut slot)
+            .clicked();
+        (out.events, clicked)
     };
+    let (events, catalogue) = events;
+    if catalogue {
+        scene.open_browser();
+    }
     for event in events {
         apply(scene, event);
     }
@@ -293,7 +313,10 @@ fn apply(scene: &mut Scene, event: LayersEvent<String>) {
             }
         }
         LayersEvent::Footer(action) => match action {
-            LayersFooterAction::NewLayer { .. } => scene.open_browser(),
+            // The + makes an empty drawing layer at once; Alt+click (the framework's "ask") opens the catalogue, as
+            // the button beside the footer does (Z3).
+            LayersFooterAction::NewLayer { ask: true, .. } => scene.open_browser(),
+            LayersFooterAction::NewLayer { .. } => scene.new_empty_layer(),
             LayersFooterAction::NewGroup { .. } => {
                 let selection = scene.selection_ids();
                 scene.group_ids(&selection);

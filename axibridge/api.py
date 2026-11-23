@@ -236,6 +236,10 @@ def list_ports() -> list[dict[str, str]]:
 
 class SelectBackendBody(BaseModel):
     backend: str
+    #: the web app connects an AxiDraw found on USB as soon as the native
+    #: backend is picked; the native app's plot surface sends False, so
+    #: connecting stays a second, visible step there
+    connect: bool = True
 
 
 @router.post("/backend/select")
@@ -244,7 +248,7 @@ def select_backend(body: SelectBackendBody) -> dict[str, Any]:
         manager.select_backend(body.backend)
     except (KeyError, RuntimeError) as e:
         raise _fail(e)
-    if body.backend == "native" and not manager.active.connected:
+    if body.connect and body.backend == "native" and not manager.active.connected:
         manager.auto_connect()  # machine present? grab it right away
     return manager.status()
 
