@@ -225,19 +225,23 @@ pub struct Form {
     /// The first bounded number of the schema (a slider row; `frame` passed over), as `(key, decimals)`: the
     /// collapsed row's readout.
     readout: Option<(String, u32)>,
-    /// Sliders stacked (label and value on one line, the slider under them), as the bench lays every slider out.
+    /// Sliders stacked (label and value on one line, the slider under them). Off everywhere since the 2026-11-23 look
+    /// (`look.rs`: the slider sits on its label's line); kept for a surface that wants the old layout.
     pub stacked: bool,
+    /// Each slider row's decimals and each row's tooltip, by key: what a bench's locked row draws again (`bench_dial.rs`).
+    places: HashMap<String, u32>,
+    tips: HashMap<String, Label>,
 }
 
 /// The field that holds whether a group of a form is open.
-fn group_key(group: &str) -> String {
+pub(crate) fn group_key(group: &str) -> String {
     format!("{GROUP_PREFIX}{group}")
 }
 
 const GROUP_PREFIX: &str = "group-open:";
 
 /// A group's header: a caption-strength title row whose disclosure opens and closes the rows under it.
-fn group_header(group: &str) -> Param {
+pub(crate) fn group_header(group: &str) -> Param {
     let key = group_key(group);
     let title = Label::from(group.to_owned());
     Param::custom(key.clone(), title.clone(), move |ui, fields, _| {
@@ -281,6 +285,8 @@ impl Form {
             skipped: Vec::new(),
             readout: None,
             stacked: false,
+            places: HashMap::new(),
+            tips: HashMap::new(),
         };
         for (key, spec) in properties {
             if truthy(spec.get("hidden")) {
@@ -291,7 +297,10 @@ impl Form {
                 continue;
             };
             let param = match spec.get("description").and_then(Value::as_str) {
-                Some(text) => param.tooltip(Label::from(text.to_owned())),
+                Some(text) => {
+                    form.tips.insert(key.clone(), Label::from(text.to_owned()));
+                    param.tooltip(Label::from(text.to_owned()))
+                }
                 None => param,
             };
             match spec.get("group").and_then(Value::as_str) {
@@ -442,6 +451,7 @@ impl Form {
                             self.readout = Some((key.to_owned(), places));
                         }
                         set(&mut self.fields, if integer { FieldValue::Int(shown.round() as i64) } else { FieldValue::Number(shown.clamp(lo, hi)) });
+                        self.places.insert(key.to_owned(), places);
                         Some(Param::new(key, label, ParamKind::range(lo, hi, shown.clamp(lo, hi), SliderScale::Linear)).decimals(places))
                     }
                     _ if integer => {
@@ -466,6 +476,27 @@ impl Form {
             }
             _ => None,
         }
+    }
+
+    /// A lock on each row `lockable` names (a bench's dials, J9 B): `lockable(key)` is `Some(locked)` for a row that
+    /// takes a lock, with whether it starts locked. The locks are kept in the form's own values (`lock:{key}`).
+    pub fn lock_rows(&mut self, lockable: &dyn Fn(&str) -> Option<bool>) {
+        for row in &mut self.rows {
+            let Some(on) = lockable(&row.key) else { continue };
+            if !matches!(row.kind, ParamKind::Range { .. }) {
+                continue;
+            }
+            let lock = crate::bench::dial::lock_key(&row.key);
+            self.fields.set(lock.as_str(), FieldValue::Bool(on));
+            let places = self.places.get(&row.key).copied();
+            let tip = self.tips.get(&row.key).cloned();
+            *row = crate::bench::dial::locked(row.clone(), places, tip);
+        }
+    }
+
+    /// Every lock of the rows and whether it is on, by its field (`lock:{key}`).
+    pub fn locks(&self) -> Vec<(String, bool)> {
+        self.fields.iter().filter(|(k, _)| k.starts_with("lock:")).map(|(k, v)| (k.to_owned(), matches!(v, FieldValue::Bool(true)))).collect()
     }
 
     /// Shows the rows in one list: the plain rows, then each group under a header that opens and closes it; `open`

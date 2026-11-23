@@ -16,7 +16,6 @@
 
 use craft::ui::contract::{Bind, Show as _};
 use craft::ui::display::{Shade, Text};
-use craft::ui::form::SliderFieldLayout;
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, ParamRows};
 use craft::ui::runtime::env::Label;
 use craft::ui::value_drag::SliderScale;
@@ -220,7 +219,7 @@ impl HandDrift {
             Text::new(*title).shade(Shade::Muted).show(ui);
             changed |= ParamRows::new(Label::from(format!("Hand Drift {title}")), rows, Bind::bound(&mut *fields))
                 .seed(Bind::bound(&mut *dice))
-                .sliders(SliderFieldLayout::Stacked)
+                .sliders(crate::look::SLIDERS)
                 .show(ui)
                 .changed;
             let hints: &[&str] = match *title {

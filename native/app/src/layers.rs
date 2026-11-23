@@ -25,6 +25,13 @@ pub const DELETE: &str = "delete";
 pub const GROUP: &str = "group";
 pub const UNGROUP: &str = "ungroup";
 pub const NEW_LAYER: &str = "new-layer";
+/// Reopens the layer in its bench (J12 of the 2026-11-23 UI decisions).
+pub const OPEN_BENCH: &str = "open-bench";
+
+/// Whether `layer` was made by a generator with a bench: its double click and its row menu reopen it there.
+fn has_bench(layer: &ProjectLayer) -> bool {
+    layer.source.generator.as_deref().and_then(crate::bench::Kind::bench_for).is_some()
+}
 
 /// The project's layers and groups as the panel reads them. Ids are the server's layer and group ids.
 struct Tree<'a> {
@@ -129,12 +136,16 @@ fn srgba(color: Color32) -> Srgba {
 }
 
 /// The row menu where it was opened: on a group, on a layer, or on the empty space.
-fn row_menu(target: &MenuTarget<String>, groups: &[Group], pens: &[crate::server::Pen]) -> Vec<Entry<String>> {
+fn row_menu(target: &MenuTarget<String>, groups: &[Group], pens: &[crate::server::Pen], benched: &HashSet<String>) -> Vec<Entry<String>> {
     let entry = |id: &str, label: &str| Entry::new(id.to_owned(), label.to_owned());
     match &target.row {
         Some(LayerRowKey::Layer(id)) => {
             let group = groups.iter().any(|group| group.id == *id);
-            let mut rows = vec![entry(RENAME, "Rename…"), entry(DUPLICATE, "Duplicate"), entry(DELETE, "Delete"), Entry::separator(), entry(GROUP, "Group")];
+            let mut rows = Vec::new();
+            if benched.contains(id) {
+                rows.extend([entry(OPEN_BENCH, "Open in Bench"), Entry::separator()]);
+            }
+            rows.extend([entry(RENAME, "Rename…"), entry(DUPLICATE, "Duplicate"), entry(DELETE, "Delete"), Entry::separator(), entry(GROUP, "Group")]);
             if group {
                 rows.push(entry(UNGROUP, "Ungroup"));
             } else {
@@ -163,6 +174,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         };
         let (layers, pens, groups) = (&scene.layers, &scene.pens, &scene.groups);
         let library_pens = &scene.catalog.pens;
+        let benched: HashSet<String> = layers.iter().filter(|l| has_bench(l)).map(|l| l.id.clone()).collect();
         // Each layer row ends with its pen colour; a group's with its layers' pen when they share one, else a dash.
         let pen = |id: &String, _: &LayerInfo| {
             let colors: Vec<Color32> = layers
@@ -182,7 +194,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             .blend_rows(false)
             .filter_bar(false)
             .trailing(pen, |_, _| {})
-            .row_menu(move |target| row_menu(target, groups, library_pens));
+            .row_menu(move |target| row_menu(target, groups, library_pens, &benched));
         let panel = match reveal {
             Some((id, groups)) => panel.reveal(id, groups),
             None => panel,
@@ -209,6 +221,7 @@ pub fn run_menu(scene: &mut Scene, command: &str) {
         GROUP => scene.group_ids(&selection),
         UNGROUP => scene.ungroup_selection(),
         NEW_LAYER => scene.open_browser(),
+        OPEN_BENCH => scene.open_bench(None),
         _ => {
             let _ = crate::layer_pens::run(scene, command);
         }
@@ -261,8 +274,16 @@ fn apply(scene: &mut Scene, event: LayersEvent<String>) {
             }
         }
         LayersEvent::Rename { layer, text, .. } => scene.rename(&layer, &text),
-        // A double click on a layer's or a group's row renames it.
-        LayersEvent::Activate { row: LayerRowKey::Layer(id), on: ActivateOn::Row, .. } => scene.ask_rename(Some(&id)),
+        // A double click on a generator's layer reopens it in its bench (J12); on any other row it renames it (Rename…
+        // in the row menu renames a generator's layer).
+        LayersEvent::Activate { row: LayerRowKey::Layer(id), on: ActivateOn::Row, .. } => {
+            if scene.layer_at(&id).is_some_and(|at| has_bench(&scene.layers[at])) {
+                scene.select_ids(std::slice::from_ref(&id));
+                scene.open_bench(None);
+            } else {
+                scene.ask_rename(Some(&id));
+            }
+        }
         LayersEvent::Drop(edit) => {
             if matches!(edit, EditEvent::Set { .. } | EditEvent::Commit { .. })
                 && let Some(LayerDrop::Layers(mv)) = edit.landed()

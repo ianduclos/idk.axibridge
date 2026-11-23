@@ -354,10 +354,14 @@ pub fn show(ui: &mut Ui, state: &mut State, layer: Option<&mut ProjectLayer>, in
     let intents = RefCell::new(Intents::default());
     let shown: &ProjectLayer = layer;
     Inspector::new("Inspector").target(target.as_str()).header(Label::from(shown.name.clone())).kind(Label::from(kind)).show(ui, |ui, _| {
-        // A row opens and closes at once: an animated body clips its content while it grows.
+        // A row opens and closes at once: an animated body clips its content while it grows. Every row's label sits
+        // beside its control with no colon, and the control fills the rest of the row (`look.rs`).
         with_env(
             ui,
-            |scope| scope.motion = Some(MotionMode::Off),
+            |scope| {
+                scope.motion = Some(MotionMode::Off);
+                scope.values.set(craft::ui::contract::LabelScheme::Inspector);
+            },
             |ui| {
                 layer_rows(ui, state, &input.catalog.pens, &open, &intents);
                 source_row(ui, state, shown, input, &open, &intents);
@@ -532,9 +536,16 @@ fn source_row(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inpu
         if source.generator.as_deref() == Some("pen") {
             pen_path_rows(ui, layer, intents);
         }
-        if Button::new("Regenerate").id_salt("regenerate").show(ui).clicked() {
-            intents.borrow_mut().regenerate = true;
-        }
+        let bench = source.generator.as_deref().and_then(crate::bench::Kind::bench_for).is_some();
+        ui.horizontal(|ui| {
+            if Button::new("Regenerate").id_salt("regenerate").show(ui).clicked() {
+                intents.borrow_mut().regenerate = true;
+            }
+            // Reopens this layer in its bench, where Update changes it (Layer > Open in Bench, Cmd+B).
+            if bench {
+                let _ = Button::command(crate::AppCmd::OpenBench).id_salt("inspector-open-bench").show(ui);
+            }
+        });
     });
     note_toggle(intents, row, was, is_open);
 }

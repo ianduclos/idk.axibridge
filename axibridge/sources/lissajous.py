@@ -9,24 +9,28 @@ from __future__ import annotations
 
 import math
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..model import Layer, Path, PathDocument
 from ..registry import SourceModule, register_source
 
 
 class LissajousParams(BaseModel):
-    freq_x: float = Field(default=3, ge=1, le=32, title="X frequency")
-    freq_y: float = Field(default=4, ge=1, le=32, title="Y frequency")
-    phase_deg: float = Field(default=90, ge=0, le=360, title="Phase (degrees)")
+    # The bench's groups of dials, in order (native bench: J7 of docs/design/2026-11-23-native-ui-ideas.md);
+    # each field names its own with `bench_group`. The inspector does not read them.
+    model_config = ConfigDict(json_schema_extra={"bench_groups": [{"name": "Figure"}, {"name": "Trace"}, {"name": "Frame", "open": False}]})
+
+    freq_x: float = Field(default=3, ge=1, le=32, title="X frequency", json_schema_extra={"bench_group": "Figure"})
+    freq_y: float = Field(default=4, ge=1, le=32, title="Y frequency", json_schema_extra={"bench_group": "Figure"})
+    phase_deg: float = Field(default=90, ge=0, le=360, title="Phase (degrees)", json_schema_extra={"bench_group": "Figure"})
     damping: float = Field(
         default=0.0, ge=0.0, le=2.0, title="Damping",
-        description="Exponential decay — turns a Lissajous figure into a harmonograph trace",
+        description="Exponential decay — turns a Lissajous figure into a harmonograph trace", json_schema_extra={"bench_group": "Trace"},
     )
-    turns: float = Field(default=1, ge=0.1, le=60, title="Turns", description="How many 2π cycles to trace")
-    size: float = Field(default=120, ge=10, le=400, title="Size (mm)")
-    margin: float = Field(default=20, ge=0, le=100, title="Margin (mm)")
-    points_per_turn: int = Field(default=720, ge=32, le=4096, title="Resolution (points/turn)")
+    turns: float = Field(default=1, ge=0.1, le=60, title="Turns", description="How many 2π cycles to trace", json_schema_extra={"bench_group": "Trace"})
+    size: float = Field(default=120, ge=10, le=400, title="Size (mm)", json_schema_extra={"bench_group": "Frame"})
+    margin: float = Field(default=20, ge=0, le=100, title="Margin (mm)", json_schema_extra={"bench_group": "Frame"})
+    points_per_turn: int = Field(default=720, ge=32, le=4096, title="Resolution (points/turn)", json_schema_extra={"bench_group": "Trace"})
 
 
 @register_source

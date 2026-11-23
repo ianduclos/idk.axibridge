@@ -45,16 +45,23 @@ pub mod trace;
 pub mod gesture;
 #[path = "bench_hand_drift.rs"]
 pub mod hand_drift;
+#[path = "bench_dial.rs"]
+pub mod dial;
 
 use crate::Scene;
+use generic::Generic;
 use crate::server::Pick;
 use axibridge_engine::territory::{self, DIALS, Recipe};
-use craft::ui::buttons::Button;
+use craft::behavior::IconId;
+use craft::ui::buttons::{Button, IconButton, ToggleButton};
+use craft::ui::choice::Checkbox;
+use craft::ui::primitives::IconSpec;
+use craft::ui::sections::{HeaderStrength, TitleRow};
+use craft::ui::text::NumberField;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, ParamRows};
 use craft::ui::runtime::env::Label;
-use craft::ui::form::SliderFieldLayout;
 use craft::ui::sections::Section;
 use craft::ui::value_drag::SliderScale;
 use egui::{Color32, Pos2, Rect, Stroke, Ui, vec2};
@@ -211,8 +218,8 @@ fn DEFAULT_SIZE(place: &str) -> f64 {
 const CACHE: usize = 24;
 /// How long a stale Python request may run before a newer one stops it.
 const STALE_AFTER: Duration = Duration::from_millis(1000);
-const PAPER: Color32 = Color32::from_rgb(0xFF, 0xFC, 0xF0);
-const INK: Color32 = Color32::from_rgb(0x10, 0x0F, 0x0F);
+/// The ink of a stroke with none of its own: the document canvas's (`canvas.rs`).
+const INK: Color32 = Color32::from_rgb(0x26, 0x24, 0x1f);
 const BED: (f64, f64) = (300.0, 218.0);
 
 pub struct Bench {
@@ -274,9 +281,18 @@ pub struct Bench {
     dev_rows: Vec<(String, Vec<Param>)>,
     dev_fields: DialogFields,
     dev_memory: std::collections::HashMap<String, Value>,
-    /// The Measure and Locks sections, open or closed.
+    /// The Measure section, open or closed.
     measure_open: bool,
-    locks_open: bool,
+    /// The tries column beside the paper, open or folded (J10 B, J5).
+    tries_open: bool,
+    /// The document drawn faintly under the try (J11 B).
+    ghost: bool,
+    /// The dial groups open or folded, by group (Territory's Drawing and Density).
+    groups_open: std::collections::HashMap<String, bool>,
+    /// Where the shell's icon controls were drawn on the last pass (`ui.inspect`'s `workbench.controls`), and each
+    /// row's lock drawn on it (`workbench.locks`).
+    drawn: std::collections::BTreeMap<&'static str, Rect>,
+    lock_at: Vec<(String, Rect)>,
     dice: u64,
     pub note: String,
     /// The readout last written to the status bar: it is written again only when it changes, so a refusal the
@@ -401,7 +417,11 @@ impl Bench {
             dev_fields: DialogFields::new(),
             dev_memory: std::collections::HashMap::new(),
             measure_open: false,
-            locks_open: false,
+            tries_open: true,
+            ghost: false,
+            groups_open: std::collections::HashMap::new(),
+            drawn: std::collections::BTreeMap::new(),
+            lock_at: Vec::new(),
             dice: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64) | 1,
             note: String::new(),
             said: String::new(),
@@ -453,7 +473,7 @@ impl Bench {
             }
         }
         let keeps = if kind == Kind::Synthesis { "Keep makes a new group" } else { "Keep makes a new layer" };
-        b.note = if b.origin.is_some() { format!("Reopened from a kept layer · {keeps}") } else { keeps.into() };
+        b.note = keeps.into();
         b.rebuild();
         b.begin();
         b
@@ -496,24 +516,34 @@ impl Bench {
         let mut lock_fields = DialogFields::new();
         match self.kind {
             Kind::Territory => {
+                // The web bench's two groups (J7 B): Drawing, then Density with its fill style and the dials that only
+                // act once Density is up. Each dial has its lock on its line (J9 B); the seed is the seed row's.
                 let r = Recipe::from_json(&self.recipe);
-                self.rows.push(Param::new("seed", Label::from("Seed"), ParamKind::int(Some(1), Some(999_999), r.seed as i64)));
-                self.fields.set("seed", FieldValue::Int(r.seed as i64));
-                for d in DIALS.iter() {
-                    if r.v8 && matches!(d.key, "planes" | "mutate") {
-                        continue;
+                for (group, density) in [("Drawing", false), ("Density", true)] {
+                    let open = *self.groups_open.entry(group.to_owned()).or_insert(true);
+                    let gk = crate::form::group_key(group);
+                    self.fields.set(gk.as_str(), FieldValue::Bool(open));
+                    self.rows.push(crate::form::group_header(group));
+                    for d in DIALS.iter().filter(|d| (d.sub || d.key == "density") == density) {
+                        if r.v8 && matches!(d.key, "planes" | "mutate") {
+                            continue;
+                        }
+                        let v = r.get(d.key).clamp(d.lo, d.hi);
+                        let places = if d.key == "ink" { 0 } else { 2 };
+                        let row = Param::new(d.key, Label::from(d.label), ParamKind::range(d.lo, d.hi, v, SliderScale::Linear)).decimals(places);
+                        self.rows.push(dial::locked(row, Some(places), Some(Label::from(d.note))).visible_when(gk.clone(), true));
+                        self.fields.set(d.key, FieldValue::Number(v));
+                        if d.key == "density" {
+                            // The fill style on its own line, aligned with the dials (Ian's note on J7).
+                            let fills = vec![("grown".to_owned(), Label::from("Grown fields (Version 10)")), ("v8".to_owned(), Label::from("Version 8 planes"))];
+                            self.rows.push(Param::new("fill", Label::from("Fill"), ParamKind::choice(fills, None)).visible_when(gk.clone(), true));
+                            self.fields.set("fill", FieldValue::Text(if r.v8 { "v8" } else { "grown" }.into()));
+                        }
                     }
-                    let v = r.get(d.key).clamp(d.lo, d.hi);
-                    let places = if d.key == "ink" { 0 } else { 2 };
-                    self.rows.push(Param::new(d.key, Label::from(d.label), ParamKind::range(d.lo, d.hi, v, SliderScale::Linear)).decimals(places).tooltip(Label::from(d.note)));
-                    self.fields.set(d.key, FieldValue::Number(v));
                 }
-                let fills = vec![("grown".to_owned(), Label::from("Grown fields (Version 10)")), ("v8".to_owned(), Label::from("Version 8 planes"))];
-                self.rows.push(Param::new("fill", Label::from("Fill"), ParamKind::choice(fills, None)));
-                self.fields.set("fill", FieldValue::Text(if r.v8 { "v8" } else { "grown" }.into()));
-                for d in DIALS.iter() {
-                    let key = format!("lock:{}", d.key);
-                    self.locks.push(Param::new(key.clone(), Label::from(d.label), ParamKind::bool(false)));
+                for (key, label) in std::iter::once(("seed", "Seed")).chain(DIALS.iter().map(|d| (d.key, d.label))) {
+                    let key = dial::lock_key(key);
+                    self.locks.push(Param::new(key.clone(), Label::from(label), ParamKind::bool(false)));
                     lock_fields.set(key.as_str(), FieldValue::Bool(self.lock_fields.bool(&key).unwrap_or(false)));
                 }
             }
@@ -536,12 +566,19 @@ impl Bench {
             }
             Kind::Generic => {
                 if let Some(g) = self.generic.as_mut() {
-                    g.rebuild(&self.recipe, &self.catalog);
                     for (key, param, default) in g.lock_rows() {
                         lock_fields.set(key.as_str(), FieldValue::Bool(self.lock_fields.bool(&key).unwrap_or(default)));
                         self.locks.push(param);
                     }
+                    let held = lock_fields.clone();
+                    g.rebuild(&self.recipe, &self.catalog, &|k| held.bool(&dial::lock_key(k)));
                 }
+            }
+        }
+        // The locks the rows draw start as the bench holds them.
+        for p in &self.locks {
+            if let Some(on) = lock_fields.bool(&p.key) {
+                self.fields.set(p.key.as_str(), FieldValue::Bool(on));
             }
         }
         self.lock_fields = lock_fields;
@@ -1074,6 +1111,14 @@ impl Bench {
             "current": self.cur,
             "drawn": self.tries.iter().map(|t| t.drawn.is_some()).collect::<Vec<_>>(),
             "error": self.error,
+            // The shell (2026-11-23): where its icon controls and each row's lock were drawn on the last pass, the tries
+            // column, the document switch, and whether this bench updates the layer it was reopened from.
+            "controls": self.drawn.iter().map(|(k, r)| (k.to_string(), json!([r.min.x, r.min.y, r.width(), r.height()]))).collect::<Map<String, Value>>(),
+            "locks": self.lock_at.iter().map(|(k, r)| json!({"key": k, "on": self.lock_fields.bool(k).unwrap_or(false), "at": [r.min.x, r.min.y, r.width(), r.height()]})).collect::<Vec<_>>(),
+            "tries_open": self.tries_open,
+            "ghost": self.ghost,
+            "reopened": self.origin.is_some(),
+            "update": self.update_request().is_some() || self.syn.as_ref().is_some_and(|y| y.group.is_some()),
         })
     }
 
@@ -1141,33 +1186,78 @@ impl Bench {
         }
     }
 
+    /// The seed the controls show: the recipe's, or a study's default when its values leave it out.
+    fn seed_now(&self) -> Option<i64> {
+        match self.kind {
+            Kind::Territory => self.recipe.get("seed").and_then(Value::as_f64).map(|s| s as i64),
+            Kind::Gesture => self.recipe.get("values").and_then(|v| v.get("seed")).and_then(Value::as_i64).or_else(|| {
+                let id = self.recipe.get("study").and_then(|s| s.get("id"));
+                self.studies.iter().find(|s| s.get("id") == id).and_then(|s| s.pointer("/defaults/seed")).and_then(Value::as_i64)
+            }),
+            Kind::Generic => self.recipe.get("seed").and_then(Value::as_i64),
+            Kind::Synthesis => self.recipe.pointer("/score/seed").and_then(Value::as_i64),
+        }
+    }
+
     fn step_seed(&mut self, by: f64) {
+        let now = self.seed_now().unwrap_or(if self.kind == Kind::Territory { 22 } else { 0 });
+        self.set_seed(now + by as i64);
+    }
+
+    /// The seed row's value (stepped or typed): a jump, a new try.
+    fn set_seed(&mut self, to: i64) {
         if !self.has_seed() {
             return;
         }
         let mut r = self.read();
         match self.kind {
-            Kind::Territory => {
-                let s = r.get("seed").and_then(Value::as_f64).unwrap_or(22.0);
-                r["seed"] = json!((s + by).clamp(1.0, 999_999.0) as i64);
-            }
+            Kind::Territory => r["seed"] = json!(to.clamp(1, 999_999)),
             Kind::Gesture => {
-                let s = r.get("values").and_then(|v| v.get("seed")).and_then(Value::as_i64).unwrap_or(0);
                 if let Some(v) = r.get_mut("values").and_then(Value::as_object_mut) {
-                    v.insert("seed".into(), json!((s + by as i64).max(0)));
+                    v.insert("seed".into(), json!(to.max(0)));
                 }
             }
             Kind::Generic => {
                 if let Some(g) = self.generic.as_ref() {
-                    r = g.step_seed(&r, by as i64);
+                    let now = Generic::seed_of(&r).unwrap_or(0);
+                    r = g.step_seed(&r, to - now);
                 }
             }
-            Kind::Synthesis => {
-                let s = r.pointer("/score/seed").and_then(Value::as_i64).unwrap_or(0);
-                r["score"]["seed"] = json!((s + by as i64).max(0));
-            }
+            Kind::Synthesis => r["score"]["seed"] = json!(to.max(0)),
         }
         self.jump(r);
+    }
+
+    /// The rows' locks into the bench's own (the rows draw them; Surprise reads them here), and the groups' open state.
+    fn sync_rows(&mut self) {
+        let from: Vec<(String, bool)> = match self.kind {
+            Kind::Generic => self.generic.as_ref().map(generic::Generic::locks).unwrap_or_default(),
+            _ => self.locks.iter().filter(|p| p.key != "lock:seed").filter_map(|p| self.fields.bool(&p.key).map(|b| (p.key.clone(), b))).collect(),
+        };
+        for (k, on) in from {
+            self.lock_fields.set(k.as_str(), FieldValue::Bool(on));
+        }
+        for (group, open) in self.groups_open.iter_mut() {
+            if let Some(on) = self.fields.bool(&crate::form::group_key(group)) {
+                *open = on;
+            }
+        }
+    }
+
+    /// Update (J12 B): on a bench reopened from a kept layer, the request that changes that layer to the drawing shown
+    /// (its params replaced, one undo step), when Keep would make one plain layer of the same generator. `None` keeps
+    /// Keep as the only way (a group, an instrument's own assets).
+    fn update_request(&self) -> Option<(String, Value)> {
+        let origin = self.origin.as_ref()?;
+        let (path, body, group) = self.keep_request()?;
+        if group || path != "/api/layers/generate" {
+            return None;
+        }
+        let o = body.as_object()?;
+        if o.len() != 2 || o.get("module").and_then(Value::as_str) != Some(self.module.as_str()) {
+            return None;
+        }
+        Some((format!("/api/layers/{origin}/regenerate"), json!({"params": o.get("params")?})))
     }
 
     /// Back: the try before the current one, as it was last left.
@@ -1412,53 +1502,64 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
     }
     let full = ui.max_rect();
-    ui.painter().rect_filled(full, 0.0, ui.visuals().extreme_bg_color);
+    // The main window's colours and paper (J14): a bench is the same window with other contents, not a second theme.
+    let look = crate::look::Surfaces::of(ui.ctx());
+    ui.painter().rect_filled(full, 0.0, look.canvas);
     let column = 320.0;
-    let stage = Rect::from_min_max(full.min, egui::pos2(full.max.x - column, full.max.y));
+    // The tries sit in a column between the paper and the controls (J10 B), folded to a narrow strip on demand (J5).
+    let tries_w = if bench.tries_open { 150.0 } else { 30.0 };
     let side = Rect::from_min_max(egui::pos2(full.max.x - column, full.min.y), full.max);
-    ui.painter().rect_filled(side, 0.0, ui.visuals().panel_fill);
+    let tries_rect = Rect::from_min_max(egui::pos2(side.min.x - tries_w, full.min.y), egui::pos2(side.min.x, full.max.y));
+    let stage = Rect::from_min_max(full.min, egui::pos2(tries_rect.min.x, full.max.y));
+    ui.painter().rect_filled(side, 0.0, look.panel);
+    ui.painter().vline(side.min.x, side.y_range(), Stroke::new(1.0, look.rule));
+    ui.painter().vline(tries_rect.min.x, tries_rect.y_range(), Stroke::new(1.0, look.rule));
     let mut keep = false;
+    let mut update: Option<(String, Value)> = None;
     let mut replace: Option<String> = None;
     let mut close = false;
     let mut pick: Option<usize> = None;
     let mut cancel = false;
-    // ---- the stage: the drawing, the strip of tries under it
-    // The paper and the strip of tries under it are one block, centred in the stage with even margins; the strip
-    // takes the paper's width and left edge.
-    let strip_h = 118.0;
-    let gap = 16.0;
+    bench.drawn.clear();
+    // ---- the stage: the drawing, centred with even margins; a time axis has its transport under it.
     let margin = 24.0;
-    // A time axis has its transport between the drawing and the strip.
     let axis = bench.generic.as_ref().and_then(|g| g.axis.clone());
     let band_h = bench.inst.as_ref().map_or(0.0, |i| i.band_height());
     let axis = if band_h > 0.0 { None } else { axis };
     let transport_h = if band_h > 0.0 { band_h } else if axis.is_some() { 40.0 } else { 0.0 };
-    let room = Rect::from_min_max(stage.min + vec2(margin, margin), stage.max - vec2(margin, margin + strip_h + gap + transport_h));
+    let room = Rect::from_min_max(stage.min + vec2(margin, margin), stage.max - vec2(margin, margin + transport_h));
     let fitted = fit(room, BED.0 / BED.1);
-    let block_h = fitted.height() + gap + strip_h + transport_h;
+    let block_h = fitted.height() + transport_h;
     let top = stage.min.y + ((stage.height() - block_h) / 2.0).max(margin);
     let paper = Rect::from_min_size(egui::pos2(stage.center().x - fitted.width() / 2.0, top), fitted.size());
     let painter = ui.painter_at(stage);
-    painter.rect_filled(paper, 0.0, PAPER);
+    painter.rect_filled(paper, 0.0, crate::canvas::PAPER);
+    bench.drawn.insert("paper", paper);
+    // The document, faint, under the try (J11 B): the kept layers where Keep would put the try beside them; a layer the
+    // bench was reopened from is left out, since Update replaces it.
+    if bench.ghost {
+        let origin = bench.origin.as_ref().and_then(|id| scene.layers.iter().position(|l| l.id == *id));
+        paint_document(&painter, paper, &scene.plot.lines, origin);
+    }
     let shown = bench.shown.clone();
     if let Some(t) = &shown {
         paint(&painter, paper, &t.strokes, t.inks.as_deref().map(Vec::as_slice), if t.recipe == bench.recipe && !bench.waiting || !bench.veiled() { 1.0 } else { 0.45 }, 1);
     }
-    let stage = bench.progress();
+    let stage_progress = bench.progress();
     if let Some((title, secs)) = bench.pending().filter(|_| bench.veiled()) {
         // The drawing below is the last one: a veil fades it, and a badge says what is being drawn and for how long.
-        painter.rect_filled(paper, 0.0, PAPER.gamma_multiply(0.72));
+        painter.rect_filled(paper, 0.0, crate::canvas::PAPER.gamma_multiply(0.72));
         let elapsed = format!("{secs:.0} s");
         let under = if shown.is_some() { "the faded drawing is the previous one" } else { "" };
         let font = egui::FontId::proportional(17.0);
         let small = egui::FontId::proportional(12.0);
         let galley = ui.painter().layout_no_wrap(title.clone(), font.clone(), Color32::WHITE);
         let w = (galley.size().x + 40.0).max(260.0).min(paper.width() - 20.0);
-        let badge = Rect::from_center_size(paper.center(), vec2(w, if stage.is_some() { 136.0 } else { 112.0 }));
-        painter.rect_filled(badge, 8.0, Color32::from_rgba_unmultiplied(0x10, 0x0F, 0x0F, 235));
+        let badge = Rect::from_center_size(paper.center(), vec2(w, if stage_progress.is_some() { 136.0 } else { 112.0 }));
+        painter.rect_filled(badge, 4.0, look.panel.gamma_multiply(0.96));
         painter.text(badge.center_top() + vec2(0.0, 14.0), egui::Align2::CENTER_TOP, title, font, Color32::WHITE);
         painter.text(badge.center_top() + vec2(0.0, 40.0), egui::Align2::CENTER_TOP, format!("{elapsed} · {under}").trim_end_matches(" · ").to_owned(), small, Color32::from_gray(200));
-        if let Some(p) = &stage {
+        if let Some(p) = &stage_progress {
             status::paint(&painter, badge, p);
         }
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(badge.center_bottom() - vec2(0.0, 26.0), vec2(96.0, 30.0))));
@@ -1486,80 +1587,144 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     if let Some(a) = &axis {
         transport(ui, bench, a, Rect::from_min_size(egui::pos2(paper.min.x, paper.max.y + 8.0), vec2(paper.width(), transport_h - 8.0)));
     }
-    let strip = Rect::from_min_max(egui::pos2(paper.min.x, paper.max.y + gap + transport_h), egui::pos2(paper.max.x, paper.max.y + gap + transport_h + strip_h - 6.0));
-    painter.text(strip.left_top(), egui::Align2::LEFT_TOP, "Recent tries", egui::FontId::proportional(12.0), ui.visuals().weak_text_color());
-    let tw = 128.0;
-    for (i, t) in bench.tries.iter().enumerate() {
-        let cell = Rect::from_min_size(strip.min + vec2(i as f32 * (tw + 10.0), 18.0), vec2(tw, strip_h - 30.0));
-        if cell.max.x > strip.max.x {
-            break;
-        }
-        let p = fit(cell, BED.0 / BED.1);
-        painter.rect_filled(p, 0.0, PAPER);
-        match &t.drawn {
-            Some(d) => paint(&painter, p, &d.strokes, d.inks.as_deref().map(Vec::as_slice), 0.8, 3),
-            None => {
-                painter.text(p.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(16.0), Color32::from_gray(120));
-            }
-        }
-        let current = i == bench.cur;
-        if current {
-            painter.rect_stroke(p.expand(2.0), 0.0, Stroke::new(2.0, ui.visuals().selection.bg_fill), egui::StrokeKind::Outside);
-        }
-        let resp = ui.interact(p, ui.make_persistent_id(("bench-try", i)), egui::Sense::click());
-        if resp.clicked() && !current {
-            pick = Some(i);
-        }
-    }
-    // ---- the column: title, seed and dice, the controls, locks, Keep
+    // ---- the tries column: its header (the count, fold), then the tries, newest first.
+    tries_column(ui, bench, tries_rect, &look, &mut pick);
+    // ---- the controls' column: title and close, the seed row and Surprise, Keep (the main action) and Back, the
+    // document switch, presets, then the dials in their groups, each with its lock. Labels beside their controls.
     scene.modlib.watch();
     let presets_lib = scene.modlib.lib.clone();
     let mut ui_side = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(vec2(12.0, 10.0))));
-    egui::ScrollArea::vertical().id_salt("bench-column").show(&mut ui_side, |ui| {
-        // Which engine drew the drawing shown, and in how long, is the status bar's last words ("… 23 ms · Rust") and
-        // the title's tooltip: a line of its own here pushed the generic bench's rows below the fold.
-        let title = ui.label(egui::RichText::new(bench.title()).strong().size(16.0));
-        if let Some(d) = bench.shown.as_ref() {
-            title.on_hover_text(format!("drawn by {}", drawn_by(d)));
-        }
-        Text::new(bench.note.clone()).shade(Shade::Faint).show(ui);
-        ui.add_space(6.0);
+    // A solid scroll bar beside the rows, never over their value fields (W10).
+    ui_side.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+    egui::ScrollArea::vertical().id_salt("bench-column").show(&mut ui_side, |ui| crate::look::beside(ui, |ui| {
+        let mut close_at = None;
         ui.horizontal(|ui| {
-            let can = bench.keepable();
-            let group = bench.shown.as_ref().is_some_and(|d| bench.keeps_group(d));
-            if Button::new(if group { "Keep as group" } else { "Keep as layer" }).id_salt("bench-keep").enabled(can).show(ui).clicked() {
-                keep = true;
+            // Which engine drew the drawing shown, and in how long, is the status bar's last words ("… 23 ms · Rust")
+            // and the title's tooltip.
+            let title = Text::new(bench.title()).role(craft::ui::style::TypeRole::Title).show(ui);
+            if let Some(d) = bench.shown.as_ref() {
+                let _ = title.on_hover_text(format!("drawn by {}", drawn_by(d)));
             }
-            if Button::new("Close").id_salt("bench-close").show(ui).clicked() {
-                close = true;
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let shut = IconButton::new(IconSpec::svg(IconId::new("close"))).label("Close the bench").tooltip("Close the bench (Escape)").id_salt("bench-close").show(ui);
+                close_at = Some(shut.rect);
+                if shut.clicked() {
+                    close = true;
+                }
+            });
         });
-        if let Some(gid) = bench.syn.as_ref().and_then(|y| y.group.clone())
-            && Button::new("Replace group").id_salt("bench-replace").enabled(bench.keepable()).show(ui).clicked()
-        {
-            replace = Some(gid);
+        if let Some(r) = close_at {
+            bench.drawn.insert("close", r);
         }
-        if bench.kept > 0 {
-            Text::new(format!("kept {} layer(s) from this bench", bench.kept)).shade(Shade::Faint).show(ui);
+        let reopened = bench.origin.is_some();
+        let updatable = bench.update_request();
+        let replaces = bench.syn.as_ref().and_then(|y| y.group.clone());
+        // What Keep does here; then the bench's last word when it said one (a preset loaded), on a line of its own.
+        let said = !bench.note.starts_with("Keep makes");
+        let keeps = if bench.kind == Kind::Synthesis { "Keep makes a new group" } else { "Keep makes a new layer" };
+        let note = match (&updatable, &replaces) {
+            (Some(_), _) => "Reopened from a kept layer · Update changes it".to_owned(),
+            (None, Some(_)) => "Reopened from a kept group · Update group swaps its layers".to_owned(),
+            (None, None) if reopened => format!("Reopened from a kept layer · {keeps}"),
+            _ => keeps.to_owned(),
+        };
+        Text::new(note).shade(Shade::Faint).show(ui);
+        if said {
+            Text::new(bench.note.clone()).shade(Shade::Faint).show(ui);
         }
         ui.add_space(6.0);
+        // The seed in one row: step, type, roll (J8 B); Surprise beside it.
         let seeded = bench.has_seed();
         ui.horizontal(|ui| {
-            if Button::new("Seed −").id_salt("bench-prev").enabled(seeded).show(ui).clicked() {
-                bench.step_seed(-1.0);
+            if seeded {
+                let down = IconButton::new(IconSpec::svg(IconId::new("minus"))).label("Seed −").tooltip("The seed before (a new try)").id_salt("bench-prev").show(ui);
+                bench.drawn.insert("seed_down", down.rect);
+                if down.clicked() {
+                    bench.step_seed(-1.0);
+                }
+                let now = bench.seed_now().unwrap_or(0);
+                // A typed seed is a jump, as a step is; the field commits on Enter or when it loses focus.
+                let typed = ui
+                    .allocate_ui(vec2(78.0, ui.spacing().interact_size.y), |ui| {
+                        NumberField::new("Seed", Bind::given(Some(now as f64))).range(0.0..=999_999.0).step(1.0).snap_typed(true).id_salt("bench-seed").show(ui)
+                    })
+                    .inner;
+                if let Some(v) = typed.edit.value().cloned().flatten()
+                    && v.round() as i64 != now
+                {
+                    bench.set_seed(v.round() as i64);
+                }
+                let up = IconButton::new(IconSpec::svg(IconId::new("plus"))).label("Seed +").tooltip("The seed after (a new try)").id_salt("bench-next").show(ui);
+                bench.drawn.insert("seed_up", up.rect);
+                if up.clicked() {
+                    bench.step_seed(1.0);
+                }
+                if bench.locks.iter().any(|p| p.key == "lock:seed") {
+                    let was = bench.lock_fields.bool("lock:seed").unwrap_or(false);
+                    let mut on = was;
+                    let lock = ToggleButton::new("Lock the seed", Bind::bound(&mut on))
+                        .icon(IconSpec::svg(IconId::new("lock_open")))
+                        .on_icon(IconSpec::svg(IconId::new("lock")))
+                        .icon_only()
+                        .tooltip("Lock: Surprise keeps the seed")
+                        .id_salt("bench-seed-lock")
+                        .show(ui);
+                    bench.drawn.insert("seed_lock", lock.response.rect);
+                    if on != was {
+                        bench.lock_fields.set("lock:seed", FieldValue::Bool(on));
+                        bench.fields.set("lock:seed", FieldValue::Bool(on));
+                    }
+                }
             }
-            if Button::new("Seed +").id_salt("bench-next").enabled(seeded).show(ui).clicked() {
-                bench.step_seed(1.0);
-            }
-            if Button::new("Surprise").id_salt("bench-surprise").enabled(bench.inst.as_ref().and_then(|i| i.seeded()) != Some(false)).show(ui).clicked() {
+            if Button::new("Surprise").id_salt("bench-surprise").tooltip("A new seed and new dials; locked ones stay").enabled(bench.inst.as_ref().and_then(|i| i.seeded()) != Some(false)).show(ui).clicked() {
                 bench.surprise();
             }
-            if Button::new("Back").id_salt("bench-back").show(ui).clicked() {
+        });
+        ui.add_space(6.0);
+        // Keep is the main action (J8 B); on a reopened layer, Update is, with Keep as new beside it (J12 B).
+        let can = bench.keepable();
+        let group = bench.shown.as_ref().is_some_and(|d| bench.keeps_group(d));
+        ui.horizontal(|ui| {
+            let main = if let Some(req) = updatable.clone() {
+                let main = crate::look::main_button("Update").id_salt("bench-update").tooltip("Change the layer this bench was opened from: one undo step").enabled(can).show(ui);
+                if main.clicked() {
+                    update = Some(req);
+                }
+                if Button::new("Keep as new").id_salt("bench-keep").tooltip("Keep the drawing as a new layer; the one it was opened from stays").enabled(can).show(ui).clicked() {
+                    keep = true;
+                }
+                main
+            } else if let Some(gid) = replaces.clone() {
+                let main = crate::look::main_button("Update group").id_salt("bench-replace").tooltip("Swap the kept group's layers in place: one undo step").enabled(can).show(ui);
+                if main.clicked() {
+                    replace = Some(gid);
+                }
+                if Button::new("Keep as new group").id_salt("bench-keep").enabled(can).show(ui).clicked() {
+                    keep = true;
+                }
+                main
+            } else {
+                let main = crate::look::main_button(if group { "Keep as group" } else { "Keep as layer" }).id_salt("bench-keep").enabled(can).show(ui);
+                if main.clicked() {
+                    keep = true;
+                }
+                main
+            };
+            bench.drawn.insert("main", main.rect);
+            let back = Button::new("Back").id_salt("bench-back").tooltip("The try before this one").enabled(bench.cur + 1 < bench.tries.len()).show(ui);
+            bench.drawn.insert("back", back.rect);
+            if back.clicked() {
                 bench.back();
             }
         });
+        if bench.kept > 0 {
+            Text::new(format!("kept {} layer(s) from this bench", bench.kept)).shade(Shade::Faint).show(ui);
+        }
+        let ghost = Checkbox::new(Bind::bound(&mut bench.ghost)).label("Show the document").tooltip("Draw the document faintly under the try, where Keep would put it").id_salt("bench-ghost").show(ui);
+        bench.drawn.insert("ghost", ghost.response.rect);
         ui.add_space(4.0);
         presets::row(ui, bench, &presets_lib);
+        ui.add_space(4.0);
         if bench.kind == Kind::Synthesis {
             let played = bench.shown.as_ref().filter(|d| d.recipe == bench.recipe).and_then(|d| d.extra.as_ref()).and_then(|e| e.get("synthesis")).cloned();
             let recipe = bench.recipe.clone();
@@ -1615,7 +1780,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             }
             if let Some(process) = bench.shown.as_ref().filter(|d| d.recipe == bench.recipe).and_then(|d| d.process.clone()) {
                 ui.add_space(6.0);
-                Text::new("This step").shade(Shade::Muted).show(ui);
+                let _ = TitleRow::new(Label::from("This step")).strength(HeaderStrength::Caption).show(ui);
                 for line in generic::Generic::process_lines(&process) {
                     Text::new(line).shade(Shade::Faint).show(ui);
                 }
@@ -1635,13 +1800,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 }
             }
         } else if !bench.rows.is_empty() {
-            // One layout for every slider, whatever its label's length: the label and the value on one line, the
-            // slider across the column under them.
-            let changed = ParamRows::new(Label::from("Bench"), &bench.rows, Bind::bound(&mut bench.fields))
-                .seed(Bind::bound(&mut bench.dice))
-                .sliders(SliderFieldLayout::Stacked)
-                .show(ui)
-                .changed;
+            // Territory's dials in their groups, each on one line with its lock.
+            let changed = ParamRows::new(Label::from("Bench"), &bench.rows, Bind::bound(&mut bench.fields)).sliders(crate::look::SLIDERS).show(ui).changed;
             if changed {
                 let r = bench.read();
                 if r != bench.recipe {
@@ -1667,7 +1827,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                     changed |= ParamRows::new(Label::from(format!("Measure {id}")), &rows[..1], Bind::bound(&mut *dev_fields)).show(ui).changed;
                     if rows.len() > 1 {
                         changed |= ParamRows::new(Label::from(format!("Measure {id} settings")), &rows[1..], Bind::bound(&mut *dev_fields))
-                            .sliders(SliderFieldLayout::Stacked)
+                            .sliders(crate::look::SLIDERS)
                             .show(ui)
                             .changed;
                     }
@@ -1689,18 +1849,14 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 bench.rebuild_devices();
             }
         }
-        if !bench.locks.is_empty() {
-            ui.add_space(8.0);
-            let n = bench.locks.iter().filter(|p| bench.lock_fields.bool(&p.key).unwrap_or(false)).count();
-            let Bench { locks_open, locks, lock_fields, .. } = &mut **bench;
-            let _ = Section::new(Label::from("Locks")).id_salt("bench-locks").open(Bind::bound(locks_open)).controls(|ui, _| {
-                Text::new(format!("{n} locked")).shade(Shade::Muted).show(ui);
-            }).show(ui, |ui, _| {
-                Text::new("Surprise leaves these as they are.").shade(Shade::Faint).show(ui);
-                let _ = ParamRows::new(Label::from("Bench locks"), locks, Bind::bound(lock_fields)).show(ui);
-            });
-        }
-    });
+    }));
+    bench.sync_rows();
+    let pass = ui.ctx().cumulative_pass_nr();
+    bench.lock_at = bench.locks.iter().filter_map(|p| dial::drawn_at(ui.ctx(), &p.key).filter(|(_, at)| *at == pass).map(|(r, _)| (p.key.clone(), r))).collect();
+    if let Some(r) = bench.drawn.get("seed_lock").copied() {
+        bench.lock_at.retain(|(k, _)| k != "lock:seed");
+        bench.lock_at.push(("lock:seed".into(), r));
+    }
     if let Some(at) = pick {
         bench.select(at);
     }
@@ -1719,14 +1875,20 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         bench.cancel();
     }
     let readout = bench.readout();
-    let mut request = if keep && bench.keepable() { bench.keep_request() } else { None };
-    if let (Some(gid), true) = (replace, bench.keepable())
+    let can = bench.keepable();
+    let mut request = if keep && can { bench.keep_request() } else { None };
+    if let (Some(gid), true) = (replace, can)
         && let Some(("/api/synthesis/keep", mut body, _)) = bench.keep_request()
     {
         body["replace"] = json!(gid);
         request = Some(("/api/synthesis/keep", body, true));
     }
-    if let Some((path, body, group)) = request {
+    if let (Some((path, body)), true) = (update, can) {
+        // Update: the layer the bench was reopened from takes the drawing shown, one undo step; the bench stays.
+        bench.kept += 1;
+        scene.call("POST", path, body, "layer updated", Pick::Keep);
+        scene.status = "updating the layer…".into();
+    } else if let Some((path, body, group)) = request {
         bench.kept += 1;
         if group {
             // The answer's own word replaces this: "kept as a group", or Python's reason for refusing.
@@ -1742,6 +1904,77 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     } else if !readout.is_empty() && readout != bench.said {
         scene.status = readout.clone();
         bench.said = readout;
+    }
+}
+
+/// The tries column beside the paper (J10 B): a header with the count and a fold (J5), then a thumbnail per try,
+/// newest first; a click goes to that try as it was last left. Folded, a narrow strip keeps the count and the unfold.
+fn tries_column(ui: &mut Ui, bench: &mut Bench, rect: Rect, look: &crate::look::Surfaces, pick: &mut Option<usize>) {
+    let painter = ui.painter_at(rect);
+    let pad = 10.0;
+    let head = Rect::from_min_size(rect.min + vec2(0.0, 6.0), vec2(rect.width(), 26.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(head.shrink2(vec2(4.0, 0.0))));
+    let n = bench.tries.len();
+    let fold = if bench.tries_open {
+        child.horizontal(|ui| {
+            Text::new(format!("Tries · {n}")).shade(Shade::Muted).show(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                IconButton::new(IconSpec::svg(IconId::new("chevron_right"))).label("Fold the tries").tooltip("Fold the tries away; the paper keeps its size").id_salt("bench-tries-fold").show(ui)
+            })
+            .inner
+        })
+        .inner
+    } else {
+        child.vertical_centered(|ui| IconButton::new(IconSpec::svg(IconId::new("chevron_left"))).label("Show the tries").tooltip(format!("Show the tries ({n})")).id_salt("bench-tries-fold").show(ui)).inner
+    };
+    bench.drawn.insert("tries_fold", fold.rect);
+    if fold.clicked() {
+        bench.tries_open = !bench.tries_open;
+    }
+    if !bench.tries_open {
+        painter.text(egui::pos2(rect.center().x, head.max.y + 12.0), egui::Align2::CENTER_TOP, n.to_string(), egui::FontId::proportional(12.0), ui.visuals().weak_text_color());
+        return;
+    }
+    let tw = rect.width() - 2.0 * pad;
+    let th = tw * (BED.1 / BED.0) as f32;
+    let mut y = head.max.y + 8.0;
+    for (i, t) in bench.tries.iter().enumerate() {
+        let cell = Rect::from_min_size(egui::pos2(rect.min.x + pad, y), vec2(tw, th));
+        if cell.max.y > rect.max.y - 4.0 {
+            break;
+        }
+        painter.rect_filled(cell, 0.0, crate::canvas::PAPER);
+        match &t.drawn {
+            Some(d) => paint(&painter, cell, &d.strokes, d.inks.as_deref().map(Vec::as_slice), 0.8, 3),
+            None => {
+                painter.text(cell.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(16.0), Color32::from_gray(120));
+            }
+        }
+        let current = i == bench.cur;
+        if current {
+            painter.rect_stroke(cell.expand(2.0), 0.0, Stroke::new(2.0, look.accent), egui::StrokeKind::Outside);
+        }
+        let resp = ui.interact(cell, ui.make_persistent_id(("bench-try", i)), egui::Sense::click());
+        if resp.clicked() && !current {
+            *pick = Some(i);
+        }
+        y = cell.max.y + 10.0;
+    }
+}
+
+/// The document's resolved lines, faint, on `paper` (the bed's millimetres); `skip` is a layer left out (by position).
+fn paint_document(painter: &egui::Painter, paper: Rect, lines: &[crate::canvas::Line], skip: Option<usize>) {
+    let k = paper.width() / BED.0 as f32;
+    let width = (0.3 * k).clamp(0.6, 1.4);
+    let total: usize = lines.iter().map(|l| l.points.len()).sum();
+    // A large drawing is thinned for the faint view: it stays a reference, never the try's cost.
+    let every = (total / 60_000).max(1);
+    for line in lines.iter().filter(|l| Some(l.layer) != skip) {
+        let n = line.points.len();
+        let pts: Vec<Pos2> = line.points.iter().enumerate().filter(|(i, _)| i % every == 0 || *i == n - 1).map(|(_, p)| paper.min + vec2(p.x as f32 * k, p.y as f32 * k)).collect();
+        if pts.len() > 1 {
+            painter.add(egui::Shape::line(pts, Stroke::new(width, crate::canvas::inked(line.color, 0.28))));
+        }
     }
 }
 

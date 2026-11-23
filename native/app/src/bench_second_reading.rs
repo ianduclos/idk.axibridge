@@ -20,7 +20,6 @@ use super::instrument::{Asked, At, Instrument};
 use craft::ui::buttons::Button;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
-use craft::ui::form::SliderFieldLayout;
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, ParamRows};
 use craft::ui::runtime::env::Label;
 use craft::ui::sections::Section;
@@ -572,7 +571,7 @@ impl Instrument for SecondReading {
         }
         rows.push(Param::new("smoothing", Label::from("Pen smoothing"), ParamKind::range(0.0, 1.0, b.smoothing, SliderScale::Linear)).decimals(2));
         self.fields.set("smoothing", FieldValue::Number(b.smoothing));
-        if ParamRows::new(Label::from("Second Reading controls"), &rows, Bind::bound(&mut self.fields)).sliders(SliderFieldLayout::Stacked).show(ui).changed {
+        if ParamRows::new(Label::from("Second Reading controls"), &rows, Bind::bound(&mut self.fields)).sliders(crate::look::SLIDERS).show(ui).changed {
             let mut next = staged.clone();
             if let Some(FieldValue::Text(r)) = self.fields.get("reading").cloned() {
                 next.insert("reading".into(), json!(r));
@@ -609,7 +608,7 @@ impl Instrument for SecondReading {
         let Self { new_open, new_fields, .. } = self;
         let _ = Section::new(Label::from("New drawing")).id_salt("sr-new").open(Bind::bound(new_open)).show(ui, |ui, _| {
             Text::new(format!("Starts over with no events; the active drawing's boundary is {active_boundary}.")).shade(Shade::Faint).show(ui);
-            let _ = ParamRows::new(Label::from("Second Reading new drawing"), &new_rows, Bind::bound(&mut *new_fields)).sliders(SliderFieldLayout::Stacked).show(ui);
+            let _ = ParamRows::new(Label::from("Second Reading new drawing"), &new_rows, Bind::bound(&mut *new_fields)).sliders(crate::look::SLIDERS).show(ui);
             ui.horizontal(|ui| {
                 if Button::new("Random seed").id_salt("sr-new-seed").show(ui).clicked() {
                     dice = true;

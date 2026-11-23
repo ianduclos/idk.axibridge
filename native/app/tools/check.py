@@ -897,14 +897,23 @@ def step_select(run):
     return f"row click -> `{CURVE}`; `{jitter}` opened (its first effect); Layer reads `visible`, Placement `0, 0`"
 
 
+def slider_start(state, label, value):
+    """Where a slider on its label's line starts (2026-11-23, J2 B): the labels of the open rows share one column, and
+    the slider runs from just after that column to the row's value field."""
+    column = [t for t in panel_texts(state, "Inspector") if abs(t["x"] - label["x"]) < 3 and t["x"] + t["w"] < value["x"] and abs(centre(t)[1] - centre(label)[1]) < 200]
+    end = max(t["x"] + t["w"] for t in column)
+    return end + max(12.0, (value["x"] - end) * 0.12)
+
+
 def step_slider(run):
     target = run.ids[CURVE]
     state, label = reveal(run, "Amplitude (mm)")
     value, below = value_beside(state, label)
-    check(below, "Amplitude is not a slider row")
+    # The label beside the dial since 2026-11-23 (J2 B): the slider and its value on the label's line.
+    check(not below, "Amplitude's slider is not on its label's line")
     before = run.engine.effect_param(target, "amplitude")
     rev = run.engine.rev()
-    y, x0 = centre(value)[1], label["x"] + 14
+    y, x0 = centre(value)[1], slider_start(state, label, value)
     run.drag(x0, y, x0 + 90, y)
     after = wait("the engine to store the dragged amplitude", lambda: (v := run.engine.effect_param(target, "amplitude")) != before and v)
     one_step(run, rev, "the drag")
@@ -1069,7 +1078,7 @@ def step_generator(run):
     set_row(run, "Generator", target)
     state, label = reveal(run, "X frequency")
     value, below = value_beside(state, label)
-    check(below, "X frequency is not a slider row")
+    check(not below, "X frequency's slider is not on its label's line (2026-11-23: labels beside their dials)")
     rev = run.engine.rev()
     type_into(run, value, "5")
     wait("the engine to regenerate with freq_x 5", lambda: run.engine.layer(target)["source"]["params"].get("freq_x") == 5)
@@ -1574,9 +1583,12 @@ def step_layer_ops(run):
     check(params.get("rotate") == want, f"{'portrait' if portrait else 'landscape'} default: rotate {params.get('rotate')}, not {want}")
     check(params.get("image") == IMAGES[0], f"the new layer's image is {params.get('image')!r}, not the project's first")
     notes.append(f"browser -> `{label}` added, Generator open, {'portrait' if portrait else 'landscape'} rotate {want}")
-    # Rename: a double click on the row opens the name prompt.
+    # Rename: the row menu's Rename… opens the name prompt. (A double click on a generator's row opens its bench since
+    # 2026-11-23, J12; a group's row still renames on a double click, below.)
     rev = engine.rev()
-    run.click(*centre(row_of(run.inspect(), "Layers", new["name"])), count=2)
+    run.click(*centre(row_of(run.inspect(), "Layers", new["name"])), button="right")
+    state = run.settled(lambda s: popup_text(s, "Rename…") is not None, "the row menu's Rename…")
+    run.click(*centre(popup_text(state, "Rename…")))
     run.settled(lambda s: in_dialog(s, "Rename Layer"), "the rename prompt")
     run.key("A", command=True)
     run.call("ui.type", {"text": ADDED})
@@ -1610,7 +1622,7 @@ def step_layer_ops(run):
     one_step(run, rev, "Backspace on two layers")
     status_is(run, "deleted")
     state = run.settled(lambda s: len(s["selected"]) == 1 and s["selected"][0] in {l["id"] for l in engine.project()["layers"]}, "a neighbour selected")
-    notes.append("rename prompt, menu Duplicate, Cmd+D and Backspace on two rows")
+    notes.append("rename prompt (row menu), menu Duplicate, Cmd+D and Backspace on two rows")
     # A drag: the bottom row onto the upper half of the row two above it; the order the panel shows is the engine's.
     shown = shown_order(run)
     moved, target = shown[-1], shown[-3]
@@ -2717,9 +2729,31 @@ def bench_texts(state, words):
     return [t for t in state["texts"] if t["text"] == words and t["x"] > w - 330 and t["layer"] == "Background"]
 
 
+# The bench shell's icon-only controls (2026-11-23, uilook): their old words, and where `workbench.controls` reports them.
+BENCH_ICONS = {"Close": "close", "Seed +": "seed_up", "Seed −": "seed_down"}
+
+
+def bench_control(state, key):
+    """The centre of the bench shell's control `key` (`workbench.controls`), or None."""
+    at = ((state.get("workbench") or {}).get("controls") or {}).get(key)
+    return (at[0] + at[2] / 2, at[1] + at[3] / 2) if at else None
+
+
 def bench_click(run, words):
+    if words in BENCH_ICONS:
+        # Close and the seed's steps are icons now (J8 B): clicked where the bench says it drew them.
+        key = BENCH_ICONS[words]
+        state = run.settled(lambda s: bench_control(s, key), f"the bench's {words}")
+        run.click(*bench_control(state, key))
+        return
     state = run.settled(lambda s: bench_texts(s, words), f"`{words}` in the bench")
-    run.click(*centre(bench_texts(state, words)[0]))
+    # The topmost: Territory has a dial named Surprise under the Surprise button.
+    run.click(*centre(min(bench_texts(state, words), key=lambda t: t["y"])))
+
+
+def bench_lock(state, key):
+    """The lock of the bench row `key` as `workbench.locks` reports it: {key, on, at}, or None."""
+    return next((l for l in (state.get("workbench") or {}).get("locks") or [] if l["key"] == f"lock:{key}"), None)
 
 
 def bench_ready(run, what, timeout=60.0):
@@ -2743,16 +2777,32 @@ def bench_value(state, lab):
     return max(below, key=lambda t: t["x"])
 
 
-def bench_dial(run, label, by):
-    """Drags the slider under `label`'s line by `by` points, as a person would: pressed, moved in steps (the status read
+def dial_start(state, lab):
+    """Where a press lands on the slider of the bench row labelled by the text `lab`: on its line, just after its lock,
+    or (a row with no lock) a third of the way from the label to its value."""
+    y = centre(lab)[1]
+    lock = next((l for l in (state.get("workbench") or {}).get("locks") or [] if abs(l["at"][1] + l["at"][3] / 2 - y) < 8), None)
+    if lock:
+        return y, lock["at"][0] + lock["at"][2] + 10
+    field = bench_value(state, lab)
+    return y, lab["x"] + lab["w"] + (field["x"] - lab["x"] - lab["w"]) / 3
+
+
+def bench_dial(run, label, by, key=None):
+    """Drags the slider on `label`'s line by `by` points, as a person would: pressed, moved in steps (the status read
     between them), released. Returns the statuses seen and the dial's value before and after."""
     state = run.settled(lambda s: bench_texts(s, label), f"the `{label}` dial")
     lab = bench_texts(state, label)[0]
     field = bench_value(state, lab)
     before = field["text"]
-    # Bench sliders are stacked: the label and the value on one line, the slider across the column under them.
-    y = centre(lab)[1] + 27
-    x0 = lab["x"] + 14
+    # The label beside the dial (2026-11-23, J2 B): the lock, the slider and its value on the label's line. The press
+    # lands at the slider's start, just after the row's lock, or (a row with no lock) a third of the way from the label
+    # to the value.
+    y = centre(lab)[1]
+    lock = next((l for l in (state.get("workbench") or {}).get("locks") or [] if key and l["key"] == f"lock:{key}"), None)
+    if lock is None:
+        lock = next((l for l in (state.get("workbench") or {}).get("locks") or [] if abs(l["at"][1] + l["at"][3] / 2 - y) < 8), None)
+    x0 = lock["at"][0] + lock["at"][2] + 10 if lock else lab["x"] + lab["w"] + (field["x"] - lab["x"] - lab["w"]) / 3
     run.call("ui.click", {"x": x0, "y": y, "hold": True})
     seen = []
     for i in range(1, 11):
@@ -2781,7 +2831,9 @@ def browser_benches(run):
     """The generators listed under the New Layer browser's Benches heading."""
     state = run.settled(lambda s: in_dialog(s, "Benches") and in_dialog(s, "Procedural"), "the browser's headings")
     top, below = in_dialog(state, "Benches")[0], in_dialog(state, "Procedural")[0]
-    return sorted(t["text"] for t in state["texts"] if t["layer"] not in ("Background", "Middle") and top["y"] + 4 < t["y"] < below["y"] - 4)
+    # In the list's own column: the footer button's tooltip ("Create a new layer") can still be up beside it.
+    return sorted(t["text"] for t in state["texts"] if t["layer"] not in ("Background", "Middle") and top["y"] + 4 < t["y"] < below["y"] - 4
+                  and abs(t["x"] - top["x"]) < 40)
 
 
 def step_bench(run):
@@ -2846,7 +2898,10 @@ def step_bench(run):
     run.call("app.command", {"id": "axibridge.open_bench"})
     reopened = bench_ready(run, "the kept layer's recipe")
     check(reopened.startswith(f"seed {seed} "), f"the reopened bench shows {reopened!r}, not the kept seed {seed}")
-    check(bench_texts(run.inspect(), "Reopened from a kept layer · Keep makes a new layer"), "the bench does not say it was reopened")
+    # Reopened, Update is the main action and Keep as new stands beside it (2026-11-23, J12 B; the note changed with it).
+    state = run.settled(lambda s: bench_texts(s, "Reopened from a kept layer · Update changes it") and bench_texts(s, "Update") and bench_texts(s, "Keep as new"),
+                        "the reopened bench's Update and Keep as new")
+    check((state.get("workbench") or {}).get("update"), "the reopened bench does not offer Update")
     run.shot("bench-territory-reopened")
     bench_click(run, "Close")
     run.settled(lambda s: any(t["text"] == "Layers" for t in s["texts"]), "the document's panels back")
@@ -2882,14 +2937,17 @@ def step_bench(run):
     picked_again = time.monotonic() - t0
     check(picked_again < 15, f"Drawing and its measure waited {picked_again:.0f} s for the stale Shape atlas")
     # The bench shell (hand test 2026-11-22, item 5): every slider has its value on its label's line, long labels
-    # included; the Locks header is set as the other labels are; the status bar reads Fit, not the canvas's zoom.
-    state = run.settled(lambda s: bench_texts(s, "Chart rows") and bench_texts(s, "Locks"), "the study's sliders and Locks")
+    # included; the status bar reads Fit, not the canvas's zoom. Since 2026-11-23 (J9 B) there is no Locks section: each
+    # control carries its lock on its own line.
+    state = run.settled(lambda s: bench_texts(s, "Chart rows") and bench_lock(s, "parts.0.modulators.1.rows") is not None, "the study's sliders and their locks")
     for name in ("Machine share", "Chart rows"):
         lab = bench_texts(state, name)[0]
         value = bench_value(state, lab)
         check(abs(centre(value)[1] - centre(lab)[1]) < 6, f"`{name}` has its value off its label's line")
-    locks, study_label = bench_texts(state, "Locks")[0], bench_texts(state, "Study")[0]
-    check(locks["h"] <= study_label["h"] * 1.15, f"the Locks header is set larger ({locks['h']}) than the labels ({study_label['h']})")
+    lock = bench_lock(state, "parts.0.modulators.1.rows")
+    rows = bench_texts(state, "Chart rows")[0]
+    check(abs(lock["at"][1] + lock["at"][3] / 2 - centre(rows)[1]) < 8, f"the Chart rows lock is not on its line: {lock} {rows}")
+    check(not bench_texts(state, "Locks"), "the bench still shows a Locks section")
     check(any(t["text"] == "Fit" and t["y"] > state["window"]["h"] - 40 for t in state["texts"]), "the bench's status bar does not read Fit")
     check(not any(t["text"].strip() == "%" and t["y"] > state["window"]["h"] - 40 for t in state["texts"]), "the bench's status bar shows a zoom percentage")
     tries = workbench(run).get("tries")
@@ -3009,7 +3067,8 @@ def step_gesture_rust(run):
     # A dial redraws while it moves, with no veil, each drawing by Rust.
     state = run.settled(lambda s: bench_texts(s, "Plateau"), "the Plateau dial")
     lab = bench_texts(state, "Plateau")[0]
-    y, x0 = centre(lab)[1] + 27, lab["x"] + 14
+    # The slider on its label's line since 2026-11-23 (J2 B), just after the row's lock (J9 B).
+    y, x0 = dial_start(state, lab)
     run.call("ui.click", {"x": x0, "y": y, "hold": True})
     statuses, veils, engines = [], 0, set()
     for i in range(1, 13):
@@ -3187,7 +3246,7 @@ def step_benches_every_generator(run):
     run.call("app.command", {"id": "axibridge.open_bench"})
     f3 = generic_ready(run, "the kept flow field reopened")
     untimed = lambda t: re.sub(r" · \d+ ms", "", t)  # noqa: E731
-    check(untimed(f3) == untimed(f2) and bench_texts(run.inspect(), "Reopened from a kept layer · Keep makes a new layer"), f"reopened on {f3!r}, kept {f2!r}")
+    check(untimed(f3) == untimed(f2) and bench_texts(run.inspect(), "Reopened from a kept layer · Update changes it"), f"reopened on {f3!r}, kept {f2!r}")
     bench_closed(run)
     rev = run.engine.rev()
     run.call("app.command", {"id": "edit.undo"})
@@ -3285,9 +3344,10 @@ def step_benches_every_generator(run):
     run.settled(lambda s: BENCH_READY.match(s["status"]) and not s["workbench"]["waiting"] and (s["workbench"].get("tries") or 0) == 2, "a new sheet to replace with", 120)
     rev = run.engine.rev()
     ids_before = {l["id"] for l in members}
-    bench_click(run, "Replace group")
+    # Replace group is the reopened bench's Update since 2026-11-23 (J12 B): "Update group", the main action.
+    bench_click(run, "Update group")
     wait("the group replaced", lambda: {l["id"] for l in run.engine.project()["layers"] if l.get("group_id") == gid} not in (ids_before, set()), timeout=120)
-    one_step(run, rev, "Replace group")
+    one_step(run, rev, "Update group")
     project = run.engine.project()
     check(len(project.get("groups", [])) == groups + 1, "Replace group made another group")
     run.shot("bench-synthesis-replaced")
@@ -4490,6 +4550,229 @@ def step_motion(run):
             print(f"14v cleanup: {type(e).__name__}: {e}", file=sys.stderr)
 
 
+# -- the look (2026-11-23 UI decisions, branch native/uilook) ---------------------------------------------------------
+
+def dominant(at, xs, ys):
+    """The most common colour among the pixels at the points xs x ys (device pixels)."""
+    seen = {}
+    for x in xs:
+        for y in ys:
+            c = at(int(x), int(y))
+            seen[c] = seen.get(c, 0) + 1
+    return max(seen, key=seen.get)
+
+
+def near(a, b, slack=6):
+    return all(abs(p - q) <= slack for p, q in zip(a, b))
+
+
+def bluish(c, by=50):
+    """The accent (a blue) and not a grey: blue well over red."""
+    return c[2] - c[0] > by
+
+
+def inked_count(at, rect, k, paper):
+    """How many sampled pixels inside `rect` (points) are not the paper, every 3 points."""
+    x, y, w, h = rect
+    n = 0
+    for i in range(int(w // 3)):
+        for j in range(int(h // 3)):
+            c = at(int((x + 2 + i * 3) * k), int((y + 2 + j * 3) * k))
+            n += not near(c, paper, 10)
+    return n
+
+
+def layers_row(state, name):
+    return find(state, "Layers", name)
+
+
+def step_uilook(run):
+    """The look of 2026-11-23 (docs/design/2026-11-23-native-ui-ideas.md): the Inspector's labels beside their
+    controls with no colon and no field past the panel's edge (J2, J6, W10); a bench in the main window's colours and
+    paper (J14); Territory's dials in the web bench's two groups, a group folds (J7 B); a lock on each dial, Surprise
+    leaves a locked dial alone, no Locks section (J9 B); Keep drawn filled with a low radius, Back outlined (J4, J8 B);
+    the tries in a column beside the paper that folds (J10 B, J5); the document drawn faintly under the try (J11 B); the
+    generic bench's groups read from the module (Flow field); a kept layer reopened by a double click on its row, from
+    its row menu and from the Inspector, and Update changing that layer in place (one step) with Keep as new beside it
+    (J12 B). Everything it adds is undone."""
+    before = len(run.engine.project()["layers"])
+    had = {l["id"] for l in run.engine.project()["layers"]}
+    made = lambda module: [l for l in bench_layers(run, module) if l["id"] not in had]  # noqa: E731
+    # -- the Inspector: labels beside, no colon, nothing past the panel's edge. A polygon of this step's own, at the top
+    # of the Layers panel (late in the walk the fixture's rows can be scrolled away).
+    look = "Look polygon"
+    # Large, with rings: the document drawn faintly under a try later in this step needs lines enough to be seen.
+    run.call("doc.apply", {"op": "add_generator_layer", "module": "polygon", "params": {"radius": 90, "sides": 6, "rings": 8, "ring_gap": 9}})
+    target = next(l["id"] for l in run.engine.project()["layers"] if l["id"] not in had)
+    run.call("doc.apply", {"op": "patch_layer", "id": target, "patch": {"name": look}})
+    had.add(target)
+    run.ids[look] = target
+    layers_to_top(run)
+    run.settled(lambda s: find(s, "Layers", look), f"`{look}` in the Layers panel")
+    select_layer(run, look)
+    state = set_row(run, "Generator", target)
+    texts = [t for t in panel_texts(state, "Inspector") if t["layer"] == "Background"]
+    colons = [t["text"] for t in texts if t["text"].rstrip().endswith(":")]
+    check(not colons, f"labels ending in a colon in the Inspector: {colons}")
+    edge = state["window"]["w"]
+    past = [t["text"] for t in texts if t["x"] + t["w"] > edge - 2]
+    check(not past, f"texts past the Inspector's edge (W10): {past}")
+    doc_shot = run.shot("uilook-inspector")
+    reveal(run, "Open in Bench")  # the Inspector's own way into the layer's bench (J12), under the generator's rows
+    # The main window's colours, to compare the bench's with: the canvas surround (the canvas's corner) and the paper.
+    W, H, at = pixels(doc_shot)
+    k = W / state["window"]["w"]
+    cx0, cy0, cx1, cy1 = state["canvas"]["view"]["rect"]
+    surround = dominant(at, [(cx0 + 4 + i) * k for i in range(6)], [(cy0 + 4 + j) * k for j in range(6)])
+    px, py = to_screen(state, 3, 3)
+    paper = at(int(px * k), int(py * k))
+    check(not near(surround, paper, 20), f"the corner of the canvas is the paper ({surround}): no surround to compare")
+    # -- Territory: colours, groups, locks, Keep, tries, the document under the try
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"bench": "territory"}})
+    bench_ready(run, "the Territory bench")
+    state = run.settled(lambda s: bench_texts(s, "Drawing") and bench_texts(s, "Density") and bench_control(s, "main") and bench_lock(s, "drift"), "the groups, Keep and the locks")
+    column = [t for t in state["texts"] if t["x"] > state["window"]["w"] - 330 and t["layer"] == "Background"]
+    colons = [t["text"] for t in column if t["text"].rstrip().endswith(":")]
+    check(not colons, f"labels ending in a colon in the bench: {colons}")
+    check(not bench_texts(state, "Locks") and not bench_texts(state, "Recent tries"), "the bench still shows its Locks section or its strip of tries")
+    for key, label in (("complexity", "Complexity"), ("drift", "Drift"), ("density", "Density"), ("ink", "Ink limit (m)")):
+        lock = bench_lock(state, key)
+        lab = [t for t in bench_texts(state, label) if abs(centre(t)[1] - (lock["at"][1] + lock["at"][3] / 2)) < 8]
+        check(lab, f"the {label} dial has no lock on its line: {lock}")
+        value = bench_value(state, lab[0])
+        check(lock["at"][0] > lab[0]["x"] + lab[0]["w"] and value["x"] > lock["at"][0], f"{label}: the label, the lock and the value are not in that order")
+    wb = state["workbench"]
+    controls = wb["controls"]
+    paper_rect, fold = controls["paper"], controls["tries_fold"]
+    check(wb["tries_open"] and paper_rect[0] + paper_rect[2] < fold[0] < state["window"]["w"] - 320, f"the tries column is not beside the paper: paper {paper_rect}, fold {fold}")
+    shot = run.shot("uilook-bench-territory")
+    W, H, at = pixels(shot)
+    k = W / state["window"]["w"]
+    stage = dominant(at, [(paper_rect[0] - 14 + i) * k for i in range(4)], [(paper_rect[1] + paper_rect[3] * f) * k for f in (0.2, 0.4, 0.6, 0.8)])
+    bench_paper = at(int((paper_rect[0] + 3) * k), int((paper_rect[1] + 3) * k))
+    check(near(stage, surround), f"the bench's stage {stage} is not the main window's canvas surround {surround} (J14)")
+    check(near(bench_paper, paper), f"the bench's paper {bench_paper} is not the document's {paper} (J14)")
+    # Keep is the main action: filled with the accent, a low radius (the corner is filled too); Back is outlined.
+    x, y, w, h = controls["main"]
+    inside, corner = at(int((x + 6) * k), int((y + h / 2) * k)), at(int((x + 1.5) * k), int((y + 1.5) * k))
+    check(bluish(inside) and bluish(corner, 30), f"Keep is not drawn filled with a low radius: inside {inside}, corner {corner}")
+    bx, by_, bw, bh = controls["back"]
+    check(not bluish(at(int((bx + 6) * k), int((by_ + bh / 2) * k))), "Back is drawn filled like the main action")
+    # A group folds: Density's dials go with it, and come back.
+    density = min(bench_texts(state, "Density"), key=lambda t: t["y"])
+    run.click(*centre(density))
+    run.settled(lambda s: not bench_texts(s, "Continue") and bench_texts(s, "Complexity"), "Density folded")
+    state = run.settled(lambda s: bench_texts(s, "Density"), "the Density header")
+    run.click(*centre(min(bench_texts(state, "Density"), key=lambda t: t["y"])))
+    run.settled(lambda s: bench_texts(s, "Continue"), "Density open again")
+    # A lock on a dial: Surprise leaves it as it is and moves the others.
+    state = run.inspect()
+    lock = bench_lock(state, "drift")
+    run.click(lock["at"][0] + lock["at"][2] / 2, lock["at"][1] + lock["at"][3] / 2)
+    state = run.settled(lambda s: (bench_lock(s, "drift") or {}).get("on"), "Drift locked")
+    drift0 = bench_value(state, bench_texts(state, "Drift")[0])["text"]
+    complexity0 = bench_value(state, bench_texts(state, "Complexity")[0])["text"]
+    status0 = state["status"]
+    moved = 0
+    for _ in range(3):
+        bench_click(run, "Surprise")
+        state = run.settled(lambda s: BENCH_READY.match(s["status"]) and s["status"] != status0, "a surprise")
+        status0 = state["status"]
+        check(bench_value(state, bench_texts(state, "Drift")[0])["text"] == drift0, "Surprise moved the locked Drift")
+        moved += bench_value(state, bench_texts(state, "Complexity")[0])["text"] != complexity0
+    check(moved, "three Surprises left the unlocked Complexity where it was")
+    run.shot("uilook-bench-locked")
+    lock = bench_lock(state, "drift")
+    run.click(lock["at"][0] + lock["at"][2] / 2, lock["at"][1] + lock["at"][3] / 2)
+    run.settled(lambda s: not (bench_lock(s, "drift") or {}).get("on"), "Drift unlocked")
+    # The tries column folds and opens again.
+    run.click(*bench_control(run.inspect(), "tries_fold"))
+    state = run.settled(lambda s: not (s.get("workbench") or {}).get("tries_open"), "the tries folded")
+    run.shot("uilook-bench-tries-folded")
+    run.click(*bench_control(state, "tries_fold"))
+    run.settled(lambda s: (s.get("workbench") or {}).get("tries_open"), "the tries open again")
+    # The document, faint, under the try.
+    state = run.inspect()
+    rect = state["workbench"]["controls"]["paper"]
+    shot = run.shot("uilook-bench-ghost-off")
+    W, H, off = pixels(shot)
+    alone = inked_count(off, rect, k, paper)
+    run.click(*bench_control(state, "ghost"))
+    state = run.settled(lambda s: (s.get("workbench") or {}).get("ghost"), "Show the document on")
+    time.sleep(0.3)
+    shot = run.shot("uilook-bench-ghost")
+    W, H, on = pixels(shot)
+    under = inked_count(on, rect, k, paper)
+    # The document's lines, faint, where the try leaves paper: samples that were paper and are now a light grey.
+    x, y, w, h = rect
+    faint = 0
+    for i in range(int(w // 3)):
+        for j in range(int(h // 3)):
+            p = (int((x + 2 + i * 3) * k), int((y + 2 + j * 3) * k))
+            a, b = off(*p), on(*p)
+            faint += near(a, paper, 10) and not near(b, paper, 10) and sum(b) > 3 * 120
+    check(faint > 40, f"Show the document drew nothing faint under the try: {faint} samples ({alone} -> {under} inked)")
+    run.click(*bench_control(run.inspect(), "ghost"))
+    run.settled(lambda s: not (s.get("workbench") or {}).get("ghost"), "Show the document off")
+    # Keep, close, and reopen the kept layer by a double click on its row: Update is the main action.
+    rev = run.engine.rev()
+    bench_click(run, "Keep as layer")
+    wait("the kept territory layer", lambda: len(made("territory")) == 1)
+    one_step(run, rev, "the keep")
+    kept = made("territory")[0]
+    bench_closed(run)
+    state = run.settled(lambda s: layers_row(s, kept["name"]), "the kept layer's row")
+    run.click(*centre(layers_row(state, kept["name"])), count=2)
+    state = run.settled(lambda s: (s.get("workbench") or {}).get("reopened") and bench_texts(s, "Update") and bench_texts(s, "Keep as new"), "the double click reopening the layer with Update")
+    check(state["selected"] == [kept["id"]], f"the double click selected {state['selected']}, not the kept layer")
+    seed0 = kept["source"]["params"]["recipe"]["seed"]
+    run.shot("uilook-bench-reopened")
+    bench_click(run, "Surprise")
+    state = run.settled(lambda s: BENCH_READY.match(s["status"]) and not s["status"].startswith(f"seed {seed0} "), "a new try to update with")
+    shown = int(state["status"].split()[1])
+    rev = run.engine.rev()
+    bench_click(run, "Update")
+    wait("the layer updated in place", lambda: run.engine.layer(kept["id"])["source"]["params"]["recipe"]["seed"] == shown, timeout=30)
+    one_step(run, rev, "Update")
+    check(len(made("territory")) == 1, "Update made another layer")
+    bench_closed(run)
+    # The row menu's Open in Bench, and the Inspector's.
+    state = run.settled(lambda s: layers_row(s, kept["name"]), "the kept layer's row")
+    run.click(*centre(layers_row(state, kept["name"])), button="right")
+    state = run.settled(lambda s: popup_text(s, "Open in Bench") is not None, "Open in Bench in the row menu")
+    run.click(*centre(popup_text(state, "Open in Bench")))
+    run.settled(lambda s: (s.get("workbench") or {}).get("reopened") and BENCH_READY.match(s["status"]), "the row menu reopening the layer")
+    bench_closed(run)
+    run.ids[kept["name"]] = kept["id"]
+    select_layer(run, kept["name"])
+    state = set_row(run, "Generator", kept["id"])
+    state, button = reveal(run, "Open in Bench")
+    run.click(*centre(button))
+    run.settled(lambda s: (s.get("workbench") or {}).get("reopened") and BENCH_READY.match(s["status"]), "the Inspector reopening the layer")
+    bench_closed(run)
+    for _ in range(2):
+        rev = run.engine.rev()
+        run.call("app.command", {"id": "edit.undo"})
+        wait("an undo", lambda: run.engine.rev() != rev)
+    wait("the keep and the update undone", lambda: len(run.engine.project()["layers"]) == before + 1, timeout=20)
+    run.call("doc.apply", {"op": "delete_layers", "ids": [target]})
+    wait("this step's polygon gone", lambda: len(run.engine.project()["layers"]) == before, timeout=20)
+    # -- the generic bench's groups, read from the module (Flow field: Field, Lines, Frame folded)
+    run.call("app.command", {"id": "axibridge.open_bench", "params": {"module": "flowfield"}})
+    generic_ready(run, "Flow field")
+    state = run.settled(lambda s: all(bench_texts(s, g) for g in ("Field", "Lines", "Frame")) and bench_texts(s, "Wavelength (mm)"), "Flow field's groups")
+    check(not bench_texts(state, "Width (mm)"), "the folded Frame group shows its dials")
+    order = [min(bench_texts(state, g), key=lambda t: t["y"])["y"] for g in ("Field", "Lines", "Frame")]
+    check(order == sorted(order), f"Flow field's groups are not in the module's order: {order}")
+    check(bench_lock(state, "wavelength") and not bench_texts(state, "Seed"), "Flow field: no lock on Wavelength, or the seed still a row")
+    run.shot("uilook-bench-flowfield")
+    bench_closed(run)
+    return (f"Inspector: no colon, nothing past its edge, Open in Bench; bench stage {surround} and paper {paper} as the main window's; "
+            f"Keep filled with a low radius, Back outlined; Density folded and back; Drift locked through 3 Surprises ({drift0}); tries folded and back; "
+            f"the document under the try ({faint} faint samples); kept, reopened by a double click, Update to seed {shown} in place (one step); "
+            f"row menu and Inspector reopen; undone; Flow field in Field, Lines, Frame (folded)")
+
+
 def kind_of(last):
     words = last.get("kind", "")
     return "gif" if "GIF" in words else "mp4" if "MP4" in words else "frames"
@@ -4511,7 +4794,8 @@ DOCUMENT_STEPS = {
                                      ("14q images: assets, sequences, a clip on the timeline, separation, door image generators", step_images),
                                      ("14u benches: stage progress, Mosca recordings, Second Reading interventions", step_benches_more),
                                      ("14s gesture studies in Rust: live dials, when, routes, voices, Hand Drift instrument", step_gesture_rust),
-                                     ("14v motion: manual tweens, keys dragged, the frame grid, the Animation dialog and its exports", step_motion)],
+                                     ("14v motion: manual tweens, keys dragged, the frame grid, the Animation dialog and its exports", step_motion),
+                                     ("14w the look: labels beside, no colon, bench colours, groups, locks, tries column, the document under the try, Update", step_uilook)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
                                 ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets)],
@@ -4587,13 +4871,12 @@ def scenario_slider(run):
     set_row(run, effect_label(run, "coherent_jitter"), target)
     state, label = reveal(run, "Amplitude (mm)")
     value, below = value_beside(state, label)
-    check(below, "Amplitude is not a slider row (its value is on the label's line)")
+    check(not below, "Amplitude's slider is not on its label's line")
     before = run.engine.effect_param(target, "amplitude")
     rev = run.engine.project()["edit_rev"]
-    # The slider runs from the label's left edge to the value field; at 1 of 0..20 its knob sits
-    # just right of that edge.
+    # The slider runs from the label column to the value field; at 1 of 0..20 its knob sits just right of its start.
     y = centre(value)[1]
-    x0 = label["x"] + 14
+    x0 = slider_start(state, label, value)
     run.drag(x0, y, x0 + 90, y)
     after = wait("the engine to store the dragged amplitude", lambda: (v := run.engine.effect_param(target, "amplitude")) != before and v)
     run.settled(lambda s: True, "the app to settle")
@@ -4787,7 +5070,7 @@ def scenario_regenerate(run):
     set_row(run, "Generator", target)
     state, label = reveal(run, "X frequency")
     value, below = value_beside(state, label)
-    check(below, "X frequency is not a slider row")
+    check(not below, "X frequency's slider is not on its label's line (2026-11-23: labels beside their dials)")
     rev = run.engine.rev()
     type_into(run, value, "5")
     wait("the engine to regenerate with freq_x 5", lambda: run.engine.layer(target)["source"]["params"].get("freq_x") == 5)

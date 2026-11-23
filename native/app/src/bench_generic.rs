@@ -66,8 +66,37 @@ const HOMEOSTAT_GROUPS: [(&str, &[&str]); 4] = [
     ("Fine tuning", &["step_len", "memory", "lift_on_reroll"]),
 ];
 
-/// `homeostatFormSchema`: the schema with each Homeostat field in its group.
+/// The schema with each field in its bench group (J7 B): a module lists its groups in order at the schema's top as
+/// `bench_groups` (`[{"name", "open"?}]`, open unless it says otherwise) and names each field's with `bench_group`;
+/// the properties are put in the groups' order (fields in no group first), so the rows follow it. Homeostat's are the
+/// web's `homeostatFormSchema`. A bench group stands in for the inspector's `group`, which the bench does not show.
 fn grouped(module: &str, mut schema: Value) -> Value {
+    let order: Vec<(String, bool)> = schema
+        .get("bench_groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|g| Some((g.get("name")?.as_str()?.to_owned(), g.get("open").and_then(Value::as_bool).unwrap_or(true))))
+        .collect();
+    if !order.is_empty()
+        && let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut)
+    {
+        let rank = |spec: &Value| spec.get("bench_group").and_then(Value::as_str).and_then(|g| order.iter().position(|(n, _)| n == g));
+        let mut fields: Vec<(String, Value)> = std::mem::take(props).into_iter().collect();
+        // A stable sort: the fields keep the module's order inside a group.
+        fields.sort_by_key(|(_, spec)| rank(spec).map_or(0, |r| r + 1));
+        for (key, mut spec) in fields {
+            if let Some(o) = spec.as_object_mut() {
+                o.remove("group");
+                o.remove("groupOpen");
+                if let Some(r) = rank(&Value::Object(o.clone())) {
+                    o.insert("group".into(), json!(order[r].0));
+                    o.insert("groupOpen".into(), json!(order[r].1));
+                }
+            }
+            props.insert(key, spec);
+        }
+    }
     if module != "homeostat" {
         return schema;
     }
@@ -129,16 +158,30 @@ impl Generic {
         (g, Value::Object(values))
     }
 
-    /// The rows over `recipe` (the full params).
-    pub fn rebuild(&mut self, recipe: &Value, catalog: &Catalog) {
+    /// The rows over `recipe` (the full params): the time axis is the transport's and the seed the shell's seed row, so
+    /// neither is a row here. Each bounded number has a lock, on as `locked(key)` says (`None`: as it starts, the
+    /// frame of the drawing locked).
+    pub fn rebuild(&mut self, recipe: &Value, catalog: &Catalog, locked: &dyn Fn(&str) -> Option<bool>) {
         let mut schema = self.schema.clone();
-        if let (Some(axis), Some(props)) = (&self.axis, schema.get_mut("properties").and_then(Value::as_object_mut)) {
-            props.remove(&axis.key);
+        let seeded = self.has_seed();
+        if let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+            if let Some(axis) = &self.axis {
+                props.shift_remove(&axis.key);
+            }
+            if seeded {
+                props.shift_remove("seed");
+            }
         }
         self.base = recipe.as_object().cloned().unwrap_or_default();
         let mut form = Form::build(format!("Bench {}", self.module), &schema, &self.base, &Ctx { portrait: false, catalog });
-        form.stacked = true;
+        let numbers: Vec<String> = self.numbers.iter().map(|(k, ..)| k.clone()).collect();
+        form.lock_rows(&|key| numbers.iter().any(|k| k == key).then(|| locked(key).unwrap_or(FRAME_FIELDS.contains(&key))));
         self.form = Some(form);
+    }
+
+    /// The locks of the rows (`lock:{key}`, on or off) as they stand now.
+    pub fn locks(&self) -> Vec<(String, bool)> {
+        self.form.as_ref().map(Form::locks).unwrap_or_default()
     }
 
     /// The rows: whether one changed this pass.
@@ -293,6 +336,23 @@ mod tests {
         assert_eq!(r["steps"], json!(12));
         let (p, _) = Generic::new("polygon", &modules(), None);
         assert!(p.axis.is_none());
+    }
+
+    #[test]
+    fn bench_groups_follow_the_module() {
+        // Flow field names its bench groups in order (Field, Lines, Frame folded); the rows follow that order.
+        let schema = SourceInfo::get("flowfield").expect("flowfield").entry["schema"].clone();
+        let s = grouped("flowfield", schema);
+        let props = s["properties"].as_object().unwrap();
+        let keys: Vec<&str> = props.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["seed", "wavelength", "detail", "swirl", "separation", "step", "max_length", "width", "height", "margin"]);
+        assert_eq!(props["width"]["group"], json!("Frame"));
+        assert_eq!(props["width"]["groupOpen"], json!(false));
+        assert_eq!(props["swirl"]["groupOpen"], json!(true));
+        // Taking the seed out (the shell's seed row) keeps the order.
+        let mut s = s;
+        s["properties"].as_object_mut().unwrap().shift_remove("seed");
+        assert_eq!(s["properties"].as_object().unwrap().keys().next().map(String::as_str), Some("wavelength"));
     }
 
     #[test]
