@@ -9,8 +9,11 @@
 //!   layer continues that line. Enter ends the path open; Backspace or Delete, and Undo, take back the last anchor.
 //! - The selected pen layer's anchors are shown and edited by `craft::draw`'s [`BezierOverlay`], with the tool each
 //!   pass's keys select ([`PathMode::resolve`] for the Pen, Photoshop's table): with nothing held a click on a line
-//!   adds an anchor and a click on an inner anchor removes it (Auto Add/Delete); ⌘ is Direct Selection (drag
-//!   anchors, handles and lines, a line bends; marquee; Delete removes the selected anchors); ⌥ is Convert Point.
+//!   adds an anchor (Auto Add); ⌘ is Direct Selection (drag anchors, handles and lines, a curved line bends, a straight
+//!   one moves; marquee; Delete removes the selected anchors); ⌥ is Convert Point.
+//! - Over that, this app's own handling (`pen_hand.rs`, Ian's decisions of 2026-11-23): a click on an inner anchor
+//!   selects it (Delete or Backspace removes it), a double click flips it between corner and smooth, ⌃ drags one arm
+//!   alone, ⇧ snaps to 15°, and a rubber band runs from the last anchor to the pointer.
 //!
 //! The document owns the layer. Every stored change is one of the document's existing operations, exactly the web
 //! pen's requests: a finished path is appended to the selected pen layer with one `regenerate` (no coalesce: one undo
@@ -40,6 +43,11 @@ use serde_json::{Map, Value, json};
 /// The Pen's Sketch mode (`pen_sketch.rs`), a child module so it shares the pen's private state.
 #[path = "pen_sketch.rs"]
 pub(crate) mod sketch;
+
+/// The Pen's own handling over the Craft pen (`pen_hand.rs`): a click selects a point, double click flips it, ⌃ drags
+/// one arm, ⇧ snaps to 15°, the rubber band.
+#[path = "pen_hand.rs"]
+pub(crate) mod hand;
 
 /// The canvas tool the window runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -109,6 +117,17 @@ pub struct PenState {
     pub stored: u32,
     /// A finished draft the document was not given (`Scene::reseed_refused`).
     refused: Option<EditSubpath>,
+    /// The click slop the pen last saw, for the pass's own hit tests before the tools run (`hand`).
+    reach: f32,
+    /// The press the pen's host holds across passes, and a ⌃ arm drag (`hand`).
+    hold: hand::Hold,
+    arm: Option<hand::ArmRun>,
+    /// The point the last click selected: a second click on it in a double click flips it (a click that added the
+    /// point and a click on it are no double click on a point).
+    last_pick: Option<KnotRef>,
+    /// Points flipped by a double click and arms dragged with ⌃ in this session, for `ui.inspect`.
+    flips: u32,
+    arms: u32,
 }
 
 /// Where [`Scene::commit_subpath`] stored a subpath.
@@ -126,6 +145,8 @@ pub(crate) enum Committed {
 struct Resumed {
     layer: String,
     subpath: usize,
+    /// The knot of the subpath (as the layer holds it) that was continued.
+    end: usize,
     /// The subpath as it was, in drawing order (the continued end last).
     before: EditSubpath,
 }
@@ -150,6 +171,12 @@ impl Default for PenState {
             snap: None,
             stored: 0,
             refused: None,
+            reach: 6.0,
+            hold: hand::Hold::None,
+            arm: None,
+            last_pick: None,
+            flips: 0,
+            arms: 0,
         }
     }
 }
@@ -178,7 +205,11 @@ impl PenState {
             .map(|s| json!({ "closed": s.closed, "anchors": s.knots.iter().map(|k| [k.anchor.x, k.anchor.y]).collect::<Vec<_>>() }))
             .collect();
         let draft = self.draft.as_ref().map(|d| d.knots.iter().map(|k| [k.anchor.x, k.anchor.y]).collect::<Vec<_>>());
-        json!({ "target": self.target(), "subpaths": subs, "draft": draft, "live": self.overlay_live, "stored": self.stored })
+        let selected: Vec<[usize; 2]> =
+            if self.selection.path == Some(LAYER_KEY) { self.selection.anchors.iter().map(|k| [k.subpath, k.knot]).collect() } else { Vec::new() };
+        let joins: Vec<Vec<bool>> = self.paths.iter().flat_map(|p| p.subpaths.iter()).map(|s| s.knots.iter().map(|k| k.smooth).collect()).collect();
+        json!({ "target": self.target(), "subpaths": subs, "draft": draft, "live": self.overlay_live, "stored": self.stored, "selected": selected,
+                "smooth": joins, "flips": self.flips, "arms": self.arms, "hold": format!("{:?}", self.hold) })
     }
 }
 
@@ -312,6 +343,8 @@ impl Scene {
             self.pen.resumed = None;
             let _ = self.pen.tool.draft(None);
             self.pen.selection = PathSelection::default();
+            self.pen.hold = hand::Hold::None;
+            self.pen.arm = None;
             self.modes.sketch.end_refit();
         }
         if self.tool == Tool::Draw {
@@ -636,7 +669,7 @@ impl Scene {
                     let Some(sub) = self.pen.base.get(knot.subpath).cloned() else { continue };
                     // The end pressed goes last: the draft carries on from it.
                     let draft = if knot.knot == 0 && sub.knots.len() > 1 { reversed(&sub) } else { sub };
-                    self.pen.resumed = Some(Resumed { layer: id, subpath: knot.subpath, before: draft.clone() });
+                    self.pen.resumed = Some(Resumed { layer: id, subpath: knot.subpath, end: knot.knot, before: draft.clone() });
                     let kept = draft.knots.len();
                     let _ = self.pen.tool.draft(Some(PenDraft::Own(&draft))).kept(kept);
                     self.pen.draft = Some(draft);
@@ -731,6 +764,9 @@ fn is_module(layer: &ProjectLayer, module: &str) -> bool {
 /// accent, as the path and the anchor overlay's arms do. To paint the draft as it is this pass (not as the last pass
 /// left it), the host drains the tool's events after each input and keeps the newest draft; the pass hands those
 /// events on to [`Scene::take_pen_events`].
+///
+/// And it carries the handling Ian decided on 2026-11-23 (`hand`): a click on a point selects it, double click flips
+/// it, ⌃ drags one arm, ⇧ snaps to 15°, the rubber band.
 struct PenHost<'a> {
     tool: &'a mut PenTool,
     escaped: &'a mut bool,
@@ -746,6 +782,18 @@ struct PenHost<'a> {
     /// Subtract is on (the draft is shown dashed over), and E asked to flip it.
     subtract: bool,
     flip_subtract: &'a mut bool,
+    /// What lay under the pointer before the press, the press held across passes, and what the input asks for.
+    under: hand::Under,
+    hold: &'a mut hand::Hold,
+    out: hand::HandOut,
+    /// The Bézier mode (not Curvature): ⇧ and the rubber band are this host's there.
+    bezier: bool,
+    /// The Craft pen's Auto Add/Delete as the pass set it.
+    auto: bool,
+    /// The draft continues an end of the layer and is still that subpath as it was: its end (base indices).
+    resumed_end: Option<KnotRef>,
+    /// The click slop, for the pass after.
+    reach: &'a mut f32,
 }
 
 /// The close ring's radius around a draft's first anchor, in screen points: a press inside it closes the path. Craft's
@@ -778,17 +826,61 @@ impl PenHost<'_> {
             self.events.push(event);
         }
     }
+
+    /// A press taken here, not given to the Craft pen.
+    fn swallow(&mut self) -> ToolAction {
+        *self.hold = hand::Hold::Swallowed;
+        ToolAction::Claimed
+    }
 }
 
 impl CanvasTool for PenHost<'_> {
     fn each_pass(&mut self, cx: &mut ToolContext<'_>) {
+        *self.reach = cx.slop;
         self.tool.each_pass(cx);
         self.sync();
     }
 
     fn press(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) -> ToolAction {
-        // A press inside the close ring lands on the first anchor, where the Craft pen closes the path.
         *self.snap = None;
+        *self.hold = hand::Hold::None;
+        let Some(view) = cx.space().map(|s| s.view) else { return self.tool.press(pointer, cx) };
+        let reach = cx.slop;
+        // ⌃ on an arm: that arm alone (a ⌃-click is the secondary button on macOS; on an arm it is the arm's).
+        if let Some(arm) = self.under.arm
+            && pointer.mods.ctrl
+        {
+            self.out.arm.push(hand::ArmStep::Press(arm, pointer.pos));
+            *self.hold = hand::Hold::Arm;
+            return ToolAction::Claimed;
+        }
+        if pointer.button != PointerButton::Primary {
+            return self.tool.press(pointer, cx);
+        }
+        // A point of the layer: selected (⇧ adds it or takes it out), never removed; double click flips it.
+        if let Some(knot) = self.under.anchor
+            && self.shown.is_none()
+        {
+            self.out.select = Some((knot, pointer.mods.shift, pointer.clicks));
+            return self.swallow();
+        }
+        // Double click on the end a click just continued: that end flips, the continuation is dropped.
+        if pointer.clicks >= 2
+            && let (Some(end), Some(last)) = (self.resumed_end, self.shown.as_ref().and_then(|d| d.knots.last()))
+            && view.to_screen(last.anchor).distance(pointer.pos) <= reach
+            && !pointer.mods.cmd
+            && !pointer.mods.alt
+        {
+            self.out.flip = Some(end);
+            self.out.discard = true;
+            return self.swallow();
+        }
+        // A plain click on an inner point of the path being drawn removes nothing.
+        if self.under.draft_inner && !pointer.mods.cmd && !pointer.mods.alt && !pointer.mods.shift {
+            self.out.draft_inner = true;
+            return self.swallow();
+        }
+        // A press inside the close ring lands on the first anchor, where the Craft pen closes the path.
         if !pointer.mods.cmd
             && !pointer.mods.alt
             && let Some(first) = self.close_target(cx)
@@ -796,20 +888,59 @@ impl CanvasTool for PenHost<'_> {
         {
             *self.snap = Some(first - pointer.pos);
         }
-        let at = self.snapped(pointer);
+        let mut at = self.snapped(pointer);
+        // ⇧: a new point on a 15° ray from the last one (Craft's own 45° is kept out by letting ⇧ go).
+        if self.bezier
+            && self.snap.is_none()
+            && let Some(shifted) = hand::shifted_press(self.shown.as_ref(), &at, &view, reach)
+        {
+            at = shifted;
+            let _ = self.tool.auto_add_delete(false);
+        }
+        let closing = self.snap.is_some()
+            || self.shown.as_ref().is_some_and(|d| d.knots.len() >= 2 && view.to_screen(d.knots[0].anchor).distance(at.pos) <= reach);
         let action = self.tool.press(&at, cx);
+        let _ = self.tool.auto_add_delete(self.auto);
         self.sync();
+        // The point whose arm a drag pulls: the first while closing, else the last.
+        let pivot = self.shown.as_ref().and_then(|d| if closing { d.knots.first() } else { d.knots.last() }).map(|k| k.anchor);
+        *self.hold = hand::Hold::Craft { pivot };
         action
     }
 
     fn drag(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
+        match *self.hold {
+            hand::Hold::Swallowed => return,
+            hand::Hold::Arm => {
+                self.out.arm.push(hand::ArmStep::Move(pointer.pos, pointer.mods.shift));
+                return;
+            }
+            _ => {}
+        }
         let at = self.snapped(pointer);
+        let at = match (*self.hold, cx.space().map(|s| s.view)) {
+            (hand::Hold::Craft { pivot }, Some(view)) if self.bezier => hand::shaped_drag(&at, pivot, &view, cx.held(craft::keymap::Key::Space)),
+            _ => at,
+        };
         self.tool.drag(&at, cx);
         self.sync();
     }
 
     fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
+        let hold = std::mem::take(self.hold);
+        match hold {
+            hand::Hold::Swallowed => return,
+            hand::Hold::Arm => {
+                self.out.arm.push(hand::ArmStep::Release(pointer.pos, pointer.mods.shift));
+                return;
+            }
+            _ => {}
+        }
         let at = self.snapped(pointer);
+        let at = match (hold, cx.space().map(|s| s.view)) {
+            (hand::Hold::Craft { pivot }, Some(view)) if self.bezier => hand::shaped_drag(&at, pivot, &view, cx.held(craft::keymap::Key::Space)),
+            _ => at,
+        };
         self.tool.release(&at, cx);
         *self.snap = None;
         self.sync();
@@ -824,6 +955,14 @@ impl CanvasTool for PenHost<'_> {
     fn cancel(&mut self, reason: CancelReason, cx: &mut ToolContext<'_>) {
         if matches!(reason, CancelReason::Escape) {
             *self.escaped = true;
+        }
+        match std::mem::take(self.hold) {
+            hand::Hold::Arm => {
+                self.out.arm.push(hand::ArmStep::Cancel);
+                return;
+            }
+            hand::Hold::Swallowed => return,
+            _ => {}
         }
         self.tool.cancel(reason, cx);
         self.sync();
@@ -859,6 +998,15 @@ impl CanvasTool for PenHost<'_> {
         self.tool.paint(draw, cx);
         let (Some(space), Some(style)) = (cx.space(), cx.style()) else { return };
         let look = line_look(style);
+        // The rubber band from the last point to where the next click puts one (Q4).
+        let band = hand::Band {
+            draft: self.shown.as_ref(),
+            bezier: self.bezier,
+            holding: !matches!(*self.hold, hand::Hold::None),
+            close: self.close_target(cx),
+            ring: CLOSE_RING,
+        };
+        band.paint(draw, cx);
         // The close ring: a thin ring around the first anchor while the path can be closed; under the pointer it
         // lights up (filled, a heavier edge), and a press there closes the path.
         if let Some(first) = self.close_target(cx) {
@@ -900,6 +1048,13 @@ impl CanvasTool for PenHost<'_> {
     }
 
     fn takes(&self, button: PointerButton, mods: craft::keymap::Mods) -> bool {
+        // ⌃ on an arm takes the press whichever button macOS made of it; a plain press on a point selects it.
+        if self.under.arm.is_some() && mods.ctrl && matches!(button, PointerButton::Primary | PointerButton::Secondary) {
+            return true;
+        }
+        if self.under.anchor.is_some() && button == PointerButton::Primary && !mods.cmd {
+            return true;
+        }
         self.tool.takes(button, mods)
     }
 
@@ -920,7 +1075,7 @@ pub fn pen_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Option<&
     scene.refresh_pen_paths();
     let mods = craft::keymap::Mods::from_egui(&ui.input(|i| i.modifiers), craft::keymap::Platform::current());
     let drawing = scene.pen.draft.is_some();
-    let mode = PathMode::resolve(scene.pen_path_tool(), mods, drawing, true);
+    let mut mode = PathMode::resolve(scene.pen_path_tool(), mods, drawing, true);
     // The overlay edits the draft too when it does not sense (⌘ while drawing): one more path, last.
     let mut paths = scene.pen.paths.clone();
     if drawing && !mode.draft_senses
@@ -928,9 +1083,27 @@ pub fn pen_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Option<&
     {
         paths.push(EditPath::new(DRAFT_KEY, vec![draft.clone()]).copies(false));
     }
+    // What lies under the pointer decides who takes a press: ⌃ on an arm and a plain press on a point of the layer
+    // are this app's (`hand`), so the overlay only draws there; an arm drag of this app's keeps the overlay drawing.
+    let pointer = ui.input(|i| i.pointer.latest_pos());
+    // A click taken here (a point selected) may end without its release reaching the host; it holds nothing then.
+    let under = if matches!(scene.pen.hold, hand::Hold::None | hand::Hold::Swallowed) { scene.pen_under(&paths, pointer, mods, drawing) } else { hand::Under::default() };
+    if under.arm.is_some() || under.anchor.is_some() || scene.pen.arm.is_some() {
+        mode.bezier = craft::draw::ui::pen::BezierTool::Anchors;
+    }
     let before = paths.clone();
     let selection = scene.pen.selection.clone();
-    let out = BezierOverlay::new("Pen layer", Bind::bound(&mut paths), &selection).tool(mode.bezier).handles(HandlesShown::Selected).show_at(ui, rect);
+    let mut out = BezierOverlay::new("Pen layer", Bind::bound(&mut paths), &selection).tool(mode.bezier).handles(HandlesShown::Selected).show_at(ui, rect);
+    // Auto Add/Delete reports a delete only for a click on a point (its keys go on to the pen): a click selects (Q1).
+    if mode.bezier == craft::draw::ui::pen::BezierTool::AutoAddDelete
+        && let Some(clicked) = out.delete.take()
+        && pass.is_some()
+        && clicked.path == LAYER_KEY
+        && let Some(&knot) = clicked.anchors.first()
+    {
+        scene.select_point(knot, mods.shift);
+        scene.pen.last_pick = Some(knot);
+    }
     if pass.is_some() {
         scene.take_overlay(out, &before);
     }
@@ -955,8 +1128,17 @@ pub fn pen_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Option<&
             .collect()
     };
     let draft = scene.pen.draft.clone();
+    // Over an inner point of the draft a click removes nothing (Q1), so Craft's Auto Add/Delete shows no delete mark.
+    let auto = !under.draft_inner;
+    let bezier = !scene.modes.curvature;
+    let resumed_end = scene
+        .pen
+        .resumed
+        .as_ref()
+        .filter(|r| draft.as_ref() == Some(&r.before))
+        .map(|r| KnotRef::new(r.subpath, r.end));
     let tool = &mut scene.pen.tool;
-    let _ = tool.draft(draft.as_ref().map(PenDraft::Own)).ends(&ends).sensing(mode.draft_senses).auto_add_delete(true);
+    let _ = tool.draft(draft.as_ref().map(PenDraft::Own)).ends(&ends).sensing(mode.draft_senses).auto_add_delete(auto);
     let mut momentary = std::mem::replace(&mut scene.momentary, craft::ui::canvas::Momentary::new(craft::ui::canvas::NavigationOptions::default()));
     // Escape cancels the path being drawn and leaves the tool in one press, as the web pen.
     let mut escaped = false;
@@ -971,9 +1153,17 @@ pub fn pen_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Option<&
         events: Vec::new(),
         subtract: scene.subtract,
         flip_subtract: &mut flip,
+        under,
+        hold: &mut scene.pen.hold,
+        out: hand::HandOut::default(),
+        bezier,
+        auto,
+        resumed_end,
+        reach: &mut scene.pen.reach,
     };
     let reported = ToolHost::new().momentary(&mut momentary).run(ui, pass, &mut host).view;
     let events = host.events;
+    let out = host.out;
     scene.momentary = momentary;
     if flip {
         scene.flip_subtract();
@@ -981,7 +1171,15 @@ pub fn pen_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Option<&
     if let Some(view) = reported {
         scene.view = view;
     }
+    let flip_point = out.flip.or_else(|| out.select.filter(|&(knot, _, clicks)| clicks >= 2 && scene.pen.last_pick == Some(knot)).map(|s| s.0));
+    if out.select.is_some() || out.flip.is_some() {
+        scene.pen.last_pick = out.select.map(|s| s.0);
+    }
+    scene.take_hand(out);
     scene.take_pen_events(events, escaped);
+    if let Some(knot) = flip_point {
+        scene.flip_point(knot);
+    }
     if close_now {
         scene.close_draft();
     }
@@ -1318,17 +1516,33 @@ impl CanvasTool for ShapeTool {
 
 // -- the knife ------------------------------------------------------------------------------------------------------
 
-/// The knife: a straight cut dragged across the selected pen layer; on release every subpath it crosses is cut there
-/// (an open line splits, a closed one opens), one undo step. ⇧ snaps the cut's direction to 15° steps (`pen_knife.js`).
+/// The knife: a straight cut dragged across a pen layer; on release every subpath it crosses is cut there (an open
+/// line splits, a closed one opens), one undo step. ⇧ snaps the cut's direction to 15° steps (`pen_knife.js`).
+///
+/// It shows what it does (Ian, 2026-11-23, Q12: "a bit confusing as it is. like not intuitive what it does"):
+/// - the layer it works on: the selected pen layer, else the topmost pen layer under the pointer, else (once a cut is
+///   dragged from empty paper) the topmost pen layer the cut crosses. Its lines are traced in the accent and its
+///   points drawn as the Pen draws them;
+/// - while dragging, the cut as a dashed line, a dot where it will cut, and the pieces the release will leave, each
+///   traced in turn in the accent and the guide colour, so they read as separate pieces before anything is stored.
 #[derive(Default)]
 pub struct KnifeTool {
     start: Option<(Point, Pos2)>,
     to: Point,
     shift: bool,
     moved: bool,
-    /// The target's subpaths on the bed, for the crossings the drag shows.
-    pub lines: Vec<EditSubpath>,
-    done: Option<(Point, Point)>,
+    /// The pen layers it can cut, on the bed, bottom first, and the one selected.
+    pub layers: Vec<(String, Vec<EditSubpath>)>,
+    pub selected: Option<String>,
+    /// The layer it works on now, and whether the press fixed it.
+    target: Option<String>,
+    locked: bool,
+    /// The pieces the release would leave, per subpath it crosses, and where it crosses.
+    preview: Vec<Vec<EditSubpath>>,
+    marks: Vec<Point>,
+    done: Option<(Point, Point, String)>,
+    /// A cut was dragged that crossed no pen layer.
+    missed: bool,
     escaped: bool,
     pub cuts: u32,
 }
@@ -1345,6 +1559,47 @@ impl KnifeTool {
         }
         Some((a, a + d))
     }
+
+    fn subs_of(&self, id: &str) -> Option<&[EditSubpath]> {
+        self.layers.iter().find(|(l, _)| l == id).map(|(_, s)| s.as_slice())
+    }
+
+    /// The topmost layer with a line within `reach` of the screen point `at`.
+    fn under(&self, view: &craft_behavior::CanvasView, at: Pos2, reach: f32) -> Option<String> {
+        self.layers
+            .iter()
+            .rev()
+            .find(|(_, subs)| BezierOverlay::hit_test(&[EditPath::new(0, subs.clone())], &PathSelection::default(), HandlesShown::Selected, view, at, reach).is_some())
+            .map(|(id, _)| id.clone())
+    }
+
+    /// The pieces and crossings of the cut a–b on the target (or, with none fixed, on the topmost layer it crosses).
+    fn reshape(&mut self) {
+        self.preview.clear();
+        self.marks.clear();
+        let Some((a, b)) = self.end().filter(|_| self.moved) else { return };
+        if !self.locked {
+            self.target = self.layers.iter().rev().find(|(_, subs)| subs.iter().any(|s| !crossings(s, a, b).is_empty())).map(|(id, _)| id.clone());
+        }
+        let Some(subs) = self.target.as_deref().and_then(|id| self.subs_of(id)).map(<[EditSubpath]>::to_vec) else { return };
+        for sp in &subs {
+            for (k, t, straight) in crossings(sp, a, b) {
+                if let Some(p) = crossing_point(sp, k, t, straight) {
+                    self.marks.push(p);
+                }
+            }
+            if let Some(pieces) = knife(sp, a, b) {
+                self.preview.push(pieces);
+            }
+        }
+    }
+
+    /// For `ui.inspect`: the layer it works on, how many points it shows, and the cut's pieces before release.
+    pub fn report(&self) -> Value {
+        let anchors = self.target.as_deref().and_then(|id| self.subs_of(id)).map_or(0, |s| s.iter().map(|s| s.knots.len()).sum::<usize>());
+        json!({ "target": self.target, "anchors": anchors, "pieces": self.preview.iter().map(Vec::len).sum::<usize>(),
+                "crossings": self.marks.len(), "dragging": self.start.is_some() && self.moved })
+    }
 }
 
 impl CanvasTool for KnifeTool {
@@ -1355,6 +1610,8 @@ impl CanvasTool for KnifeTool {
         self.to = p;
         self.shift = pointer.mods.shift;
         self.moved = false;
+        self.target = self.selected.clone().or_else(|| self.under(&space.view, pointer.pos, cx.slop));
+        self.locked = self.target.is_some();
         ToolAction::Claimed
     }
 
@@ -1365,18 +1622,35 @@ impl CanvasTool for KnifeTool {
         if let Some((_, at)) = self.start {
             self.moved |= at.distance(pointer.pos) > cx.slop;
         }
+        self.reshape();
     }
 
     fn release(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
         self.drag(pointer, cx);
-        if self.moved {
-            self.done = self.end();
+        if self.moved
+            && let (Some((a, b)), Some(id)) = (self.end(), self.target.clone())
+        {
+            self.done = Some((a, b, id));
+        } else if self.moved {
+            self.missed = true;
         }
         self.start = None;
+        self.preview.clear();
+        self.marks.clear();
+    }
+
+    fn hover(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
+        if self.start.is_none()
+            && let Some(space) = cx.space()
+        {
+            self.target = self.selected.clone().or_else(|| self.under(&space.view, pointer.pos, cx.slop));
+        }
     }
 
     fn cancel(&mut self, reason: CancelReason, _: &mut ToolContext<'_>) {
         self.start = None;
+        self.preview.clear();
+        self.marks.clear();
         if matches!(reason, CancelReason::Escape) {
             self.escaped = true;
         }
@@ -1396,16 +1670,40 @@ impl CanvasTool for KnifeTool {
 
     fn paint(&self, draw: &Draw<'_>, cx: &ToolContext<'_>) {
         let (Some(space), Some(style)) = (cx.space(), cx.style()) else { return };
-        let Some((a, b)) = self.end().filter(|_| self.moved) else { return };
         let look = line_look(style);
-        draw.dashed(&[space.view.to_screen(a), space.view.to_screen(b)], craft::ui::primitives::Dashes::new(look.dash, look.gap), StrokeWidth::Medium, look.line);
-        // Where the release will cut.
-        for sp in &self.lines {
-            for (k, t, straight) in crossings(sp, a, b) {
-                if let Some(p) = crossing_point(sp, k, t, straight) {
-                    draw.fill(&PaintShape::Circle(space.view.to_screen(p), look.handle.side / 2.0), look.selected);
+        let view = &space.view;
+        let screen = |sp: &EditSubpath| -> Vec<Pos2> { sp.bez_path_points().into_iter().map(|p| view.to_screen(p)).collect() };
+        // The layer it works on: its lines traced, and its points as the Pen draws them.
+        if let Some(subs) = self.target.as_deref().and_then(|id| self.subs_of(id)) {
+            if self.preview.is_empty() {
+                for sp in subs {
+                    draw.stroke(&PaintShape::Path(screen(sp)), StrokeWidth::Thin, look.line);
                 }
             }
+            for sp in subs {
+                for k in &sp.knots {
+                    let square = PaintShape::Rect(egui::Rect::from_center_size(view.to_screen(k.anchor), egui::Vec2::splat(look.handle.side)), egui::CornerRadius::ZERO);
+                    draw.fill(&square, look.handle.fill.off.rest);
+                    draw.stroke(&square, StrokeWidth::Thin, look.handle.stroke);
+                }
+            }
+        }
+        let Some((a, b)) = self.end().filter(|_| self.moved) else { return };
+        // The pieces the release leaves, each in turn in the accent and the guide colour.
+        let guide = style.color(style.tokens.color.overlay.guide);
+        let mut turn = false;
+        for pieces in &self.preview {
+            for piece in pieces {
+                draw.stroke(&PaintShape::Path(screen(piece)), StrokeWidth::Thick, if turn { guide } else { look.line });
+                turn = !turn;
+            }
+        }
+        draw.dashed(&[view.to_screen(a), view.to_screen(b)], craft::ui::primitives::Dashes::new(look.dash, look.gap), StrokeWidth::Medium, look.line);
+        // Where the release will cut.
+        for p in &self.marks {
+            let dot = PaintShape::Circle(view.to_screen(*p), look.handle.side / 2.0 + 1.0);
+            draw.fill(&dot, look.selected);
+            draw.stroke(&dot, StrokeWidth::Thin, look.handle.fill.off.rest);
         }
     }
 
@@ -1414,7 +1712,7 @@ impl CanvasTool for KnifeTool {
     }
 
     fn command_form(&self) -> ToolPath {
-        ToolPath::Freehand("drag a straight cut across the selected pen layer's lines; Shift snaps it to 15° steps")
+        ToolPath::Freehand("drag a straight cut across a pen layer's lines; Shift snaps it to 15° steps")
     }
 }
 
@@ -1655,13 +1953,36 @@ impl Scene {
         true
     }
 
-    /// A knife cut across the selected pen layer: every subpath it crosses is replaced by its pieces, one undo step.
-    fn store_cut(&mut self, a: Point, b: Point) {
-        let Some((id, m)) = self.tool_target("pen") else {
-            self.status = "select a pen layer to cut".to_owned();
+    /// The pen layers the knife can cut, on the bed, bottom first (visible, placed so they can be edited through), and
+    /// the selected one among them.
+    fn knife_layers(&self) -> (Vec<(String, Vec<EditSubpath>)>, Option<String>) {
+        let layers = self
+            .layers
+            .iter()
+            .filter(|l| l.visible && is_module(l, "pen"))
+            .filter_map(|l| {
+                let m = self.knife_placement(l)?;
+                let subs = l.source.params.as_ref().and_then(|p| p.get("subpaths")).and_then(Value::as_array).cloned().unwrap_or_default();
+                Some((l.id.clone(), subs.iter().map(|s| subpath_of(s, &m)).collect()))
+            })
+            .collect();
+        (layers, self.tool_target("pen").map(|(id, _)| id))
+    }
+
+    /// A pen layer's placement on the bed, unless it squashes the layer flat.
+    fn knife_placement(&self, layer: &ProjectLayer) -> Option<Affine> {
+        let m = self.world_of(layer.group_id.as_deref()) * placement(&layer.transform);
+        (m.determinant().abs() > 1e-9).then_some(m)
+    }
+
+    /// A knife cut across the pen layer `id`: every subpath it crosses is replaced by its pieces, one undo step.
+    fn store_cut(&mut self, a: Point, b: Point, id: &str) {
+        let Some(at) = self.layer_at(id) else { return };
+        let Some(m) = self.knife_placement(&self.layers[at].clone()) else {
+            self.status = "this pen layer is placed flat and cannot be cut".to_owned();
             return;
         };
-        let at = self.layer_at(&id).expect("the target is a layer");
+        let id = id.to_owned();
         let mut params = self.layers[at].source.params.clone().unwrap_or_default();
         let subs = params.get("subpaths").and_then(Value::as_array).cloned().unwrap_or_default();
         let Some(out) = cut_subpaths(&subs, &m, a, b) else {
@@ -1686,7 +2007,7 @@ pub fn other_pass(ui: &mut Ui, scene: &mut Scene, pass: Option<&ToolPass>) {
             ToolHost::new().momentary(&mut momentary).run(ui, pass, &mut scene.shape).view
         }
         Tool::Knife => {
-            scene.knife.lines = scene.pen.paths.iter().flat_map(|p| p.subpaths.iter().cloned()).collect();
+            (scene.knife.layers, scene.knife.selected) = scene.knife_layers();
             ToolHost::new().momentary(&mut momentary).run(ui, pass, &mut scene.knife).view
         }
         _ => None,
@@ -1704,8 +2025,11 @@ pub fn other_pass(ui: &mut Ui, scene: &mut Scene, pass: Option<&ToolPass>) {
     {
         scene.set_tool(Tool::Select);
     }
-    if let Some((a, b)) = scene.knife.done.take() {
-        scene.store_cut(a, b);
+    if let Some((a, b, id)) = scene.knife.done.take() {
+        scene.store_cut(a, b, &id);
+    }
+    if std::mem::take(&mut scene.knife.missed) {
+        scene.status = "the cut crosses no pen layer: drag across a pen layer's lines".to_owned();
     }
     if std::mem::take(&mut scene.shape.escaped) | std::mem::take(&mut scene.knife.escaped) {
         scene.set_tool(Tool::Select);

@@ -122,11 +122,14 @@ def step_toolsmore(run, g):
     run.click(*to_screen(state, 50.0 + ox, 120.0 + oy))
     stepped("Auto Add: an anchor added on the line", rev, lambda: len(anchors()) == 4)
     check(abs(anchors()[1]["x"] - 50.0) < 0.6 and abs(anchors()[1]["y"] - 120.0) < 0.6, f"the added anchor (moved layer): {xy()}")
-    # Auto Delete: a click on that inner anchor removes it.
+    # A click on that inner anchor selects it (Ian, 2026-11-23, Q1: no longer Auto Delete); Delete removes it.
     state = run.settled(lambda s: len(tool(s)["pen"]["subpaths"][0]["anchors"]) == 4, "the overlay shows four anchors")
     rev = run.engine.rev()
     run.click(*to_screen(state, 50.0 + ox, 120.0 + oy))
-    stepped("Auto Delete: the inner anchor removed", rev, lambda: len(anchors()) == 3)
+    run.settled(lambda s: tool(s)["pen"]["selected"] == [[0, 1]], "a click on the inner anchor selects it")
+    check(run.engine.rev() == rev and len(anchors()) == 4, "a click on the inner anchor changed the path")
+    run.key("Delete")
+    stepped("Delete: the selected inner anchor removed", rev, lambda: len(anchors()) == 3)
     # Convert Point: an Alt-drag on an anchor pulls out smooth handles.
     state = run.settled(lambda s: len(tool(s)["pen"]["subpaths"][0]["anchors"]) == 3, "three anchors again")
     rev = run.engine.rev()
@@ -183,7 +186,7 @@ def step_toolsmore(run, g):
     check(abs(mid["x"] - on_curve[0]) < 0.6 and abs(mid["y"] - on_curve[1]) < 0.6, f"the anchor added in the group, in the layer's frame: {xy()} (clicked {on_curve})")
     to_select()
     run.call("doc.apply", {"op": "delete_targets", "targets": [{"kind": "group", "id": pg}]})
-    notes.append("pen editing: Auto Add/Delete, Convert Point, continue from the end, Cmd marquee + Delete on a moved layer, Auto Add in a moved group, each one step")
+    notes.append("pen editing: Auto Add, click-select + Delete, Convert Point, continue from the end, Cmd marquee + Delete on a moved layer, Auto Add in a moved group, each one step")
 
     # -- Sketch then fit, and Detail ------------------------------------------------------------------------------
     clear_selection()
