@@ -190,7 +190,7 @@ pub fn rotate(p: &[Pt], c: Pt, deg: f64) -> Vec<Pt> {
 }
 
 /// The principal axis `np.linalg.eigh(np.cov(q.T))[1][:, -1]`.
-fn principal_axis(q: &[Pt]) -> Result<Pt, String> {
+pub(super) fn principal_axis(q: &[Pt]) -> Result<Pt, String> {
     let c = accel::cov2(q);
     let (_, v) = accel::eigh2(c)?;
     Ok((v[1], v[3]))
@@ -421,7 +421,7 @@ fn window_frames(q: &[Pt], frames: i64, zoom: f64, start: f64, span_w: f64, chan
 }
 
 /// `stem(ctx, stems, tile, rank)`: (segment, channel width m, points m) from the frozen library entry.
-fn stem(ctx: &Ctx, stems: Option<&str>, tile: &str, rank: i64) -> Result<(f64, Vec<Pt>), String> {
+pub(super) fn stem(ctx: &Ctx, stems: Option<&str>, tile: &str, rank: i64) -> Result<(f64, Vec<Pt>), String> {
     if let Some(id) = stems {
         let fz = library::load_river_stems(ctx.lib, id)?;
         if let Some(&n) = fz.n.get(tile) {

@@ -838,6 +838,10 @@ numpy / scipy rules (`src/gesture/`, checked by `parity/gesture.py`; measured in
     `__sincos_stret` (rule 2); use `pyfloat::cos` / `sin`. `integrate_kappa` missed 22 of 1,002 fits by it.
 52. **`np.percentile` of a float32 array stays float32** (`q / float32(100)`, `(n - 1) * q`, the lerp):
     `npmath::percentile_f32`. A numpy float64 scalar `** 2` is libm `pow`, as Python's.
+53. **`np.einsum("ij,ij->i")` of 2 columns is `a0 * b0 + a1 * b1`, unfused** (0 of 200,000 rows differ;
+    rule 50 is the `->j` form). shapely's binary predicates use only a prepared FIRST argument, so
+    `intersects(segs, prepared_boundary)` is the plain predicate; `intersects_xy(g, x, y)` is a
+    prepared intersects of a point (`kitfound::intersects_xy`).
 
 **Fast mode only** (`Exactness::Fast`):
 

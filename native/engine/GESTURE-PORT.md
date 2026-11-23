@@ -54,12 +54,13 @@ shapely 2.1.2 on GEOS 3.13.1, Python 3.13.11), not from line counts alone. In ta
 | 5, part 3a. `handover` (all six machine grammars: compass, ruler, stair, koch, lsys, codebook; every `at`) + `annotate` (every chart, `chart_tempo` included, x below / right / shadow; not `drawn_by`) (drawing_and_measure); numpy's `det` / `solve` through Accelerate, `choice(replace=False)` and list `shuffle` | **done**, bit-identical (169 cases) | `parity/gesture.py --machine`, `--det` |
 | 5, part 3b. `grammar.restyle` + the clothoid fitting (`clothoid.rs`), so `drawn_by` on `measure_pair`, `measure_next` and `annotate` (ledger_straight); the `grid` arranger and the `diagram` voice (shape_atlas); scipy's `erfc`, numpy's `einsum` column sums, `A.T @ A` / `A.T @ y`, n x n `solve` | **done**, bit-identical (fits 1,002 of 1,002; studies in `--machine`) | `parity/gesture.py --machine`, `--fit` |
 | 6, part 1. river_zoom (`voices_rzoom`: every schedule, free / steer, linear / step headings, the window mode; the `river_stems` library kind; a study's first `modes` choice), limb_signs and limb_signs_levitation (`revisit_glyph`, `revisit_nib`, a voices study with its own `inks`) | **done**, bit-identical (168 cases) | `parity/gesture.py --slice6` |
-| 6, part 2. listen, found_ground, arch, the sampler; river_zoom's relay mode (`hdist_zoom`, `lcorp_ink`) | **next**; see "Slice 6: what to do" | |
+| 6, part 2a. found_ground (`oehlen_found` arranger: found parts pasted and cut, `negotiate` with grow / ride / ride_gap, explicit and searched covers, cut / tint / text words, late borrowing; the `oehlen_found_river` voice, the `oehlen_found_ink` renderer, the Flexoki 400 accents) | **done**, bit-identical (90 cases) | `parity/gesture.py --slice6` |
+| 6, part 2b. listen, arch, the sampler; river_zoom's relay mode (`hdist_zoom`, `lcorp_ink`) | **next**; see "Slice 6: what to do" | |
 | 7 to 10 | not started | see (e) |
 
 **How a fresh agent picks this up:**
 
-1. Read this file, then PORTING.md rules 1 to 52.
+1. Read this file, then PORTING.md rules 1 to 53.
 2. Run `.venv/bin/python native/engine/parity/gesture.py`: about an hour under load (Python is most
    of it). It should end `NO FAILURES (1 known divergent, listed above)`; the counts are in "Slice
    5" below. `--kit` runs the kit cases (slices 3 to 5), `--nib` the slice-4 cases (4c's included),
@@ -1278,36 +1279,76 @@ inks swapped, voice 1 alone, a pen the study lacks (raises in both), pick turnin
 3. A voices study's own `inks` tag every ink by the pen it names (`engine.render_voices_styled`); an ink naming
    another pen raises ("the drawing uses the pen ...").
 
+## Slice 6, part 2a: found_ground (done 2026-11-23)
+
+found_ground draws bit-identical in Rust: every control, its grid, and 50 forks of the arranger (made lines
+that grow out of a found contour, rigid or bridged, flipped or not; searched covers in every shape and mode;
+`ride_gap` 0; drawn cover edges; every `late_borrow`, `cover_cuts` and `cover_use`; extreme steps, stubs, crops
+and boxes; other pens with the study's inks widened).
+
+### What was built
+
+- `kitfound.rs` (new): the kit helpers `arclen`, `resample`, `tangents`, `bridge`, `join`; `Ground` and
+  `negotiate` (windows, grow, `best_contact`, the ride with its tangent exit and `disp` easing back);
+  `cover_polygon` (cut / torn / sheet); `boundary_runs`, `split_by_covers` (as `Covers`, the unions built once
+  per sheet: GEOS gives the same union every call), `clip_rect`, `rect_polygon`; the `oehlen_found_river`
+  voice; the `oehlen_found` arranger (text words cut whole by union-find, tinted by their centre) and the
+  `oehlen_found_ink` renderer. `FLEXOKI` is the arranger's 17-pen table, now the layer colour table for a
+  study's own inks (`studies.flexoki()` is this table).
+- `kit.rs`: `Meta` gains `plate_role`, `of_role`, `ink`, `pen`. `kitnext.rs` writes `plate_role` on
+  measure_next's chart marks (the arranger never rides or cuts a label as a contour).
+- `kitrzoom.rs`: `stem` and `principal_axis` shared with the river voice.
+
+### Checks run
+
+| # | command | result |
+|---|---|---|
+| 1 | `parity/gesture.py --slice6 --only found_ground` | **90 identical bit for bit, 3 raise in both, 0 FAIL, of 93 cases** |
+| 2 | `parity/gesture.py --slice6` | **260 identical, 6 raise in both, 1 not ported (expected), 0 FAIL, of 267 cases** (Python 326 s, Rust 39 s) |
+| 3 | `cargo test --release --lib` | 82 passed, 0 failed, 1 ignored |
+
+Python 28 s, Rust 4.5 s over the found_ground cases (median 7x).
+
+### Traps found
+
+1. `np.einsum("ij,ij->i")` with 2 columns is plain `a0 * b0 + a1 * b1` (measured on 200,000 rows: 0 differ;
+   either fused form differs in about 2.4 %).
+2. `cKDTree.query_ball_point` for one point returns tree order; `best_contact` keeps the first strict
+   minimum of `dist - 2 |cos|`, so index order gives the same contact unless two candidates tie exactly. None
+   did in 93 cases. If one ever does, the stream parts at that ride.
+3. shapely's binary predicates use a prepared FIRST argument only: `intersects(segs, boundary)` with the
+   boundary prepared is a plain intersects. `intersects_xy(g, x, y)` is a prepared intersects of a point.
+
 ## Slice 6: what to do
 
-Left: **listen** (`arrangers_listen.py`, 640 executed lines, plus `voices_rzoom`'s pieces), **found_ground**
-(`arrangers_oehlen_found.py`, 412 lines, and its `oehlen_found_river` voice; inks include the Flexoki 400
-accents, so the layer colour table needs them), **arch** (`arrangers_arch.py` 468 lines, and it reaches
-`arrangers_ccolour`, `contagion` (`multivariate_normal`), `found_play`, `rules`, `voices_accrue`,
-`voices_revisit`, `swell_ink`: about 2,800 executed lines in all), the **sampler** (its own study engine), and
-river_zoom's relay mode (`voices_hdist`, `renderers_lcorp`). Trace each first (`sys.monitoring`, the method in
-"How the survey was measured"), measure every new numpy / scipy facility against the wheel before porting on it,
-and add each study to `SLICE6_STUDIES`.
+Left: **listen** (`arrangers_listen.py`, mapped below), **arch** (`arrangers_arch.py` 468 lines, and it
+reaches `arrangers_ccolour`, `contagion` (`multivariate_normal`), `found_play`, `rules`, `voices_accrue`,
+`voices_revisit`, `swell_ink`: about 2,800 executed lines in all), the **sampler** (its own study engine),
+and river_zoom's relay mode (`voices_hdist`, `renderers_lcorp`). Trace each first (`sys.monitoring` LINE
+events over a few seeds, as below), measure every new numpy / scipy facility against the wheel before
+porting on it, and add each study to `SLICE6_STUDIES`.
 
-**found_ground, mapped (2026-11-23, not started).** Three parts: a hand with `measure_next` (taxonomy plate:
-ported), the `oehlen_found_river` voice (the frozen stem, `kitrzoom::stem` / `rotate` are ported), and a made
-hand line, under the `oehlen_found` arranger (`arrangers_oehlen_found.py` 722-953) and the `oehlen_found_ink`
-renderer. What it needs, in order:
+**listen, mapped (2026-11-23, not started).** Traced over 16 sheets (8 seeds, `mask_p` 0.25 and 1,
+`river_p` 0.3 and 1): 684 executed lines in `arrangers_listen.py`, plus 43 in `arrangers_oehlen_found`
+(`arclen`, `resample`, `rotate`, `cover_polygon`, `stem`, `oehlen_found_ink`: all in `kitfound.rs` now), 10 in
+`_score.Score` (meta only: `layer`, `relate`, `decide`, `to_json`; nothing reaches the inks) and 7 in
+`arrangers_ccolour` (`_part`, `_pick`, `_u`, and the constants `DARK`, `LIGHT`, `HUE`, `FRAMES`,
+`HAND_POOL`). The river is the ported `river_zoom` voice. The study's parts are only a list of hands: the
+`Composer` grows its own lines (`hand_line`, `river_line`) with internal seeds (sheet seed + 400 + k, + 460 +
+k). In order:
 
-1. `frac_boxes`, `rect_polygon`, `clip_rect` (shapely: the found parts clipped to their tilted boxes, stubs under
-   `min_stub` dropped), `rotate`, `resample`, `tangents`, `bridge` (a cubic Bezier, `(1 - t) ** 3` etc. on arrays:
-   rule 38's fast powers apply to `** 2`, not `** 3`), `join`.
-2. `Ground` (each found line resampled at `step`, its tangents, a cKDTree over all points) and `negotiate`: the
-   made line re-walked in alternating listen / ignore windows (lognormal lengths from `rng.normal`), riding a
-   found contour when one is near and aligned, then easing back (`disp`); `grow` first moves / turns / scales
-   the made line onto a found contour's end. **Trap:** `best_contact` scans `tree.query_ball_point(p, r)`, which
-   for one point returns the indices UNSORTED, in cKDTree's traversal order, and keeps the first strict minimum
-   of `dist - 2 |cos|`: an exact score tie would need scipy's tree order (slice 2, trap 5). Sorted index order is
-   the same answer except on exact ties; record any that parity finds.
-3. The covers: explicit `cover_boxes` (`cover_polygon`: cut / sheet / torn with `rng`), or searched ones (160
-   tries each, `LineString` intersections with the content), then `split_by_covers` / `boundary_runs` (each line
-   cut at the cover boundaries, cut or tinted inside) and the late part's borrowing (`late_borrow`,
-   `late_capture`). GEOS calls must be made in Python's order (PORTING rule 30 for set-ordered inputs).
-4. `make_mark` (role, ink, pen, neg channel), the `oehlen_found_ink` renderer (ink per mark meta), and the
-   study's own `inks` (`blue`, `green-400`, `black`, `green`): `kitchorus::flexoki` lacks the 400 accents, so
-   the layer colour table needs `arrangers_oehlen_found.FLEXOKI`'s.
+1. The `Composer` (`__init__`, `_palette`, the pen pickers) and `compose`: speakers, then relation layers
+   until the ink reaches the density band (`ink_mm`, `raster`, `density_now`).
+2. The spliced relations, `listener` (imitate / exaggerate / translate) and `refuser`, on `pick_gesture`,
+   `similar_to`, `push`, `amplify`, `ruled`, `in_hand`, `meander`, `_borrow`, `_settle`, `_coverage_cost`,
+   `fit_tails`, `detour`; then the later layers `echo` (`echo_spot`), `calm`, `nest`, `bind`.
+3. The void: `place_mask`, `apply_mask` (`cover_polygon`, `_cut_by`, `_gapped`, `_runs`), then `overlaps`
+   (weave / yield gaps at every crossing between layers).
+4. `listen` itself: marks clipped to `[1, W - 1] x [1, H - 1]`, meta ink / pen / of_role per line.
+
+New facilities to measure first: `scipy.ndimage.distance_transform_edt` (4 calls: `raster` / `empty_spot` /
+`echo_spot`; check whether `return_indices` is used, since ties in its indices are an order question),
+`shapely.contains_xy`, `shapely.ops.unary_union` of the layers' lines, `rng.choice` with `p`,
+`rng.permutation`, `np.argsort` (default quicksort, so ties are introsort order: PORTING rule 36),
+`np.searchsorted`, `np.mgrid`, `np.round` (half-even), `np.minimum.reduce`, `np.cov` + `eigh` (ported) and
+`np.unwrap` (ported).

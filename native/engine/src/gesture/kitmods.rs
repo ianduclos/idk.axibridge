@@ -205,6 +205,7 @@ pub fn voice(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
         "diagram" => super::kitmachine::diagram(ctx, v),
         "river_zoom" => super::kitrzoom::river_zoom(ctx, v),
         "revisit_glyph" => super::kitrevisit::revisit_glyph(ctx, v),
+        "oehlen_found_river" => super::kitfound::oehlen_found_river(ctx, v),
         "trail_brood" => trail_brood(ctx, v),
         other => Err(format!("kit voice {other:?} is not ported")),
     }
@@ -364,6 +365,7 @@ pub fn render(ctx: &Ctx, r: &Map<String, Value>, marks: &[&Mark]) -> Result<Vec<
         "dev_beads" => super::kitchorus::dev_beads(ctx, r, marks),
         "measure_wire" => Ok(super::kitmeasure::measure_wire(r, marks)),
         "revisit_nib" => super::kitrevisit::revisit_nib(r, marks),
+        "oehlen_found_ink" => Ok(super::kitfound::oehlen_found_ink(r, marks)),
         other => Err(format!("kit renderer {other:?} is not ported")),
     }
 }

@@ -33,10 +33,10 @@ const PART: &[&str] = &["label", "voice", "modulators", "renderer"];
 
 /// The modules this slice runs, by kind.
 const PORTED: &[(&str, &[&str])] = &[
-    ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus", "grid"]),
-    ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance", "diagram", "river_zoom", "revisit_glyph"]),
+    ("arranger", &["single", "poly_converse", "poly_page", "dev_chorus", "grid", "oehlen_found"]),
+    ("voice", &["hand", "drift", "drift_tokens", "belt", "trail_brood", "dance", "diagram", "river_zoom", "revisit_glyph", "oehlen_found_river"]),
     ("modulator", &["wire", "constant", "timing", "field", "own_tempo", "prosody", "measure_pair", "measure_shadow", "measure_next", "measure_next_rechain", "handover", "annotate"]),
-    ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire", "revisit_nib"]),
+    ("renderer", &["wire", "trail_gallery", "nib", "swell", "swell_dots", "restate", "dev_beads", "measure_wire", "revisit_nib", "oehlen_found_ink"]),
 ];
 
 // ---------------------------------------------------------------------------
@@ -530,6 +530,13 @@ pub struct Meta {
     pub mrole: Option<&'static str>,
     /// the role meta "voice_id" names (`measure:<role>`, or "annotate" -> chart), for `role_of`
     pub vrole: Option<&'static str>,
+    /// meta "plate_role" (measure_next's chart lines: specimen / trace / rule / label / hist)
+    pub plate_role: Option<&'static str>,
+    /// meta "of_role" (oehlen_found: found / made / late / edge)
+    pub of_role: Option<&'static str>,
+    /// meta "ink" (a Flexoki pen name) and "pen" (mm), as oehlen_found writes them
+    pub ink: Option<&'static str>,
+    pub pen: Option<f64>,
 }
 
 /// `core.DEFAULT_CHANNELS`.
@@ -680,6 +687,7 @@ fn reach(kind: &str, p: &Map<String, Value>) -> f64 {
     let f = |k: &str| p[k].as_f64().unwrap();
     match (kind, p["id"].as_str().unwrap()) {
         ("renderer", "wire") | ("renderer", "nib") | ("renderer", "revisit_nib") => 0.5 * f("pen"),
+        ("renderer", "oehlen_found_ink") => 0.5,
         ("modulator", "constant") => {
             let o = |k: &str| p[k].as_f64().filter(|&v| v != 0.0);
             let w = o("W").unwrap_or(0.0);
@@ -901,6 +909,7 @@ pub fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Vec<Ink>, St
         "poly_page" => super::kitpoly::poly_page(&actx, &parts, arr)?,
         "dev_chorus" => super::kitchorus::dev_chorus(&actx, &parts, arr)?,
         "grid" => grid(&actx, &parts, arr)?,
+        "oehlen_found" => super::kitfound::oehlen_found(&actx, &parts, arr)?,
         other => return Err(format!("kit arranger {other:?} is not ported")),
     };
     let mut inks = Vec::new();

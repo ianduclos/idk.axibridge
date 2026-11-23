@@ -1462,8 +1462,18 @@ pub fn measure_next(ctx: &Ctx, sp_: &Map<String, Value>, marks: Vec<Mark>) -> Re
         let ss: Vec<f64> = sp.iter().map(|t| t.s_mid).collect();
         idx = place_labels(m, &ss, &labels, index_h, avoid, extra.as_deref(), Some(dbox));
     }
-    let polys: Vec<Poly> = pr.into_iter().filter(|(p, _)| p.len() >= 2).map(|(p, _)| p).collect();
-    out.extend(mp::new_marks(polys, &tmpl, "chart", part));
+    let (polys, proles): (Vec<Poly>, Vec<Role>) = pr.into_iter().filter(|(p, _)| p.len() >= 2).unzip();
+    let mut charts = mp::new_marks(polys, &tmpl, "chart", part);
+    for (mk, r) in charts.iter_mut().zip(&proles) {
+        mk.meta.plate_role = Some(match r {
+            Role::Specimen => "specimen",
+            Role::Trace => "trace",
+            Role::Rule => "rule",
+            Role::Label => "label",
+            Role::Hist => "hist",
+        });
+    }
+    out.extend(charts);
     out.extend(mp::new_marks(idx, &tmpl, "index", part));
     if let Some(rbox) = rbox {
         let mut rng = ctx.rng(&[super::kit::Tag::Str("rechain")]);

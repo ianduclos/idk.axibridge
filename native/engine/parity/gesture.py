@@ -1002,7 +1002,7 @@ def machine_cases(quick: bool) -> list[tuple[str, dict]]:
 
 
 #: slice 6: the remaining arrangers and voices
-SLICE6_STUDIES = ("river_zoom", "limb_signs", "limb_signs_levitation")
+SLICE6_STUDIES = ("river_zoom", "limb_signs", "limb_signs_levitation", "found_ground")
 
 
 def slice6_cases(quick: bool) -> list[tuple[str, dict]]:
@@ -1055,6 +1055,35 @@ def slice6_cases(quick: bool) -> list[tuple[str, dict]]:
     add("limb_signs voice 1", "limb_signs", voice=1)
     add("raises: limb_signs a pen the study lacks", fork("limb_signs", lambda r: r["renderer"].update(inks="black,blue")))
     add("not ported: limb_signs pick turning", ls(pick="turning"))
+    fg = lambda **kw: fork("found_ground", lambda r: r["arranger"].update(**kw))
+    for kw in ({"roles": "found,found,made"}, {"roles": "found,found,made", "grow_flip": False},
+               {"roles": "found,found,made", "grow_reach": 1.0}, {"roles": "found,found,made", "grow_reach": 300.0, "ride_gap": 0.0},
+               {"roles": "found,made,late"}, {"roles": "made,found,late", "cover_cuts": "made"}, {"roles": "found,made,made"},
+               {"found": 0}, {"found": 0, "late": 0}, {"late": 0}, {"found": 3, "late": 0},
+               {"cover_boxes": []}, {"cover_boxes": [], "cover_shape": "sheet", "cover_mode": "tint"},
+               {"cover_boxes": [], "cover_shape": "cut", "covers": 3, "cover_w": [0.2], "cover_aspect": []},
+               {"cover_boxes": [], "covers": 1, "roles": "found,found,made", "cover_tilt": 40.0},
+               {"ride_gap": 0.0}, {"cover_edge": "drawn"}, {"late_borrow": "none"}, {"late_borrow": "edges"},
+               {"cover_cuts": "found"}, {"cover_cuts": "made"}, {"late_grow": True}, {"late_grow": True, "grow_flip": False},
+               {"max_rides": 0}, {"max_rides": 60, "capture": 30.0, "align": 0.0, "late_capture": 30.0},
+               {"crop": 0.6}, {"crop": 2.5}, {"step": 1.0}, {"step": 0.2}, {"min_stub": 0.0}, {"min_stub": 50.0},
+               {"found_boxes": []}, {"found_boxes": [0.5, 0.5, 0.9, 0.9, 30.0]}, {"made_box": [0.5, 0.5, 0.5, 0.5], "roles": "found,found,made"},
+               {"late_box": []}, {"ramp": 0.0}, {"ramp": 20.0}, {"return_mm": 1.0}, {"ride_sd": 0.0}, {"ride_sd": 1.5},
+               {"max_offset": 1.0}, {"min_ride": 0.5}, {"min_ride": 100.0},
+               {"cover_boxes": [0.5, 0.5, 0.3, 0.3, 0.0, 0.0, 0.0, 0.5, 0.3, 0.2, 0.2, 45.0, 1.0, 1.0, 0.4, 0.7, 0.3, 0.2, -20.0, 2.0, 0.0,
+                                0.6, 0.8, 0.2, 0.1, 5.0, 3.0, 1.0]},
+               {"cover_use": "all-tint", "cover_cuts": "all"}):
+        add(f"fork: found_ground {kw}", fg(**kw))
+    for kw in ({"tint_ink": "red-400", "made_ink": "blue-400", "roles": "found,found,made"},
+               {"found_ink": "purple-400", "cover_boxes": [0.5, 0.5, 0.8, 0.8, 3.0, 5.0, 1.0]}):
+        st = fg(**kw)
+        st["inks"] = st["inks"] + ["red-400", "blue-400", "purple-400"]
+        add(f"fork: found_ground {kw} (inks added)", st)
+    add("raises: found_ground a pen the study lacks", fg(found_ink="purple-400"))
+    add("fork: found_ground plate triptych", fork("found_ground", lambda r: r["parts"][0]["modulators"][0].update(page="triptych")))
+    add("fork: found_ground river angle 60 start 0.5", fork("found_ground", lambda r: r["parts"][1]["voice"].update(angle=60.0, start=0.5, span_w=1000)))
+    add("raises: found_ground roles found,late", fg(roles="found,late"))
+    add("raises: found_ground an unknown ink", fg(late_ink="teal"))
     add("raises: river_zoom rank 3 (not frozen)", rz(rank=3))
     add("raises: river_zoom tile SB18 (not frozen)", rz(tile="SB18"))
     return out

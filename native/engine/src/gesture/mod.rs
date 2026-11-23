@@ -21,6 +21,7 @@ pub mod kit;
 pub mod kitchorus;
 pub mod kitcorpus;
 pub mod kitdrawn;
+pub mod kitfound;
 pub mod kitmachine;
 pub mod kitmeasure;
 pub mod kitmods;
@@ -312,7 +313,7 @@ pub fn generate(params: &Value, data: &Data) -> Result<Outcome, String> {
                 }
                 let mine: Vec<crate::geom::Path> = parts.iter().zip(&fitted).filter(|(p, _)| **p == vi).map(|(_, q)| q.clone()).collect();
                 if !mine.is_empty() {
-                    layers.push(Layer::new(vi as i64 + 1, &format!("{} · {ink}", st.label), kitchorus::flexoki(ink), mine));
+                    layers.push(Layer::new(vi as i64 + 1, &format!("{} · {ink}", st.label), kitfound::flexoki(ink), mine));
                 }
             }
             if let Some(v) = voice {
