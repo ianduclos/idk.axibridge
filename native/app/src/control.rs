@@ -72,13 +72,14 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Every method the channel answers; anything else is an error reply that names these.
-const METHODS: [&str; 26] = [
+const METHODS: [&str; 29] = [
     "app.bench",
     "app.command",
     "app.quit",
     "app.window",
     "doc.apply",
     "doc.catalog",
+    "doc.export",
     "doc.file",
     "doc.log",
     "doc.new",
@@ -89,6 +90,8 @@ const METHODS: [&str; 26] = [
     "doc.resolved",
     "doc.save",
     "doc.save_as",
+    "doc.sheet",
+    "doc.sheet_request",
     "doc.state",
     "methods",
     "ui.click",
@@ -129,6 +132,8 @@ pub struct AppState {
     pub workbench: Option<Value>,
     /// The machine pen library, its last write and the Pens dialog (`pens::Library::report`).
     pub pens: Value,
+    /// The Sheets workspace and the last export (`sheets::Sheets::report`).
+    pub sheets: Value,
 }
 
 /// The flags as this app spells them, for usage errors.
@@ -292,6 +297,7 @@ impl Control {
                     "plot": state.plot,
                     "workbench": state.workbench,
                     "pens": state.pens,
+                    "sheets": state.sheets,
                     "window": window,
                 })))
             }
@@ -528,6 +534,7 @@ fn document(doc: &axibridge_document::host::Remote, method: &str, params: &Value
                 .collect();
             Ok(json!({ "file": p.file, "rev": p.rev, "projects_root": root, "documents": documents }))
         }
+        "doc.sheet" | "doc.sheet_request" | "doc.export" => crate::sheets::control(doc, method, params),
         "doc.plot_request" => {
             let target = params.get("target").and_then(Value::as_str).unwrap_or("all");
             let wait = std::time::Duration::from_secs_f64(params.get("wait").and_then(Value::as_f64).unwrap_or(30.0).clamp(0.0, 300.0));

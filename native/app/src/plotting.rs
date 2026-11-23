@@ -62,6 +62,16 @@ pub struct Pass {
     pub offset: Option<(f64, f64)>,
 }
 
+/// What the dialog plots when it is not the canvas's drawing: a sheet or a tray sheet the Sheets workspace shows
+/// (`sheets.rs`). `label` says which, `request(target)` builds the handover body for it with the revision it was made
+/// from, and `precompensated` marks geometry that already carries pen registration (the web app's tray captures).
+#[derive(Clone)]
+pub struct Shown {
+    pub label: String,
+    pub precompensated: bool,
+    pub request: Arc<dyn Fn(&str) -> Result<(u64, Value), String> + Send + Sync>,
+}
+
 /// What an estimate says, without its move list.
 #[derive(Clone, Default)]
 pub struct Summary {
@@ -138,6 +148,8 @@ pub struct PlotDialog {
     wake: Arc<dyn Fn() + Send + Sync>,
     remote: Remote,
     port: u16,
+    /// A sheet or tray sheet to plot instead of the canvas's drawing.
+    shown: Option<Shown>,
     pub base: Option<String>,
     pub started_engine: bool,
     pub machine: Option<Value>,
@@ -232,14 +244,20 @@ pub fn plan_request(base: &str, body: &Value) -> Result<Value, String> {
 
 /// `POST /api/plan/document` for the document's exact drawing: the whole drawing, then each of its passes. Read-only
 /// on the engine (no machine, no session).
-pub fn estimate(base: &str, remote: &Remote, gone: Option<&AtomicBool>, note: &dyn Fn(String)) -> Result<Plan, String> {
+pub fn estimate(base: &str, remote: &Remote, shown: Option<&Shown>, gone: Option<&AtomicBool>, note: &dyn Fn(String)) -> Result<Plan, String> {
     note("waiting for the exact drawing…".into());
-    let (rev, body) = exact_request(remote, "all", EXACT_WAIT, gone)?;
+    let (rev, body) = match shown {
+        Some(s) => (s.request)("all")?,
+        None => exact_request(remote, "all", EXACT_WAIT, gone)?,
+    };
     note("estimating…".into());
     let url = format!("{base}/api/plan/document");
     let answer = post(&url, &body, Duration::from_secs(300))?;
     // Pen registration: the engine's holder calibration and its pens (its library wins over the document's).
     let calibration = get(&format!("{base}/api/settings")).ok().map(|s| crate::pens::calibration(&s));
+    if shown.is_some_and(|s| s.precompensated) && calibration.is_none_or(|(dx, dy)| dx != 0.0 || dy != 0.0) {
+        return Err("this tray sheet was captured by the web app with pen registration already in it; with holder calibration on (or unknown) it would shift twice. Re-bake it in Sheets, or plot it from the web app".into());
+    }
     let mut pens: std::collections::HashMap<String, Value> =
         body["pens_used"].as_object().map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
     for p in get(&format!("{base}/api/pens")).ok().and_then(|v| v.as_array().cloned()).unwrap_or_default() {
@@ -364,6 +382,7 @@ impl PlotDialog {
             wake,
             remote,
             port,
+            shown: None,
             base: None,
             started_engine: false,
             machine: None,
@@ -393,13 +412,13 @@ impl PlotDialog {
         self.queue = Queue::Estimating;
         self.plan = None;
         self.progress = None;
-        let (send, wake, remote, gone) = (self.send.clone(), self.wake.clone(), self.remote.clone(), self.gone.clone());
+        let (send, wake, remote, gone, shown) = (self.send.clone(), self.wake.clone(), self.remote.clone(), self.gone.clone(), self.shown.clone());
         let _ = std::thread::Builder::new().name("plot-estimate".into()).spawn(move || {
             let tell = |text: String| {
                 let _ = send.send(Msg::Note(text));
                 wake();
             };
-            let plan = estimate(&base, &remote, Some(&gone), &tell);
+            let plan = estimate(&base, &remote, shown.as_ref(), Some(&gone), &tell);
             let _ = send.send(Msg::Planned(plan));
             wake();
         });
@@ -614,6 +633,7 @@ impl PlotDialog {
     /// What `ui.inspect`'s `plot` reports.
     pub fn report(&self) -> Value {
         json!({
+            "shows": self.shown.as_ref().map_or_else(|| "the drawing".to_string(), |s| s.label.clone()),
             "engine": self.base, "started_engine": self.started_engine, "port": self.port, "machine": self.machine,
             "queue": format!("{:?}", self.queue), "note": self.note, "log": self.log,
             "plan": self.plan.as_ref().map(|p| json!({"rev": p.rev, "total": p.all.total, "warnings": p.warnings, "plotted": p.plotted,
@@ -664,13 +684,24 @@ impl Scene {
             woken.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         });
         self.plot_dialog = Some(PlotDialog::open(remote, crate::engine::port(), wake));
+        // Plot plots what the canvas shows: the Sheets workspace's sheet when it is open.
+        if let (Some(d), Some(shown)) = (self.plot_dialog.as_mut(), self.plot_shows.take()) {
+            d.shown = Some(shown);
+        }
     }
 }
 
 /// Shows the Plot dialog while it is open.
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
     if std::mem::take(&mut scene.plot_wanted) {
-        scene.open_plot(ui.ctx());
+        match scene.sheet_plot_source() {
+            Some(Err(why)) => scene.status = why,
+            shown => {
+                scene.plot_shows = shown.and_then(Result::ok);
+                scene.open_plot(ui.ctx());
+                scene.plot_shows = None;
+            }
+        }
     }
     let Some(dialog) = scene.plot_dialog.as_mut() else { return };
     dialog.receive();
@@ -683,6 +714,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         .buttons([FooterButton::new("Close", DialogRole::Cancel)])
         .show(ui, |ui, _| {
             let d = &*dialog;
+            // What is plotted: the label is the contract.
+            line(ui, format!("Plotting: {}", d.shown.as_ref().map_or("the drawing on the canvas", |s| s.label.as_str())));
             // The machine.
             match (&d.base, &d.machine) {
                 (None, _) => line(ui, "Engine: finding it…"),
