@@ -1,8 +1,7 @@
 //! `glyphgram` <- axibridge/sources/glyphgram.py, with the narrow path of
 //! vpype 1.15's `text_block` it calls (left aligned, no justification, no
-//! hyphenation, `line_spacing=1.35`) and the ten Hershey fonts its `font`
-//! Literal allows, embedded from vpype's pickles (`data/hershey/*.bin`,
-//! written by `parity/export_fonts.py`; every value there is a small int).
+//! hyphenation, `line_spacing=1.35`) over the Hershey fonts in `hershey.rs`
+//! (its `font` Literal allows ten of them).
 //!
 //! vpype's `LineCollection` keeps lines of 2+ points (`append` drops the
 //! rest), offsets them by complex addition (component-wise) and scales real
@@ -18,101 +17,11 @@ use crate::params::{ge_le, FromParams, Params};
 use crate::pyfloat;
 use crate::pyrandom::PyRandom;
 use crate::registry::SourceModule;
+use super::hershey::{load_font, py_isspace, py_strip, text_line, Font};
 
 pub const FONTS: &[&str] = &["futural", "rowmant", "scriptc", "gothiceng", "greek",
                              "japanese", "symbolic", "astrology", "music", "mathupp"];
 const SOUP: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHKMRSWX023589&?!#@";
-
-fn font_bytes(name: &str) -> &'static [u8] {
-    match name {
-        "futural" => include_bytes!("../../data/hershey/futural.bin"),
-        "rowmant" => include_bytes!("../../data/hershey/rowmant.bin"),
-        "scriptc" => include_bytes!("../../data/hershey/scriptc.bin"),
-        "gothiceng" => include_bytes!("../../data/hershey/gothiceng.bin"),
-        "greek" => include_bytes!("../../data/hershey/greek.bin"),
-        "japanese" => include_bytes!("../../data/hershey/japanese.bin"),
-        "symbolic" => include_bytes!("../../data/hershey/symbolic.bin"),
-        "astrology" => include_bytes!("../../data/hershey/astrology.bin"),
-        "music" => include_bytes!("../../data/hershey/music.bin"),
-        _ => include_bytes!("../../data/hershey/mathupp.bin"),
-    }
-}
-
-struct Glyph {
-    lt: f64,
-    rt: f64,
-    /// lines of 2+ points (vpype's `append` drops shorter ones)
-    lines: Vec<Vec<Pt>>,
-}
-
-struct Font {
-    glyphs: Vec<Glyph>,
-    max_height: f64,
-}
-
-fn load_font(name: &str) -> Font {
-    let b = font_bytes(name);
-    let mut pos = 0usize;
-    let mut u16_ = || { let v = u16::from_le_bytes([b[pos], b[pos + 1]]); pos += 2; v };
-    let n = u16_() as usize;
-    let mut raw: Vec<(i16, i16, Vec<Vec<(i16, i16)>>)> = Vec::with_capacity(n);
-    for _ in 0..n {
-        let lt = u16_() as i16;
-        let rt = u16_() as i16;
-        let nl = u16_() as usize;
-        let mut lines = Vec::with_capacity(nl);
-        for _ in 0..nl {
-            let np = u16_() as usize;
-            let mut pts = Vec::with_capacity(np);
-            for _ in 0..np {
-                let x = u16_() as i16;
-                let y = u16_() as i16;
-                pts.push((x, y));
-            }
-            lines.push(pts);
-        }
-        raw.push((lt, rt, lines));
-    }
-    let glyphs: Vec<Glyph> = raw.into_iter().map(|(lt, rt, lines)| Glyph {
-        lt: lt as f64,
-        rt: rt as f64,
-        lines: lines.into_iter().filter(|l| l.len() > 1)
-            .map(|l| l.into_iter().map(|(x, y)| (x as f64, y as f64)).collect()).collect(),
-    }).collect();
-    // all_glyphs.height(): max of per-line imag maxima - min of per-line minima
-    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    let mut any = false;
-    for g in &glyphs {
-        for l in &g.lines {
-            any = true;
-            for &(_, y) in l {
-                if y < lo { lo = y; }
-                if y > hi { hi = y; }
-            }
-        }
-    }
-    Font { glyphs, max_height: if any { hi - lo } else { 0.0 } }
-}
-
-/// `_text_line(txt, font)` (spacing 0, extra 0)
-fn text_line(txt: &str, font: &Font) -> Vec<Vec<Pt>> {
-    let mut out = Vec::new();
-    let mut x = 0.0f64;
-    for ch in txt.chars() {
-        let index = ch as i64 - 32;
-        if !(0..96).contains(&index) {
-            x += 0.0;
-            continue;
-        }
-        let g = &font.glyphs[index as usize];
-        let dx = x - g.lt;
-        for l in &g.lines {
-            out.push(l.iter().map(|&(a, b)| (a + dx, b + 0.0)).collect());
-        }
-        x += g.rt - g.lt + 0.0;
-    }
-    out
-}
 
 /// `LineCollection.bounds()[2]` or 0.0 when empty
 fn xmax(lc: &[Vec<Pt>]) -> f64 {
@@ -127,20 +36,9 @@ fn xmax(lc: &[Vec<Pt>]) -> f64 {
     m.unwrap_or(0.0)
 }
 
-/// CPython `str.isspace` for one character
-fn py_isspace(c: char) -> bool {
-    matches!(c as u32, 0x09..=0x0D | 0x1C..=0x20 | 0x85 | 0xA0 | 0x1680 | 0x2000..=0x200A | 0x2028 | 0x2029
-             | 0x202F | 0x205F | 0x3000)
-}
-
-/// `str.strip()` (Python whitespace)
-fn py_strip(s: &str) -> &str {
-    s.trim_matches(py_isspace)
-}
-
 /// `_word_wrap(paragraph, width, None, measure)`
 fn word_wrap(paragraph: &str, width: f64, font: &Font) -> Vec<String> {
-    let measure = |t: &str| xmax(&text_line(t, font));
+    let measure = |t: &str| xmax(&text_line(t, font, 0.0));
     let mut result = Vec::new();
     for line in paragraph.split('\n') {
         if line.is_empty() {
@@ -201,7 +99,7 @@ fn text_block(paragraph: &str, width: f64, font_name: &str, size: f64) -> Vec<Ve
     let mut result: Vec<Vec<Pt>> = Vec::new();
     let mut y = 0.0f64;
     for line in &lines {
-        for l in text_line(line, &font) {
+        for l in text_line(line, &font, 0.0) {
             result.push(l.iter().map(|&(a, b)| (a + 0.0, b + y)).collect());
         }
         y += spacing;

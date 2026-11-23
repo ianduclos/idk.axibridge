@@ -44,3 +44,32 @@ What made it exact:
 
 The remaining time is Accelerate's `dgemm`, the same library on both sides. At the default
 `steps` (120) Python still runs 600 steps and Rust runs 121, so in use the gap is wider.
+
+## text: bit-identical
+
+`src/modules/text.rs`, `src/modules/fontglyph.rs` (`_fontglyph._pen_contours` and the stick
+fonts), `src/modules/hershey.rs` (vpype's Hershey fonts and `_text_line`, moved out of
+`glyphgram.rs` and given `spacing`; glyphgram re-proven after the move, 715/715). 354 parity
+cases (the grid, all 42 fonts, over six texts including blank lines, characters outside every
+font, whitespace-only text and one glyph), 2,676,928 coordinates, all equal as raw bits.
+
+* **Fonts are data, not a font parser.** The ten CamBam stick fonts are all-integer quadratic
+  TrueType outlines with no composites, so `parity/export_fonts.py` now writes fontTools' own
+  `DecomposingRecordingPen` recording of every mapped glyph (plus `unitsPerEm`, the best cmap
+  and the advances) to `data/stick/<id>.bin` (180 KB), and exports all 32 vpype fonts, not just
+  glyphgram's ten (the ten existing files came out byte-identical). Rust replays the ops
+  through the ported `_pen_contours` / `_flatten_quad` / `pen.rs`'s `_flatten_cubic`. A real
+  TrueType parser would compute TrueType's implied midpoints itself; `ttf-parser` does that in
+  `f32`, which would not have been exact.
+* Python passes `flatten_tol` (labelled mm) to the flattener in font units (1000 per em); the
+  port keeps that.
+* The dedupe keys are `round(v, 3)`. `pyfloat::round_ndigits` formats exact decimals and
+  made the stick path only 5x; `text.rs` has an exact fast path (`v * 1000`, clearly away
+  from a half, then one correctly rounded division) with the formatter as the fallback, tested
+  against it on 400k values including constructed halves.
+
+| case | Python | Rust | speedup |
+|---|---|---|---|
+| 300 characters, stick3 | 145 ms | 7.0 ms | 21x |
+| 300 characters, stick9, tolerance 0.02 | 322 ms | 14.5 ms | 22x |
+| 300 characters, Hershey timesrb | 14.4 ms | 0.15 ms | 99x |

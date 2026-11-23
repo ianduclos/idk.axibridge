@@ -290,6 +290,14 @@ def bases(mid: str) -> list[tuple[str, dict]]:
     if mid == "venation":
         # the grid over several seeds (a seed setting in the grid overrides its base)
         return [(f"seed {s}", {"seed": s}) for s in (0, 1, 7, 42, 2026, 99999)]
+    if mid == "text":
+        # the grid (every font, both families) over texts; defaults alone are the empty layer
+        return [("a sentence", {"text": "The quick brown fox jumps over the lazy dog, 0123456789."}),
+                ("lines + blank line", {"text": "first line\n\nthird: BOX @ & %\n  indented"}),
+                ("outside the fonts", {"text": "naïve café — ✓ 日本 \x7f\x1f end~"}),
+                ("whitespace only (empty)", {"text": " \n\t\u3000 "}),
+                ("one char", {"text": "o"}),
+                ("long line", {"text": "abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ " * 6})]
     if mid == "glyphgram":
         texts = [("a sentence", "the quick brown fox jumps over the lazy dog, twice over"),
                  ("lines + blank line", "first line\n\nthird line is a good deal longer than the block is wide"),
