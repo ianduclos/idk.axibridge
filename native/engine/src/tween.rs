@@ -19,10 +19,10 @@
 //! port's field declarations ([`model_dump`]): a declared float holds a float
 //! once given (a given `3` dumps `3.0`) and its declared default otherwise
 //! (an int default stays an int, rule 8), ints and bools as coerced, strings
-//! and Literals as given, undeclared keys dropped. A module with any other
-//! field type (structured fields: pen, drawing, brush, shape, mosca2's
-//! captured geometry, whose `_blend_geometry` deep-lerp is not ported) makes
-//! the tween unsupported. Group placement is `groups.tween_frames` and
+//! and Literals as given, undeclared keys dropped. The hidden captured-geometry
+//! field of pen, drawing, brush and shape is dumped and deep-lerped by
+//! [`crate::tween_geometry`] (`_blend_geometry`, `_blend_source_params`). A
+//! module with any other structured field type makes the tween unsupported. Group placement is `groups.tween_frames` and
 //! `groups.tween_source_correction`, ported literally ([`tween_frames`],
 //! [`source_correction`]); the compositor runs a grouped tween's effects from
 //! its `_effect_translation` (`Project::effect_origins`). Time offsets fold
@@ -31,7 +31,7 @@
 //! `materialize` never raises in Python: any exception makes the tween empty.
 //! Here a Python exception (invalid params, a missing reference, an
 //! incompatible pair, a module error) likewise gives an empty tween, while
-//! something not ported is reported ("tween-groups", "tween-geometry:<id>",
+//! something not ported is reported ("tween-groups", "tween-params:<kind>:<id>",
 //! a module id), never guessed.
 
 use std::collections::HashMap;
@@ -360,11 +360,25 @@ fn blend_module_params(kind: &str, id: &str, fields: &[FieldSpec], validate: &dy
     Ok(lerp_params(&da, &db, t, &dd))
 }
 
-fn source_blend(gen: &str, pa: &Value, pb: &Value, t: PyNum) -> R<Map<String, Value>> {
+/// `_blend_module_params` for a source (`morph` false: the nested reduction in `effective_generator`), or
+/// `_blend_source_params` (`morph` true: `_source_paths_at`), whose hidden captured-geometry field is deep-lerped
+/// on top of the stepped value when A and B share its structure (`tween_geometry`).
+fn source_blend(gen: &str, pa: &Value, pb: &Value, t: PyNum, morph: bool) -> R<Map<String, Value>> {
     let Some(m) = crate::registry::get_source(gen) else { return unsupported(gen) };
-    let fields = (m.fields)();
+    let mut fields = (m.fields)();
     let validate = |v: &Value| (m.prepare)(v).is_ok();
-    blend_module_params("source", gen, &fields, &validate, pa, pb, t)
+    let Some(hidden) = crate::tween_geometry::hidden_field(gen) else {
+        return blend_module_params("source", gen, &fields, &validate, pa, pb, t);
+    };
+    // The hidden field is dumped here (its JSON-mode dump), the rest as any module's.
+    fields.retain(|f| f.name != hidden);
+    let mut out = blend_module_params("source", gen, &fields, &validate, pa, pb, t)?;
+    let dump = |v: &Value| crate::tween_geometry::dump(gen, v.get(hidden)).map_err(|_| Fail::Py);
+    let (ga, gb) = (dump(pa)?, dump(pb)?);
+    let blended = if morph { crate::tween_geometry::blend(&ga, &gb, t.v) } else { None };
+    // else lerp_params' stepped value (`_lerp_value` on two lists)
+    out.insert(hidden.to_string(), blended.unwrap_or(if t.v < 0.5 { ga } else { gb }));
+    Ok(out)
 }
 
 fn effect_blend(eid: &str, pa: &Value, pb: &Value, t: PyNum) -> R<Map<String, Value>> {
@@ -487,7 +501,7 @@ fn effective_generator(sc: &Scene, lj: &Value, master_t: Option<f64>, depth: u32
     if ega.0 != egb.0 {
         return Ok(None);
     }
-    let blended = source_blend(&ega.0, &ega.1, &egb.1, ti)?;
+    let blended = source_blend(&ega.0, &ega.1, &egb.1, ti, false)?;
     let off = ega.2 + (egb.2 - ega.2) * ti.v;
     Ok(Some((ega.0, Value::Object(blended), off + own())))
 }
@@ -553,11 +567,6 @@ pub fn materialize_layer(json: &Value, project: &Project, id: &str, geo: &HashMa
     Ok(geo.remove(id).unwrap_or_default())
 }
 
-/// `_geometry_param_fields` is non-empty exactly for these ports
-/// (`json_schema_extra={"hidden": True}`): their captured-geometry morph
-/// (`_blend_geometry`) is not ported.
-const HIDDEN_GEOMETRY_SOURCES: &[&str] = &["pen", "drawing", "brush", "shape", "mosca2"];
-
 /// `_source_paths_at(la, lb, geo_a, geo_b, t, master_t, project)`
 fn source_paths_at(sc: &Scene, la: &Value, lb: &Value, ga: &[Path], gb: &[Path], t: f64, master_t: Option<f64>)
                    -> R<Vec<Path>> {
@@ -565,10 +574,7 @@ fn source_paths_at(sc: &Scene, la: &Value, lb: &Value, ga: &[Path], gb: &[Path],
     let egb = effective_generator(sc, lb, master_t, 0)?;
     if let (Some(a), Some(b)) = (&ega, &egb) {
         if a.0 == b.0 {
-            if HIDDEN_GEOMETRY_SOURCES.contains(&a.0.as_str()) {
-                return unsupported(format!("tween-geometry:{}", a.0));
-            }
-            let mut params = Value::Object(source_blend(&a.0, &a.1, &b.1, PyNum { v: t, is_int: false })?);
+            let mut params = Value::Object(source_blend(&a.0, &a.1, &b.1, PyNum { v: t, is_int: false }, true)?);
             let off = a.2 + (b.2 - a.2) * t;
             if off != 0.0 || a.2 != 0.0 || b.2 != 0.0 {
                 params = crate::registry::fold_time_axis(&a.0, &params, off).map_err(|_| Fail::Py)?;

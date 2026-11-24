@@ -403,6 +403,149 @@ def synthetic_tween_projects(n=40):
     return projects
 
 
+def _geometry_params(rng, gen, shape):
+    """A pen / drawing / brush / shape params dict over a structure `shape` (counts per stroke), points at random."""
+    def pt3(i):
+        return [rng.uniform(20, 280), rng.uniform(20, 200), round(i * 0.04, 3)]
+
+    def anchor():
+        a = {"x": rng.uniform(20, 280), "y": rng.uniform(20, 200)}
+        r = rng.random()
+        if r < 0.4:
+            a["out_handle"] = [rng.uniform(-15, 15), rng.uniform(-15, 15)]
+            a["in_handle"] = [rng.uniform(-15, 15), rng.uniform(-15, 15)]
+        elif r < 0.6:
+            a["out_handle"] = [rng.uniform(-15, 15), rng.uniform(-15, 15)]
+        if rng.random() < 0.3:
+            a["join"] = rng.choice(["corner", "smooth", "symmetric"])
+        return a
+
+    if gen == "drawing":
+        return {"strokes": [[pt3(i) for i in range(n)] for n in shape],
+                "render": rng.choice(["centerline", "centerline", "velocity_tube"]), "smooth": rng.choice([0, 1, 2])}
+    if gen == "pen":
+        return {"subpaths": [{"anchors": [anchor() for _ in range(n)], "closed": rng.random() < 0.5,
+                              **({"filled": rng.random() < 0.5} if rng.random() < 0.3 else {})} for n in shape]}
+    if gen == "brush":
+        return {"strokes": [{"points": [pt3(i) for i in range(n)], "radius": rng.uniform(2, 9),
+                             **({"mode": "erase"} if k and rng.random() < 0.3 else {})} for k, n in enumerate(shape)]}
+    ops = []
+    for k, n in enumerate(shape):
+        mode = "subtract" if k and rng.random() < 0.3 else "add"
+        if k % 2 == 0:
+            ops.append({"kind": "brush", "mode": mode, "points": [pt3(i) for i in range(n)], "radius": rng.uniform(3, 9)})
+        else:
+            ops.append({"kind": "pen", "mode": mode, "anchors": [anchor() for _ in range(max(3, n))], "closed": True})
+    return {"ops": ops}
+
+
+def _moved(rng, gen, base):
+    """`base` with every point and handle moved (the same structure: what Animate and Add key make, then edited);
+    now and then a handle dropped or grown, or an editing-intent key added on one side only."""
+    import copy
+    p = copy.deepcopy(base)
+
+    def mv3(q):
+        return [q[0] + rng.uniform(-12, 12), q[1] + rng.uniform(-12, 12), q[2]]
+
+    def mva(a):
+        a["x"] += rng.uniform(-12, 12)
+        a["y"] += rng.uniform(-12, 12)
+        for h in ("in_handle", "out_handle"):
+            if h in a and rng.random() < 0.15:
+                a[h] = None  # a curve that retracts into a corner
+            elif h in a and a[h] is not None:
+                a[h] = [a[h][0] + rng.uniform(-5, 5), a[h][1] + rng.uniform(-5, 5)]
+            elif rng.random() < 0.15:
+                a[h] = [rng.uniform(-9, 9), rng.uniform(-9, 9)]  # a corner that grows a curve
+        if rng.random() < 0.1:
+            a["join"] = "smooth"
+
+    if gen == "drawing":
+        p["strokes"] = [[mv3(q) for q in s] for s in p["strokes"]]
+    elif gen == "pen":
+        for sp in p["subpaths"]:
+            for a in sp["anchors"]:
+                mva(a)
+            if rng.random() < 0.1:
+                sp["kind"] = "curvature"
+    elif gen == "brush":
+        for st in p["strokes"]:
+            st["points"] = [mv3(q) for q in st["points"]]
+            st["radius"] = min(50.0, max(0.3, st["radius"] * rng.uniform(0.7, 1.4)))
+    else:
+        for op in p["ops"]:
+            if op["kind"] == "brush":
+                op["points"] = [mv3(q) for q in op["points"]]
+            else:
+                for a in op["anchors"]:
+                    mva(a)
+    return p
+
+
+GEOMETRY_GENS = ["drawing", "pen", "brush", "shape"]
+
+
+def synthetic_geometry_tween_projects(n=24):
+    """(name, project dict, geometry) for tweens whose keys are captured geometry (pen, drawing, brush, shape):
+    `_blend_geometry`'s morph when the keys share a structure, its stepped value when they do not, in pairs, chains,
+    sweeps and a nested tween."""
+    from axibridge.gencache import generate_cached
+    from axibridge.registry import get_source
+    rng = random.Random(70707)
+    projects = []
+    for k in range(n):
+        gen = GEOMETRY_GENS[k % len(GEOMETRY_GENS)]
+        src = get_source(gen)
+        layers, geo = [], {}
+
+        def add(lid, **kw):
+            lay = {"id": lid, "name": kw.pop("name", lid), "visible": kw.pop("visible", False), **kw}
+            layers.append(lay)
+            return lay
+
+        def key(lid, params):
+            doc = generate_cached(src, params)
+            geo[lid] = [p for lyr in doc.layers for p in lyr.paths]
+            return add(lid, source={"type": "generator", "generator": gen, "params": params},
+                       transform={"a": 1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": rng.choice([0.0, 0.0, 6.0]), "f": 0.0})
+
+        shape = [rng.randint(2, 9) for _ in range(rng.randint(1, 3))]
+        base = _geometry_params(rng, gen, shape)
+        nkeys = rng.choice([2, 2, 3, 3, 4])
+        keys = []
+        for i in range(nkeys):
+            if i == 0:
+                params = base
+            elif rng.random() < 0.15:
+                # a key of another structure: the field steps at t = 0.5
+                params = _geometry_params(rng, gen, [rng.randint(2, 9) for _ in range(rng.randint(1, 3))])
+            else:
+                params = _moved(rng, gen, base)
+            keys.append(key(f"g{k}x{i}", params)["id"])
+        tp = {"a": keys[0], "b": keys[-1], "t": rng.choice([0.0, 0.3, 0.5, 0.71, 1.0]),
+              "sweep": rng.choice([1, 1, 1, 3]), "follow_master": rng.random() < 0.7,
+              "time_curve": rng.choice(["linear", "linear", "cosine", "cosine_pingpong"])}
+        if nkeys > 2 or rng.random() < 0.3:
+            tp["keys"] = keys
+        tw = add(f"G{k}", source={"type": "tween", "params": tp}, visible=True,
+                 effects=rng.choice([[], [], [{"effect": "coherent_jitter", "params": {"amplitude": 0.5}}]]))
+        geo[tw["id"]] = []
+        if k % 6 == 5:
+            # a sweep between this tween and a second one over the same generator (the nested reduction steps)
+            b0 = key(f"g{k}y0", _moved(rng, gen, base))
+            b1 = key(f"g{k}y1", _moved(rng, gen, base))
+            t2 = add(f"H{k}", source={"type": "tween", "params": {"a": b0["id"], "b": b1["id"], "t": 0.3,
+                                                                    "follow_master": True}})
+            geo[t2["id"]] = []
+            n2 = add(f"M{k}", source={"type": "tween", "params": {"a": tw["id"], "b": t2["id"], "t": 0.6,
+                                                                    "sweep": rng.choice([1, 3])}}, visible=True)
+            geo[n2["id"]] = []
+        layers.reverse()
+        projects.append((f"tween-geo-{k}-{gen}", {"name": f"tween-geo-{k}", "layers": layers}, geo))
+    return projects
+
+
 def tween_main(argv) -> int:
     from axibridge import project_io
     from axibridge.compose import Project
@@ -413,7 +556,9 @@ def tween_main(argv) -> int:
     if root.exists():
         shutil.rmtree(root)
     ok = bad = blocked = nonempty = 0
-    for name, pj, geo in synthetic_tween_projects():
+    # --geometry: only the captured-geometry tweens (pen, drawing, brush, shape)
+    every = ([] if "--geometry" in argv else synthetic_tween_projects()) + synthetic_geometry_tween_projects()
+    for name, pj, geo in every:
         d = root / name
         project = Project.model_validate(pj)
         project_io.save_project(project, geo, {}, d)

@@ -6,7 +6,7 @@
     .venv/bin/python native/engine/parity/parity.py --compose [-v] # whole-project resolves (compose.py)
     .venv/bin/python native/engine/parity/parity.py --svg [-v]     # the snapshot SVG reader (project.py)
     .venv/bin/python native/engine/parity/parity.py --project [-v] # project folder -> resolve, end to end (project.py)
-    .venv/bin/python native/engine/parity/parity.py --tweens [-v] # synthetic tween projects x master t (project.py)
+    .venv/bin/python native/engine/parity/parity.py --tweens [--geometry] [-v] # synthetic tween projects x master t (project.py)
     .venv/bin/python native/engine/parity/parity.py --fast [-v]   # Exactness::Fast within 0.05 mm (fast.py)
 
 Builds the release CLI first. For each module: checks the Rust field

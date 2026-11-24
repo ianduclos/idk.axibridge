@@ -55,6 +55,7 @@ pub mod svg;
 pub mod territory;
 pub mod tolerance;
 pub mod tween;
+pub mod tween_geometry;
 
 pub use context::EffectContext;
 pub use geom::{Layer, Path, PathDocument, Pt};
