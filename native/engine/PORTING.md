@@ -61,7 +61,7 @@ export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 .venv/bin/python native/engine/parity/parity.py --compose     # whole-project resolves, real + synthetic (~2 min)
 .venv/bin/python native/engine/parity/parity.py --svg         # the project folder's SVG reader (~70 s)
 .venv/bin/python native/engine/parity/parity.py --project     # project folder -> resolve, end to end, timed (~5 min)
-.venv/bin/python native/engine/parity/parity.py --tweens      # synthetic tween projects x master t (~50 s)
+.venv/bin/python native/engine/parity/parity.py --tweens      # synthetic tween projects x master t, captured geometry too (~4 min; --geometry: those alone)
 .venv/bin/python native/engine/parity/parity.py --fast        # Exactness::Fast vs Python within 0.05 mm, pictures (~5 min)
 .venv/bin/python native/engine/parity/bench_resolve.py [--head OLD_AXENGINE]  # whole projects: Python / Exact 1 thread / parallel / Fast / one-parameter edit
 native/engine/target/release/axengine resolve DIR [--t T] --out FILE [--fast] [--threads N] [--keep-retraces]
@@ -298,6 +298,13 @@ Project-folder rules (`src/svg.rs`, `src/project.rs`, `src/tween.rs`; checked by
     `_lerp_value` of two ints is `int(round(a + (b - a) * t))` (ties to even). `seed` keys use
     `_frame_seed`: SHA-256 of `f"{va}:{vb}:{t}"`, so `str()` of each value matters (a stored
     int `t` prints `1`, a float `1.0`).
+    A captured-geometry field (pen `subpaths`, drawing `strokes`, brush `strokes`, shape `ops`)
+    is compared as `model_dump(mode="json")` gives it (every declared key, defaults filled,
+    floats as floats; `src/tween_geometry.rs`), then `_blend_geometry`: the bool test comes
+    before the `None` tests (`filled` None against True steps, it does not block), a `None`
+    handle against a 2-number list is `[0, 0]`, and any other mismatch keeps the stepped
+    value for the whole field. Only `_source_paths_at` morphs; `effective_generator`'s nested
+    reduction steps (`_blend_module_params`).
 30. **CPython `set` iteration order is part of the output** where a set feeds a GEOS call:
     ribbon's `self_mask` unions the blocker faces in the order it iterates a `set` of face
     indices. `ribbon_geometry::PySetOrder` reproduces `setobject.c` for int keys (8 slots,

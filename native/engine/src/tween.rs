@@ -21,7 +21,8 @@
 //! (an int default stays an int, rule 8), ints and bools as coerced, strings
 //! and Literals as given, undeclared keys dropped. The hidden captured-geometry
 //! field of pen, drawing, brush and shape is dumped and deep-lerped by
-//! [`crate::tween_geometry`] (`_blend_geometry`, `_blend_source_params`). A
+//! [`crate::tween_geometry`] (`_blend_geometry`, `_blend_source_params`);
+//! mosca2's is not, and its tweens are refused (`tween-geometry:mosca2`). A
 //! module with any other structured field type makes the tween unsupported. Group placement is `groups.tween_frames` and
 //! `groups.tween_source_correction`, ported literally ([`tween_frames`],
 //! [`source_correction`]); the compositor runs a grouped tween's effects from
@@ -31,7 +32,7 @@
 //! `materialize` never raises in Python: any exception makes the tween empty.
 //! Here a Python exception (invalid params, a missing reference, an
 //! incompatible pair, a module error) likewise gives an empty tween, while
-//! something not ported is reported ("tween-groups", "tween-params:<kind>:<id>",
+//! something not ported is reported ("tween-groups", "tween-geometry:mosca2", "tween-params:<kind>:<id>",
 //! a module id), never guessed.
 
 use std::collections::HashMap;
@@ -574,6 +575,9 @@ fn source_paths_at(sc: &Scene, la: &Value, lb: &Value, ga: &[Path], gb: &[Path],
     let egb = effective_generator(sc, lb, master_t, 0)?;
     if let (Some(a), Some(b)) = (&ega, &egb) {
         if a.0 == b.0 {
+            if crate::tween_geometry::NOT_DUMPED.contains(&a.0.as_str()) {
+                return unsupported(format!("tween-geometry:{}", a.0));
+            }
             let mut params = Value::Object(source_blend(&a.0, &a.1, &b.1, PyNum { v: t, is_int: false }, true)?);
             let off = a.2 + (b.2 - a.2) * t;
             if off != 0.0 || a.2 != 0.0 || b.2 != 0.0 {

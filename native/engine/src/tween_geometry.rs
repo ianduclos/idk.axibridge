@@ -11,7 +11,11 @@
 //! other, never a mismatch). The values were validated by the module's own reader before they get
 //! here; a dump error is a Python exception all the same (the tween resolves empty).
 //!
-//! mosca2 has hidden geometry too, but its generator is not ported: its tweens stay with Python.
+//! mosca2 has hidden geometry too (`parts`, `history`, `settings`); its dump is not written here, so its tweens are
+//! refused as `tween-geometry:mosca2` ([`NOT_DUMPED`]), never guessed.
+
+/// Ported sources whose hidden captured geometry this file does not dump: a tween of them is not resolvable here.
+pub const NOT_DUMPED: &[&str] = &["mosca2"];
 
 use serde_json::{Map, Value, json};
 
@@ -261,3 +265,4 @@ mod tests {
         assert_eq!(s, json!([{"kind": "brush", "mode": "add", "points": [[0.0, 0.0, 0.0]], "radius": 5.0}]));
     }
 }
+
