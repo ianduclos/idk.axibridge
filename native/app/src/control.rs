@@ -38,7 +38,7 @@
 //! `live` target allows on the engine. They answer only in document mode; in engine mode an
 //! agent uses the engine's HTTP API, as before. Motion (plot, pen, jog) is not reachable here.
 //!
-//! `ui.inspect` answers `{texts, selected, project, status, pending, dirty, canvas, window}`: every text the last
+//! `ui.inspect` answers `{texts, selected, project, status, status_bar, pending, dirty, canvas, window}`: every text the last
 //! finished pass painted with its rect in egui points (`{text, x, y, w, h, layer}`, texts wholly
 //! outside their clip left out), the ids of the selected layers, the project's name, the status
 //! bar's text, the engine requests still in flight and the window's size. It is the pass before
@@ -119,6 +119,9 @@ pub struct AppState {
     pub project: String,
     /// The status bar's text.
     pub status: String,
+    /// The status bar as drawn: `{warning, timeline: {text, tip, warn} | null}` (the message's look, the timeline
+    /// segment).
+    pub status_bar: Value,
     /// Engine requests sent and not yet answered.
     pub pending: usize,
     /// The project has changes since its last save.
@@ -303,6 +306,7 @@ impl Control {
                     "selected": state.selected,
                     "project": state.project,
                     "status": state.status,
+                    "status_bar": state.status_bar,
                     "pending": state.pending,
                     "dirty": state.dirty,
                     "canvas": state.canvas,

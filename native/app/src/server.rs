@@ -497,6 +497,8 @@ pub enum Outcome {
     Then(Box<Outcome>, String),
     /// A word for the status bar, nothing else.
     Status(String),
+    /// A warning for the status bar (drawn in the warning colour), nothing else.
+    Warning(String),
     /// Document mode: pens a change used that the machine's library lacks (a Gesture Studies group's measure pens),
     /// to store in the library as the Pens editor stores a pen.
     NewPens(Vec<Value>),

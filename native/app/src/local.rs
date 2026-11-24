@@ -396,14 +396,15 @@ impl Worker {
                         out.push(Outcome::Fallback(name, format!("needs the Python engine: {}", what.join(", "))));
                         continue;
                     }
-                    let note = format!("not resolvable in this build ({}): the last drawing stays", what.join(", "));
+                    let note = plain_unsupported(&what);
                     match self.waiting.take() {
                         Some(w) if w.rev == rev => {
                             let last = self.last.clone().unwrap_or(Drawing { layers: Vec::new() });
-                            out.push(self.show(w, &last, Some(note)));
+                            out.push(self.show(w, &last, None));
+                            out.push(Outcome::Warning(note));
                         }
                         Some(w) => self.waiting = Some(w),
-                        None => out.push(Outcome::Failed(note)),
+                        None => out.push(Outcome::Warning(note)),
                     }
                 }
                 Event::Uploaded { name, tag } => {
@@ -458,6 +459,26 @@ impl Worker {
             None => outcome,
         }
     }
+}
+
+/// What a resolve the Rust engine cannot do lacks (`Event::Unsupported`'s list: module ids, `tween-params:<kind>:<id>`,
+/// `tween`), in plain words for the status bar.
+pub fn plain_unsupported(what: &[String]) -> String {
+    let parts: Vec<String> = what
+        .iter()
+        .map(|w| match w.split(':').collect::<Vec<_>>().as_slice() {
+            ["tween-params", "effect", id] => format!("an animation through the {id} effect"),
+            ["tween-params", _, id] | ["tween-geometry", id] => format!("an animation of {id} layers"),
+            ["tween"] => "an animation".to_owned(),
+            _ => format!("{w} layers"),
+        })
+        .collect();
+    let list = match parts.as_slice() {
+        [] => "this drawing".to_owned(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    format!("this build cannot draw {list} yet: the canvas keeps the last drawing")
 }
 
 /// Whether a layer of `state` was made by a generator the Rust engine lacks, or carries an effect it lacks (the
@@ -552,4 +573,18 @@ pub fn catalog(state: &State) -> Catalog {
 /// Where Save As puts a document called `name`: `<projects folder>/<name>.axibridge` (D2 (a)).
 pub fn save_path(name: &str) -> PathBuf {
     projects_root().join(format!("{}.{}", crate::file::folder_of(name), axibridge_document::file::EXTENSION))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_unsupported;
+
+    #[test]
+    fn unsupported_in_plain_words() {
+        let s = |v: &[&str]| plain_unsupported(&v.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!(s(&["tween-geometry:mosca2"]), "this build cannot draw an animation of mosca2 layers yet: the canvas keeps the last drawing");
+        assert_eq!(s(&["tween-params:effect:hand", "linedraw"]),
+                   "this build cannot draw an animation through the hand effect and linedraw layers yet: the canvas keeps the last drawing");
+        assert!(!s(&["tween"]).contains("resolvable"));
+    }
 }
