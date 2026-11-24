@@ -187,6 +187,10 @@ pub struct Published {
     pub master_t: Option<f64>,
     pub drawn_t: Option<f64>,
     pub exact_t: Option<f64>,
+    /// An opened package's revision whose saved drawing is still being checked against today's exact
+    /// resolve (D6 (a)): its stored drawing is published at once (exact), so this says whether that
+    /// check has landed. Cleared only after the check's events (`held`, `waits`) are sent.
+    pub checking: Option<u64>,
 }
 
 impl Published {
@@ -581,6 +585,7 @@ impl Host {
             p.master_t = None;
             p.drawn_t = None;
             p.exact_t = None;
+            p.checking = None;
         }
         *self.shared.master_t.lock().unwrap_or_else(PoisonError::into_inner) = None;
         *self.shared.hold.lock().unwrap_or_else(PoisonError::into_inner) = Hold::default();
@@ -598,6 +603,7 @@ impl Host {
                     if exact && !saved.stale {
                         p.exact = Some((rev, saved.drawing.clone(), self.doc.state().clone()));
                     }
+                    p.checking = (!saved.stale).then_some(rev);
                 }
                 self.send(Event::Resolved { rev, drawing: saved.drawing.clone(), exact, preview: false, seconds: 0.0 });
                 if !saved.stale {
@@ -1064,6 +1070,7 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
             continue;
         }
         let mut events = Vec::new();
+        let mut checked = None;
         match result {
             Ok(Ok(drawing)) => {
                 // Layers whose Python effect waits (no worker, no memo hit) keep their last drawing.
@@ -1077,6 +1084,7 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
                 if !preview && exact && t.is_none() && hold.checking == Some(rev) {
                     // The opened package's saved drawing against today's exact one (D6 (a)).
                     hold.checking = None;
+                    checked = Some(rev);
                     let differ: BTreeSet<String> = drawing
                         .layers
                         .iter()
@@ -1124,9 +1132,24 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
             }
             Err(error) => events.push(Event::Failed { error: format!("resolve: {error}"), tag: 0 }),
         }
+        // A check that ended without a drawing (unsupported, failed) has ended all the same.
+        if checked.is_none() && exact && !preview && t.is_none() {
+            let mut hold = shared.hold.lock().unwrap_or_else(PoisonError::into_inner);
+            if hold.checking == Some(rev) {
+                hold.checking = None;
+                checked = Some(rev);
+            }
+        }
         for event in events {
             if report.send(event).is_err() {
                 return;
+            }
+        }
+        // The open's check has landed, and its events are out: readers that wait on it see them first.
+        if let Some(rev) = checked {
+            let mut p = shared.published.lock().unwrap_or_else(PoisonError::into_inner);
+            if p.checking == Some(rev) {
+                p.checking = None;
             }
         }
         wake();

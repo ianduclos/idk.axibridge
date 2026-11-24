@@ -583,7 +583,9 @@ mod session {
             if let Some((w, deadline)) = &waiting {
                 let p = handle.published();
                 let exact_wanted = w.get("exact").and_then(Value::as_bool).unwrap_or(false);
-                let drawn = p.drawing.as_ref().is_some_and(|(rev, exact, _)| *rev == p.rev && (*exact || !exact_wanted));
+                // An exact wait also waits for an opened package's check of its saved drawing (`Published::checking`).
+                let drawn = p.drawing.as_ref().is_some_and(|(rev, exact, _)| *rev == p.rev && (*exact || !exact_wanted))
+                    && !(exact_wanted && p.checking == Some(p.rev));
                 let done = handle.pending == 0 && (drawn || p.unsupported.as_ref().is_some_and(|(rev, _)| *rev == p.rev));
                 if done || Instant::now() > *deadline {
                     out(json!({"reply": "wait", "ok": done, "rev": p.rev, "pending": handle.pending}));

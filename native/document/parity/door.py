@@ -259,15 +259,19 @@ DEVICES = [{"id": "scale_ruler", "place": "margin", "side": "bottom", "size": 22
 
 # -- effects the Rust engine lacks ----------------------------------------------------------
 
-#: bitmap is in Rust since rsfx: its layers (one a region) now reopen from Rust without the memo, and their
-#: drawing must still equal the saved one.
-UNPORTED = ("hand", "eigen_fill")
+#: The effects of the fixture that are Python's in this run. bitmap (rsfx) and hand (rsfx2) are Rust's: their layers
+#: (one a region) reopen from Rust without the memo, and their drawing must still equal the saved one. eigen_fill
+#: has a Rust port too, but it is not bit-identical, so `common` pins AXENGINE_RSFX2=exact for every harness
+#: process, axdoc included: eigen_fill stays Python's here, and is the layer that must wait. That pin is what keeps
+#: this check meaningful now that every effect has a Rust port.
+UNPORTED = ("eigen_fill",)
+assert os.environ.get("AXENGINE_RSFX2") == "exact", "door.py needs common's AXENGINE_RSFX2=exact pin (eigen_fill stays Python's)"
 
 
 def effect_fixture() -> P:
     """Layers carrying hand (then a Rust effect after it), bitmap, eigen_fill, and a region whose
-    stack is bitmap over the layers below it. Built and saved by a Python Session. (hand and eigen_fill
-    are Python's; bitmap is Rust's since rsfx.)"""
+    stack is bitmap over the layers below it. Built and saved by a Python Session. (eigen_fill is Python's
+    under the harness pin; hand and bitmap are Rust's.)"""
     s = docops._fresh_session()
     a = s.add_generated_layer("rectangle", {"width": 120, "height": 80})
     b = s.add_generated_layer("polygon", {"sides": 6, "radius": 30})
