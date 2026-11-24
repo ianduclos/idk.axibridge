@@ -66,6 +66,26 @@ const HOMEOSTAT_GROUPS: [(&str, &[&str]); 4] = [
     ("Fine tuning", &["step_len", "memory", "lift_on_reroll"]),
 ];
 
+/// Linedraw's groups (the web's Linedraw v3 bench groups its controls as Image, Drawing and Shading and direction; the
+/// sketch generator's own follow the same order): open unless the third member says folded.
+const LINEDRAW_GROUPS: [(&str, &[&str], bool); 3] = [
+    ("Image", &["image", "channel", "black_generation", "rotate", "width", "show_map"], true),
+    ("Drawing", &["contours", "contour_detail", "hatching", "hatch_scale", "noise_scale", "resolution"], true),
+    ("Tone", &["invert", "brightness", "contrast", "gamma", "black_point", "white_point"], false),
+];
+const LINEDRAW_V3_GROUPS: [(&str, &[&str], bool); 3] = [
+    ("Image", &["image", "rotate", "width", "show_map"], true),
+    ("Drawing", &["style", "contour_budget", "face_budget", "detail_budget", "hatch_spacing", "fill_spacing", "clearance", "smoothing_mm"], true),
+    ("Shading and direction", &["shadow_proxy", "shadow_strength", "shading_mode", "form_flow", "form_density", "core_strength", "hair_flow"], false),
+];
+
+const LINEDRAW_V3_WORDS: [(&str, &[&str]); 4] = [
+    ("style", &["Contours", "Light form", "Shadow shapes", "Face + form", "Light form support", "Regional face + form"]),
+    ("shadow_proxy", &["Local darkness", "Material"]),
+    ("shading_mode", &["Original", "Tonal"]),
+    ("form_flow", &["Original", "Coherent"]),
+];
+
 /// The schema with each field in its bench group (J7 B): a module lists its groups in order at the schema's top as
 /// `bench_groups` (`[{"name", "open"?}]`, open unless it says otherwise) and names each field's with `bench_group`;
 /// the properties are put in the groups' order (fields in no group first), so the rows follow it. Homeostat's are the
@@ -96,6 +116,34 @@ fn grouped(module: &str, mut schema: Value) -> Value {
             }
             props.insert(key, spec);
         }
+    }
+    let own: &[(&str, &[&str], bool)] = match module {
+        "linedraw" => &LINEDRAW_GROUPS,
+        "linedraw_v3" => &LINEDRAW_V3_GROUPS,
+        _ => &[],
+    };
+    if !own.is_empty()
+        && let Some(props) = schema.get_mut("properties").and_then(Value::as_object_mut)
+    {
+        // The fields in the groups' order (a stable sort), each group's members in the order listed.
+        let rank = |k: &str| own.iter().enumerate().find_map(|(g, (_, keys, _))| keys.iter().position(|x| *x == k).map(|i| (g + 1, i)));
+        let mut fields: Vec<(String, Value)> = std::mem::take(props).into_iter().collect();
+        fields.sort_by_key(|(k, _)| rank(k).unwrap_or((0, 0)));
+        for (key, mut spec) in fields {
+            if let (Some(o), Some((g, _))) = (spec.as_object_mut(), rank(&key)) {
+                o.insert("group".into(), json!(own[g - 1].0));
+                o.insert("groupOpen".into(), json!(own[g - 1].2));
+            }
+            // The web bench's words for Linedraw v3's choices (`linedraw_bench.js`), in each enum's order.
+            if module == "linedraw_v3"
+                && let Some((_, words)) = LINEDRAW_V3_WORDS.iter().find(|(k, _)| *k == key)
+                && let Some(o) = spec.as_object_mut()
+            {
+                o.insert("enumLabels".into(), json!(words));
+            }
+            props.insert(key, spec);
+        }
+        return schema;
     }
     if module != "homeostat" {
         return schema;
@@ -199,7 +247,7 @@ impl Generic {
     pub fn read(&self, recipe: &Value) -> Value {
         let mut p = recipe.as_object().cloned().unwrap_or_else(|| self.base.clone());
         if let Some(form) = &self.form {
-            for (k, v) in form.edits() {
+            for (k, v) in form.bench_edits() {
                 if self.axis.as_ref().is_none_or(|a| a.key != k) {
                     p.insert(k, v);
                 }

@@ -183,6 +183,9 @@ pub struct Worker {
     opening: Option<(String, Option<u64>)>,
     /// When the last change was sent, for the status bar's timing.
     sent: Option<Instant>,
+    /// The asset store's version the window's image lists were last given at: a change that adds, replaces or removes
+    /// an image (an agent's `put_assets`, a sync) sends the lists again, so every picker sees it.
+    assets_seen: u64,
     /// Outcomes decided when a change was sent (a refusal), given out at the next poll.
     queued: Vec<Outcome>,
 }
@@ -202,7 +205,7 @@ impl Worker {
             None => HostOptions::default(),
         };
         let handle = Handle::start_with(document, wake, options);
-        Worker { handle, picks: HashMap::new(), uploads: HashMap::new(), waiting: None, shown: None, last: None, opening: None, sent: None, queued: Vec::new() }
+        Worker { handle, picks: HashMap::new(), uploads: HashMap::new(), waiting: None, shown: None, last: None, opening: None, sent: None, queued: Vec::new(), assets_seen: 0 }
     }
 
     /// The handle an agent on the control channel uses.
@@ -436,7 +439,11 @@ impl Worker {
         };
         project.dirty = w.dirty;
         let plot = plot_for(&w.state, drawing, Some(&project));
-        let lists = w.lists.then(|| (pens_of(&w.state), assets()));
+        let version = axibridge_engine::image::assets::store().version();
+        let lists = (w.lists || version != self.assets_seen).then(|| (pens_of(&w.state), assets()));
+        if lists.is_some() {
+            self.assets_seen = version;
+        }
         let projects = matches!(w.what, "opened" | "reloaded" | "new project" | "saved").then(project_names);
         self.shown = Some((w.rev, w.state));
         let mut seconds = w.started.elapsed().as_secs_f64();

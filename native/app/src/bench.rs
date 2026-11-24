@@ -37,6 +37,8 @@ pub mod instrument;
 pub mod mosca;
 #[path = "bench_second_reading.rs"]
 pub mod second_reading;
+#[path = "bench_linedraw.rs"]
+pub mod linedraw;
 #[path = "bench_status.rs"]
 pub mod status;
 #[path = "bench_trace.rs"]
@@ -303,6 +305,8 @@ pub struct Bench {
     said: String,
     error: Option<String>,
     kept: u32,
+    /// The next send draws even what the instrument holds back (`Asked::Redraw`).
+    forced: bool,
 }
 
 /// The thread that draws: Territory in Rust, Gesture Studies through the door. Newest request wins: requests older
@@ -325,7 +329,10 @@ fn worker(ctx: egui::Context, running: Arc<AtomicU64>, latest: Arc<AtomicU64>) -
                 let result = match job.kind {
                     Kind::Territory => Ok(Made { strokes: Arc::new(territory::run(&Recipe::from_json(&job.recipe))), inks: None, extra: None, layers: 1, process: None, engine: "rust", voices: Vec::new() }),
                     Kind::Gesture => gesture_strokes(&job.recipe),
-                    Kind::Generic | Kind::Synthesis => engine::generate(&job.module, &job.recipe).map(made),
+                    Kind::Generic | Kind::Synthesis => {
+                        let stale = || job.id < latest.load(Ordering::SeqCst);
+                        engine::generate_until(&job.module, &job.recipe, &stale).map(made)
+                    }
                 };
                 running.store(0, Ordering::SeqCst);
                 let ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -430,6 +437,7 @@ impl Bench {
             said: String::new(),
             error: None,
             kept: 0,
+            forced: false,
         };
         match kind {
             Kind::Territory => {
@@ -780,7 +788,7 @@ impl Bench {
         if let Some(t) = self.tries.get_mut(self.cur) {
             t.recipe = self.recipe.clone();
         }
-        if self.inst.as_ref().is_some_and(|i| !i.ready(&self.recipe)) {
+        if !self.forced && self.inst.as_ref().is_some_and(|i| !i.ready(&self.recipe)) {
             // Nothing to draw yet (Mosca before a recording is chosen).
             self.waiting = false;
             self.since = None;
@@ -1005,6 +1013,11 @@ impl Bench {
         let syn = self.syn.as_ref().and_then(|y| y.task.as_ref()).map(|t| t.thread);
         let inst = self.inst.as_ref().and_then(|i| i.task()).and_then(|t| t.2);
         let drawing = if self.waiting { self.thread } else { None };
+        // Linedraw v3 draws and analyses in jobs the bench polls (no progress frames): the job's own stage.
+        let jobs = self.module == "linedraw_v3" && (self.waiting || self.inst.as_ref().is_some_and(|i| i.task().is_some()));
+        if jobs && let Some((frac, msg)) = engine::linedraw_progress() {
+            return Some(axibridge_document::door::Progress { frac: Some(frac), msg, at: Instant::now() });
+        }
         status::of(&[syn, inst, drawing])
     }
 
@@ -1013,7 +1026,35 @@ impl Bench {
         match asked {
             instrument::Asked::Edited(r) if r != self.recipe => self.edited(r),
             instrument::Asked::Jump(r) => self.jump(r),
+            instrument::Asked::Redraw => self.send_now(),
             _ => {}
+        }
+    }
+
+    /// Draws the recipe even though the instrument holds it back (Linedraw's Redraw).
+    fn send_now(&mut self) {
+        self.forced = true;
+        self.send();
+        self.forced = false;
+    }
+
+    /// Edit › Undo, Redo and Delete while the bench is open: the instrument's own, when it keeps a history (Linedraw's
+    /// guides); false leaves them to the document.
+    pub fn edit(&mut self, what: &str) -> bool {
+        let Some(mut inst) = self.inst.take() else { return false };
+        let at = self.at();
+        let asked = match what {
+            "undo" => inst.undo(&at),
+            "redo" => inst.redo(&at),
+            _ => inst.delete(&at),
+        };
+        self.inst = Some(inst);
+        match asked {
+            Some(a) => {
+                self.asked(a);
+                true
+            }
+            None => false,
         }
     }
 
@@ -1029,7 +1070,8 @@ impl Bench {
     fn uses_door(&self) -> bool {
         match self.kind {
             Kind::Gesture | Kind::Synthesis => true,
-            Kind::Generic => engine::engine_of(&self.module) == "python",
+            // Linedraw v3 draws in a job the bench cancels itself (`bench_engine::linedraw_job`): never end the worker.
+            Kind::Generic => engine::engine_of(&self.module) == "python" && self.module != "linedraw_v3",
             Kind::Territory => false,
         }
     }
@@ -1390,8 +1432,8 @@ impl Bench {
         if let Some(e) = self.syn.as_ref().and_then(|y| y.error.as_ref()) {
             return e.clone();
         }
-        if let Some((label, secs, thread)) = self.inst.as_ref().and_then(|i| i.task()) {
-            let stage = status::of(&[thread]).map(|p| format!(" · {}", status::line(&p))).unwrap_or_default();
+        if let Some((label, secs, _)) = self.inst.as_ref().and_then(|i| i.task()) {
+            let stage = self.progress().map(|p| format!(" · {}", status::line(&p))).unwrap_or_default();
             return format!("{label} {secs:.0} s{stage} · Cancel or Escape stops it");
         }
         if self.waiting {
@@ -1544,6 +1586,10 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     if bench.ghost {
         let origin = bench.origin.as_ref().and_then(|id| scene.layers.iter().position(|l| l.id == *id));
         paint_document(&painter, paper, &scene.plot.lines, origin);
+    }
+    if let Some(mut inst) = bench.inst.take() {
+        inst.underlay(ui, paper, &bench.at());
+        bench.inst = Some(inst);
     }
     let shown = bench.shown.clone();
     if let Some(t) = &shown {
@@ -1782,6 +1828,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
                 if r != bench.recipe {
                     bench.edited(r);
                 }
+            }
+            if let Some(mut inst) = bench.inst.take() {
+                let asked = inst.column_after(ui, &bench.at());
+                bench.inst = Some(inst);
+                bench.asked(asked);
             }
             if let Some(process) = bench.shown.as_ref().filter(|d| d.recipe == bench.recipe).and_then(|d| d.process.clone()) {
                 ui.add_space(6.0);

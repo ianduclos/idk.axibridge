@@ -855,6 +855,10 @@ impl ShellApp for App {
                 _ => {}
             }
             match EditCommands::from_ref(&fired.command) {
+                // A bench with a history of its own (Linedraw's guides) undoes, redoes and deletes there.
+                Some(EditCommands::Undo) if scene.bench_ws.as_mut().is_some_and(|b| b.edit("undo")) => {}
+                Some(EditCommands::Redo) if scene.bench_ws.as_mut().is_some_and(|b| b.edit("redo")) => {}
+                Some(EditCommands::Delete) if scene.bench_ws.as_mut().is_some_and(|b| b.edit("delete")) => {}
                 // While the Pen draws a path, Undo takes back its last anchor and Redo waits.
                 Some(EditCommands::Undo) if scene.tool_undo() => {}
                 Some(EditCommands::Redo) if scene.tool_redo_blocked() => {}

@@ -4373,6 +4373,14 @@ def step_uiplot(run):
     return check_uiplot.step_uiplot(run, globals())
 
 
+def step_linedraw(run):
+    """The Linedraw bench: the sketch generator in Rust, Linedraw v3 through the door on synthetic evidence, guides
+    drawn, moved, resized and undone on the stage, Keep, Command-B, Update, double click (`check_linedraw.py`)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_linedraw
+    return check_linedraw.step_linedraw(run, globals())
+
+
 def step_toolsmore(run):
     """The tools and library left over: pen subtract and sketch, knife on a curve, brushes merged, show only, stars,
     bench presets, gallery frames and groups, fill on a frame, agent uses, the zoom (`check_toolsmore.py`)."""
@@ -5228,7 +5236,8 @@ DOCUMENT_STEPS = {
                                      ("14w pen and knife: select a point, Delete, double click, one arm, 15 degrees, rubber band, knife preview", step_uipen),
                                      ("14x the look: labels beside, no colon, bench colours, groups, locks, tries column, the document under the try, Update", step_uilook),
 
-                                     ("14y window: split, options bar, Layers hidden and under, takeover, switcher, double click, palette", step_window)],
+                                     ("14y window: split, options bar, Layers hidden and under, takeover, switcher, double click, palette", step_window),
+                                     ("14z linedraw: the sketch in Rust, v3 through the door, guides on the stage, undo in the bench, Keep, Update", step_linedraw)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
                                 ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets),

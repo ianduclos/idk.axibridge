@@ -20,6 +20,8 @@ pub enum Asked {
     Edited(Value),
     /// A new try (a jump).
     Jump(Value),
+    /// Draw the recipe now, even though [`Instrument::ready`] held it back (Linedraw's Redraw with automatic redraw off).
+    Redraw,
 }
 
 /// What the bench shows now.
@@ -37,6 +39,25 @@ pub struct At<'a> {
 pub trait Instrument {
     /// The column's own part, above the schema's rows.
     fn column(&mut self, ui: &mut Ui, at: &At) -> Asked;
+    /// The column's part under the schema's rows (Linedraw's components and guides, after its Image, Drawing and
+    /// Shading groups, in the web bench's order).
+    fn column_after(&mut self, _ui: &mut Ui, _at: &At) -> Asked {
+        Asked::Nothing
+    }
+    /// On the paper under the drawing, before it is painted (Linedraw: the source image).
+    fn underlay(&mut self, _ui: &mut Ui, _paper: Rect, _at: &At) {}
+    /// Edit › Undo and Redo while the bench is open: `Some` when the instrument keeps its own history (Linedraw's
+    /// guides), so the document's is not touched; `None` leaves them to the document, as before.
+    fn undo(&mut self, _at: &At) -> Option<Asked> {
+        None
+    }
+    fn redo(&mut self, _at: &At) -> Option<Asked> {
+        None
+    }
+    /// Edit › Delete (Delete, Backspace) while the bench is open: `Some` when the instrument took it (a guide removed).
+    fn delete(&mut self, _at: &At) -> Option<Asked> {
+        None
+    }
     /// On the paper over the drawing: pointer input and overlays (`paper` is the bed, 300 × 218 mm).
     fn stage(&mut self, _ui: &mut Ui, _paper: Rect, _at: &At) -> Asked {
         Asked::Nothing
@@ -94,6 +115,7 @@ pub fn for_module(module: &str, params: Option<&Value>, recipe: &Value) -> Optio
     match module {
         "mosca" => Some(Box::new(super::mosca::Mosca::new(recipe))),
         "second_reading" => Some(Box::new(super::second_reading::SecondReading::new(recipe, params.is_some()))),
+        "linedraw" | "linedraw_v3" => Some(Box::new(super::linedraw::Linedraw::new(module, recipe))),
         _ => None,
     }
 }

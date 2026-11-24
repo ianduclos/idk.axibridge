@@ -482,6 +482,24 @@ pub fn mosca(op: &str, args: &Value, assets: Option<&serde_json::Map<String, Val
     Ok(head)
 }
 
+/// `linedraw {op, ...args, assets}`: the Linedraw v3 bench's jobs, as `/api/linedraw/*` answers them: `status`,
+/// `start {params, operation, revision}`, `get {id}`, `cancel {id}`. A job runs on its own thread inside the worker,
+/// so each request answers at once; `cancel` stops one cooperatively (its model process group ends with it), which a
+/// [`interrupt`] of the worker could not do.
+pub fn linedraw(op: &str, args: &Value, assets: Option<&serde_json::Map<String, Value>>) -> Result<Value, String> {
+    let mut header = json!({"op": op});
+    if let (Some(h), Some(a)) = (header.as_object_mut(), args.as_object()) {
+        for (k, v) in a {
+            h.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(a) = assets {
+        header["assets"] = Value::Object(a.clone());
+    }
+    let (head, _) = call("linedraw", &header, &[], START_WAIT)?;
+    Ok(head)
+}
+
 /// `mosca {op: "bytes", recording}`: a recording the worker has prepared (or holds as an asset), as its compact NPZ
 /// bytes: what a kept Mosca layer stores beside it.
 pub fn mosca_bytes(recording: &str, assets: Option<&serde_json::Map<String, Value>>) -> Result<Vec<u8>, String> {
@@ -616,6 +634,26 @@ mod tests {
         assert!(!out.is_empty());
         stop();
         assert_eq!(status(), Status::Off);
+    }
+
+    /// The Linedraw v3 bench's jobs answer through the door: the models' readiness (none configured in an isolated
+    /// config), a job refused without an image, an unknown job expired. Skipped without `.venv`.
+    #[test]
+    fn linedraw_jobs_answer_through_the_door() {
+        let _turn = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        if !repo().join(".venv/bin/python").is_file() || disabled() {
+            eprintln!("no .venv: skipped");
+            return;
+        }
+        std::env::set_var("AXIBRIDGE_CONFIG_DIR", std::env::temp_dir().join(format!("axdoc-door-linedraw-{}", std::process::id())));
+        let s = linedraw("status", &json!({}), None).expect("status");
+        assert_eq!(s["available"], json!(false));
+        assert!(s["detail"].as_str().unwrap().contains("not configured"), "{s}");
+        let e = linedraw("start", &json!({"params": {"image": ""}, "operation": "render"}), None).unwrap_err();
+        assert!(e.contains("Select an uploaded image first"), "{e}");
+        assert_eq!(linedraw("get", &json!({"id": "nope"}), None).unwrap_err(), "Drawing job expired");
+        assert!(linedraw("dance", &json!({}), None).unwrap_err().contains("unknown linedraw op"));
+        stop();
     }
 
     /// A request that Python reports progress for (the Magnetic field traces its field) shows its frames in
