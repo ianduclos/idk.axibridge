@@ -121,6 +121,28 @@ def walk(run, g, v):
         seek(label)
         bench_select(run, label, choice)
 
+    interfered = []
+
+    def os_lines():
+        """The OS pointer events the app has traced so far (a real cursor over the window: `main.rs`)."""
+        with open(run.log.name, encoding="utf-8", errors="replace") as handle:
+            return [line.strip() for line in handle if "os pointer" in line]
+
+    def stage_drag(x0, y0, x1, y1, what, landed, steps=12):
+        """A drag on the stage that must land (`landed(state)` within 5 s). One that did not land while a real cursor
+        crossed the window is dragged again, once, and reported; one that did not land with no OS event fails."""
+        for attempt in range(2):
+            seen = len(os_lines())
+            run.call("ui.move", {"x": x0, "y": y0})
+            time.sleep(0.3)
+            run.drag(x0, y0, x1, y1, steps=steps)
+            try:
+                return wait(what, lambda: landed(run.inspect()), timeout=5)
+            except g["Failed"]:
+                extra = os_lines()[seen:]
+                check(extra and attempt == 0, f"{what}: the drag did not land; OS pointer events meanwhile: {extra[:6]}")
+                interfered.append(what)
+
     def ready(s, engine):
         m = READY.match(s["status"])
         return m and m.group(3) == engine and not s["workbench"]["waiting"]
@@ -177,7 +199,7 @@ def walk(run, g, v):
     x0, y0, x1, y1 = inst(state)["image_rect"]
     at = lambda u, v: (x0 + (x1 - x0) * u, y0 + (y1 - y0) * v)  # noqa: E731
     # A face region dragged out on the image: made, selected, automatic redraw paused (it asks the models for crops).
-    run.drag(*at(0.12, 0.62), *at(0.32, 0.82), steps=12)
+    stage_drag(*at(0.12, 0.62), *at(0.32, 0.82), "a face region dragged out", lambda s: inst(s).get("faces") == 2)
     state = run.settled(lambda s: inst(s).get("faces") == 2 and not inst(s).get("auto") and inst(s)["selected"][0] == 1, "a second face region drawn on the stage")
     made = inst(state)["guides"]["faces"][1]
     check(abs(made["cx"] - 0.22) < 0.03 and abs(made["cy"] - 0.72) < 0.03 and made["origin"] == "manual", f"the face region made: {made}")
@@ -189,11 +211,11 @@ def walk(run, g, v):
     run.settled(lambda s: inst(s).get("auto"), "automatic redraw on again")
     # Moved by dragging inside it, resized by its dot; each redrawn at once.
     c = inst(run.inspect())["drawn"]["faces"][1]["centre"]
-    run.drag(c[0], c[1], c[0] + (x1 - x0) * 0.2, c[1] - (y1 - y0) * 0.1, steps=12)
+    stage_drag(c[0], c[1], c[0] + (x1 - x0) * 0.2, c[1] - (y1 - y0) * 0.1, "the face region moved", lambda s: abs(inst(s)["guides"]["faces"][1]["cx"] - made["cx"]) > 0.1)
     state = run.settled(lambda s: abs(inst(s)["guides"]["faces"][1]["cx"] - made["cx"] - 0.2) < 0.02 and ready(s, "Python"), "the face region moved and redrawn", 120)
     moved = inst(state)["guides"]["faces"][1]
     hx, hy = inst(state)["drawn"]["faces"][1]["handle"]
-    run.drag(hx, hy, hx + (x1 - x0) * 0.05, hy + (y1 - y0) * 0.05, steps=10)
+    stage_drag(hx, hy, hx + (x1 - x0) * 0.05, hy + (y1 - y0) * 0.05, "the face region resized", lambda s: inst(s)["guides"]["faces"][1]["rx"] != moved["rx"], steps=10)
     state = run.settled(lambda s: inst(s)["guides"]["faces"][1]["rx"] > moved["rx"] + 0.03 and ready(s, "Python"), "the face region resized and redrawn", 120)
     sized = inst(state)["guides"]["faces"][1]
     run.shot("linedraw-v3-face-moved")
@@ -219,12 +241,12 @@ def walk(run, g, v):
     # Regional face + form: people and detail regions.
     select("Drawing style", "Regional face + form")
     state = run.settled(lambda s: inst(s).get("mode") == "details", "Regional face + form edits detail regions")
-    run.drag(*at(0.25, 0.68), *at(0.75, 0.92), steps=12)
+    stage_drag(*at(0.25, 0.68), *at(0.75, 0.92), "a detail region dragged out", lambda s: inst(s).get("details") == 1)
     state = run.settled(lambda s: inst(s).get("details") == 1 and inst(s).get("people") == 1, "a detail region dragged out (and its person made)")
     detail = inst(state)["guides"]["detail_regions"][0]
     check(detail["person_id"] == inst(state)["guides"]["people"][0]["id"] and detail["category"] == "hands_feet", f"the detail region: {detail}")
     vx, vy = inst(state)["drawn"]["polygons"][0][2]
-    run.drag(vx, vy, vx + (x1 - x0) * 0.05, vy + (y1 - y0) * 0.04, steps=10)
+    stage_drag(vx, vy, vx + (x1 - x0) * 0.05, vy + (y1 - y0) * 0.04, "a detail vertex dragged", lambda s: inst(s)["guides"]["detail_regions"][0]["polygon"][2] != detail["polygon"][2], steps=10)
     state = run.settled(lambda s: inst(s)["guides"]["detail_regions"][0]["polygon"][2] != detail["polygon"][2], "a detail region's vertex dragged")
     run.shot("linedraw-v3-detail")
     select("Edit", "People")
@@ -271,10 +293,7 @@ def walk(run, g, v):
     run.shot("linedraw-v3-reopened")
     x0, y0, x1, y1 = inst(state)["image_rect"]
     c = inst(state)["drawn"]["faces"][0]["centre"]
-    # The pointer comes over the stage first and rests (the reopened bench has just been shown).
-    run.call("ui.move", {"x": c[0], "y": c[1]})
-    time.sleep(0.8)
-    run.drag(c[0], c[1], c[0] - (x1 - x0) * 0.12, c[1] + (y1 - y0) * 0.02, steps=12)
+    stage_drag(c[0], c[1], c[0] - (x1 - x0) * 0.12, c[1] + (y1 - y0) * 0.02, "the reopened layer's face moved", lambda s: inst(s)["guides"]["faces"][0]["cx"] < p["faces"][0]["cx"] - 0.08)
     state = run.settled(lambda s: inst(s)["guides"]["faces"][0]["cx"] < p["faces"][0]["cx"] - 0.08 and ready(s, "Python"), "the reopened layer's face moved and drawn", 120)
     shown = inst(state)["guides"]["faces"][0]["cx"]
     rev = run.engine.rev()
@@ -294,4 +313,5 @@ def walk(run, g, v):
     return (f"sketch in Rust: groups Image, Drawing, Tone; redraws {times} ms; image under; clip frame stepped. "
             f"v3 through the door (synthetic evidence): analysed, face made, moved, resized, Command-Z/Shift-Z and Delete in the bench "
             f"(document untouched), person outlined, detail dragged and reshaped ({undo_depth} guide steps); kept (one step), Command-B "
-            f"reopened, Update (one step), double click reopened; undone")
+            f"reopened, Update (one step), double click reopened; undone"
+            + (f"; dragged again after a real cursor crossed the window: {interfered}" if interfered else ""))

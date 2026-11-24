@@ -1059,7 +1059,18 @@ impl Instrument for Linedraw {
         if self.task.is_some() {
             return Asked::Nothing;
         }
-        let resp = ui.interact(paper, ui.make_persistent_id("ld-stage"), egui::Sense::click_and_drag());
+        // The pointer area sits in egui's Middle order: the window's dock registers a click-and-drag area over its whole
+        // body (the pinned Craft framework), and after a bench is reopened it can be hit-tested above a Background
+        // widget here, taking the press (a drag on a guide then silently did nothing). Popups and tooltips stay above.
+        // While a drawing is pending, the badge's Cancel at the paper's centre keeps its clicks.
+        let badge = Rect::from_center_size(paper.center(), vec2(300.0f32.min(paper.width()), 150.0));
+        let over_badge = at.waiting && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| badge.contains(p));
+        let sense = if over_badge { egui::Sense::hover() } else { egui::Sense::click_and_drag() };
+        let resp = egui::Area::new(ui.make_persistent_id("ld-stage-area"))
+            .order(egui::Order::Middle)
+            .fixed_pos(paper.min)
+            .show(ui.ctx(), |ui| ui.allocate_exact_size(paper.size(), sense).1)
+            .inner;
         let uv_of = |p: Pos2| fr.uv(to_bed(paper, p));
         let on_image = |uv: [f64; 2]| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]);
         if let Some(p) = resp.hover_pos() {
@@ -1093,8 +1104,15 @@ impl Instrument for Linedraw {
                 };
             }
         }
-        if resp.drag_started() && self.outline.is_none() {
-            let origin = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
+        // A drag begins on egui's word, or on the pointer's own state: pressed on the paper, now decidedly dragging,
+        // and no other widget dragging. egui starts a drag only on a widget it found hovered when the press came, which
+        // it judges from the frame before; a press that arrives with the first frames of a bench just shown can miss
+        // that (the reopened layer's first drag), and the guide would silently not move.
+        let (down, released, origin, deciding, at_now) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released(), i.pointer.press_origin(), i.pointer.is_decidedly_dragging(), i.pointer.interact_pos()));
+        let free = ui.ctx().dragged_id().is_none_or(|id| id == resp.id);
+        let raw_start = self.gesture.is_none() && down && deciding && free && origin.is_some_and(|o| paper.contains(o));
+        if (resp.drag_started() || raw_start) && self.gesture.is_none() && self.outline.is_none() {
+            let origin = origin.or(resp.interact_pointer_pos());
             if let Some(o) = origin {
                 let uv = uv_of(o);
                 let drag = match self.hit(&g, &fr, paper, uv, o) {
@@ -1110,15 +1128,15 @@ impl Instrument for Linedraw {
                 }
             }
         }
-        if resp.dragged()
-            && let (Some(gs), Some(p)) = (self.gesture.as_ref(), resp.interact_pointer_pos())
+        if down
+            && let (Some(gs), Some(p)) = (self.gesture.as_ref(), at_now)
         {
             self.live = Some(self.dragged(&gs.before, &gs.drag, gs.start, uv_of(p)));
         }
-        if resp.drag_stopped()
+        if (resp.drag_stopped() || released || !down)
             && let Some(gs) = self.gesture.take()
         {
-            let end = resp.interact_pointer_pos().map(uv_of).unwrap_or(gs.start);
+            let end = at_now.map(uv_of).unwrap_or(gs.start);
             let mut after = self.live.take().unwrap_or_else(|| gs.before.clone());
             if let Drag::Create = gs.drag {
                 if (end[0] - gs.start[0]).abs() < MIN_NEW || (end[1] - gs.start[1]).abs() < MIN_NEW {
