@@ -335,6 +335,11 @@ pub struct LibraryUi {
     scroll: bool,
     /// Opened as New Layer (the catalogue, Z3): the search field takes the focus, so typing and Enter add a layer.
     pub as_new_layer: bool,
+    /// Opened as Open a Bench (the title bar's Bench with no bench to go back to): the catalogue narrowed to
+    /// generators, and picking one opens its bench instead of adding a layer. `bench_wanted` asks for it at the next
+    /// opening.
+    pub for_bench: bool,
+    pub bench_wanted: bool,
     /// The rows shown last pass (id, label), for `ui.inspect`.
     shown: Vec<(String, String)>,
     /// The search field had the focus at the end of the last pass (Enter there adds the lead row).
@@ -366,6 +371,8 @@ impl LibraryUi {
             last: String::new(),
             scroll: false,
             as_new_layer: false,
+            for_bench: false,
+            bench_wanted: false,
             shown: Vec::new(),
             search_focused: false,
         };
@@ -429,7 +436,7 @@ impl LibraryUi {
             "problem": self.problem,
             "last": self.last,
             "pictures": { "ready": self.pictures.ready(), "pending": self.pictures.pending() },
-            "as_new_layer": self.as_new_layer, "filter": format!("{:?}", st.filter), "category": st.category,
+            "as_new_layer": self.as_new_layer, "for_bench": self.for_bench, "filter": format!("{:?}", st.filter), "category": st.category,
             "rows": self.shown.iter().map(|(id, label)| json!({"id": id, "label": label})).collect::<Vec<_>>(),
         })
     }
@@ -551,7 +558,7 @@ fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 
 /// The rows a browser shows, filtered, searched and sorted as the web's `render()` does.
-fn rows(library: &Library, kind: Kind, st: &BrowserState, catalogue: bool) -> Vec<Row> {
+fn rows(library: &Library, kind: Kind, st: &BrowserState, catalogue: bool, drawn_kinds: bool) -> Vec<Row> {
     let c = catalog();
     let all = if kind == SOURCE { &c.sources } else { &c.effects };
     let query = st.query.trim().to_lowercase();
@@ -571,6 +578,8 @@ fn rows(library: &Library, kind: Kind, st: &BrowserState, catalogue: bool) -> Ve
                 id,
             }
         })
+        // Open a Bench lists only the generators that have a bench (not the drawn sources).
+        .filter(|r| drawn_kinds || kind != SOURCE || crate::bench::Kind::bench_for(&r.id).is_some())
         .filter(|r| {
             let tags: Vec<&str> = r.pref["tags"].as_array().map(|t| t.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
             // The catalogue (New Layer): a typed search looks through every generator; stars narrow only what is
@@ -607,12 +616,54 @@ fn rows(library: &Library, kind: Kind, st: &BrowserState, catalogue: bool) -> Ve
         first.then(by_name)
     });
     // The catalogue (Z3): New Layer's drawn kinds first, while nothing narrows the generators to a kind of module.
-    if kind == SOURCE && st.filter != Filter::Tagged && st.category.is_empty() {
+    if drawn_kinds && kind == SOURCE && st.filter != Filter::Tagged && st.category.is_empty() {
         let drawn = DRAW_ROWS.iter().filter(|(_, label, _)| query.is_empty() || label.to_lowercase().contains(&query));
         let drawn: Vec<Row> = drawn
             .map(|(id, label, what)| Row { id: (*id).to_owned(), label: (*label).to_owned(), description: (*what).to_owned(), categories: Vec::new(), available: true, pref: Value::Null, presets: Vec::new() })
             .collect();
         out.splice(0..0, drawn);
+    }
+    out
+}
+
+/// The generators that open in a bench, for the picker at the top of the bench's column: the starred ones first, then
+/// by the catalogue's groups (procedural, image, bench, then any other), each by name; every generator once. Unlisted
+/// generators are left out, as the catalogue leaves them out.
+pub fn bench_entries(library: &Library) -> Vec<Entry<String>> {
+    let c = catalog();
+    let stars = crate::quick::starred(library, "source");
+    let mut all: Vec<(String, String, Vec<String>, bool)> = c
+        .sources
+        .iter()
+        .filter(|m| m.get("listed").and_then(Value::as_bool).unwrap_or(true))
+        .map(|m| {
+            let id = str_of(m, "id").to_owned();
+            let label = if str_of(m, "label").is_empty() { id.clone() } else { str_of(m, "label").to_owned() };
+            let cats = m.get("library_categories").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default();
+            (id, label, cats, m.get("available").and_then(Value::as_bool).unwrap_or(true))
+        })
+        .filter(|(id, ..)| crate::bench::Kind::bench_for(id).is_some())
+        .collect();
+    all.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+    let item = |(id, label, _, available): &(String, String, Vec<String>, bool)| {
+        let e = Entry::new(id.clone(), label.clone());
+        if *available { e } else { e.disabled_reason("Not available on this machine") }
+    };
+    let mut out = Vec::new();
+    let (starred, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|r| stars.contains(&r.0));
+    if !starred.is_empty() {
+        out.push(Entry::heading("Starred"));
+        out.extend(starred.iter().map(item));
+    }
+    let groups = categories_of(SOURCE);
+    let group_of = |cats: &[String]| groups.iter().position(|g| cats.iter().any(|c| c == g)).unwrap_or(groups.len());
+    for at in 0..=groups.len() {
+        let members: Vec<_> = rest.iter().filter(|r| group_of(&r.2) == at).collect();
+        if members.is_empty() {
+            continue;
+        }
+        out.push(Entry::heading(groups.get(at).map_or("Other", |g| category_label(g))));
+        out.extend(members.into_iter().map(item));
     }
     out
 }
@@ -662,6 +713,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     }
     if let Some(kind) = scene.modlib.wanted.take() {
         scene.modlib.as_new_layer = std::mem::take(&mut scene.modlib_new_layer);
+        scene.modlib.for_bench = std::mem::take(&mut scene.modlib.bench_wanted) && scene.modlib.as_new_layer;
         if scene.worker.remote().is_none() {
             scene.status = "the module library is for documents; in engine mode the web app's browsers edit it".into();
         } else {
@@ -694,7 +746,7 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     ctx.request_repaint_after(WATCH_EVERY);
     let kind = scene.modlib.kind;
     let st = scene.modlib.state().clone();
-    let list = rows(&scene.modlib.lib, kind, &st, scene.modlib.as_new_layer);
+    let list = rows(&scene.modlib.lib, kind, &st, scene.modlib.as_new_layer, !scene.modlib.for_bench);
     let mut selected = st.selected.clone().filter(|id| list.iter().any(|r| r.id == *id)).or_else(|| list.first().map(|r| r.id.clone()));
     let keyed = crate::library_keys::step(ui, &list.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), &mut selected);
     let lead = selected.as_deref().and_then(|m| lead_of(scene, kind, m));
@@ -723,7 +775,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let mut submitted = enter && (modlib.search_focused || nothing_focused);
     // New Layer opens it with the search field focused (Z3's fast keyboard route: type, arrows, Enter adds).
     let focus = if modlib.as_new_layer { Initial::FirstField } else { Initial::Keep };
-    let title = if modlib.as_new_layer { "New Layer" } else { "Module Library" };
+    let title = match (modlib.as_new_layer, modlib.for_bench) {
+        (true, true) => "Open a Bench",
+        (true, false) => "New Layer",
+        _ => "Module Library",
+    };
     let _ = Dialog::new(title)
         .opened(Bind::bound(&mut open))
         .close_on_enter(false)
@@ -965,7 +1021,9 @@ fn detail(
     let named = !chosen.is_empty();
     let matching = lead.filter(|l| if kind == SOURCE { l.generator.as_deref() == Some(row.id.as_str()) } else { l.step.is_some() });
     ui.horizontal_wrapped(|ui| {
-        let (use_label, use_tip) = if kind == SOURCE {
+        let (use_label, use_tip) = if kind == SOURCE && modlib.for_bench {
+            ("Open in Bench", "Try it in its bench with the chosen settings before keeping a layer")
+        } else if kind == SOURCE {
             ("Add as layer", "A new layer of this generator with the chosen settings: one undo step")
         } else {
             ("Add to selected", "A new step of this effect on the selected layer, with the chosen settings: one undo step")
@@ -974,7 +1032,7 @@ fn detail(
         if crate::look::main_button(use_label).id_salt("lib-use").enabled(can_use).tooltip(use_tip).show(ui).clicked() {
             acts.push(Act::Use(row.id.clone(), chosen.clone()));
         }
-        if kind == SOURCE && Button::new("Open in Bench").id_salt("lib-bench").enabled(row.available).tooltip("Try it in its bench before keeping a layer (its own bench, else the generic one)").show(ui).clicked() {
+        if kind == SOURCE && !modlib.for_bench && Button::new("Open in Bench").id_salt("lib-bench").enabled(row.available).tooltip("Try it in its bench before keeping a layer (its own bench, else the generic one)").show(ui).clicked() {
             acts.push(Act::Bench(row.id.clone()));
         }
         let apply_label = match (kind, confirm) {
@@ -1150,6 +1208,19 @@ fn perform(scene: &mut Scene, kind: Kind, act: Act) {
                 scene.new_drawn_layer(label);
             }
         }
+        // Open a Bench: the generator's bench, on the chosen preset's settings when one is chosen.
+        Act::Use(m, preset) if kind == SOURCE && scene.modlib.for_bench => {
+            let params = if preset.is_empty() {
+                None
+            } else {
+                match resolved(scene, kind, &m, &preset, &Map::new()) {
+                    Ok(p) => Some(Value::Object(p)),
+                    Err(why) => return said(scene, format!("not opened: {why}")),
+                }
+            };
+            scene.modlib.open = false;
+            scene.open_module_bench_with(&m, params.as_ref());
+        }
         Act::Use(m, preset) if kind == SOURCE => {
             if preset.is_empty() {
                 // Exactly New Layer's choice: a bench generator opens its bench, another gets a fresh seed.
@@ -1253,6 +1324,28 @@ fn perform(scene: &mut Scene, kind: Kind, act: Act) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bench_picker_lists_each_benched_generator_once_starred_first() {
+        let ids = |entries: &[Entry<String>]| entries.iter().filter_map(|e| e.value().cloned()).collect::<Vec<_>>();
+        let heads = |entries: &[Entry<String>]| entries.iter().filter(|e| e.is_heading()).map(|e| e.label().as_str().to_owned()).collect::<Vec<_>>();
+        let plain = bench_entries(&Library::default());
+        let all = ids(&plain);
+        assert!(all.contains(&"territory".to_owned()) && all.contains(&"polygon".to_owned()), "{all:?}");
+        for drawn in crate::bench::generic::DRAWN {
+            assert!(!all.iter().any(|id| id == drawn), "{drawn} has no bench");
+        }
+        let unique: std::collections::HashSet<&String> = all.iter().collect();
+        assert_eq!(unique.len(), all.len());
+        assert_eq!(heads(&plain).first().map(String::as_str), Some("Procedural"));
+        let mut lib = Library::default();
+        lib.preferences.push(json!({"kind": "source", "module": "territory", "starred": true}));
+        let starred = bench_entries(&lib);
+        assert_eq!(heads(&starred).first().map(String::as_str), Some("Starred"));
+        assert_eq!(ids(&starred).first().map(String::as_str), Some("territory"));
+        assert_eq!(ids(&starred).iter().filter(|id| *id == "territory").count(), 1);
+        assert_eq!(ids(&starred).len(), all.len());
+    }
 
     #[test]
     fn pictures_read_the_python_svg() {

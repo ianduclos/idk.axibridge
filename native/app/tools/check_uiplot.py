@@ -293,8 +293,7 @@ def step_uiplot(run, g):
     run.key("V")
     run.key("Z", command=True)
     wait("the empty layer undone", lambda: added[0]["id"] not in {l["id"] for l in run.engine.project()["layers"]}, timeout=10)
-    state = run.settled(lambda s: texts(s, g["CATALOGUE_BUTTON"]), "the catalogue button")
-    run.click(*centre(texts(state, g["CATALOGUE_BUTTON"])[0]))
+    g["new_layer_menu"](run, "Generator…")
     lib = lambda s: s["library"]["modules"]  # noqa: E731
     state = run.settled(lambda s: lib(s)["open"] and lib(s)["as_new_layer"] and g["dialog_texts"](s, "New Layer"), "the catalogue as New Layer")
     ids = [r["id"] for r in lib(state)["rows"]]
@@ -311,7 +310,7 @@ def step_uiplot(run, g):
     run.settled(lambda s: not lib(s)["open"], "the catalogue closed after adding")
     run.key("Z", command=True)
     wait("the polygon undone", lambda: added[0]["id"] not in {l["id"] for l in run.engine.project()["layers"]}, timeout=10)
-    notes.append("+ made an empty drawing layer (one step, Draw taken); Library… opened New Layer with the drawn kinds first; typed + Enter added")
+    notes.append("+ made an empty drawing layer (one step, Draw taken); New layer > Generator… opened New Layer with the drawn kinds first; typed + Enter added")
 
     # -- Z5: the Sheets tab shows the sheet on the canvas; Plot plots it ------------------------------------------------
     run.call("app.command", {"id": "axibridge.sheets"})

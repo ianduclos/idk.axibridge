@@ -189,3 +189,68 @@ step palette. Every other picture of the walk also shows the new window (benches
 - Resizing the window, dragging the dock's widths, the dock's own collapse arrows and the F7 key were not driven by
   the check (F7 is a command default; the menu row and the command were).
 - The palette at small zoom or with a selection at the canvas's edge, and with a Select popup open inside it.
+
+## The ways in (2026-11-24, on main)
+
+Ian, after a hand test: "not clear about opening a specific type of layer or the generator gallery. when i open the
+bench window i cant change the bench." Four changes; no document op was added or changed; nothing moves the machine.
+
+- **The bench's name is a picker** (`bench.rs`). The generator's name at the top of the bench's column is the
+  framework's `Select`: a field with the name and a chevron. It lists every generator that has a bench. Starred ones
+  come first, then the catalogue's groups (Procedural, Image, Bench, Other), each by name and each generator once.
+  Unlisted ones (Hand Drift) are left out, as in the catalogue. A search field at the top narrows the list as you
+  type. Picking one switches the takeover in place; the try row in Layers and the title bar follow (`library::bench_entries`,
+  `Scene::switch_bench`).
+- **Tries are kept per generator for the session.** A bench of a new drawing that you leave (another generator
+  picked, Close, Escape, a click on a layer, Compose) is parked in memory with its tries and seed. Coming back to that
+  generator shows it as you left it. A drawing in progress is cancelled when it is parked. Nothing is written to
+  disk.
+- **A bench reopened from a kept layer (Update mode) keeps the picker.** Leaving it asks nothing and abandons the edit,
+  as Close does. Update was never pressed, so the layer is unchanged, and the new bench says so on its note line
+  ("Left the Polygon / star edit: its layer is unchanged"). Its tries are dropped, not parked: they belong to that
+  layer. I chose this over hiding the picker so a reopened layer is never a dead end.
+- **Title bar Bench** (`Scene::bench_from_switcher`):
+  - A selected layer with a bench: opens that layer's bench, one click, as before.
+  - Otherwise: the generator benched last this session, with its kept tries.
+  - With nothing benched yet: the catalogue narrowed to generators, titled **Open a Bench**. It drops the drawn kinds
+    and the generators without a bench, its main button reads Open in Bench, and picking one (with a preset, if one
+    is chosen) opens its bench without adding a layer.
+  - Engine mode has no catalogue, so there it still opens Territory.
+- **New layer in the Layers footer** (`layers.rs`). The small `Library…` text button is now a drawn button,
+  `New layer` with a chevron: the stock Button, low radius, like the others. It opens a menu: Pen, Freehand, Shape,
+  then Generator… (the catalogue as New Layer) and Gallery… (the Gallery). The framework's + still makes an empty
+  drawing layer at once. A drawn kind picked while a bench has the window leaves the bench first.
+- **Empty places**: an empty Layers list shows one quiet line at its top, wrapped to the column ("No layers yet: New
+  layer, below, adds one"). With no layers the Inspector reads "No layers yet: New layer, under Layers, adds one"
+  instead of "Select a layer".
+
+**Left out.** Cmd+B (Layer › Open in Bench) is unchanged: it still opens Territory when nothing benched is selected.
+The brief named the title bar. Making Cmd+B follow the same rule is one line in `main.rs` (`bench_from_switcher`)
+if wanted. The picker has no
+tooltip, because the framework shows it over the open list. The "drawn by" note moved to the line under the picker
+(and stays in the status bar). The framework's `Select` keeps its typed filter between openings, so the picker takes
+a fresh id each time the bench changes; a filter typed and then dismissed with Escape stays until the next switch.
+The pinned Craft framework and the frozen kit files were not touched.
+
+**Check.** New steps in `tools/check_entry.py`:
+- **1b**, right after step 1: before any bench this session, the title bar's Bench with nothing selected opens Open
+  a Bench (no drawn kinds); Enter on Territory opens its bench and adds nothing; Close parks it.
+- **14ze**:
+  - An empty document's two hints.
+  - The New layer menu: its order; Pen, Freehand and Shape each one undo step with the tool taken; Generator… opens
+    New Layer with the drawn kinds first; Gallery… opens the Gallery.
+  - A reopened polygon left through the picker: nothing asked, the document's revision unchanged, the note shown.
+  - Territory → Grid → Territory by the picker, with the try row and the title following, and Territory's tries and
+    seed kept.
+  - The title bar's Bench going back to the last generator benched, with its tries.
+
+`open_catalogue` and `check_uiplot.py` now go through New layer › Generator…. After a pick they wait for the menu's
+rows to leave the footer: the menu fades out over a few passes, and its `Pen` row was being taken for the
+catalogue's. Pictures are in `native/app/shots-entry/runD/` (untracked): 02-03 Open a Bench, 147-156 the 14ze walk.
+
+**State.** `check.py` (document mode, the path) **40 of 40, twice in a row** (287 s, 295 s). The earlier 38 steps
+are unchanged, plus 1b and 14ze. `cargo test --release` in `native/app`: **62 passed** (one new,
+`the_bench_picker_lists_each_benched_generator_once_starred_first`). One walk before those two hit the known
+intermittent 14d timeout ("waiting for the recovery offer", the kill -9 recovery; RESULTS-benches.md row 13), in code
+this change does not touch. Every input in the check is synthetic: the look and the feel of the picker and the menu
+are Ian's to judge by hand.

@@ -62,6 +62,7 @@ use craft::ui::sections::{HeaderStrength, TitleRow};
 use craft::ui::text::NumberField;
 use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::display::{Shade, Text};
+use craft::ui::pickers::Select;
 use craft::ui::patterns::form_dialogs::{DialogFields, FieldValue, Param, ParamKind, ParamRows};
 use craft::ui::runtime::env::Label;
 use craft::ui::sections::Section;
@@ -1156,6 +1157,7 @@ impl Bench {
             "current": self.cur,
             "drawn": self.tries.iter().map(|t| t.drawn.is_some()).collect::<Vec<_>>(),
             "error": self.error,
+            "note": self.note,
             // The shell (2026-11-23): where its icon controls and each row's lock were drawn on the last pass, the tries
             // column, the document switch, and whether this bench updates the layer it was reopened from.
             "controls": self.drawn.iter().map(|(k, r)| (k.to_string(), json!([r.min.x, r.min.y, r.width(), r.height()]))).collect::<Map<String, Value>>(),
@@ -1464,15 +1466,34 @@ fn strip_study(s: &Value) -> Value {
     s
 }
 
+/// Counts the benches shown, for the picker's id (`show`).
+static PICKER_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+impl Bench {
+    /// Stops what the bench is drawing or computing, as Cancel does, before it is parked (`Scene::park_bench`).
+    fn stop_work(&mut self) {
+        if self.pending().is_none() {
+            return;
+        }
+        if !self.syn.as_mut().is_some_and(|y| y.cancel()) && !self.inst.as_mut().is_some_and(|i| i.task().is_some() && i.cancel()) {
+            self.cancel();
+        }
+    }
+}
+
 impl Scene {
+    /// The lead selected layer, or with a group selected instead (as after a group keep) its first member.
+    fn bench_lead(&self) -> Option<&crate::server::ProjectLayer> {
+        self.selected.last().and_then(|at| self.layers.get(*at)).or_else(|| {
+            let gid = self.groups_selected.last()?;
+            self.layers.iter().find(|l| l.group_id.as_deref() == Some(gid.as_str()))
+        })
+    }
+
     /// Opens a bench: on the lead selected layer when it is a generator's (its own bench, or the generic one), else
     /// a new `kind` (Territory when none is named).
     pub fn open_bench(&mut self, kind: Option<Kind>) {
-        // The lead layer; with a group selected instead (as after a group keep), its first member.
-        let lead = self.selected.last().and_then(|at| self.layers.get(*at)).or_else(|| {
-            let gid = self.groups_selected.last()?;
-            self.layers.iter().find(|l| l.group_id.as_deref() == Some(gid.as_str()))
-        });
+        let lead = self.bench_lead();
         let had_lead = lead.is_some();
         let from_layer = lead.and_then(|l| {
             let generator = l.source.generator.as_deref()?;
@@ -1496,7 +1517,7 @@ impl Scene {
             (None, true) => format!("{} bench (the selected layer was not made by a generator)", bench.title()),
             (None, false) => format!("{} bench", bench.title()),
         };
-        self.bench_ws = Some(Box::new(bench));
+        self.put_bench(bench);
     }
 
     /// A new bench of `kind`, whatever is selected: New Layer's choice of a generator that has a bench.
@@ -1506,13 +1527,90 @@ impl Scene {
 
     /// A new bench for the generator `module`: its own instrument, else the generic bench.
     pub fn open_module_bench(&mut self, module: &str) {
+        self.open_module_bench_with(module, None);
+    }
+
+    /// A new bench for `module` starting on `params` (a preset's), or on a fresh seed with none.
+    pub fn open_module_bench_with(&mut self, module: &str, params: Option<&Value>) {
         let Some(kind) = Kind::bench_for(module) else {
             self.status = format!("{module} is drawn on the canvas; it has no bench");
             return;
         };
-        let bench = Bench::open(kind, module, None, None, &self.modules, &self.catalog);
+        let bench = Bench::open(kind, module, params, None, &self.modules, &self.catalog);
         self.status = format!("{} bench", bench.title());
+        self.put_bench(bench);
+    }
+
+    /// Shows `bench`, parking the one it replaces.
+    fn put_bench(&mut self, bench: Bench) {
+        PICKER_EPOCH.fetch_add(1, Ordering::Relaxed);
+        self.park_bench();
+        self.bench_last = Some(bench.module.clone()).filter(|m| !m.is_empty());
         self.bench_ws = Some(Box::new(bench));
+    }
+
+    /// Takes the open bench away (Close, Escape, a click on a layer, Compose, another generator picked). A bench of a
+    /// new drawing is kept for the session with its tries, by generator, so coming back to that generator shows them;
+    /// a bench reopened from a kept layer is dropped (its edit is abandoned, as Close abandons it: Update was never
+    /// pressed, so the layer is as it was). Returns whether a bench was open.
+    pub fn park_bench(&mut self) -> bool {
+        let Some(mut bench) = self.bench_ws.take() else { return false };
+        if !bench.module.is_empty() {
+            self.bench_last = Some(bench.module.clone());
+        }
+        if bench.origin.is_none() && !bench.module.is_empty() {
+            bench.stop_work();
+            self.bench_parked.insert(bench.module.clone(), bench);
+        }
+        true
+    }
+
+    /// The bench of `module` in place of the open one (the picker at the top of the bench's column): the one left
+    /// earlier this session with its tries, else a new one.
+    pub fn switch_bench(&mut self, module: &str) {
+        if self.bench_ws.as_ref().is_some_and(|b| b.module == module && b.origin.is_none()) {
+            return;
+        }
+        let abandoned = self.bench_ws.as_ref().filter(|b| b.origin.is_some()).map(|b| b.title());
+        match self.bench_parked.remove(module) {
+            Some(bench) => {
+                PICKER_EPOCH.fetch_add(1, Ordering::Relaxed);
+                self.park_bench();
+                self.bench_last = Some(module.to_owned());
+                let tries = bench.tries.len();
+                self.status = format!("{} bench, its {tries} {} from before", bench.title(), if tries == 1 { "try" } else { "tries" });
+                self.bench_ws = Some(bench);
+            }
+            None => self.open_module_bench(module),
+        }
+        // Said on the bench's own note line too: the readout soon takes the status bar.
+        if let (Some(left), Some(bench)) = (abandoned, self.bench_ws.as_mut()) {
+            bench.note = format!("Left the {left} edit: its layer is unchanged");
+            self.status = format!("{}; {}", self.status, bench.note);
+        }
+    }
+
+    /// The title bar's Bench: the selected layer's bench when it was kept from one (one click, as before); else the
+    /// generator benched last this session; else the catalogue narrowed to generators, to pick one.
+    pub fn bench_from_switcher(&mut self) {
+        let lead_benched = self.bench_lead().and_then(|l| l.source.generator.as_deref()).and_then(Kind::bench_for).is_some();
+        if lead_benched {
+            self.open_bench(None);
+        } else if let Some(module) = self.bench_last.clone() {
+            self.switch_bench(&module);
+        } else if self.worker.remote().is_none() {
+            // Engine mode has no catalogue here (the web app's browsers edit the library).
+            self.open_bench(None);
+        } else {
+            self.open_bench_catalogue();
+        }
+    }
+
+    /// The catalogue as "Open a Bench": the generators only (no drawn kinds), and picking one opens its bench.
+    pub fn open_bench_catalogue(&mut self) {
+        self.open_browser();
+        self.modlib.bench_wanted = true;
+        self.status = "pick a generator to open its bench".into();
     }
 }
 
@@ -1643,17 +1741,27 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     // document switch, presets, then the dials in their groups, each with its lock. Labels beside their controls.
     scene.modlib.watch();
     let presets_lib = scene.modlib.lib.clone();
+    // The picker's generators: every one with a bench, starred first, in the catalogue's groups.
+    let generators = crate::library::bench_entries(&presets_lib);
+    let mut switch: Option<String> = None;
     let mut ui_side = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink2(vec2(12.0, 10.0))));
     // A solid scroll bar beside the rows, never over their value fields (W10).
     ui_side.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     egui::ScrollArea::vertical().id_salt("bench-column").show(&mut ui_side, |ui| crate::look::beside(ui, |ui| {
         let mut close_at = None;
         ui.horizontal(|ui| {
-            // Which engine drew the drawing shown, and in how long, is the status bar's last words ("… 23 ms · Rust")
-            // and the title's tooltip.
-            let title = Text::new(bench.title()).role(craft::ui::style::TypeRole::Title).show(ui);
-            if let Some(d) = bench.shown.as_ref() {
-                let _ = title.on_hover_text(format!("drawn by {}", drawn_by(d)));
+            // The generator's name is a picker (a closed field with a chevron): another generator's bench in place of
+            // this one, its tries kept for the session (`Scene::switch_bench`). Typing filters the list.
+            let picker = Select::new("Bench", Bind::given(bench.module.clone()), &generators)
+                .searchable()
+                .placeholder(bench.title())
+                // A fresh id at each bench shown: the framework's select keeps its typed filter, and coming back the
+                // list should open whole.
+                .id_salt(("bench-picker", PICKER_EPOCH.load(Ordering::Relaxed)))
+                .show(ui);
+            bench.drawn.insert("picker", picker.response.rect);
+            if let Some(m) = picker.value().filter(|m| **m != bench.module) {
+                switch = Some(m.clone());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let shut = IconButton::new(IconSpec::svg(IconId::new("close"))).label("Close the bench").tooltip("Close the bench (Escape)").id_salt("bench-close").show(ui);
@@ -1678,7 +1786,12 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             (None, None) if reopened => format!("Reopened from a kept layer · {keeps}"),
             _ => keeps.to_owned(),
         };
-        Text::new(note).shade(Shade::Faint).show(ui);
+        // Which engine drew the drawing shown, and in how long, is the status bar's last words and this line's tooltip
+        // (the picker carries none: it would lie over its own open list).
+        let line = Text::new(note).shade(Shade::Faint).show(ui);
+        if let Some(d) = bench.shown.as_ref() {
+            let _ = line.on_hover_text(format!("drawn by {}", drawn_by(d)));
+        }
         if said {
             Text::new(bench.note.clone()).shade(Shade::Faint).show(ui);
         }
@@ -1954,8 +2067,10 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             scene.call("POST", path, body, "layer added", Pick::Layer);
             scene.status = "kept as a new layer".into();
         }
+    } else if let Some(module) = switch {
+        scene.switch_bench(&module);
     } else if close || escape {
-        scene.bench_ws = None;
+        scene.park_bench();
         scene.status = "bench closed".into();
     } else if !readout.is_empty() && readout != bench.said {
         scene.status = readout.clone();

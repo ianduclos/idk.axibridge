@@ -91,7 +91,7 @@ use inspector::UploadTarget;
 use canvas::{Line, Plot, line};
 use window::Place;
 use server::{Catalog, Change, Loaded, Modules, Outcome, ProjectLayer, Worker};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{Receiver, channel};
 
 /// The app's own commands; Undo and Redo are the library's `EditCommands`, the zoom commands the canvas's.
@@ -335,6 +335,10 @@ struct Scene {
     plot_dialog: Option<plotting::PlotDialog>,
     /// The bench while one is open (it takes over the body).
     bench_ws: Option<Box<bench::Bench>>,
+    /// The generator of the last bench opened this session (the switcher's Bench goes back to it), and the benches of
+    /// new drawings left this session, by generator, with their tries (`bench.rs`, `Scene::park_bench`).
+    bench_last: Option<String>,
+    bench_parked: HashMap<String, Box<bench::Bench>>,
     plot_wanted: bool,
     /// The sheet Plot… plots while the Sheets workspace is open (handed to the dialog as it opens).
     plot_shows: Option<plotting::Shown>,
@@ -1092,6 +1096,10 @@ impl ShellApp for App {
                         let mut layout = scene.window.report(window::place(scene));
                         let lead = scene.selected.last().and_then(|at| scene.layers.get(*at)).map(|layer| layer.id.as_str());
                         layout["open_row"] = json!(lead.and_then(|id| scene.inspector.open_word(id)));
+                        layout["bench_last"] = json!(scene.bench_last);
+                        let mut parked: Vec<&String> = scene.bench_parked.keys().collect();
+                        parked.sort();
+                        layout["benches_parked"] = json!(parked);
                         layout
                     },
                 });
@@ -1366,7 +1374,14 @@ fn show_inspector(ui: &mut Ui, scene: &mut Scene) {
         portrait: scene.portrait,
         generation: scene.generation,
         may_rebuild: scene.unsaved.is_none() && scene.worker.pending() == 0,
-        empty: if scene.group_lead { "A group: select one of its layers to edit it" } else { "Select a layer" },
+        empty: if scene.group_lead {
+            "A group: select one of its layers to edit it"
+        } else if scene.layers.is_empty() {
+            // A new user looks here first: say where layers come from.
+            "No layers yet: New layer, under Layers, adds one"
+        } else {
+            "Select a layer"
+        },
         document: matches!(scene.worker, backend::Backend::Document(_)),
         drawn_filled: lead.filter(|&at| {
             let layer = &scene.layers[at];
@@ -1473,6 +1488,8 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             rail_last: craft::ui::rails::LastUsed::default(),
             plot_dialog: None,
             bench_ws: None,
+            bench_last: None,
+            bench_parked: HashMap::new(),
             plot_wanted: false,
             plot_shows: None,
             sheets: sheets::Sheets::default(),

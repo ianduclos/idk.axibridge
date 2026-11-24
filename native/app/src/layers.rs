@@ -220,15 +220,57 @@ fn row_menu(target: &MenuTarget<String>, groups: &[Group], pens: &[crate::server
     }
 }
 
-/// The catalogue button's size at the footer's start.
-const CATALOGUE_W: f32 = 92.0;
-const CATALOGUE_H: f32 = 24.0;
+/// The New layer button's size at the footer's start.
+const NEW_W: f32 = 104.0;
+const NEW_H: f32 = 24.0;
 /// The footer's working buttons at its end (group, new layer, delete): their width from the panel's end edge.
 const FOOTER_LIVE_W: f32 = 86.0;
+
+/// The New layer menu (Z3, and Ian 2026-11-24: "not clear about opening a specific type of layer or the generator
+/// gallery"): the drawn kinds, then the catalogue of generators and the Gallery. The framework's + stays the quick
+/// empty drawing layer.
+const NEW_PEN: &str = "pen";
+const NEW_FREEHAND: &str = "freehand";
+const NEW_SHAPE: &str = "shape";
+const NEW_GENERATOR: &str = "generator";
+const NEW_GALLERY: &str = "gallery";
+
+fn new_menu() -> Vec<Entry<&'static str>> {
+    vec![
+        Entry::new(NEW_PEN, "Pen"),
+        Entry::new(NEW_FREEHAND, "Freehand"),
+        Entry::new(NEW_SHAPE, "Shape"),
+        Entry::separator(),
+        Entry::new(NEW_GENERATOR, "Generator…"),
+        Entry::new(NEW_GALLERY, "Gallery…"),
+    ]
+}
+
+/// Runs a pick of the New layer menu. A bench taking over is left first for a drawn kind (it is drawn on the canvas).
+fn new_layer(scene: &mut Scene, what: &str) {
+    match what {
+        NEW_PEN | NEW_FREEHAND | NEW_SHAPE => {
+            crate::window::leave_takeover(scene);
+            let label = match what {
+                NEW_PEN => "Pen",
+                NEW_FREEHAND => "Freehand",
+                _ => "Shape",
+            };
+            scene.new_drawn_layer(label);
+        }
+        NEW_GENERATOR => scene.open_browser(),
+        NEW_GALLERY => scene.gallery.wanted = true,
+        _ => {}
+    }
+}
+
+/// The hint an empty list shows, one quiet line at its top.
+pub const EMPTY_HINT: &str = "No layers yet: New layer, below, adds one";
 
 pub fn show(ui: &mut Ui, scene: &mut Scene) {
     // A selection made on the canvas scrolls its row into view (opening its groups when it is a layer inside them).
     let reveal = scene.edit.reveal.take();
+    let tree_empty = scene.layers.is_empty() && scene.groups.is_empty() && scene.bench_ws.is_none();
     let events = {
         let selection = scene.selection_ids();
         let tree = Tree {
@@ -275,27 +317,34 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         let out = panel.show(ui);
         let strip = egui::Rect::from_min_max(egui::pos2(right - PEN_STRIP, out.response.rect.top()), egui::pos2(right, out.response.rect.bottom()));
         pen_column(ui, strip, &rows);
-        // The catalogue's button, at the start of the footer's row, where the framework's own buttons leave room
-        // (they sit at its end): New Layer… with its pictures, stars and presets (Z3).
+        // New layer, at the start of the footer's row, where the framework's own buttons leave room (they sit at its
+        // end): a menu of the kinds of layer, the catalogue and the Gallery.
         let rect = out.response.rect;
         // The footer's start holds the framework's link, effects, mask and adjustment buttons, which do nothing here
-        // (W7): under them goes the catalogue's button, so they are painted over (group, new layer and delete, at the
+        // (W7): under them goes the New layer button, so they are painted over (group, new layer and delete, at the
         // end, stay). In the 240-point Layers column of the split window they and the button overlapped.
-        let dead = egui::Rect::from_min_max(egui::pos2(rect.left() + 1.0, rect.bottom() - CATALOGUE_H - 5.0), egui::pos2((rect.right() - FOOTER_LIVE_W).max(rect.left() + CATALOGUE_W + 8.0), rect.bottom() - 1.0));
+        let dead = egui::Rect::from_min_max(egui::pos2(rect.left() + 1.0, rect.bottom() - NEW_H - 5.0), egui::pos2((rect.right() - FOOTER_LIVE_W).max(rect.left() + NEW_W + 8.0), rect.bottom() - 1.0));
         ui.painter().rect_filled(dead, 0.0, crate::look::Surfaces::of(ui.ctx()).panel);
-        let at = egui::Rect::from_min_size(egui::pos2(rect.left() + 6.0, rect.bottom() - CATALOGUE_H - 2.0), egui::vec2(CATALOGUE_W, CATALOGUE_H));
+        let at = egui::Rect::from_min_size(egui::pos2(rect.left() + 6.0, rect.bottom() - NEW_H - 2.0), egui::vec2(NEW_W, NEW_H));
         let mut slot = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::left_to_right(egui::Align::Center)));
-        let clicked = craft::ui::buttons::Button::new("Library…")
-            .variant(craft::theme::Variant::GHOST)
-            .id_salt("layers-catalogue")
-            .tooltip("New Layer from the catalogue: generators with pictures, stars and presets, and the drawn kinds")
-            .show(&mut slot)
-            .clicked();
-        (out.events, clicked)
+        let button = craft::ui::buttons::Button::new("New layer")
+            .trailing_icon(craft::ui::primitives::IconSpec::svg(craft::behavior::IconId::new("chevron_down")))
+            .id_salt("layers-new")
+            .tooltip("A new layer: Pen, Freehand or Shape to draw, a generator from the catalogue, or a drawing from the Gallery")
+            .show(&mut slot);
+        let picked = craft::ui::menu::Menu::new("New layer").opened_by(&button.response, craft::ui::contract::Trigger::Click).pick(ui, &new_menu()).picked;
+        // An empty list says where to start, in one quiet line at its top.
+        if tree_empty {
+            // Wrapped to the list's width (the Layers column is narrow).
+            let weak = ui.visuals().weak_text_color();
+            let galley = ui.painter().layout(EMPTY_HINT.to_owned(), egui::FontId::proportional(12.0), weak, (rect.width() - 24.0).max(60.0));
+            ui.painter().galley(egui::pos2(rect.left() + 12.0, rect.top() + 14.0), galley, weak);
+        }
+        (out.events, picked)
     };
-    let (events, catalogue) = events;
-    if catalogue {
-        scene.open_browser();
+    let (events, picked) = events;
+    if let Some(what) = picked {
+        new_layer(scene, what);
     }
     for event in events {
         if crate::window::taken_over(scene) {

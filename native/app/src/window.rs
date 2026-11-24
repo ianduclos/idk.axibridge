@@ -213,13 +213,14 @@ pub fn taken_over(scene: &Scene) -> bool {
 
 /// Leaves a takeover for the document, as its own Close does.
 pub fn leave_takeover(scene: &mut Scene) {
-    if scene.bench_ws.take().is_some() {
+    if scene.park_bench() {
         scene.status = "bench closed".into();
     }
 }
 
 /// Goes to `place`: the switcher's click. Compose leaves a takeover; Bench opens one (the selected layer's when it was
-/// kept from a bench, else Territory); Sheets opens the workspace; Plot opens today's Plot dialog over whatever is
+/// kept from a bench, else the generator benched last this session, else the catalogue narrowed to generators:
+/// `Scene::bench_from_switcher`); Sheets opens the workspace; Plot opens today's Plot dialog over whatever is
 /// shown (Plot plots what the canvas shows).
 pub fn go(scene: &mut Scene, to: Place) {
     let now = place(scene);
@@ -245,7 +246,7 @@ pub fn go(scene: &mut Scene, to: Place) {
         }
         Place::Bench => {
             to_layers(scene);
-            scene.open_bench(None);
+            scene.bench_from_switcher();
         }
         Place::Sheets => {
             leave_takeover(scene);

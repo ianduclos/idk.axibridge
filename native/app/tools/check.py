@@ -1564,8 +1564,9 @@ FOOTER_LIFT = 14
 GROUPED = "Check group"
 
 
-# The button at the start of the Layers footer that opens the catalogue (uiplot, Z3).
-CATALOGUE_BUTTON = "Library…"
+# The button at the start of the Layers footer whose menu opens the catalogue (uiplot, Z3; a menu since 2026-11-24:
+# Pen, Freehand, Shape, Generator…, Gallery…).
+CATALOGUE_BUTTON = "New layer"
 
 
 def catalogue_rows(state):
@@ -1575,10 +1576,16 @@ def catalogue_rows(state):
     return [(r["id"], r["label"]) for r in m.get("rows", [])] if m["open"] else []
 
 
+def new_layer_menu(run, words):
+    """The Layers footer's New layer button opens its menu; `words` is picked there."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_entry
+    check_entry.new_layer_menu(globals(), run, words)
+
+
 def open_catalogue(run):
-    """New Layer since uiplot (Z3): the footer's Library… button opens the catalogue, its search field focused."""
-    state = run.settled(lambda s: [t for t in s["texts"] if t["text"] == CATALOGUE_BUTTON], "the catalogue button")
-    run.click(*centre([t for t in state["texts"] if t["text"] == CATALOGUE_BUTTON][0]))
+    """New Layer since uiplot (Z3): the footer's New layer > Generator… opens the catalogue, its search field focused."""
+    new_layer_menu(run, "Generator…")
     return run.settled(lambda s: s["library"]["modules"]["open"] and s["library"]["modules"].get("as_new_layer") and catalogue_rows(s) and in_dialog(s, "New Layer"),
                        "the catalogue as New Layer")
 
@@ -4381,6 +4388,21 @@ def step_linedraw(run):
     return check_linedraw.step_linedraw(run, globals())
 
 
+def step_entry_first(run):
+    """The title bar's Bench before any bench this session: Open a Bench (`check_entry.py`)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_entry
+    return check_entry.step_entry_first(run, globals())
+
+
+def step_entry(run):
+    """The ways in: the empty document's hints, New layer's menu, the bench's picker, the title bar's Bench
+    (`check_entry.py`)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_entry
+    return check_entry.step_entry(run, globals())
+
+
 def step_toolsmore(run):
     """The tools and library left over: pen subtract and sketch, knife on a curve, brushes merged, show only, stars,
     bench presets, gallery frames and groups, fill on a frame, agent uses, the zoom (`check_toolsmore.py`)."""
@@ -5217,6 +5239,8 @@ def kind_of(last):
 
 
 DOCUMENT_STEPS = {
+    "1 open": [("1 open", step_open),
+               ("1b entry: the title bar's Bench before any bench, Open a Bench", step_entry_first)],
     "14 file basics and live sync": [("14 document: agent edit, unkept", step_document_file),
                                      ("14b agents through the MCP native target", step_agent),
                                      ("14c replay on the engine, compared", step_document_replay),
@@ -5237,7 +5261,8 @@ DOCUMENT_STEPS = {
                                      ("14x the look: labels beside, no colon, bench colours, groups, locks, tries column, the document under the try, Update", step_uilook),
 
                                      ("14y window: split, options bar, Layers hidden and under, takeover, switcher, double click, palette", step_window),
-                                     ("14z linedraw: the sketch in Rust, v3 through the door, guides on the stage, undo in the bench, Keep, Update", step_linedraw)],
+                                     ("14z linedraw: the sketch in Rust, v3 through the door, guides on the stage, undo in the bench, Keep, Update", step_linedraw),
+                                     ("14ze entry: empty hints, New layer's menu, the bench's picker and its kept tries, the title bar's Bench", step_entry)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
                                 ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets),
