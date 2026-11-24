@@ -62,7 +62,7 @@ pub struct Crossing {
 }
 
 /// `_seg_hits(p, q)`: (ip, tp, iq, tq), p's segments in order, then q's.
-fn seg_hits(p: &[Pt], q: &[Pt]) -> Vec<(usize, f64, usize, f64)> {
+pub(crate) fn seg_hits(p: &[Pt], q: &[Pt]) -> Vec<(usize, f64, usize, f64)> {
     let (n, m) = (p.len().saturating_sub(1), q.len().saturating_sub(1));
     if n == 0 || m == 0 {
         return Vec::new();

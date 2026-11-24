@@ -4,7 +4,7 @@
     .venv/bin/python native/engine/parity/rssyn.py --quick      # a few cases
     .venv/bin/python native/engine/parity/rssyn.py -v           # one line per case
     .venv/bin/python native/engine/parity/rssyn.py --only TEXT  # the cases whose label contains TEXT
-    .venv/bin/python native/engine/parity/rssyn.py --group NAME # one group: fixtures, sealed, aware, score, pins, raise, listen, ccolour, morph, devices
+    .venv/bin/python native/engine/parity/rssyn.py --group NAME # one group: fixtures, sealed, aware, score, pins, raise, listen, ccolour, morph, devices, process, events
     .venv/bin/python native/engine/parity/rssyn.py --gfast      # Gesture Studies' fast mode ON in the engine (the default the app runs)
 
 The Python side is what the bench and a kept layer run: `SynthesisSource().generate(SynthesisParams(**p))`
@@ -599,9 +599,124 @@ def device_cases(quick: bool) -> list[tuple[str, dict]]:
     return out
 
 
+PROCESS_DEVICES = ["meas_air", "meas_ledger", "meas_arcs", "meas_inventory", "meas_stations", "meas_turning", "meas_roll",
+                   "mdoc_staff", "mdoc_unheard", "mdoc_provenance", "mdoc_census", "mdoc_ledger", "mdoc_sympathy"]
+
+
+def process_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice D2: the process devices (devices_meas_* and devices_mdoc_*) on played sheets: each at the
+    bench's default spec on sheets whose logs hold crossings, gaps, sympathy, silence and a river's
+    and a dance's clocks; each at every placement; each param forked. Each drawn case must draw in Rust,
+    but for mdoc_provenance on a sealed listen / arch layer (Rust keeps no inner score)."""
+    from axibridge.sources._synthesis import devices as DV
+    rnd = random.Random(4100)
+    lines = {"version": 2, "frame": FRAME, "seed": 4101, "label": "device lines",
+             "layers": [lines_layer("A", wavy(rnd, 4)), lines_layer("B", wavy(rnd, 3), pen="blue")], "relations": []}
+    two = {"version": 2, "frame": FRAME, "seed": 4242, "label": "two lines",
+           "layers": [{"id": "A", "role": "speaker", "pen": "black", "part": hand("matisse")},
+                      {"id": "B", "role": "listener", "pen": "red", "part": hand("hokusai")}], "relations": []}
+    sym = copy.deepcopy(two)
+    sym["relations"] = [{"id": "X", "kind": "sympathy", "src": "A", "dst": "B", "params": {"reach": 20.0, "sigma": 10.0, "smooth": 3.0}},
+                        {"id": "Y", "kind": "crossing", "src": "A", "dst": "B", "params": {"weights": {"sympathy": 1.0}, "lean": 4.0,
+                                                                                         "reach": 10.0}}]
+    gaps = copy.deepcopy(two)
+    gaps["relations"] = [{"id": "X", "kind": "crossing", "src": "A", "dst": "B", "params": {"weights": {"gap_under": 1.0}}}]
+    groups = copy.deepcopy(two)
+    groups["label"] = "groups"
+    groups["layers"].append({"id": "C", "role": "found", "pen": "blue", "part": hand("trail_miner")})
+    groups["layers"].append({"id": "U", "role": "unseen", "lines": wavy(random.Random(3), 2)})
+    groups["layers"].append({"id": "E", "role": "made", "pen": "magenta", "part": hand("ingres")})
+    groups["layers"].append(lines_layer("F", wavy(random.Random(5), 3), pen="green"))
+    groups["budget_groups"] = {"g": 4}
+    groups["relations"] = [{"id": "R0", "kind": "crossing", "src": "*", "dst": "*", "budget_group": "g"},
+                           {"id": "R1", "kind": "crossing", "src": "*", "dst": "E", "budget_group": "g", "budget": 2},
+                           {"id": "R2", "kind": "sympathy", "src": "*", "dst": "*", "except": ["C"]},
+                           {"id": "R3", "kind": "hesitate", "src": "U", "dst": "*", "dst_roles": ["made", "listener"]},
+                           {"id": "R4", "kind": "make_room", "src": "*", "dst": "*", "src_not_roles": ["found"]},
+                           {"id": "R5", "kind": "accompany", "src": "A", "dst": "*", "p": 0.4},
+                           {"id": "R6", "kind": "echo", "src": "A", "dst": "F", "p": 0.0}]
+    bases = [("lines", lines), ("groups", groups), ("sympathy", sym), ("gaps", gaps), ("listen-15102", fixture("listen-15102"))]
+    if not quick:
+        bases += [("arch-15045", fixture("arch-15045")), ("sealed-leaf_miner", fixture("sealed-leaf_miner"))]
+        bases += [(lb.replace("writer ", ""), p["score"]) for lb, p in writer_scores("ccolour", (2,))]
+    out = []
+    for bl, base in bases:
+        for did in PROCESS_DEVICES:
+            out.append((f"process {did} default on {bl} [draw]", {"score": _with(base, [DV._gs.default_spec(did)])}))
+    for sid in ("listen", "arch"):
+        sc = sealed_score(sid, None)
+        for did in PROCESS_DEVICES:
+            tag = "" if did == "mdoc_provenance" else " [draw]"
+            out.append((f"process {did} on sealed {sid}{tag}", {"score": _with(sc, [DV._gs.default_spec(did)])}))
+    places = [{"place": "over"}, {"place": "under"}, {"place": "margin", "side": "top", "size": 18.0},
+              {"place": "margin", "side": "left", "size": 30.0}, {"place": "margin", "side": "right"},
+              {"place": "beside", "side": "right", "size": 80.0}, {"place": "beside", "side": "bottom", "size": 45.0}]
+    for did in PROCESS_DEVICES:
+        for pl in (places[:2] + places[5:6] if quick else places):
+            tag = "/".join(str(v) for v in pl.values())
+            out.append((f"process {did} {tag} on groups [draw]", {"score": _with(groups, [{"id": did, **pl}])}))
+    forks = [("meas_air", {"level": "ink", "number_every": 3, "ring": 0.0}), ("meas_air", {"level": "step", "min_gap": 0.0, "place": "over"}),
+             ("meas_air", {"level": "ink", "place": "beside", "side": "right", "size": 70.0, "ring": 2.0}),
+             ("meas_ledger", {"by": "line", "max_rows": 3, "drawn_by": "", "index": True, "bars": "orange"}),
+             ("meas_ledger", {"by": "step", "drawn_by": "hokusai", "straight": "none", "amount": 3.0, "ink": "blue"}),
+             ("meas_ledger", {"by": "line", "max_rows": 80, "straight": "rules+text", "index": True, "place": "beside", "side": "bottom",
+                              "size": 120.0}),
+             ("meas_arcs", {"style": "places", "ink": "source", "ring": 3.0, "hug": 4.0}),
+             ("meas_arcs", {"style": "arcs", "kinds": "crossing, sympathy", "crown": 0.3, "place": "beside", "side": "right", "size": 40.0}),
+             ("meas_arcs", {"style": "arcs", "ink": "source", "place": "beside", "side": "bottom", "size": 50.0}),
+             ("meas_inventory", {"by": "line", "name": "both", "cols": 3, "scale": 0.3, "max_items": 5}),
+             ("meas_inventory", {"by": "step", "name": "role", "index": False, "ink": "red", "place": "beside", "side": "bottom", "size": 60.0}),
+             ("meas_stations", {"clock": "km", "stations": 300, "label_every": 1, "on_line": False}),
+             ("meas_stations", {"clock": "seconds", "stations": 4, "tick": 5.0, "place": "beside", "side": "right", "size": 30.0}),
+             ("meas_stations", {"clock": "auto", "ink": "green", "place": "beside", "side": "bottom", "size": 40.0}),
+             ("meas_turning", {"x": "share", "name": 0, "smooth": 0.0, "exclude": ""}),
+             ("meas_turning", {"min_len": 100.0, "max_lines": 2, "name": 40, "smooth": 20.0, "ink": "purple"}),
+             ("meas_roll", {"by": "step", "lanes": "hand", "shape": "whole", "axis": False}),
+             ("meas_roll", {"gap": 6.0, "fill": 0.2, "ink": "cyan", "place": "beside", "side": "bottom", "size": 30.0}),
+             ("mdoc_staff", {"kinds": False, "label_h": 3.0, "ink": "red"}),
+             ("mdoc_unheard", {"tol": 0.02, "ring": 0.0}),
+             ("mdoc_unheard", {"tol": 2.0, "ring": 5.0, "ink": "blue"}),
+             ("mdoc_provenance", {"mm": False, "label_h": 0.6, "ink": "purple"}),
+             ("mdoc_census", {"style": "map", "read": "geometry", "ink": "source", "tally": False}),
+             ("mdoc_census", {"style": "table", "read": "log", "cell": 10.0, "max_rows": 1}),
+             ("mdoc_census", {"style": "table", "read": "geometry", "cell": 1.5, "place": "beside", "side": "right", "size": 90.0}),
+             ("mdoc_census", {"style": "map", "read": "log", "ring": 4.0, "ink": "orange"}),
+             ("mdoc_ledger", {"max_rows": 3, "drawn_by": ""}),
+             ("mdoc_ledger", {"drawn_by": "hokusai", "straight": "frame", "amount": 3.0, "label_h": 6.0}),
+             ("mdoc_sympathy", {"style": "trace", "ghost": True, "gain": 20.0, "hug": 0.3, "ink": "source"}),
+             ("mdoc_sympathy", {"style": "specimens", "max_items": 1, "place": "beside", "side": "right", "size": 90.0}),
+             ("mdoc_sympathy", {"style": "trace", "ink": "blue", "place": "over"})]
+    for did, kw in (forks[::5] if quick else forks):
+        tag = " ".join(f"{k}={v}" for k, v in kw.items())
+        for bl, base in (("groups", groups), ("sympathy", sym), ("listen-15102", bases[4][1])):
+            out.append((f"process {did} {tag} on {bl} [draw]", {"score": _with(base, [{"id": did, **kw}])}))
+    allp = [DV._gs.default_spec(d) for d in PROCESS_DEVICES[:7]] + [{"id": "mdoc_census", "place": "over"}]
+    out.append(("process meas all over listen-15102 [draw]", {"score": _with(bases[4][1], allp)}))
+    out.append(("process show measure [draw]", {"score": _with(groups, [DV._gs.default_spec("mdoc_staff")]), "show": "measure"}))
+    return out
+
+
+def events_cases(quick: bool) -> list[tuple[str, dict]]:
+    """Slice D2: every played event's `at` and `s` (which the process devices read and the extra never
+    shows) drawn on each score of the aware, listen, ccolour and morph groups: mdoc_ledger's WHERE
+    dots (every event's at, one row per relation and pair) and meas_arcs' places (each pair's mean at,
+    the first event's s)."""
+    probe = [{"id": "mdoc_ledger", "max_rows": 80, "drawn_by": "", "place": "beside", "side": "right", "size": 120.0},
+             {"id": "meas_arcs", "style": "places", "place": "over"}]
+    out = []
+    for fn in (aware_cases, listen_cases, ccolour_cases, morph_cases):
+        for lb, p in fn(quick):
+            if "show" in p or "relations" not in p["score"] or not p["score"]["relations"]:
+                continue
+            tag = " [draw]" if "[draw]" in lb or fn is not ccolour_cases else ""
+            out.append((f"events {lb.replace(' [draw]', '')}{tag}", {"score": _with(p["score"], probe)}))
+    return out
+
+
 GROUPS = {"fixtures": fixture_cases, "aware": aware_cases, "score": score_cases, "pins": pin_cases,
           "sealed": sealed_cases, "raise": raise_cases, "listen": listen_cases, "ccolour": ccolour_cases,
-          "morph": morph_cases, "devices": device_cases}
+          "morph": morph_cases, "devices": device_cases,
+          "process": process_cases, "events": events_cases}
 
 
 def all_cases(quick: bool, group: str | None) -> list[tuple[str, dict]]:

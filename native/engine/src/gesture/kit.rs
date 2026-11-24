@@ -520,7 +520,7 @@ pub enum Tag<'a> {
     Str(&'a str),
 }
 
-fn tag(t: Tag) -> u128 {
+pub(crate) fn tag(t: Tag) -> u128 {
     match t {
         Tag::Int(i) => i as u128,
         Tag::Str(s) => crc32(s.as_bytes()) as u128,
@@ -585,6 +585,8 @@ pub struct Meta {
     pub syn: Option<Arc<Map<String, Value>>>,
     /// meta "length_R" (`voices_base.grow`: the hand / drift voices' length, reference lengths)
     pub length_r: Option<f64>,
+    /// meta "voice_id" (`Part.voice` stamps the voice module's id; the process devices read it)
+    pub voice_id: Option<&'static str>,
 }
 
 /// `core.DEFAULT_CHANNELS`.
@@ -791,8 +793,10 @@ impl<'a> Part<'a> {
     pub fn voice(&self, box_: [f64; 4]) -> Result<Vec<Mark>, String> {
         let v = self.voice_spec();
         let mut ms = super::kitmods::voice(&self.ctx("voice", v["id"].as_str().unwrap(), box_), v)?;
+        let vid = super::synth::intern(v["id"].as_str().unwrap());
         for m in &mut ms {
             m.part = self.index;
+            m.meta.voice_id = Some(vid);
         }
         Ok(ms)
     }

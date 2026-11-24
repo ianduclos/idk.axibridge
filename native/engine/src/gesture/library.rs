@@ -63,6 +63,8 @@ pub struct FrozenLibrary {
     pins: HashMap<(String, String), String>,
     withdrawn: Vec<String>,
     generative: Mutex<HashMap<String, Vec<String>>>,
+    /// the `river_stems` ids a run loaded (`sheet.meta["library"]`'s river stems, sorted)
+    pub used_stems: Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl FrozenLibrary {
@@ -104,7 +106,8 @@ impl FrozenLibrary {
         }
         let withdrawn = index["withdrawn"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
-        Ok(FrozenLibrary { root, snapshot_id: sid, entries, pins: pm, withdrawn, generative: Mutex::new(HashMap::new()) })
+        Ok(FrozenLibrary { root, snapshot_id: sid, entries, pins: pm, withdrawn, generative: Mutex::new(HashMap::new()),
+                           used_stems: Mutex::new(Default::default()) })
     }
 
     /// `ids(kind)`: the snapshot's ids, sorted.
@@ -470,6 +473,7 @@ fn stem_memo() -> &'static StemMemo {
 pub fn load_river_stems(lib: &FrozenLibrary, name: &str) -> Result<Arc<RiverStems>, String> {
     let e = lib.entry("river_stems", name)?;
     lib.check_generate(&e)?;
+    lib.used_stems.lock().unwrap().insert(name.to_string());
     let key = format!("{}|{name}|{}", lib.root.display(), lib.hash_of("river_stems", name).unwrap_or_default());
     if let Some(t) = stem_memo().lock().unwrap().get(&key) {
         return Ok(t.clone());

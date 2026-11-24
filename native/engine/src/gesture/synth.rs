@@ -237,7 +237,7 @@ fn json_size(v: &Value) -> usize {
     serde_json::to_string(v).map(|s| s.len()).unwrap_or(0)
 }
 
-fn intern(s: &str) -> &'static str {
+pub(crate) fn intern(s: &str) -> &'static str {
     static S: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
     let mut set = S.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(&x) = set.get(s) {
@@ -1403,6 +1403,24 @@ fn run(rec: &Map<String, Value>, lib: &FrozenLibrary) -> Result<Sheet, String> {
     Ok(Sheet { frame: [w, h], inks, log: play.log, marks })
 }
 
+/// `_synth.replay(sheet, ...)`: the written score played again with only the relations `keep` passes,
+/// no devices: (its marks, its frame).
+/// A refusal of the replayed score (`RecipeError`, a `KitError`) becomes the device's note.
+pub fn replay(rec: &Map<String, Value>, lib: &FrozenLibrary, keep: &dyn Fn(&Value) -> bool)
+              -> Result<(Vec<M>, [f64; 2]), super::devices::DevErr> {
+    let mut w = rec.clone();
+    let rels: Vec<Value> = rec["relations"].as_array().unwrap().iter().filter(|r| keep(r)).cloned().collect();
+    w.insert("relations".into(), Value::from(rels));
+    w.insert("devices".into(), Value::from(Vec::<Value>::new()));
+    w.remove("parts");
+    let rec2 = validate(&Value::Object(w), lib).map_err(|e| {
+        // the note prints Python's str(e): its reprs quote with ' where Rust's {:?} writes "
+        if e.starts_with(NOT_PORTED) { super::devices::DevErr::Other(e) } else { super::devices::DevErr::Kit(e.replace('"', "'")) }
+    })?;
+    let sh = run(&rec2, lib).map_err(super::devices::DevErr::Other)?;
+    Ok((sh.marks, sh.frame))
+}
+
 fn kit_renderer_ported(id: &str) -> bool {
     kit::unported(&json!({"parts": [{"voice": "hand", "renderer": id}]})).is_none()
 }
@@ -1670,11 +1688,21 @@ fn generate_inner(params: &Value, data: &Data) -> Result<Drawn, String> {
     if specs.is_empty() {
         all_inks.extend(sheet.inks.iter().map(|(l, i, c)| (l.clone(), i.clone(), c.clone())));
     } else {
+        let index: HashMap<&str, usize> = layers.iter().enumerate().map(|(k, l)| (l["id"].as_str().unwrap(), k)).collect();
+        let process = super::devread::Process {
+            lib: &lib,
+            rec: &rec,
+            log: &sheet.log,
+            ink_info: sheet.inks.iter().map(|(l, _, c)| (index[l.as_str()], c.clone())).collect(),
+            stems: lib.used_stems.lock().unwrap().iter().cloned().collect(),
+            sealed: layers.iter().filter(|l| l.get("composer").is_some())
+                .map(|l| (l["id"].as_str().unwrap().to_string(), super::devread::technique(l))).collect(),
+        };
         let ds = super::devices::DevSheet { frame: sheet.frame, marks: &sheet.marks, inks: sheet.inks.iter().map(|(_, i, _)| i).collect(),
-                                            seed: rec["seed"].as_i64().unwrap() };
+                                            seed: rec["seed"].as_i64().unwrap(), process: Some(process) };
         let ap = super::devices::apply(&ds, &specs)?;
         let dev = |d: super::devices::DInk| (MEASURE.to_string(), Ink { points: d.points, closed: d.closed, filled: false, pen: d.pen, part: 0,
-                                                                        role: None, name: None }, "black".to_string());
+                                                                        role: None, name: None }, d.colour);
         all_inks.extend(ap.under.into_iter().map(dev));
         all_inks.extend(sheet.inks.iter().map(|(l, i, c)| (l.clone(), i.clone(), c.clone())));
         all_inks.extend(ap.over.into_iter().map(dev));
@@ -1760,6 +1788,10 @@ fn generate_inner(params: &Value, data: &Data) -> Result<Drawn, String> {
     s.insert("frame".into(), json!([w, h]));
     let _ = t0;
     let mut extra = json!({"synthesis": syn});
+    if std::env::var("AXENGINE_SYNLOG").is_ok() {
+        // a debugging aid for the parity harness's log check (never set by the app)
+        extra["_log"] = Value::from(sheet.log.iter().cloned().map(Value::Object).collect::<Vec<_>>());
+    }
     if let Some(n) = notes {
         extra["devices"] = Value::from(n);
         let at = index.iter().position(|x| x["id"] == MEASURE);

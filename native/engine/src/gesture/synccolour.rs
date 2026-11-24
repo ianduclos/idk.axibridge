@@ -575,7 +575,7 @@ fn paste(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
         let mut e = ev("laid");
         e.insert("at".into(), json!([cx, cy]));
         e.insert("angle".into(), Value::from(ang));
-        e.insert("shrunk".into(), Value::from(fct));
+        e.insert("shrunk".into(), Value::from(pyfloat::round_ndigits(fct, 3)));
         events.push(e);
     }
     let mut d = dst.to_vec();
@@ -746,7 +746,7 @@ fn cover(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
     d.push(mk);
     let mut e = ev(if cuts_made { "cover_break" } else { "cover" });
     e.insert("at".into(), json!([c.0 + o.0, c.1 + o.1]));
-    e.insert("made_share".into(), Value::from(share));
+    e.insert("made_share".into(), Value::from(pyfloat::round_ndigits(share, 2)));
     Ok(RelOut { dst: Some(d), src: None, events: vec![e] })
 }
 
@@ -1092,7 +1092,7 @@ fn steer(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
     let mut events = Vec::new();
     let mut e = ev("steered");
     e.insert("at".into(), pt(m.points[0]));
-    e.insert("len_mm".into(), Value::from(length(&m.points)));
+    e.insert("len_mm".into(), Value::from(pyfloat::round_ndigits(length(&m.points), 1)));
     events.push(e);
     if !timing.is_empty() {
         let tm = super::kitarch::validated("modulator", json!({"id": "timing", "tempo": timing, "amount": fp(p, "amount"),
@@ -1245,7 +1245,7 @@ fn flicker(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<
         e.insert("at".into(), pt(stop));
         e.insert("host".into(), Value::from(lid.clone()));
         e.insert("s_src".into(), json!([s[j], s[j]]));
-        e.insert("size".into(), Value::from(sz));
+        e.insert("size".into(), Value::from(pyfloat::round_ndigits(sz, 1)));
         e.insert("pen".into(), Value::from(ink));
         events.push(e);
     }
@@ -1367,14 +1367,16 @@ fn catch(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
         .or_else(|| m0.meta.voices.as_ref().and_then(|v| v.first().cloned()))
         .or_else(|| sget(m0, "voices").and_then(Value::as_array).and_then(|v| v.first()).and_then(Value::as_str).map(str::to_string));
     let mut rng = rctx.rng(&[Tag::Str("line")]);
-    let mut log: Vec<String> = Vec::new();
+    // the rule log: each entry's outcome and its point (`xy`, before the region offset)
+    let mut log: Vec<(String, Pt)> = Vec::new();
+    let r1 = |z: Pt| (pyfloat::round_ndigits(z.0, 1), pyfloat::round_ndigits(z.1, 1));
     let mut pre_tag = 10.0;
     if pre.is_none() && has("R3") {
         let (pieces, m2) = entry(mm, &g_found, &owner, &mut rng, [fr[2], fr[3]], [bnds[0], bnds[1], bnds[2] - bnds[0], bnds[3] - bnds[1]],
                                  step, fp(p, "inset"), f("grow_reach"), breaks, fp(p, "ride"), f("ride_gap"));
         mm = m2;
         if let Some((pp, tg)) = pieces.into_iter().next() {
-            log.push(if tg == 1.0 { "R3_break" } else { "R3_fire" }.into());
+            log.push((if tg == 1.0 { "R3_break" } else { "R3_fire" }.into(), r1(pp[0])));
             pre = Some(pp[..pp.len() - 1].to_vec());
             pre_tag = tg;
         }
@@ -1430,7 +1432,7 @@ fn catch(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
     let mut tags: Vec<f64> = codes.iter().map(|&c| match c as i64 { 1 | 2 | 6 => 1.0, 3 => 6.0, 4 => 7.0, 5 => 8.0, 9 => 9.0, _ => 0.0 }).collect();
     let mut events: Vec<Map<String, Value>> = Vec::new();
     let mut caught: Vec<String> = Vec::new();
-    for ri in caught_ri {
+    for (ri, contact) in caught_ri {
         let name = &regs[ri].name;
         let (who, what) = if let Some(j) = name.strip_prefix("line") {
             let who = heard[j.parse::<usize>().unwrap()].0.clone();
@@ -1442,6 +1444,7 @@ fn catch(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
             (who, kd)
         };
         let mut e = ev("catch");
+        e.insert("at".into(), json!([contact.0 + o.0, contact.1 + o.1]));
         e.insert("caught".into(), Value::from(who));
         e.insert("what".into(), Value::from(what));
         e.insert("mark".into(), Value::from(0));
@@ -1464,7 +1467,8 @@ fn catch(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
         let reg2 = regions(&r2_pads, &pts)?;
         let inside: Vec<bool> = reg2.iter().map(|&r| r >= 0).collect();
         if let Some((p2, t2, evr, sp_)) = exit_motif(&pts, &tags, &inside, &reg2, &g_found, &owner, step, &pq, bnds) {
-            log.push(format!("R2_{evr}"));
+            let a = t2.iter().position(|&t| t == 5.0).unwrap_or(0);
+            log.push((format!("R2_{evr}"), r1(p2[a])));
             pts = p2;
             tags = t2;
             motif_part = sp_;
@@ -1475,8 +1479,8 @@ fn catch(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
     let mut bold = if has("R1") {
         let base: Vec<bool> = reg1.iter().zip(&riding).map(|(&r, &rd)| r >= 0 || rd).collect();
         let mut bold = merge_short(&base, pyfloat::round(f("min_run") / step).max(1) as usize);
-        for _ in runs_ab(&bold).into_iter().skip(1) {
-            log.push("R1_fire".into());
+        for (a, _, _) in runs_ab(&bold).into_iter().skip(1) {
+            log.push(("R1_fire".into(), r1(pts[a])));
         }
         if breaks {
             let s = arclen(&pts);
@@ -1498,7 +1502,7 @@ fn catch(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
                     j += 1;
                 }
                 if added as f64 * step >= 6.0 {
-                    log.push("R1_break".into());
+                    log.push(("R1_break".into(), r1(pts[b0])));
                 }
             }
         }
@@ -1511,16 +1515,20 @@ fn catch(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<Re
     for i in 0..n.saturating_sub(1) {
         needle[i] = needle[i] || tags[i + 1] == 8.0;
     }
-    if breaks && has("R1") && (0..n).any(|i| needle[i] && bold[i]) {
-        log.push("R1_break".into());
+    if breaks && has("R1") {
+        if let Some(i) = (0..n).find(|&i| needle[i] && bold[i]) {
+            log.push(("R1_break".into(), pts[i]));
+        }
     }
     for i in 0..n {
         if needle[i] {
             bold[i] = false;
         }
     }
-    for e in log {
-        events.push(ev(&e));
+    for (e, xy) in log {
+        let mut m = ev(&e);
+        m.insert("at".into(), json!([xy.0 + o.0, xy.1 + o.1]));
+        events.push(m);
     }
     let motif_from: Value = match motif_part {
         Some(sp_) if sp_ >= 0 && (sp_ as usize) < fgroups.len() => Value::from(fgroups[sp_ as usize].0.clone()),

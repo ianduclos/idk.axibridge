@@ -349,7 +349,15 @@ fn trail_brood(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
     let larvae: Vec<_> = grown.into_iter().flatten().collect();
     lines.push((mm, None, Some("mother")));
     lines.extend(larvae);
-    Ok(fitted(lines, ctx.box_))
+    // meta "voices" [mother, larvae] and the `voice` channel (0 the mother, 1 a larva), as Python writes them
+    let voices = Arc::new(vec![s(v, "mother").to_string(), s(v, "larvae").to_string()]);
+    let mut out = fitted(lines, ctx.box_);
+    for m in &mut out {
+        let k = if m.role == Some("larva") { 1.0 } else { 0.0 };
+        m.ch.insert("voice".into(), vec![k; m.points.len()]);
+        m.meta.voices = Some(voices.clone());
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------

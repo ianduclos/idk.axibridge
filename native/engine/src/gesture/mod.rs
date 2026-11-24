@@ -20,6 +20,9 @@
 pub mod accel;
 pub mod clothoid;
 pub mod devices;
+pub mod devmdoc;
+pub mod devmeas;
+pub mod devread;
 pub mod gfast;
 pub mod handdrift;
 pub mod kit;

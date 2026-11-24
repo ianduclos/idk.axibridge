@@ -1,5 +1,18 @@
 # Synthesis's player in Rust: results (branch `native/rssyn`, 2026-11-23)
 
+**State (slice D2, 2026-11-24).** The process devices run in Rust, **bit-identical**: the seven round-15
+`meas_*` (`meas_air`, `meas_ledger`, `meas_arcs`, `meas_inventory`, `meas_stations`, `meas_turning`, `meas_roll`;
+`src/gesture/devmeas.rs`) and the six round-16 documents (`mdoc_staff`, `mdoc_unheard`, `mdoc_provenance`,
+`mdoc_census`, `mdoc_ledger`, `mdoc_sympathy`; `src/gesture/devmdoc.rs`) on their shared readers
+(`devices_meas_read` / `devices_mdoc_read`: `src/gesture/devread.rs`, with Python's played score rebuilt from the
+validated score and the log). `mdoc_unheard` and `mdoc_sympathy` replay the written score through the executor
+(`synth::replay`). Every device the Synthesis bench offers now draws in Rust. One reading stays Python's:
+`mdoc_provenance` on a sealed `listen` or `arch` composer's hand-less lines (they name the inner score's layers or
+the arch plan's objects, which Rust's sealed composers do not keep) answers "not ported" and keeps the door.
+New groups: **`--group process` 314 identical, 2 not ported (those two), 0 FAIL of 316**; **`--group events`
+188 of 188 identical** (every earlier score with its events' `at` and `s` drawn, which no earlier check could
+see). The full run is in check 7k below. No result is inexact, so there are no new contact sheets.
+
 **State (slice D1, 2026-11-23).** The measuring-device layer and the six general devices (`scale_ruler`,
 `density_isoline`, `heading_rose`, `arc_ticks`, `survey_marks`, `misfit_grid`; `src/gesture/devices.rs`) run in Rust,
 **bit-identical**: spec checking and normalising, every placement (over, under, margin on four sides, beside right /
@@ -57,7 +70,10 @@ Code: `src/gesture/synth.rs` (the executor and the app side), `synrel.rs` (relat
 | the device layer (slice D1): `devices.check_specs` (ids, placement, sides, sizes, every param's type and bounds, closed choices, ink names, comma words, `drawn_by` a library hand), `apply_devices` (regions, the growing frame, seeds, under / over order), `devices.apply`'s notes, `layer_paths`' Measure group, `measure_colour`, `show: measure` | `devices::check_specs`, `devices::apply`, `synth::generate_inner` | yes; 14 refusals raise in both | none | |
 | `devices_measg1`: `scale_ruler` (both anchors, the too-long refusal), `density_isoline` (Pillow wide lines and caps, BOX by 8, `gaussian_filter` constant, `map_coordinates`, marching squares), `heading_rose` (wrap smoothing, `interp`) | `devices` | yes | none | 9x (density 10 to 18x) |
 | `devices_measg2`: `arc_ticks` (longest / all_over, clear-side search over ink capsules), `survey_marks` (corners, centroid, principal axis through `eigh`), `misfit_grid` (displacement, clearance, every sign of strength) | `devices` | yes | none | 9x (misfit_grid 10 to 13x) |
-| `voices_rivers` (river_loops, river_braid: no writer uses them), `relations_dig`, `relations_mdoc`, the process devices (`meas_*` and `mdoc_*`), `complete_params` | not ported: "not ported", the door draws | | | |
+| `devices_meas_read` (slice D2): `units` by line / step (who spoke each line: the `voice` channel and `voices`, river_zoom's stems, the recipe part's voice; families from the library's provenance; the colours by ink laid), `drawing_marks`, `process_score` / `layer_marks` on the played score, `side_label`, `fit_into`, `chord_frame`, `nice`; `devices_mdoc_read`: `layers` in drawing order, `crossing_records` (the log, else the geometry census: gaps, crossings, stops), `under_ends`, `dashes`, `dashed_poly`, `note`, `free_corner`, `free_ink`; `_synth.played_score`, `_synth.replay` | `devread`, `synth::replay` | yes | none | |
+| `devices_meas_*` (slice D2): `meas_air` (ink / line / step lifts, over and as a panel), `meas_ledger` (rows by step / line, the hand-drawn rules, bars, index), `meas_arcs` (arcs, vertical and horizontal, and places with their stretches), `meas_inventory`, `meas_stations` (river km, dance seconds, the straight bar), `meas_turning` (mm and share), `meas_roll` (stretched and whole) | `devmeas` | yes | none | 7x (`meas_ledger` with its hand 2 to 4x: the hand's chain) |
+| `devices_mdoc_*` (slice D2): `mdoc_staff` (rests, nothing-met squares, grow arrowheads, sealed double staves), `mdoc_unheard` (the replay, cKDTree distances, changed runs), `mdoc_provenance` (the descent tree, source of each hand), `mdoc_census` (map and table, from the log or the geometry), `mdoc_ledger`, `mdoc_sympathy` (trace and specimens against a replay per relation) | `devmdoc` | yes; `mdoc_provenance` on a sealed listen / arch composer is "not ported" | none | 8x (`mdoc_ledger` with its hand 2x) |
+| `voices_rivers` (river_loops, river_braid: no writer uses them), `relations_dig`, `relations_mdoc` (`mdoc_outcomes`), `complete_params` | not ported: "not ported", the door draws | | | |
 
 ## Checks run (this Mac, shared and loaded)
 
@@ -136,13 +152,17 @@ Synthesis drawing is Python's bit for bit.
 
 1. (done in C2: the ccolour writer's voices and `legend`.) The Synthesis-only river voices (`river_loops`,
    `river_braid`) are reached by no writer.
-2. The process measuring devices (`meas_*`) and the round-16 process documents (`mdoc_*`), slice D2: they read mark
-   meta Rust's `Meta` does not carry yet (GESTURE-PORT.md, Synthesis handoff, step 2). The general six are done (D1).
-   Gesture Studies' own device layer (a Measure layer per device, `measure_device` / `measure_role`) is not wired to
-   `devices::apply` yet and still goes to the door.
+2. (done in D2: every process device.) Still Python's: `mdoc_provenance` on a sealed `listen` / `arch` composer's
+   hand-less lines (Rust's sealed composers keep neither the inner score nor the arch plan). Gesture Studies' own
+   device layer (a Measure layer per device, `measure_device` / `measure_role`) is not wired to `devices::apply` yet
+   and still goes to the door.
+2a. The played log is exact where any device reads it (`at`, `s`, outcomes, steps, ids). Not carried, because no
+   device or extra reads them: `catch`'s `why` and `carried_mm`, the listen relations' `note` and a few scalar
+   extras (`splice_at_mm`, `scale`, `gain`, `turn_deg`, `radius_mm`, `second_pen`, `heard_pen`, `style`),
+   `answer`'s stress lists and `by` (Python's info overwrites it with "space").
 3. `relations_dig`, `mdoc_outcomes`: no writer uses them.
 4. `complete_params` (Keep) and the executor's per-layer cache (Rust plays the whole score each time; fast enough).
-5. Contact sheets: none for the exact path (nothing differs). For the fast mode see above.
+5. Contact sheets: none for the exact path (nothing differs, D2 included). For the fast mode see above.
 
 ## What native/app needs for the Synthesis bench (none of it made on this branch)
 
@@ -158,7 +178,8 @@ Synthesis drawing is Python's bit for bit.
 3. **The device catalogue stays Python's** (labels, shown params, the empty / slow messages: `devices.catalogue()`
    through the API). Rust has the specs (`data/syn_specs.json` "devices") but no catalogue call; if the bench must
    list devices without the door, export the labels and messages too (one more field in `export_syn_specs.py`).
-4. **No per-device fallback**: a score whose devices include any process device (`meas_*`, `mdoc_*`) goes to the door
-   whole, so it plays at Python's speed. Nothing to do in the app; it only matters for timing until slice D2.
+4. **No per-device fallback**: a score whose `mdoc_provenance` reaches a sealed listen / arch composer's hand-less
+   lines goes to the door whole, so it plays at Python's speed. Nothing to do in the app; every other device draws in
+   Rust (slice D2).
 5. **Still Python**: Keep / Replace group (`keep_synthesis`, `complete_params`, which pins the hands the ledgers name),
    Lock, Hold, Recompose and Start (the writers).

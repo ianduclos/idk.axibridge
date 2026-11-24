@@ -506,7 +506,7 @@ fn refuse(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<R
         let l = sa[sa.len() - 1];
         let base_len = length(&own_m.points);
         let mut cuts: Vec<usize> = vec![0, out.len() - 1];
-        for &(s0, s1) in &wh {
+        for &(_, s0, s1) in &wh {
             for v in [s0, s1] {
                 cuts.push(sa.partition_point(|&x| x < v).min(out.len() - 1));
             }
@@ -521,7 +521,7 @@ fn refuse(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<R
                 continue;
             }
             let mid = sa[(a + bb) / 2];
-            let heard = wh.iter().any(|&(s0, s1)| s0 <= mid && mid <= s1);
+            let heard = wh.iter().any(|&(_, s0, s1)| s0 <= mid && mid <= s1);
             let mut meta = vec![("mid", Value::from(format!("{lid}:0"))), ("mid_s0", Value::from(sa[a])), ("listen", Value::from("refuse"))];
             if heard {
                 if let Some(c) = &colour {
@@ -535,8 +535,9 @@ fn refuse(rctx: &RCtx, src: &[M], dst: &[M], p: &Map<String, Value>) -> Result<R
             marks = vec![piece(&own_m, &out, 0.0, base_len, vec![("mid", Value::from(format!("{lid}:0"))), ("mid_s0", Value::from(0.0)),
                                                                    ("listen", Value::from("refuse"))])];
         }
-        let events = wh.iter().map(|&(s0, s1)| {
+        let events = wh.iter().map(|&(a, s0, s1)| {
             let mut e = ev("refuse");
+            e.insert("at".into(), json!([a.0, a.1]));
             e.insert("s".into(), json!([s0, s1]));
             e.insert("halo_mm".into(), Value::from(pyfloat::round_ndigits(r, 2)));
             e.insert("detours".into(), Value::from(wh.len()));
@@ -886,8 +887,16 @@ fn mask(rctx: &RCtx, dst: &[M], p: &Map<String, Value>) -> Result<RelOut, String
     if hit.is_empty() {
         return Ok(RelOut::default());
     }
+    // `at`: the mean of the hit marks' points strictly inside the void, else of the polygon's points
+    let mut keys: Vec<usize> = hit.keys().copied().collect();
+    keys.sort_unstable();
+    let pts: Vec<Pt> = keys.iter().flat_map(|&i| dst[i].points.iter().copied()).collect();
+    let inside: Vec<Pt> = pts.iter().copied().zip(contains_xy(&g, &pts)?).filter(|(_, k)| *k).map(|(q, _)| q).collect();
+    let at = if inside.is_empty() { mean0(&poly) } else { mean0(&inside) };
     if !respect {
-        return Ok(RelOut { dst: None, src: None, events: vec![ev("ignore")] });
+        let mut e = ev("ignore");
+        e.insert("at".into(), json!([at.0, at.1]));
+        return Ok(RelOut { dst: None, src: None, events: vec![e] });
     }
     let min_stub = fp(p, "min_stub");
     let mut out = Vec::new();
@@ -905,6 +914,7 @@ fn mask(rctx: &RCtx, dst: &[M], p: &Map<String, Value>) -> Result<RelOut, String
         }
     }
     let mut e = ev("mask");
+    e.insert("at".into(), json!([at.0, at.1]));
     e.insert("pieces_in".into(), Value::from(hit.len()));
     Ok(RelOut { dst: Some(out), src: None, events: vec![e] })
 }

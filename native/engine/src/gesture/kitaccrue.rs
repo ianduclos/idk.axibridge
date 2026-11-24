@@ -320,6 +320,7 @@ pub fn accrue_walk(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, Strin
     let r = v["scale"].as_f64().unwrap() * 0.95 * npmath::hypot(w, h);
     let mut m = Mark::new(walk(&g, &mut rng, r, ctx.box_, &WalkParams::from_spec(v)));
     m.ch.insert("voice".into(), vec![0.0; m.points.len()]);
+    m.meta.voices = Some(std::sync::Arc::new(vec![v["hand"].as_str().unwrap().to_string()]));
     Ok(vec![m])
 }
 

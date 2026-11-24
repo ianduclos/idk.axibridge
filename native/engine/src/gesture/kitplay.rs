@@ -483,6 +483,8 @@ struct Infection {
     step: f64,
     xy: Option<Vec<Pt>>,
     bends: Vec<(usize, usize)>,
+    /// meta "contact": `np.round(p, 2)` where the carrier met the regime (catch's event `at`)
+    contact: Pt,
 }
 
 fn smooth01(u: f64) -> f64 {
@@ -631,7 +633,7 @@ pub struct Caught {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
-                  gate: &dyn Fn(usize, usize, usize, usize, f64) -> bool) -> Result<(Vec<Pt>, Vec<f64>, Vec<usize>), String> {
+                  gate: &dyn Fn(usize, usize, usize, usize, f64) -> bool) -> Result<(Vec<Pt>, Vec<f64>, Vec<(usize, Pt)>), String> {
     let step = q.step;
     let m = resample(m_in, step);
     let tm = tangents(&m, ((2.0 / step) as i64).max(2) as usize);
@@ -740,7 +742,9 @@ pub(crate) fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &Wa
                         let fl = lognorm(rng, regs[ri].full, q.ride_sd);
                         let dc = lognorm(rng, regs[ri].decay, q.ride_sd);
                         let linger = if matches!(regs[ri].gram, Gram::Plate(_)) { q.tick_linger } else { 1.0 };
-                        let f = Infection { reg: ri, linger, on: i_new as f64, full: fl, decay: dc, step, xy: None, bends: Vec::new() };
+                        let r2 = |x: f64| (x * 100.0).round_ties_even() / 100.0;
+                        let f = Infection { reg: ri, linger, on: i_new as f64, full: fl, decay: dc, step, xy: None, bends: Vec::new(),
+                                            contact: (r2(p.0), r2(p.1)) };
                         n_contacts += 1;
                         last_end[ri] = f.end();
                         infections.push(f);
@@ -997,7 +1001,7 @@ pub(crate) fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &Wa
         }
     }
     let (pts, codes) = join_codes(top, q.ramp, step);
-    Ok((pts, codes, infections.iter().map(|f| f.reg).collect()))
+    Ok((pts, codes, infections.iter().map(|f| (f.reg, f.contact)).collect()))
 }
 
 // ---------------------------------------------------------------------------
@@ -1634,7 +1638,7 @@ pub fn found_play(ctx: &Ctx, parts: &[Part], a: &Map<String, Value>) -> Result<(
                 breaks && k_own[i] < straight_k && kfj[i0.min(kfj.len() - 1)] < straight_k && c.abs() >= 0.985
             };
             let (pts, codes, caught) = contagion_walk(&mm, &regs, &mut rng, &wq, &gate)?;
-            for ri in caught {
+            for (ri, _) in caught {
                 play.infections.push(Caught { line: li, caught: regs[ri].name.clone() });
             }
             let mut tags: Vec<f64> = codes.iter().map(|&c| match c as i64 { 1 | 2 | 6 => 1.0, 3 => 6.0, 4 => 7.0, 5 => 8.0, 9 => 9.0, _ => 0.0 }).collect();

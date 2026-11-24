@@ -37,7 +37,9 @@ use super::regime::{maximum, minimum};
 use super::scipy::{gaussian_filter1d, gaussian_filter2d, map_coordinates_linear_nearest, Mode};
 
 pub const MAX_DEVICES: usize = 13;
-pub const PORTED: &[&str] = &["scale_ruler", "density_isoline", "heading_rose", "arc_ticks", "survey_marks", "misfit_grid"];
+pub const PORTED: &[&str] = &["scale_ruler", "density_isoline", "heading_rose", "arc_ticks", "survey_marks", "misfit_grid",
+                              "meas_air", "meas_ledger", "meas_arcs", "meas_inventory", "meas_stations", "meas_turning", "meas_roll",
+                              "mdoc_staff", "mdoc_unheard", "mdoc_provenance", "mdoc_census", "mdoc_ledger", "mdoc_sympathy"];
 
 pub struct DevSpec {
     pub id: String,
@@ -253,6 +255,8 @@ pub struct DevSheet<'a> {
     /// the sheet's inks, in order (none is a device ink)
     pub inks: Vec<&'a Ink>,
     pub seed: i64,
+    /// what the process devices read besides the geometry (None: a sheet with no score)
+    pub process: Option<super::devread::Process<'a>>,
 }
 
 pub struct DCtx {
@@ -264,12 +268,14 @@ pub struct DCtx {
     pub device: String,
 }
 
-/// A device's ink (meta dropped: the app reads only "layer" = device, and no general device names a pen).
+/// A device's ink (meta dropped but its "colour": the app reads only "layer" = device and the colour,
+/// a Flexoki name; the general devices draw black).
 #[derive(Clone, Debug)]
 pub struct DInk {
     pub points: Vec<Pt>,
     pub closed: bool,
     pub pen: f64,
+    pub colour: String,
 }
 
 pub enum DevErr {
@@ -318,6 +324,10 @@ fn run_device(id: &str, dctx: &DCtx, sheet: &DevSheet, p: &Map<String, Value>) -
         "arc_ticks" => Ok(arc_ticks(dctx, sheet, p)?),
         "survey_marks" => Ok(survey_marks(dctx, sheet, p)?),
         "misfit_grid" => Ok(misfit_grid(dctx, sheet, p)?),
+        id if id.starts_with("meas_") || id.starts_with("mdoc_") => {
+            let pr = sheet.process.as_ref().ok_or_else(|| DevErr::Other(format!("device {id:?} needs the played score")))?;
+            super::devread::run_process(id, dctx, sheet, pr, p)
+        }
         other => Err(DevErr::Other(format!("measuring device {other:?} is not ported"))),
     }
 }
@@ -387,7 +397,7 @@ fn ps<'a>(p: &'a Map<String, Value>, k: &str) -> &'a str {
 }
 
 /// `np.linalg.norm(np.diff(p, axis=0), axis=1)`.
-fn seg_norms(p: &[Pt]) -> Vec<f64> {
+pub(crate) fn seg_norms(p: &[Pt]) -> Vec<f64> {
     p.windows(2).map(|s| {
         let (dx, dy) = (s[1].0 - s[0].0, s[1].1 - s[0].1);
         (dx * dx + dy * dy).sqrt()
@@ -437,7 +447,7 @@ fn kit_err(s: &str) -> DevErr {
 /// measg1's `_ink`: closed when it has more than 2 points and ends where it starts.
 fn ink1(points: Vec<Pt>, pen: f64) -> DInk {
     let closed = points.len() > 2 && points[0] == points[points.len() - 1];
-    DInk { points, closed, pen }
+    DInk { points, closed, pen, colour: "black".into() }
 }
 
 fn scale_ruler(dctx: &DCtx, p: &Map<String, Value>) -> Result<Vec<DInk>, DevErr> {
@@ -818,7 +828,7 @@ fn heading_rose(dctx: &DCtx, sheet: &DevSheet, p: &Map<String, Value>) -> Vec<DI
 // ---------------------------------------------------------------------------
 
 fn ink2(points: Vec<Pt>, pen: f64) -> DInk {
-    DInk { points, closed: false, pen }
+    DInk { points, closed: false, pen, colour: "black".into() }
 }
 
 /// `_lines(sheet)`: (ink index, points (closed rings closed once, still points dropped), arclength).
@@ -1096,7 +1106,7 @@ fn survey_marks(dctx: &DCtx, sheet: &DevSheet, p: &Map<String, Value>) -> Result
             let mut ring: Vec<Pt> = t.iter().map(|&a| (pos.0 + r * pyfloat::cos(a), pos.1 + r * pyfloat::sin(a))).collect();
             let r0 = ring[0];
             *ring.last_mut().unwrap() = r0;
-            out.push(DInk { points: ring, closed: true, pen });
+            out.push(DInk { points: ring, closed: true, pen, colour: "black".into() });
         }
         let label = format!("X{:.1} Y{:.1}", source.0, source.1);
         let tw = text_width(&label, label_h);

@@ -756,7 +756,7 @@ impl<'c, 'l> Composer<'c, 'l> {
             let heard = self.heard_pen(src_ink, ink);
             let sa = arclen(&out);
             let mut cuts: Vec<usize> = vec![0, out.len() - 1];
-            for &(s0, s1) in &wh_ {
+            for &(_, s0, s1) in &wh_ {
                 for v in [s0, s1] {
                     cuts.push(sa.partition_point(|&x| x < v));
                 }
@@ -771,7 +771,7 @@ impl<'c, 'l> Composer<'c, 'l> {
                 }
                 let mid = sa[(i0 + i1) / 2];
                 lines.push(out[i0..(i1 + 1).min(out.len())].to_vec());
-                inks.push(if wh_.iter().any(|&(s0, s1)| s0 <= mid && mid <= s1) { heard } else { ink });
+                inks.push(if wh_.iter().any(|&(_, s0, s1)| s0 <= mid && mid <= s1) { heard } else { ink });
             }
             let pen = pyfloat::round_ndigits([0.3, 0.35][pick_n(&mut self.rng, 2)], 2);
             let mut l = Layer::new("listener", ink, pen, lines, Some(hand));
@@ -1303,7 +1303,7 @@ fn gapped(l: &[Pt], cuts: &[(f64, f64)]) -> Vec<Vec<Pt>> {
 /// `detour(line, others, r)`: (the line walking the others' halo, [(s0, s1)]); (None, []) when a
 /// run cannot be resolved.
 #[allow(clippy::type_complexity)]
-pub(crate) fn detour(line: &[Pt], others: &[Vec<Pt>], r: f64) -> Result<(Option<Vec<Pt>>, Vec<(f64, f64)>), String> {
+pub(crate) fn detour(line: &[Pt], others: &[Vec<Pt>], r: f64) -> Result<(Option<Vec<Pt>>, Vec<(Pt, f64, f64)>), String> {
     let b12 = Buffer { quad_segs: 12, ..Buffer::METHOD };
     let mut bufs = Vec::new();
     for o in others {
@@ -1327,7 +1327,7 @@ pub(crate) fn detour(line: &[Pt], others: &[Vec<Pt>], r: f64) -> Result<(Option<
         }
     }
     let mut pieces: Vec<Vec<Pt>> = Vec::new();
-    let mut where_: Vec<(f64, f64)> = Vec::new();
+    let mut where_: Vec<(Pt, f64, f64)> = Vec::new();
     let n = line.len();
     let mut a0: Option<usize> = Some(0);
     for (a, b) in runs(&ins) {
@@ -1380,22 +1380,12 @@ pub(crate) fn detour(line: &[Pt], others: &[Vec<Pt>], r: f64) -> Result<(Option<
         }
         let start = a0.unwrap_or(0);
         pieces.push(if start <= a { line[start..a].to_vec() } else { Vec::new() });
-        let mut s0 = 0.0;
-        let mut first = true;
-        for x in &pieces {
-            if x.len() > 1 {
-                let v = *arclen(x).last().unwrap();
-                if first {
-                    s0 = v;
-                    first = false;
-                } else {
-                    s0 += v;
-                }
-            }
-        }
+        // sum(arclen(x)[-1] for x in pieces[:-1] if len(x) > 1): Python's compensated sum
+        let s0 = pyfloat::sum(pieces.iter().filter(|x| x.len() > 1).map(|x| *arclen(x).last().unwrap()));
         let lb = *arclen(&best).last().unwrap();
+        let mid = best[best.len() / 2];
         pieces.push(best);
-        where_.push((s0, s0 + lb));
+        where_.push((mid, s0, s0 + lb));
         a0 = Some(b + 1);
     }
     if let Some(s) = a0 {
