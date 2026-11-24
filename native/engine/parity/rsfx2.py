@@ -44,11 +44,20 @@ def circle(cx, cy, r, n=96):
     return pts + [pts[0]]
 
 
-def at_origin(pts, o=10.0):
-    """Translate so minx == miny == o: Python's raster only sees shapes placed that way (RESULTS)."""
+def at_origin(pts, o=10.0, oy=None):
+    """Translate so minx == o and miny == oy (default o). Until the raster fix of 2026-11-24 both engines only saw
+    shapes placed with minx == miny; cases A to H keep that placement so their sheets compare with earlier runs."""
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-    dx, dy = o - min(xs), o - min(ys)
+    dx, dy = o - min(xs), (o if oy is None else oy) - min(ys)
     return [(x + dx, y + dy) for x, y in pts]
+
+
+def rect_at(x, y, w, h):
+    return [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]
+
+
+#: The off-origin case that drew nothing before the raster fix: it must draw contours in both engines.
+MUST_DRAW = "K rect 100x50 at x 100, y 10 (drew nothing before the fix)"
 
 
 def shapes():
@@ -71,8 +80,12 @@ def shapes():
         ("G dumbbell, mode 120, detail 0.8, 5 levels", [(bell, True)], {"mode": 120, "detail": 0.8, "levels": 5}, ""),
         ("H circle, image density 0.8, mode 25", [(circle(50, 50, 40), True)],
          {"mode": 25, "density": 0.8, "image": "photo.jpg"}, adir),
+        # Off-origin shapes (minx != miny): the scanline raster's origin fix (2026-11-24, both engines).
+        ("I rect 200x120 at x 100, y 10, defaults", [([(x + 90, y) for x, y in rect], True)], {}, ""),
+        (MUST_DRAW, [(rect_at(100.0, 10.0, 100.0, 50.0), True)], {}, ""),
+        ("L star at x 150, y 40, mode 20", [(at_origin(nested[3][0], 150.0, 40.0), True)], {"mode": 20}, ""),
+        ("M circle r40 at (220, 60), mode 9", [(circle(220, 60, 40), True)], {"mode": 9}, ""),
     ], [
-        ("I rect at x 100 (minx != miny): the raster slip, reproduced", [([(x + 90, y) for x, y in rect], True)], {}, ""),
         ("J bed rect 280x190, mode 200, spread 24, detail 0.5 (node cap, k 224)",
          [([(5.0, 5.0), (285.0, 5.0), (285.0, 195.0), (5.0, 195.0), (5.0, 5.0)], True)],
          {"mode": 200, "spread": 24, "detail": 0.5}, ""),
@@ -216,7 +229,11 @@ def main(argv):
     results["switch"] = sw
     print("switch:", sw)
     (OUT / "results.json").write_text(json.dumps(results, indent=1))
-    return 0
+    # The rectangle that drew nothing (only its outline) before the fix must now fill in both engines.
+    must = next((c for c in results["cases"] if c["label"] == MUST_DRAW), None)
+    ok = must is not None and must["py"]["strokes"] > 1 and must["rs"]["strokes"] > 1
+    print(f"{'PASS' if ok else 'FAIL'} {MUST_DRAW}: python {must and must['py']}, rust {must and must['rs']}")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

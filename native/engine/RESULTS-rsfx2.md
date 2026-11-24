@@ -109,6 +109,10 @@ bucket) is 5-20x. Solver time on the bed case: factor 0.03 s, solves 1.1 s, orth
 
 ### Two findings in the Python reference (not edited; reproduced on purpose)
 
+(2026-11-24: item 1 is **fixed in both engines** at Ian's call, in one commit; `parity/rsfx2.py` gained
+off-origin cases I to M and fails unless K, the 100 x 50 rectangle at x 100, y 10, draws in both. Item 2
+is left as it is.)
+
 1. **The raster's scanlines use the wrong axis origin.** `_eigenmode._slices` places row r at
    `lo + r * pitch` with `lo` the scan direction's own minimum: horizontal scanlines sit at
    `y = minx + r * pitch` and vertical ones at `x = miny + r * pitch`. Only shapes with

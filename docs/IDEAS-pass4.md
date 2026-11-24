@@ -282,6 +282,17 @@ anticipate — a degenerate group needs a *canonical* basis or the default
 picture is an accidental superposition and the mix knob changes meaning
 whenever the shape is nudged; least-nodal-length settles it.
 
+**Raster fix, 2026-11-24 (both engines, Ian's call): layers made before this
+date draw differently.** `_eigenmode._slices` placed scanline r at the scan
+axis's own minimum plus r × pitch instead of the other axis's, so only shapes
+with minx == miny rasterised as drawn; any other shape got a membrane masked
+from two mis-registered passes (a 100 × 50 mm rectangle at x 100, y 10 drew
+only its outline). Python and the Rust port (`native/engine/src/modules/
+eigen_fill.rs`, `slices`) were fixed in one commit; a layer whose shape sits
+with minx == miny draws as before, any other now draws the membrane of its
+actual shape. Still open, left alone on purpose: Python's output can depend on
+what the process drew before (`native/engine/RESULTS-rsfx2.md`, finding 2).
+
 Chladni figures as a **fill primitive** rather than a generator, which is the
 better idea: the nodal pattern is determined by the boundary of the shape being
 filled, so the fill is *produced by the form* instead of laid over it. Every

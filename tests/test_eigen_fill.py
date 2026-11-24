@@ -151,6 +151,29 @@ def test_open_and_unfilled_paths_pass_through_untouched():
     assert out == [wiggle]
 
 
+def test_the_raster_does_not_depend_on_where_the_shape_sits():
+    """The membrane is the same drum wherever it lies on the bed. Until 2026-11-24 the scanlines sat at the scan
+    axis's own minimum instead of the other axis's, so a shape with minx != miny was masked from two mis-registered
+    passes (RESULTS-rsfx2.md, finding 1)."""
+    here = Polygon([(0.0, 0.0), (60.0, 0.0), (60.0, 35.0), (0.0, 35.0)])
+    there = Polygon([(100.0, 10.0), (160.0, 10.0), (160.0, 45.0), (100.0, 45.0)])
+    mask_here, pitch_here, _ = E.rasterise(here, 0.7)
+    mask_there, pitch_there, origin = E.rasterise(there, 0.7)
+    assert mask_here.sum() > 1000
+    assert pitch_there == pitch_here and origin == (100.0, 10.0)
+    assert np.array_equal(mask_there, mask_here)
+
+
+def test_an_off_origin_rectangle_fills():
+    """The case that drew nothing but its outline before the fix: 100 x 50 mm at x 100, y 10."""
+    rect = Path(points=[(100.0, 10.0), (200.0, 10.0), (200.0, 60.0), (100.0, 60.0), (100.0, 10.0)], filled=True)
+    lines = fills(run([rect], mode=9))
+    assert lines
+    for path in lines:
+        for x, y in path.points:
+            assert 99.9 <= x <= 200.1 and 9.9 <= y <= 60.1
+
+
 def test_fill_lines_are_open_and_inside_the_shape():
     out = run([_square_path()], mode=9, inset=1.0)
     lines = fills(out)

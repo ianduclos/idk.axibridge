@@ -131,18 +131,25 @@ class Basis(NamedTuple):
 
 
 def _slices(poly: Polygon, lo: float, hi: float, at: np.ndarray,
-            count: int, pitch: float, vertical: bool) -> np.ndarray:
+            count: int, pitch: float, vertical: bool, base: float) -> np.ndarray:
     """Strict inside-the-interval mask for `count` scanlines across `poly`.
 
     Row `r` of the result is the lattice along the scan direction; a node is
     marked only if it falls STRICTLY between the ends of an intersection
     interval, which is the Dirichlet condition (u = 0 on the boundary) stated
     as a mask.
+
+    `lo`/`hi` bound the scan axis (the line's extent); scanline `r` sits at
+    `base + r * pitch` on the OTHER axis, `base` being that axis's minimum (the
+    lattice's own origin there). Until 2026-11-24 it sat at `lo + r * pitch`,
+    the scan axis's minimum, so only shapes with minx == miny rasterised right
+    (a 100 x 50 rectangle at x 100, y 10 drew nothing): layers made before then
+    draw differently now.
     """
     out = np.zeros((count, len(at)), dtype=bool)
     eps = pitch * 1e-6
     for r in range(count):
-        c = lo + r * pitch
+        c = base + r * pitch
         line = LineString([(lo - 1.0, c), (hi + 1.0, c)] if not vertical
                           else [(c, lo - 1.0), (c, hi + 1.0)])
         hit = poly.intersection(line)
@@ -186,8 +193,8 @@ def rasterise(poly: Polygon, pitch: float) -> tuple[np.ndarray, float, tuple[flo
             return np.zeros((max(ny, 1), max(nx, 1)), dtype=bool), pitch, (minx, miny)
         xs = minx + np.arange(nx) * pitch
         ys = miny + np.arange(ny) * pitch
-        rows = _slices(poly, minx, maxx, xs, ny, pitch, vertical=False)
-        cols = _slices(poly, miny, maxy, ys, nx, pitch, vertical=True)
+        rows = _slices(poly, minx, maxx, xs, ny, pitch, vertical=False, base=miny)
+        cols = _slices(poly, miny, maxy, ys, nx, pitch, vertical=True, base=minx)
         mask = rows & cols.T
         count = int(mask.sum())
         if count <= MAX_NODES:

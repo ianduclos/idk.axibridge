@@ -3,8 +3,8 @@
 //! NOT bit-identical (RESULTS-rsfx2.md): the eigensolve is `eigensolve::lowest` (banded Cholesky
 //! shift-invert + block Lanczos on Accelerate) instead of scipy's SuperLU + ARPACK, so the mode
 //! vectors agree with Python's to solver precision, not to the bit. Everything around it is
-//! Python's arithmetic step for step: the even-odd region (GEOS), the scanline raster (with
-//! Python's scanline-origin slip, see `slices`), scipy's exact feature transform for the held
+//! Python's arithmetic step for step: the even-odd region (GEOS), the scanline raster (its
+//! scanline origin fixed in both engines on 2026-11-24, see `slices`), scipy's exact feature transform for the held
 //! extension, the generalised problem's mass sampler, the sign / peak pinning and float32 storage,
 //! the degeneracy groups, the least-ink `_settle` sweep, the blend (float32 where numpy's weak
 //! Python scalars keep float32), the padded Gaussian, the levels, marching squares and the clip.
@@ -193,16 +193,17 @@ impl EffectModule for EigenFill {
 
 // -- rasterising the domain --------------------------------------------------------
 
-/// `_slices`: strict inside-the-interval mask for `count` scanlines. As in Python, the scanline
-/// at row r sits at `lo + r * pitch` where `lo` is the SCAN axis's own minimum (minx for the
-/// horizontal pass, miny for the vertical one), not the other axis's: for a shape whose minx and
-/// miny differ the lines miss it (reproduced on purpose; the reference is not edited).
-fn slices<T: GeomOps>(poly: &T, lo: f64, hi: f64, at: &[f64], count: usize, pitch: f64, vertical: bool)
+/// `_slices`: strict inside-the-interval mask for `count` scanlines. `lo`/`hi` bound the scan
+/// axis (the line's extent); the scanline at row r sits at `base + r * pitch` on the other axis,
+/// `base` being that axis's minimum (miny for the horizontal pass, minx for the vertical one).
+/// Fixed in both engines on 2026-11-24 (Ian): it sat at `lo + r * pitch`, the scan axis's own
+/// minimum, so only shapes with minx == miny rasterised right (RESULTS-rsfx2.md, finding 1).
+fn slices<T: GeomOps>(poly: &T, lo: f64, hi: f64, at: &[f64], count: usize, pitch: f64, vertical: bool, base: f64)
           -> Result<Vec<Vec<bool>>, String> {
     let mut out = vec![vec![false; at.len()]; count];
     let eps = pitch * 1e-6;
     for (r, row) in out.iter_mut().enumerate() {
-        let c = lo + r as f64 * pitch;
+        let c = base + r as f64 * pitch;
         let line = if vertical {
             Geom::line_string(&[(c, lo - 1.0), (c, hi + 1.0)])?
         } else {
@@ -251,8 +252,8 @@ fn rasterise<T: GeomOps>(poly: &T, pitch0: f64) -> Result<Raster, String> {
         let (nx, ny) = (nx as usize, ny as usize);
         let xs: Vec<f64> = (0..nx).map(|i| minx + i as f64 * pitch).collect();
         let ys: Vec<f64> = (0..ny).map(|i| miny + i as f64 * pitch).collect();
-        let rows = slices(poly, minx, maxx, &xs, ny, pitch, false)?;
-        let cols = slices(poly, miny, maxy, &ys, nx, pitch, true)?;
+        let rows = slices(poly, minx, maxx, &xs, ny, pitch, false, miny)?;
+        let cols = slices(poly, miny, maxy, &ys, nx, pitch, true, minx)?;
         let mut mask = vec![false; ny * nx];
         let mut count = 0usize;
         for j in 0..ny {
