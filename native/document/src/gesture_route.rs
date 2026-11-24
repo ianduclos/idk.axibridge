@@ -10,6 +10,10 @@
 //! `complete_params`'s pins). Nothing here edits or reaches into `native/engine/src/gesture/`.
 //!
 //! - `gesture_studies`: the params as the source takes them (`{study, values, library?, pins?, ...}`).
+//! - `synthesis`: the source's params (`{score, show, layer, library, pins}`); a kept group's member (`show: layer`)
+//!   draws in Rust (`gesture::synth`, bit for bit, `native/engine/RESULTS-rssyn.md`); the bench's preview
+//!   (`show: all`) and anything the port does not cover (relations no writer uses, provenance of a sealed listen /
+//!   arch composer) go to the door.
 //! - `hand_drift`: the standalone generator is the Hand Drift study's engine with its own params as the recipe
 //!   (Python's `HandDriftSource` and the study draw the same lines: `studies/hand_drift/study.json` says so, and the
 //!   parity check proves it). Its params become a one-control study whose recipe is the layer's params; hands and
@@ -22,8 +26,8 @@ use serde_json::{Map, Value, json};
 use std::sync::OnceLock;
 use std::time::Instant;
 
-/// The two generators this module routes.
-pub const MODULES: [&str; 2] = ["gesture_studies", "hand_drift"];
+/// The generators this module routes.
+pub const MODULES: [&str; 3] = ["gesture_studies", "hand_drift", "synthesis"];
 
 /// Whether `module` is one this module routes.
 pub fn handles(module: &str) -> bool {
@@ -108,12 +112,39 @@ pub fn draw(module: &str, params: &Value) -> Route {
             Ok(p) => p,
             Err(why) => return Route::Door(why),
         },
+        "synthesis" => {
+            // The bench's preview (`show: all`) carries the played relations and the layer rows beside the drawing
+            // (`preview_extra`): it stays on the door until the bench reads them from `synthesis_preview`. A kept
+            // group's members (`show: layer`) are drawn here.
+            if params.get("show").and_then(Value::as_str).unwrap_or("all") == "all" {
+                return Route::Door("a Synthesis preview's extra comes from the door".into());
+            }
+            return match synthesis_preview(params) {
+                Ok(d) => Route::Drawn(d.doc, t0.elapsed().as_secs_f64() * 1000.0),
+                Err(why) => Route::Door(why),
+            };
+        }
         other => return Route::Door(format!("{other} is not a gesture generator")),
     };
     match gesture::generate(&p, data()) {
         Ok(Outcome::Drawn(doc)) => Route::Drawn(doc, t0.elapsed().as_secs_f64() * 1000.0),
         Ok(Outcome::NotPorted(why)) => Route::Door(format!("not in Rust yet: {why}")),
         Err(e) => Route::Door(format!("Rust refused ({e})")),
+    }
+}
+
+/// Synthesis drawn by the Rust engine (`gesture::synth`, `AXENGINE_RSSYN=0` turns it off): the document with the
+/// preview's style runs and extra (`SynthesisSource.preview_styles` / `preview_extra`, the bench's layer rows and played
+/// relations), or the reason to ask the door (what the port does not cover: `relations_dig`, `mdoc_outcomes`, the
+/// rivers' voices, `mdoc_provenance` on a sealed listen / arch composer; every measuring device draws here).
+pub fn synthesis_preview(params: &Value) -> Result<gesture::synth::Drawn, String> {
+    if !gesture::synth::enabled() {
+        return Err("AXENGINE_RSSYN=0".into());
+    }
+    match gesture::synth::generate(params, data()) {
+        Ok(gesture::synth::Outcome::Drawn(d)) => Ok(*d),
+        Ok(gesture::synth::Outcome::NotPorted(why)) => Err(format!("not in Rust yet: {why}")),
+        Err(e) => Err(format!("Rust refused ({e})")),
     }
 }
 
@@ -298,6 +329,44 @@ mod tests {
         }
         assert_eq!(placement_frame("second_reading", &serde_json::json!({})), Some((280.0, 198.0)));
         assert_eq!(placement_frame("second_reading", &serde_json::json!({"width": 120, "height": "90"})), Some((120.0, 90.0)));
+    }
+
+    /// Synthesis: a kept group's member draws in Rust, with any measuring device; the bench's preview (`show: all`)
+    /// and a switched-off port go to the door; the preview entry carries the bench's extra.
+    #[test]
+    fn synthesis_members_draw_in_rust() {
+        let score = json!({"version": 2, "seed": 7, "layers": [
+            {"id": "A", "role": "speaker", "pen": "black", "part": {"voice": {"id": "hand", "hand": "matisse"}}},
+            {"id": "B", "role": "listener", "pen": "red", "part": {"voice": {"id": "hand", "hand": "hokusai"}}}],
+            "relations": [{"id": "X", "kind": "crossing"}]});
+        assert!(matches!(draw("synthesis", &json!({"score": score})), Route::Door(_)));
+        if !gesture::synth::enabled() {
+            return; // AXENGINE_RSSYN=0
+        }
+        match draw("synthesis", &json!({"score": score, "show": "layer", "layer": "B"})) {
+            Route::Drawn(doc, _) => assert_eq!(doc.layers.len(), 1),
+            Route::Door(why) => panic!("went to the door: {why}"),
+        }
+        let d = synthesis_preview(&json!({"score": score})).expect("the preview");
+        assert_eq!(d.doc.layers.len(), 2);
+        assert!(d.extra["synthesis"]["relations"]["X"]["applied"].as_u64().is_some_and(|n| n > 0));
+        let mut dev = score.clone();
+        // a process device (slice D2) draws in Rust too
+        dev["devices"] = json!([{"id": "meas_arcs", "place": "beside"}]);
+        match draw("synthesis", &json!({"score": dev, "show": "layer", "layer": "A"})) {
+            Route::Drawn(doc, _) => assert_eq!(doc.layers.len(), 1),
+            Route::Door(why) => panic!("went to the door: {why}"),
+        }
+        // a general device (slice D) draws in Rust: the Measure layer alone, in the frame its panel grew
+        dev["devices"] = json!([{"id": "heading_rose", "place": "beside", "side": "right", "size": 60.0}]);
+        match draw("synthesis", &json!({"score": dev, "show": "measure"})) {
+            Route::Drawn(doc, _) => {
+                assert_eq!(doc.layers.len(), 1);
+                assert_eq!(doc.layers[0].name, "Measure");
+                assert_eq!(doc.width, d.doc.width.map(|w| w + 60.0));
+            }
+            Route::Door(why) => panic!("went to the door: {why}"),
+        }
     }
 
     /// What the engine still does not draw goes to the door, with the reason: measuring devices (the engine's

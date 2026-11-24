@@ -418,6 +418,12 @@ pub fn hdist_zoom(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String
     m.ch.insert("u_src".into(), r.u_share.iter().map(|&u| clip(u, 0.0, 1.0)).collect());
     m.ch.insert("voice".into(), voice.unwrap_or_else(|| vec![0.0; n]));
     m.fit = Some((k, off));
+    // meta "voices": the relay's hands, else the one hand
+    m.meta.voices = Some(std::sync::Arc::new(if st("source") == "relay" {
+        v["hands"].as_array().unwrap().iter().map(|h| h.as_str().unwrap().to_string()).collect()
+    } else {
+        vec![st("hand").to_string()]
+    }));
     Ok(vec![m])
 }
 

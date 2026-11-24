@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::geom::Pt;
 
-use super::handdrift::{Grammar, Kind, Scale, Table};
+use super::handdrift::{tok_of, Grammar, Kind, Scale, Table, Tok};
 use super::npz::{read_json_cached, read_json_gz, read_npz, Array};
 
 /// `_hand_drift/hands.py`: the engine's own hand ids and tempo ids.
@@ -63,6 +63,8 @@ pub struct FrozenLibrary {
     pins: HashMap<(String, String), String>,
     withdrawn: Vec<String>,
     generative: Mutex<HashMap<String, Vec<String>>>,
+    /// the `river_stems` ids a run loaded (`sheet.meta["library"]`'s river stems, sorted)
+    pub used_stems: Mutex<std::collections::BTreeSet<String>>,
 }
 
 impl FrozenLibrary {
@@ -104,7 +106,8 @@ impl FrozenLibrary {
         }
         let withdrawn = index["withdrawn"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
-        Ok(FrozenLibrary { root, snapshot_id: sid, entries, pins: pm, withdrawn, generative: Mutex::new(HashMap::new()) })
+        Ok(FrozenLibrary { root, snapshot_id: sid, entries, pins: pm, withdrawn, generative: Mutex::new(HashMap::new()),
+                           used_stems: Mutex::new(Default::default()) })
     }
 
     /// `ids(kind)`: the snapshot's ids, sorted.
@@ -313,14 +316,19 @@ fn library_hand(lib: &FrozenLibrary, name: &str) -> Result<Grammar, String> {
     };
     // training strokes: `_strokes` verbatim, else the even-sid records grouped by stroke
     let mut kp: [Vec<Vec<f64>>; 5] = Default::default();
+    let mut strokes: Vec<Vec<Tok>> = Vec::new();
     match sheet.get("_strokes").filter(|v| !v.is_null()) {
         Some(st) => {
             for toks in st.as_array().ok_or("_strokes")? {
+                let mut one = Vec::new();
                 for t in toks.as_array().ok_or("_strokes")? {
                     let t = t.as_array().ok_or("_strokes")?;
                     let k = Kind::parse(t[0].as_str().ok_or("_strokes kind")?)?;
-                    kp[slot_of(k)].push(t[1..].iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect());
+                    let row: Vec<f64> = t[1..].iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect();
+                    one.push(tok_of(k, &row));
+                    kp[slot_of(k)].push(row);
                 }
+                strokes.push(one);
             }
         }
         None => {
@@ -332,15 +340,20 @@ fn library_hand(lib: &FrozenLibrary, name: &str) -> Result<Grammar, String> {
                 }
             }
             for i in 0..n as i64 {
+                let mut one = Vec::new();
                 for (k, row) in rec.get(&i).map(Vec::as_slice).unwrap_or(&[]) {
+                    one.push(tok_of(*k, row));
                     kp[slot_of(*k)].push(row.clone());
                 }
+                strokes.push(one);
             }
         }
     }
     let t = Table { p1, p2, f1, f2, nx, par, rem: floats(get("rem")?, sc("rem")), u: floats(get("u")?, sc("u")), sid };
     let lengths = floats(get("stroke_lengths")?, sc("stroke_lengths"));
-    Ok(Grammar::new(name, t, lengths, scale_of(&sheet["scale"])?, spread_of(&sheet["spread"]), kp))
+    let mut g = Grammar::new(name, t, lengths, scale_of(&sheet["scale"])?, spread_of(&sheet["spread"]), kp);
+    g.strokes = strokes;
+    Ok(g)
 }
 
 type Memo = Mutex<HashMap<String, Arc<Grammar>>>;
@@ -460,6 +473,7 @@ fn stem_memo() -> &'static StemMemo {
 pub fn load_river_stems(lib: &FrozenLibrary, name: &str) -> Result<Arc<RiverStems>, String> {
     let e = lib.entry("river_stems", name)?;
     lib.check_generate(&e)?;
+    lib.used_stems.lock().unwrap().insert(name.to_string());
     let key = format!("{}|{name}|{}", lib.root.display(), lib.hash_of("river_stems", name).unwrap_or_default());
     if let Some(t) = stem_memo().lock().unwrap().get(&key) {
         return Ok(t.clone());

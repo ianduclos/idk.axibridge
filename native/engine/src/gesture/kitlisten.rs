@@ -40,7 +40,7 @@ use super::nprandom::Rng;
 use super::{npmath, scipy};
 
 const PI: f64 = std::f64::consts::PI;
-const STEP: f64 = 0.5;
+pub(crate) const STEP: f64 = 0.5;
 const SPLICED: [&str; 4] = ["imitate", "exaggerate", "translate", "refuse"];
 const LATER: [&str; 4] = ["echo", "calm", "nest", "bind"];
 const DARK: [&str; 8] = ["black", "blue", "red", "green", "purple", "magenta", "cyan", "orange"];
@@ -74,19 +74,19 @@ fn light_of(c: &str) -> &'static str {
 // random helpers (ccolour's `_u`, `_pick`)
 // ---------------------------------------------------------------------------
 
-fn u(rng: &mut Rng, a: f64, b: f64) -> f64 {
+pub(crate) fn u(rng: &mut Rng, a: f64, b: f64) -> f64 {
     rng.uniform(a, b)
 }
 
 /// `_pick(rng, items, p)`: the index (`p / np.sum(p)`, then `choice`).
-fn pick_p(rng: &mut Rng, p: &[f64]) -> usize {
+pub(crate) fn pick_p(rng: &mut Rng, p: &[f64]) -> usize {
     let s = npmath::sum(p);
     let q: Vec<f64> = p.iter().map(|x| x / s).collect();
     rng.choice_p(&q)
 }
 
 /// `_pick(rng, items)` without weights: `choice(len(items))`.
-fn pick_n(rng: &mut Rng, n: usize) -> usize {
+pub(crate) fn pick_n(rng: &mut Rng, n: usize) -> usize {
     rng.integers(n as u64) as usize
 }
 
@@ -106,11 +106,11 @@ fn norm(v: Pt) -> f64 {
     accel::norm(&[v.0, v.1])
 }
 
-fn headings(p: &[Pt]) -> Vec<f64> {
+pub(crate) fn headings(p: &[Pt]) -> Vec<f64> {
     npmath::unwrap(&p.windows(2).map(|w| (w[1].1 - w[0].1).atan2(w[1].0 - w[0].0)).collect::<Vec<_>>())
 }
 
-fn integrate(th: &[f64], start: Pt, step: f64) -> Vec<Pt> {
+pub(crate) fn integrate(th: &[f64], start: Pt, step: f64) -> Vec<Pt> {
     let mut out = Vec::with_capacity(th.len() + 1);
     out.push(start);
     let (mut cx, mut cy) = (0.0, 0.0);
@@ -128,7 +128,7 @@ fn integrate(th: &[f64], start: Pt, step: f64) -> Vec<Pt> {
     out
 }
 
-fn turning(p: &[Pt]) -> f64 {
+pub(crate) fn turning(p: &[Pt]) -> f64 {
     let th = headings(p);
     if th.len() > 1 {
         npmath::sum(&th.windows(2).map(|w| (w[1] - w[0]).abs()).collect::<Vec<_>>())
@@ -137,14 +137,14 @@ fn turning(p: &[Pt]) -> f64 {
     }
 }
 
-fn chord_normal(p: &[Pt]) -> Pt {
+pub(crate) fn chord_normal(p: &[Pt]) -> Pt {
     let c = sub(p[p.len() - 1], p[0]);
     let n = (-c.1, c.0);
     let l = norm(n);
     if l > 1e-9 { (n.0 / l, n.1 / l) } else { (0.0, 1.0) }
 }
 
-fn similar_to(q: &[Pt], a: Pt, b: Pt) -> Vec<Pt> {
+pub(crate) fn similar_to(q: &[Pt], a: Pt, b: Pt) -> Vec<Pt> {
     let (uu, v) = (sub(q[q.len() - 1], q[0]), sub(b, a));
     let lu = norm(uu);
     if lu < 1e-9 {
@@ -158,7 +158,7 @@ fn similar_to(q: &[Pt], a: Pt, b: Pt) -> Vec<Pt> {
 }
 
 /// `push(g, gain, scale, trend_mm=0)` (calm's only use).
-fn push0(g: &[Pt], gain: f64, scale: f64) -> Vec<Pt> {
+pub(crate) fn push0(g: &[Pt], gain: f64, scale: f64) -> Vec<Pt> {
     let th = headings(g);
     let d = sub(g[g.len() - 1], g[0]);
     let b0 = d.1.atan2(d.0);
@@ -168,7 +168,7 @@ fn push0(g: &[Pt], gain: f64, scale: f64) -> Vec<Pt> {
     integrate(&t, g[0], STEP * scale)
 }
 
-fn amplify(g: &[Pt], amp: f64, scale: f64) -> Vec<Pt> {
+pub(crate) fn amplify(g: &[Pt], amp: f64, scale: f64) -> Vec<Pt> {
     let a = g[0];
     let c = sub(g[g.len() - 1], a);
     let l = norm(c);
@@ -190,7 +190,7 @@ fn amplify(g: &[Pt], amp: f64, scale: f64) -> Vec<Pt> {
     resample(&q.iter().map(|&p| ((p.0 - m.0) * scale + m.0, (p.1 - m.1) * scale + m.1)).collect::<Vec<_>>(), STEP)
 }
 
-fn ruled(g: &[Pt], tol: f64) -> Result<Vec<Pt>, String> {
+pub(crate) fn ruled(g: &[Pt], tol: f64) -> Result<Vec<Pt>, String> {
     let q = Geom::line_string(g)?.simplify_dp(tol)?.coords();
     Ok(if q.len() >= 2 { resample(&q, STEP) } else { g.to_vec() })
 }
@@ -199,7 +199,7 @@ fn gf_nearest(v: &[f64], sigma: f64) -> Vec<f64> {
     scipy::gaussian_filter1d(v, sigma, scipy::Mode::Nearest)
 }
 
-fn in_hand(g: &[Pt], own: &[Pt], sigma_mm: f64, amp: f64) -> Vec<Pt> {
+pub(crate) fn in_hand(g: &[Pt], own: &[Pt], sigma_mm: f64, amp: f64) -> Vec<Pt> {
     let th = headings(g);
     let course = gf_nearest(&th, sigma_mm / STEP);
     let o = headings(own);
@@ -214,7 +214,7 @@ fn in_hand(g: &[Pt], own: &[Pt], sigma_mm: f64, amp: f64) -> Vec<Pt> {
     integrate(&t, g[0], STEP)
 }
 
-fn meander(g: &[Pt], amp: f64, wave_mm: f64, sigma_mm: f64) -> Vec<Pt> {
+pub(crate) fn meander(g: &[Pt], amp: f64, wave_mm: f64, sigma_mm: f64) -> Vec<Pt> {
     let th = headings(g);
     let course = gf_nearest(&th, sigma_mm / STEP);
     let s: Vec<f64> = (0..th.len()).map(|i| i as f64 * STEP).collect();
@@ -235,7 +235,7 @@ fn libm_sin(x: f64) -> f64 {
     pyfloat::sin(x)
 }
 
-fn bounds(g: &[Pt]) -> (Pt, Pt) {
+pub(crate) fn bounds(g: &[Pt]) -> (Pt, Pt) {
     let mut lo = g[0];
     let mut hi = g[0];
     for &(x, y) in &g[1..] {
@@ -246,7 +246,7 @@ fn bounds(g: &[Pt]) -> (Pt, Pt) {
 }
 
 /// `pick_gesture(rng, line, Lmin, Lmax, open_ends, crowd, min_turn=2)`: (i0, i1) or None.
-fn pick_gesture(rng: &mut Rng, line: &[Pt], lmin: f64, lmax: f64, open_ends: bool,
+pub(crate) fn pick_gesture(rng: &mut Rng, line: &[Pt], lmin: f64, lmax: f64, open_ends: bool,
                 crowd: Option<&dyn Fn(&[Pt]) -> f64>) -> Option<(usize, usize)> {
     let n = line.len() as i64;
     let mut best = -1.0;
@@ -756,7 +756,7 @@ impl<'c, 'l> Composer<'c, 'l> {
             let heard = self.heard_pen(src_ink, ink);
             let sa = arclen(&out);
             let mut cuts: Vec<usize> = vec![0, out.len() - 1];
-            for &(s0, s1) in &wh_ {
+            for &(_, s0, s1) in &wh_ {
                 for v in [s0, s1] {
                     cuts.push(sa.partition_point(|&x| x < v));
                 }
@@ -771,7 +771,7 @@ impl<'c, 'l> Composer<'c, 'l> {
                 }
                 let mid = sa[(i0 + i1) / 2];
                 lines.push(out[i0..(i1 + 1).min(out.len())].to_vec());
-                inks.push(if wh_.iter().any(|&(s0, s1)| s0 <= mid && mid <= s1) { heard } else { ink });
+                inks.push(if wh_.iter().any(|&(_, s0, s1)| s0 <= mid && mid <= s1) { heard } else { ink });
             }
             let pen = pyfloat::round_ndigits([0.3, 0.35][pick_n(&mut self.rng, 2)], 2);
             let mut l = Layer::new("listener", ink, pen, lines, Some(hand));
@@ -1303,7 +1303,7 @@ fn gapped(l: &[Pt], cuts: &[(f64, f64)]) -> Vec<Vec<Pt>> {
 /// `detour(line, others, r)`: (the line walking the others' halo, [(s0, s1)]); (None, []) when a
 /// run cannot be resolved.
 #[allow(clippy::type_complexity)]
-fn detour(line: &[Pt], others: &[Vec<Pt>], r: f64) -> Result<(Option<Vec<Pt>>, Vec<(f64, f64)>), String> {
+pub(crate) fn detour(line: &[Pt], others: &[Vec<Pt>], r: f64) -> Result<(Option<Vec<Pt>>, Vec<(Pt, f64, f64)>), String> {
     let b12 = Buffer { quad_segs: 12, ..Buffer::METHOD };
     let mut bufs = Vec::new();
     for o in others {
@@ -1327,7 +1327,7 @@ fn detour(line: &[Pt], others: &[Vec<Pt>], r: f64) -> Result<(Option<Vec<Pt>>, V
         }
     }
     let mut pieces: Vec<Vec<Pt>> = Vec::new();
-    let mut where_: Vec<(f64, f64)> = Vec::new();
+    let mut where_: Vec<(Pt, f64, f64)> = Vec::new();
     let n = line.len();
     let mut a0: Option<usize> = Some(0);
     for (a, b) in runs(&ins) {
@@ -1380,22 +1380,12 @@ fn detour(line: &[Pt], others: &[Vec<Pt>], r: f64) -> Result<(Option<Vec<Pt>>, V
         }
         let start = a0.unwrap_or(0);
         pieces.push(if start <= a { line[start..a].to_vec() } else { Vec::new() });
-        let mut s0 = 0.0;
-        let mut first = true;
-        for x in &pieces {
-            if x.len() > 1 {
-                let v = *arclen(x).last().unwrap();
-                if first {
-                    s0 = v;
-                    first = false;
-                } else {
-                    s0 += v;
-                }
-            }
-        }
+        // sum(arclen(x)[-1] for x in pieces[:-1] if len(x) > 1): Python's compensated sum
+        let s0 = pyfloat::sum(pieces.iter().filter(|x| x.len() > 1).map(|x| *arclen(x).last().unwrap()));
         let lb = *arclen(&best).last().unwrap();
+        let mid = best[best.len() / 2];
         pieces.push(best);
-        where_.push((s0, s0 + lb));
+        where_.push((mid, s0, s0 + lb));
         a0 = Some(b + 1);
     }
     if let Some(s) = a0 {

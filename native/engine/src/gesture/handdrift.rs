@@ -28,10 +28,10 @@ const PEN_PREV2: f64 = 2.0;
 const JITTER_LEN: f64 = 0.08;
 const JITTER_K: f64 = 0.05;
 const JITTER_ANGLE: f64 = 0.05;
-const MAX_TOKENS: usize = 200;
-const P_FOLLOW: f64 = 0.9;
-const MAX_RUN: usize = 1;
-const END_FIT: f64 = 0.5;
+pub(crate) const MAX_TOKENS: usize = 200;
+pub(crate) const P_FOLLOW: f64 = 0.9;
+pub(crate) const MAX_RUN: usize = 1;
+pub(crate) const END_FIT: f64 = 0.5;
 
 pub const RESEARCH_SIZE: (f64, f64) = (1000.0, 1200.0);
 pub const SIMPLIFY_MM: f64 = 0.01;
@@ -84,13 +84,13 @@ pub struct Tok {
     pub k1: f64,
 }
 
-const START: Tok = Tok { kind: Kind::Start, a: 0.0, k0: 0.0, k1: 0.0 };
+pub(crate) const START: Tok = Tok { kind: Kind::Start, a: 0.0, k0: 0.0, k1: 0.0 };
 
-fn tok_seg(kind: Kind, l: f64, k0: f64, k1: f64) -> Tok {
+pub(crate) fn tok_seg(kind: Kind, l: f64, k0: f64, k1: f64) -> Tok {
     Tok { kind, a: l, k0, k1 }
 }
 
-fn tok_corner(a: f64) -> Tok {
+pub(crate) fn tok_corner(a: f64) -> Tok {
     Tok { kind: Kind::Corner, a, k0: 0.0, k1: 0.0 }
 }
 
@@ -169,6 +169,9 @@ pub struct Grammar {
     pub par: Vec<Vec<f64>>,
     pub sid: Vec<i64>,
     pub stroke_lengths: Vec<f64>,
+    /// `Grammar.strokes`: the training strokes as token lists (the kit's hands; empty for the
+    /// Hand Drift engine's own, which never read them)
+    pub strokes: Vec<Vec<Tok>>,
     pub scale: Scale,
     /// per kind slot (line, arc, clothoid; 0.0 when the hand has none)
     pub spread: [f64; 5],
@@ -231,6 +234,7 @@ impl Grammar {
             par: t.par,
             sid: t.sid,
             stroke_lengths,
+            strokes: Vec::new(),
             scale,
             spread,
             pools,
@@ -245,12 +249,26 @@ impl Grammar {
     /// `Grammar.draw` (no kmatch / weights / dscale: the drift passes none).
     fn draw(&self, p2: &Tok, p1: &Tok, s: f64, length: f64, rng: &mut Rng, prev_rec: Option<usize>,
             p_follow: f64) -> (Kind, Vec<f64>, usize) {
+        self.draw_knn(p2, p1, s, length, rng, prev_rec, p_follow, KNN, None)
+    }
+
+    /// `Grammar.draw(..., knn=, weights=)` (no kmatch / dscale): `weights(kinds, params)` re-weights
+    /// the k nearest records (v6), and gates a followed record by one `random() < weight`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_knn(&self, p2: &Tok, p1: &Tok, s: f64, length: f64, rng: &mut Rng, prev_rec: Option<usize>,
+                           p_follow: f64, knn: usize, weights: Option<&Weights>) -> (Kind, Vec<f64>, usize) {
         if let Some(pr) = prev_rec {
             if p_follow > 0.0 && rng.random() < p_follow {
                 let j = pr + 1;
                 if !self.sid.is_empty() && j < self.sid.len() && self.sid[j] == self.sid[pr] && self.p1[j] == p1.kind {
-                    let par = jitter(self, self.nx[j], &self.par[j], rng);
-                    return (self.nx[j], par, j);
+                    let ok = match weights {
+                        None => true,
+                        Some(w) => rng.random() < w(&[self.nx[j]], &[self.par[j].as_slice()])[0],
+                    };
+                    if ok {
+                        let par = jitter(self, self.nx[j], &self.par[j], rng);
+                        return (self.nx[j], par, j);
+                    }
                 }
             }
         }
@@ -268,12 +286,53 @@ impl Grammar {
             }
             npmath::sum(&sq) + PEN_PREV2 * if k2 != p2.kind { 1.0 } else { 0.0 }
         }).collect();
-        let k = KNN.min(d.len());
-        let near = argpartition(&d, k - 1);
-        let j = near[rng.integers(k as u64) as usize];
+        let mut k = knn.min(d.len());
+        let mut near = argpartition(&d, k - 1);
+        let j = match weights {
+            None => near[rng.integers(k as u64) as usize],
+            Some(wf) => {
+                let ask = |near: &[usize], k: usize| -> Vec<f64> {
+                    let kinds: Vec<Kind> = near[..k].iter().map(|&i| pool.nx[i]).collect();
+                    let pars: Vec<&[f64]> = near[..k].iter().map(|&i| pool.par[i].as_slice()).collect();
+                    wf(&kinds, &pars)
+                };
+                let mut w = ask(&near, k);
+                // `w.max() < 0.2` (numpy's max: a NaN wins)
+                if arr_max(&w) < 0.2 && d.len() > k {
+                    let k2 = (4 * k).min(d.len());
+                    near = argpartition(&d, k2 - 1);
+                    w = ask(&near, k2);
+                    k = k2;
+                }
+                let sum = npmath::sum(&w);
+                if sum > 0.0 {
+                    let p: Vec<f64> = w.iter().map(|v| v / sum).collect();
+                    near[rng.choice_p(&p)]
+                } else {
+                    near[rng.integers(k as u64) as usize]
+                }
+            }
+        };
         let par = jitter(self, pool.nx[j], &pool.par[j], rng);
         (pool.nx[j], par, pool.idx[j])
     }
+}
+
+/// A `weights(kinds, params)` callback of `Grammar.draw`.
+pub(crate) type Weights<'a> = dyn Fn(&[Kind], &[&[f64]]) -> Vec<f64> + 'a;
+
+/// `np.max` of a non-empty array (NaN propagates).
+fn arr_max(a: &[f64]) -> f64 {
+    let mut m = a[0];
+    for &v in &a[1..] {
+        if v.is_nan() || m.is_nan() {
+            return f64::NAN;
+        }
+        if v > m {
+            m = v;
+        }
+    }
+    m
 }
 
 /// `_jitter(g, kind, p, rng)`.
@@ -979,11 +1038,11 @@ extern "C" {
 }
 
 #[inline(never)]
-fn libm_log(x: f64) -> f64 {
+pub(crate) fn libm_log(x: f64) -> f64 {
     unsafe { c_log(x) }
 }
 
 #[inline(never)]
-fn libm_exp(x: f64) -> f64 {
+pub(crate) fn libm_exp(x: f64) -> f64 {
     unsafe { c_exp(x) }
 }

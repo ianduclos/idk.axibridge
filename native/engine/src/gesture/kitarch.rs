@@ -684,7 +684,7 @@ fn plan_arch(rng: &mut Rng, w: f64, h: f64, density: f64, families: &[String], p
 // steering
 // ---------------------------------------------------------------------------
 
-fn turns(points: &[Pt], zoom: f64) -> Vec<f64> {
+pub(crate) fn turns(points: &[Pt], zoom: f64) -> Vec<f64> {
     let p = resample(&points.iter().map(|q| (q.0 * zoom, q.1 * zoom)).collect::<Vec<_>>(), 0.5);
     if p.len() < 3 {
         return Vec::new();
@@ -731,7 +731,7 @@ fn convolve_const_same(x: &[f64], n2: usize, c: f64) -> Vec<f64> {
     out
 }
 
-fn tokens(dth: &[f64]) -> Result<Vec<(usize, usize)>, String> {
+pub(crate) fn tokens(dth: &[f64]) -> Result<Vec<(usize, usize)>, String> {
     let (step, min_mm) = (0.5, 6.0);
     if dth.len() < 4 {
         return Ok(vec![(0, dth.len())]);
@@ -765,7 +765,7 @@ fn wrap(a: f64) -> f64 {
 
 /// `steer(sources, pick, a, b, frame=, via=, pull=, ratio=)`: (points, source per point).
 #[allow(clippy::too_many_arguments)]
-fn steer(sources: &[(&[f64], Vec<(usize, usize)>)], pick: &mut dyn FnMut(Pt, usize) -> usize, a: Pt, b: Pt, frame: (f64, f64),
+pub(crate) fn steer(sources: &[(&[f64], Vec<(usize, usize)>)], pick: &mut dyn FnMut(Pt, usize) -> usize, a: Pt, b: Pt, frame: (f64, f64),
          via: Option<Pt>, pull: f64, ratio: f64) -> (Vec<Pt>, Vec<usize>) {
     let (step, wall, max_mm) = (0.5, 9.0, 4000.0);
     let (w, h) = frame;
@@ -854,7 +854,7 @@ fn part<'l>(ctx: &Ctx<'l>, index: usize, v: Value, modulators: Vec<Value>) -> Re
     Ok(Part { index, spec: p, seed: ctx.sheet_seed + index as i64, frame: ctx.frame, sheet_seed: ctx.sheet_seed, lib: ctx.lib })
 }
 
-fn validated(kind: &str, v: Value) -> Result<Value, String> {
+pub(crate) fn validated(kind: &str, v: Value) -> Result<Value, String> {
     let v = v.as_object().unwrap().clone();
     let id = v["id"].as_str().unwrap().to_string();
     Ok(Value::Object(kit::module(kind, &id)?.validate(&v, &format!("{kind} {id:?}"))?))
@@ -966,8 +966,13 @@ fn act_danced(ctx: &Ctx, plan: &Plan) -> Result<AM, String> {
 
 fn core_depth(plan: &Plan, pos: Pt) -> f64 {
     let k = plan.container.as_ref().unwrap();
-    let [cx, cy, cw, ch] = k.rect;
-    let a = pyfloat::radians(-k.angle);
+    core_depth_rect(k.rect, k.angle, pos)
+}
+
+/// `_core_depth(plan, pos, "container")` of a container `rect` [cx, cy, w, h] at `angle` degrees.
+pub(crate) fn core_depth_rect(rect: [f64; 4], angle: f64, pos: Pt) -> f64 {
+    let [cx, cy, cw, ch] = rect;
+    let a = pyfloat::radians(-angle);
     let (dx, dy) = (pos.0 - cx, pos.1 - cy);
     let (ca, sa) = (pyfloat::cos(a), pyfloat::sin(a));
     let (x, y) = (dx * ca - dy * sa, dx * sa + dy * ca);
@@ -1010,7 +1015,7 @@ fn act_passer(ctx: &Ctx, plan: &Plan) -> Result<Mark, String> {
 }
 
 /// ccolour's `_settle(c, s, own, min_run)`.
-fn settle(c: &[&'static str], s: &[f64], own: &'static str, min_run: f64) -> Vec<&'static str> {
+pub(crate) fn settle(c: &[&'static str], s: &[f64], own: &'static str, min_run: f64) -> Vec<&'static str> {
     let n = c.len();
     let mut out = vec![own; n];
     let mut i = 0;
@@ -1419,8 +1424,13 @@ fn figures(ctx: &Ctx, plan: &Plan) -> Result<Vec<(Vec<Pt>, Vec<f64>)>, String> {
                       "max_glyphs": 20, "spread": 1.0});
     let bx = [0.0, 0.0, 200.0, 200.0];
     let ms = part(ctx, 340, spec, vec![])?.voice(bx)?;
+    figures_of(&ms.iter().collect::<Vec<_>>())
+}
+
+/// arch's `_figures(marks)`: revisit_glyph's excursions cut from the host trail, normalised, best first.
+pub(crate) fn figures_of(ms: &[&Mark]) -> Result<Vec<(Vec<Pt>, Vec<f64>)>, String> {
     let mut out: Vec<(f64, Vec<Pt>, Vec<f64>)> = Vec::new();
-    for m in &ms {
+    for m in ms {
         let g: Vec<i64> = m.chan("glyph").iter().map(|&v| v as i64).collect();
         let r = m.chan("r");
         let mut ks: Vec<i64> = g.iter().copied().filter(|&k| k != 0).collect();

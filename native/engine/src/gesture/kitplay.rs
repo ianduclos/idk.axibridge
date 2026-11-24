@@ -38,6 +38,9 @@ const OWN: f64 = 0.0;
 const RIDE_RIVER: f64 = 1.0;
 const RIVER: f64 = 3.0;
 const HAND_RIDE: f64 = 6.0;
+const RIDE_PLATE: f64 = 2.0;
+const RULE: f64 = 4.0;
+const TICK: f64 = 5.0;
 const HAND_CODE: f64 = 9.0;
 
 fn sub(a: Pt, b: Pt) -> Pt {
@@ -180,7 +183,7 @@ fn river_grammar_raw(lines: &[Vec<Pt>], step: f64, axis_mm: f64, smooth_mm: f64)
 }
 
 /// `river_grammar(lines, axis_mm=, omega_max=)` (step 0.2, smooth 0.6, calibrated).
-fn river_grammar(lines: &[Vec<Pt>], axis_mm: f64, omega_max: f64) -> Result<RiverG, String> {
+pub(crate) fn river_grammar(lines: &[Vec<Pt>], axis_mm: f64, omega_max: f64) -> Result<RiverG, String> {
     let (step, smooth) = (0.2, 0.6);
     let mut g = river_grammar_raw(lines, step, axis_mm, smooth)?;
     let mut mu = g.mu;
@@ -272,12 +275,12 @@ fn bends(xy: &[Pt]) -> Vec<(usize, usize)> {
 /// found_play's `hand_gen`: a caught hand, `gen(rng, length_mm)` -> valley-frame xy.
 #[derive(Clone)]
 pub struct HandGen {
-    g: Arc<Grammar>,
-    r_mm: f64,
-    step: f64,
-    pull: f64,
-    axis_mm: f64,
-    amp_max: f64,
+    pub(crate) g: Arc<Grammar>,
+    pub(crate) r_mm: f64,
+    pub(crate) step: f64,
+    pub(crate) pull: f64,
+    pub(crate) axis_mm: f64,
+    pub(crate) amp_max: f64,
 }
 
 impl HandGen {
@@ -334,39 +337,154 @@ impl HandGen {
 // contagion: the walk
 // ---------------------------------------------------------------------------
 
-enum Gram {
+pub(crate) enum Gram {
     River(RiverG),
     Hand(HandGen),
+    /// the chart's ruling (`chart_grammar`): ruled runs and ticks, never whole bends
+    Plate(PlateG),
 }
 
 impl Gram {
     fn code(&self) -> f64 {
-        match self { Gram::River(_) => RIVER, Gram::Hand(_) => HAND_CODE }
+        match self { Gram::River(_) => RIVER, Gram::Hand(_) => HAND_CODE, Gram::Plate(_) => RULE }
     }
 
     fn ride_code(&self) -> f64 {
-        match self { Gram::River(_) => RIDE_RIVER, Gram::Hand(_) => HAND_RIDE }
+        match self { Gram::River(_) => RIDE_RIVER, Gram::Hand(_) => HAND_RIDE, Gram::Plate(_) => RIDE_PLATE }
     }
 }
 
-struct Regime<'a> {
-    name: String,
-    ground: &'a Ground,
-    gram: &'a Gram,
-    full: f64,
-    decay: f64,
+/// `contagion.plate_grammar` + `found_play.chart_grammar` (the keys the walk and the needles read).
+#[derive(Clone, Debug)]
+pub(crate) struct PlateG {
+    pub(crate) angle_deg: f64,
+    pub(crate) rule_mm: f64,
+    pub(crate) tick_mm: f64,
+    pub(crate) needle_mm: Option<Vec<f64>>,
+    pub(crate) needle_base_mm: Option<f64>,
+    pub(crate) pitch_mm: f64,
+}
+
+/// Python's float `%`.
+fn pymod(a: f64, b: f64) -> f64 {
+    pyfloat::divmod(a, b).1
+}
+
+fn clipf(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+/// `chart_grammar(rows, step=0.2)` (its `plate_grammar(rows)` without labels).
+pub(crate) fn chart_grammar(rows: &[Vec<Pt>]) -> Result<PlateG, String> {
+    let (mut ang, mut lens) = (Vec::new(), Vec::new());
+    for l in rows {
+        let d = sub(l[l.len() - 1], l[0]);
+        let ll = norm(d);
+        if ll > 3.0 {
+            ang.push(pymod(pyfloat::degrees(d.1.atan2(d.0)), 180.0));
+            lens.push(ll);
+        }
+    }
+    if ang.is_empty() {
+        return Err("contagion: no plate rules to measure".into());
+    }
+    let a = npmath::median(&ang.iter().map(|&x| pymod(x + 90.0, 180.0) - 90.0).collect::<Vec<_>>());
+    let angle_deg = pyfloat::round_ndigits(a, 2);
+    let rule_mm = pyfloat::round_ndigits(npmath::median(&lens), 1);
+    let mut g = PlateG { angle_deg, rule_mm, tick_mm: 1.7, needle_mm: None, needle_base_mm: None, pitch_mm: 12.0 };
+    let ar = pyfloat::radians(angle_deg);
+    let (mut hs, mut widths, mut gaps): (Vec<f64>, Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new(), Vec::new());
+    for l in rows {
+        let q = rotate(&resample(l, 0.2), (0.0, 0.0), -pyfloat::degrees(ar));
+        let med = npmath::median(&q.iter().map(|z| z.1).collect::<Vec<_>>());
+        let dev: Vec<f64> = q.iter().map(|z| z.1 - med).collect();
+        let big: Vec<bool> = dev.iter().map(|d| d.abs() > 1.0).collect();
+        let mut xs: Vec<f64> = Vec::new();
+        let mut a0 = 0;
+        for t in 1..=q.len() {
+            if t == q.len() || big[t] != big[t - 1] {
+                if t > a0 && big[a0] {
+                    let mut k = a0;
+                    for u in a0 + 1..t {
+                        if dev[u].abs() > dev[k].abs() {
+                            k = u;
+                        }
+                    }
+                    hs.push(dev[k]);
+                    widths.push((q[t - 1].0 - q[a0].0).abs());
+                    xs.push(q[k].0);
+                }
+                a0 = t;
+            }
+        }
+        xs.sort_by(f64::total_cmp);
+        gaps.extend(xs.windows(2).map(|w| w[1] - w[0]));
+    }
+    if !hs.is_empty() {
+        g.tick_mm = pyfloat::round_ndigits(clipf(npmath::median(&hs.iter().map(|h| h.abs()).collect::<Vec<_>>()), 1.5, 9.0), 2);
+        let mut nm = Vec::new();
+        for side in [-1.0, 1.0] {
+            let sel: Vec<f64> = hs.iter().filter(|&&h| h * side > 0.0).map(|h| h.abs()).collect();
+            if !sel.is_empty() {
+                nm.push(pyfloat::round_ndigits(clipf(npmath::median(&sel), 1.5, 9.0) * side, 2));
+            }
+        }
+        g.needle_mm = Some(nm);
+        g.needle_base_mm = Some(pyfloat::round_ndigits(clipf(npmath::median(&widths), 0.3, 1.0), 2));
+    }
+    if !gaps.is_empty() {
+        g.pitch_mm = pyfloat::round_ndigits(clipf(npmath::median(&gaps), 4.0, 60.0), 2);
+    }
+    Ok(g)
+}
+
+/// `chart_needles(points, codes, g)`: the walk's out-and-back ticks as narrow, signed needles.
+pub(crate) fn chart_needles(points: &[Pt], codes: &[f64], g: &PlateG) -> Vec<Pt> {
+    let mut p = points.to_vec();
+    let sides = g.needle_mm.clone().unwrap_or_else(|| vec![-g.tick_mm, g.tick_mm]);
+    let starts: Vec<usize> = (1..codes.len()).filter(|&i| codes[i] == TICK && codes[i - 1] != TICK).collect();
+    for (n, &i) in starts.iter().enumerate() {
+        if i < 2 || i + 2 >= p.len() || codes[i + 1] != TICK {
+            continue;
+        }
+        let base = ((p[i - 1].0 + p[i + 1].0) / 2.0, (p[i - 1].1 + p[i + 1].1) / 2.0);
+        if norm(sub(p[i - 1], p[i + 1])) > 1e-6 {
+            continue;
+        }
+        let mut t = sub(p[i + 2], p[i - 2]);
+        let tl = pyfloat::max(norm(t), 1e-9);
+        t = (t.0 / tl, t.1 / tl);
+        let half = pyfloat::min(pyfloat::min(g.needle_base_mm.unwrap_or(0.6) / 2.0, 0.8 * norm(sub(base, p[i - 2]))),
+                                0.8 * norm(sub(p[i + 2], base)));
+        p[i - 1] = (base.0 - t.0 * half, base.1 - t.1 * half);
+        p[i + 1] = (base.0 + t.0 * half, base.1 + t.1 * half);
+        let sd = sides[n % sides.len()];
+        p[i] = (base.0 + sd * -t.1, base.1 + sd * t.0);
+    }
+    p
+}
+
+pub(crate) struct Regime<'a> {
+    pub(crate) name: String,
+    pub(crate) ground: &'a Ground,
+    pub(crate) gram: &'a Gram,
+    pub(crate) full: f64,
+    pub(crate) decay: f64,
     /// per ground line, `turning(l, step, listen_win)`
-    kf: &'a [Vec<f64>],
+    pub(crate) kf: &'a [Vec<f64>],
 }
 
 struct Infection {
     reg: usize,
+    linger: f64,
     on: f64,
     full: f64,
     decay: f64,
     step: f64,
     xy: Option<Vec<Pt>>,
     bends: Vec<(usize, usize)>,
+    /// meta "contact": `np.round(p, 2)` where the carrier met the regime (catch's event `at`)
+    contact: Pt,
 }
 
 fn smooth01(u: f64) -> f64 {
@@ -376,6 +494,10 @@ fn smooth01(u: f64) -> f64 {
 
 impl Infection {
     fn strength(&self, i: f64) -> f64 {
+        self.strength_tail(i, 1.0)
+    }
+
+    fn strength_tail(&self, i: f64, tail: f64) -> f64 {
         let s = (i - self.on) * self.step;
         if s < 0.0 {
             return 0.0;
@@ -383,11 +505,11 @@ impl Infection {
         if s < self.full {
             return 1.0;
         }
-        1.0 - smooth01((s - self.full) / pyfloat::max(self.decay * 1.0, 1e-6))
+        1.0 - smooth01((s - self.full) / pyfloat::max(self.decay * tail, 1e-6))
     }
 
     fn end(&self) -> f64 {
-        self.on + (self.full + self.decay * pyfloat::max(1.0, 1.0)) / self.step
+        self.on + (self.full + self.decay * pyfloat::max(self.linger, 1.0)) / self.step
     }
 }
 
@@ -481,21 +603,26 @@ fn join_codes(pieces: Vec<(Vec<Pt>, Vec<f64>)>, ramp: f64, step: f64) -> (Vec<Pt
     (pts, cs)
 }
 
-struct WalkQ {
-    step: f64,
-    capture: f64,
-    align: f64,
-    ride: f64,
-    ride_sd: f64,
-    min_ride: f64,
-    ride_gap: f64,
-    return_mm: f64,
-    ramp: f64,
-    max_offset: f64,
-    catches: i64,
-    own_mm: f64,
-    immune_mm: f64,
-    omega_max: f64,
+pub(crate) struct WalkQ {
+    pub(crate) step: f64,
+    pub(crate) capture: f64,
+    pub(crate) align: f64,
+    pub(crate) ride: f64,
+    pub(crate) ride_sd: f64,
+    pub(crate) min_ride: f64,
+    pub(crate) ride_gap: f64,
+    pub(crate) return_mm: f64,
+    pub(crate) ramp: f64,
+    pub(crate) max_offset: f64,
+    pub(crate) catches: i64,
+    pub(crate) own_mm: f64,
+    pub(crate) immune_mm: f64,
+    pub(crate) omega_max: f64,
+    pub(crate) tick_linger: f64,
+    pub(crate) rule_tol: f64,
+    pub(crate) snap: f64,
+    pub(crate) tick_pitch: f64,
+    pub(crate) rule_shared: f64,
 }
 
 /// An infection as found_play's log keeps it (`play["infections"]`).
@@ -505,8 +632,8 @@ pub struct Caught {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
-                  gate: &dyn Fn(usize, usize, usize, usize, f64) -> bool) -> Result<(Vec<Pt>, Vec<f64>, Vec<usize>), String> {
+pub(crate) fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
+                  gate: &dyn Fn(usize, usize, usize, usize, f64) -> bool) -> Result<(Vec<Pt>, Vec<f64>, Vec<(usize, Pt)>), String> {
     let step = q.step;
     let m = resample(m_in, step);
     let tm = tangents(&m, ((2.0 / step) as i64).max(2) as usize);
@@ -614,7 +741,10 @@ fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
                         rides.push((i, i_new, sg, ri));
                         let fl = lognorm(rng, regs[ri].full, q.ride_sd);
                         let dc = lognorm(rng, regs[ri].decay, q.ride_sd);
-                        let f = Infection { reg: ri, on: i_new as f64, full: fl, decay: dc, step, xy: None, bends: Vec::new() };
+                        let linger = if matches!(regs[ri].gram, Gram::Plate(_)) { q.tick_linger } else { 1.0 };
+                        let r2 = |x: f64| (x * 100.0).round_ties_even() / 100.0;
+                        let f = Infection { reg: ri, linger, on: i_new as f64, full: fl, decay: dc, step, xy: None, bends: Vec::new(),
+                                            contact: (r2(p.0), r2(p.1)) };
                         n_contacts += 1;
                         last_end[ri] = f.end();
                         infections.push(f);
@@ -633,12 +763,22 @@ fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
         let xy = match regs[f.reg].gram {
             Gram::River(g) => gen_meander(rng, g, len, q.omega_max)?,
             Gram::Hand(h) => h.gen(rng, len),
+            Gram::Plate(_) => continue,
         };
         f.bends = bends(&xy);
         f.xy = Some(xy);
     }
     // phase B: the carrier segments between rides, element by element
-    let own_piece = |i0: f64, i1: f64| -> (Vec<Pt>, Vec<f64>) {
+    let pl: Option<&PlateG> = regs.iter().find_map(|r| match r.gram { Gram::Plate(g) if r.name == "plate" => Some(g), _ => None });
+    let a_pl = pyfloat::radians(pl.map(|g| g.angle_deg).unwrap_or(0.0));
+    let axes: Vec<Pt> = (0..4).map(|k| {
+        let t = a_pl + k as f64 * PI / 2.0;
+        (pyfloat::cos(t), pyfloat::sin(t))
+    }).collect();
+    let tick_mm = pl.map(|g| g.tick_mm).unwrap_or(1.7);
+    let rule_mm = pl.map(|g| g.rule_mm).unwrap_or(28.0);
+    let tick_pitch = q.tick_pitch;
+    let own_piece = |rng: &mut Rng, i0: f64, i1: f64, tick_w: f64| -> (Vec<Pt>, Vec<f64>) {
         let i1 = pyfloat::min(i1, (c.p.len() - 1) as f64);
         let mut qv = vec![c.at(i0).0];
         let (a, b) = (i0.floor() as i64 + 1, i1.ceil() as i64);
@@ -647,7 +787,91 @@ fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
         }
         qv.push(c.at(i1).0);
         let nq = qv.len();
-        (qv, vec![OWN; nq])
+        if tick_w <= 1e-3 || nq < 3 {
+            return (qv, vec![OWN; nq]);
+        }
+        let i0 = i0 as usize;
+        let pitch = tick_pitch / pyfloat::max(tick_w, 0.15);
+        let (mut out, mut oc) = (vec![qv[0]], vec![OWN]);
+        let mut acc = rng.uniform(0.0, pitch);
+        for k in 1..nq {
+            acc += norm(sub(qv[k], qv[k - 1]));
+            out.push(qv[k]);
+            oc.push(OWN);
+            if acc >= pitch && rng.random() < tick_w {
+                acc = 0.0;
+                let nn = c.n[(i0 + k).min(c.n.len() - 1)];
+                out.push((qv[k].0 + nn.0 * tick_mm, qv[k].1 + nn.1 * tick_mm));
+                out.push(qv[k]);
+                oc.push(TICK);
+                oc.push(TICK);
+            } else if acc >= pitch {
+                acc = 0.0;
+            }
+        }
+        (out, oc)
+    };
+    let rule_piece = |rng: &mut Rng, i0: f64, i1: f64, tick_w: f64| -> (Vec<Pt>, Vec<f64>) {
+        let (a, b) = (c.at(i0).0, c.at(i1).0);
+        let d = sub(b, a);
+        let l = norm(d);
+        let u = (d.0 / pyfloat::max(l, 1e-9), d.1 / pyfloat::max(l, 1e-9));
+        let mut best = 0;
+        for k in 1..4 {
+            if dot(axes[k], u) > dot(axes[best], u) {
+                best = k;
+            }
+        }
+        let ax = axes[best];
+        let dv = pyfloat::degrees(pyfloat::min(pyfloat::max(dot(ax, u), -1.0), 1.0).acos());
+        let run = dot(d, ax);
+        let corner = (a.0 + ax.0 * run, a.1 + ax.1 * run);
+        let lead = norm(sub(b, corner));
+        let pts: Vec<Pt> = if dv <= q.snap && 2.0 <= lead && lead <= 0.3 * run {
+            if norm(sub(b, corner)) > 0.3 { vec![a, corner, b] } else { vec![a, b] }
+        } else {
+            vec![a, b]
+        };
+        let pts = resample(&pts, step);
+        let (mut out, mut oc) = (vec![pts[0]], vec![RULE]);
+        let mut acc = rng.uniform(0.3, 0.8) * tick_pitch;
+        for k in 1..pts.len() {
+            let sg = sub(pts[k], pts[k - 1]);
+            let sl = norm(sg);
+            acc += sl;
+            out.push(pts[k]);
+            oc.push(RULE);
+            if acc >= tick_pitch && k + 2 < pts.len() && rng.random() < tick_w {
+                acc = 0.0;
+                let tt = (sg.0 / pyfloat::max(sl, 1e-9), sg.1 / pyfloat::max(sl, 1e-9));
+                let tn = (tt.1, -tt.0);
+                out.push((pts[k].0 + tn.0 * tick_mm, pts[k].1 + tn.1 * tick_mm));
+                out.push(pts[k]);
+                oc.push(TICK);
+                oc.push(TICK);
+            }
+        }
+        (out, oc)
+    };
+    let rule_len = |rng: &mut Rng, i0: f64, i_max: f64| -> f64 {
+        let want = lognorm(rng, rule_mm, 0.45);
+        let mut k1 = pyfloat::min(i0 + want / step, i_max) as i64;
+        let i0i = i0 as i64;
+        while (k1 as f64) > i0 + 2.0 {
+            let qv = &c.p[i0i as usize..=k1 as usize];
+            let d = sub(qv[qv.len() - 1], qv[0]);
+            let l = norm(d);
+            if l > 1e-6 {
+                let nn = [-d.1 / l, d.0 / l];
+                let rel: Vec<f64> = qv.iter().flat_map(|z| [z.0 - qv[0].0, z.1 - qv[0].1]).collect();
+                let pr = accel::matvec(&rel, qv.len(), 2, &nn);
+                if pr.iter().fold(f64::NEG_INFINITY, |m, v| if v.abs() > m || v.is_nan() { v.abs() } else { m }) <= q.rule_tol {
+                    return k1 as f64;
+                }
+            }
+            k1 -= ((1.0 / step) as i64).max(1);
+        }
+        i0i as f64
     };
     let mut segs: Vec<(usize, usize)> = Vec::new();
     let mut k = 0;
@@ -672,6 +896,10 @@ fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
             let act: Vec<usize> = (0..infections.len()).filter(|&fi| infections[fi].on <= i && i < infections[fi].end()).collect();
             let sr: Vec<f64> = act.iter().map(|&fi| infections[fi].strength(i)).collect();
             let srmax = sr.iter().copied().fold(None, |m: Option<f64>, v| Some(match m { None => v, Some(x) => if v > x { v } else { x } }));
+            let tick_w = act.iter().map(|&fi| {
+                let f = &infections[fi];
+                if matches!(regs[f.reg].gram, Gram::Plate(_)) { f.strength_tail(i, f.linger) } else { 0.0 }
+            }).fold(0.0, |m: f64, v| if v > m { v } else { m });
             if act.is_empty() || srmax.unwrap() <= 1e-3 {
                 let mut nxt = bf;
                 let mut first = true;
@@ -685,11 +913,11 @@ fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
                     nxt = bf;
                 }
                 let l = lognorm(rng, q.own_mm, 0.5) / step;
-                let mut i1 = pyfloat::min(nxt, bf);
+                let mut i1 = pyfloat::min(if act.is_empty() || tick_w <= 1e-3 { nxt } else { i + l }, bf);
                 if i1 <= i {
                     i1 = pyfloat::min(i + l, bf);
                 }
-                pieces.push(own_piece(i, i1));
+                pieces.push(own_piece(rng, i, i1, tick_w));
                 i = pyfloat::max(i1, i + 1.0);
                 continue;
             }
@@ -729,7 +957,7 @@ fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
                     let tight = curv * amp > 0.35;
                     if bent && !tight {
                         if s0 > i + 0.5 {
-                            pieces.push(own_piece(i, s0));
+                            pieces.push(own_piece(rng, i, s0, tick_w));
                         }
                         let mut qv = c.map(f.on, &xy[b0..=b1]);
                         let nq = qv.len();
@@ -737,24 +965,33 @@ fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
                         qv[nq - 1] = c.at(s1).0;
                         pieces.push((qv, vec![regs[f.reg].gram.code(); nq]));
                     } else {
-                        pieces.push(own_piece(i, s1));
+                        pieces.push(own_piece(rng, i, s1, tick_w));
                     }
                     i = pyfloat::max(s1, i + 1.0);
                     continue;
                 }
                 let l = lognorm(rng, q.own_mm, 0.5) / step;
                 let e = pyfloat::min(i + l, bf);
-                pieces.push(own_piece(i, e));
+                pieces.push(own_piece(rng, i, e, tick_w));
                 i = pyfloat::max(e, i + 1.0);
                 continue;
             }
+            if pick_f.is_some_and(|fi| regs[infections[fi].reg].name == "plate") {
+                let cap = if act.len() == 1 { bf } else { pyfloat::min(bf, i + q.rule_shared / step) };
+                let k1 = rule_len(rng, i, cap);
+                if (k1 - i) * step >= 6.0 {
+                    pieces.push(rule_piece(rng, i, k1, pyfloat::max(tick_w, 0.0)));
+                    i = pyfloat::max(k1, i + 1.0);
+                    continue;
+                }
+            }
             let l = lognorm(rng, q.own_mm, 0.5) / step;
             let e = pyfloat::min(i + l, bf);
-            pieces.push(own_piece(i, e));
+            pieces.push(own_piece(rng, i, e, tick_w));
             i = pyfloat::max(e, i + 1.0);
         }
         if bf - i > 0.05 {
-            pieces.push(own_piece(i, bf));
+            pieces.push(own_piece(rng, i, bf, 0.0));
         }
         top.push(cat(pieces));
         if let Some(&ri) = ride_at.get(&b) {
@@ -764,7 +1001,7 @@ fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
         }
     }
     let (pts, codes) = join_codes(top, q.ramp, step);
-    Ok((pts, codes, infections.iter().map(|f| f.reg).collect()))
+    Ok((pts, codes, infections.iter().map(|f| (f.reg, f.contact)).collect()))
 }
 
 // ---------------------------------------------------------------------------
@@ -772,7 +1009,7 @@ fn contagion_walk(m_in: &[Pt], regs: &[Regime], rng: &mut Rng, q: &WalkQ,
 // ---------------------------------------------------------------------------
 
 /// `rules.turning(p, step, win_mm)`.
-fn turning(p: &[Pt], step: f64, win_mm: f64) -> Vec<f64> {
+pub(crate) fn turning(p: &[Pt], step: f64, win_mm: f64) -> Vec<f64> {
     let n = p.len();
     if n < 3 {
         return vec![0.0; n];
@@ -787,7 +1024,7 @@ fn turning(p: &[Pt], step: f64, win_mm: f64) -> Vec<f64> {
 }
 
 /// `rules._runs(flags)`: (a, b exclusive, value).
-fn runs_ab(f: &[bool]) -> Vec<(usize, usize, bool)> {
+pub(crate) fn runs_ab(f: &[bool]) -> Vec<(usize, usize, bool)> {
     let mut out = Vec::new();
     if f.is_empty() {
         return out;
@@ -803,7 +1040,7 @@ fn runs_ab(f: &[bool]) -> Vec<(usize, usize, bool)> {
     out
 }
 
-fn merge_short(flags: &[bool], k_min: usize) -> Vec<bool> {
+pub(crate) fn merge_short(flags: &[bool], k_min: usize) -> Vec<bool> {
     let mut f = flags.to_vec();
     for _ in 0..f.len() {
         let rs: Vec<(usize, usize, bool)> = runs_ab(&f).into_iter()
@@ -829,7 +1066,7 @@ fn edge_point(p: Pt, frame: [f64; 2], inset: f64) -> (Pt, Pt, f64) {
     (cands[k].0, cands[k].1, d[k])
 }
 
-fn shift_into(m: &[Pt], want: Pt, lo: Pt, hi: Pt, eps: f64) -> Option<Vec<Pt>> {
+pub(crate) fn shift_into(m: &[Pt], want: Pt, lo: Pt, hi: Pt, eps: f64) -> Option<Vec<Pt>> {
     let k = pyfloat::min(1.0, 60.0 / pyfloat::max(norm(want), 1e-9));
     for f in [1.0, 0.7, 0.45, 0.25, 0.0] {
         let mt: Vec<Pt> = m.iter().map(|p| (p.0 + (f * want.0) * k, p.1 + (f * want.1) * k)).collect();
@@ -843,7 +1080,7 @@ fn shift_into(m: &[Pt], want: Pt, lo: Pt, hi: Pt, eps: f64) -> Option<Vec<Pt>> {
 
 /// `rules.entry(...)`: (pieces, M).
 #[allow(clippy::too_many_arguments)]
-fn entry(m: Vec<Pt>, g: &Ground, owner: &[usize], rng: &mut Rng, frame: [f64; 2], bx: [f64; 4], step: f64, inset: f64,
+pub(crate) fn entry(m: Vec<Pt>, g: &Ground, owner: &[usize], rng: &mut Rng, frame: [f64; 2], bx: [f64; 4], step: f64, inset: f64,
          grow_reach: f64, breaks: bool, ride: f64, ride_gap: f64) -> (Vec<(Vec<Pt>, f64)>, Vec<Pt>) {
     let _ = owner;
     let (lo, hi) = ((bx[0], bx[1]), (bx[0] + bx[2], bx[1] + bx[3]));
@@ -990,12 +1227,13 @@ fn become_(seg: &[Pt], src: &[Pt], i0: usize, env: &[f64], step: f64, scale: f64
 
 /// R2: `exit_motif(...)`; None = unchanged.
 #[allow(clippy::too_many_arguments)]
-fn exit_motif(pts: &[Pt], tags: &[f64], inside: &[bool], region_of: &[i64], g: &Ground, owner: &[usize], step: f64,
-              p: &PlayQ, bounds: [f64; 4]) -> Option<(Vec<Pt>, Vec<f64>)> {
+pub(crate) fn exit_motif(pts: &[Pt], tags: &[f64], inside: &[bool], region_of: &[i64], g: &Ground, owner: &[usize], step: f64,
+              p: &PlayQ, bounds: [f64; 4]) -> Option<(Vec<Pt>, Vec<f64>, &'static str, Option<i64>)> {
     let n = pts.len();
     let exits: Vec<usize> = (1..n).filter(|&i| inside[i - 1] && !inside[i]).collect();
     let s = arclen(pts);
     let (mut src_line, mut src_idx): (Option<usize>, usize) = (None, 0);
+    let mut src_part: Option<i64> = None;
     let mut where_: Option<&str> = None;
     let mut a = 0usize;
     if let Some(&ie) = exits.last() {
@@ -1014,6 +1252,7 @@ fn exit_motif(pts: &[Pt], tags: &[f64], inside: &[bool], region_of: &[i64], g: &
                 }
                 src_line = Some(g.ids[kb].0);
                 src_idx = g.ids[kb].1;
+                src_part = Some(part);
             }
         }
         let tail = s[n - 1] - s[ie];
@@ -1062,11 +1301,11 @@ fn exit_motif(pts: &[Pt], tags: &[f64], inside: &[bool], region_of: &[i64], g: &
     let mut ot = tags[..a].to_vec();
     ot.extend(std::iter::repeat_n(5.0, new.len()));
     out.extend(new);
-    Some((out, ot))
+    Some((out, ot, if matches!(where_, Some("blank") | Some("own")) { "fire" } else { "break" }, src_part))
 }
 
 /// R5: `densest(...)`: (centre, value, made share) or None.
-fn densest(found: &[Vec<Pt>], made: &[Vec<Pt>], frame: [f64; 2], cw: f64, ch: f64, margin: f64) -> Option<(Pt, f64, f64)> {
+pub(crate) fn densest(found: &[Vec<Pt>], made: &[Vec<Pt>], frame: [f64; 2], cw: f64, ch: f64, margin: f64) -> Option<(Pt, f64, f64)> {
     let cell = 4.0;
     let [w, h] = frame;
     let (gx, gy) = ((w / cell).ceil() as usize, (h / cell).ceil() as usize);
@@ -1130,14 +1369,14 @@ fn densest(found: &[Vec<Pt>], made: &[Vec<Pt>], frame: [f64; 2], cw: f64, ch: f6
 // the arranger
 // ---------------------------------------------------------------------------
 
-struct PlayQ {
-    lead: f64,
-    motif_len: f64,
-    motif_scale: f64,
-    sigma: f64,
-    loops_r: f64,
-    loops_p: f64,
-    breaks: bool,
+pub(crate) struct PlayQ {
+    pub(crate) lead: f64,
+    pub(crate) motif_len: f64,
+    pub(crate) motif_scale: f64,
+    pub(crate) sigma: f64,
+    pub(crate) loops_r: f64,
+    pub(crate) loops_p: f64,
+    pub(crate) breaks: bool,
 }
 
 struct Made {
@@ -1291,7 +1530,9 @@ pub fn found_play(ctx: &Ctx, parts: &[Part], a: &Map<String, Value>) -> Result<(
                      loops_r: f("loops_r"), loops_p: f("loops_p"), breaks };
     let wq = WalkQ { step, capture: f("capture"), align: f("align"), ride: f("ride"), ride_sd: f("ride_sd"), min_ride: f("min_ride"),
                      ride_gap: f("ride_gap"), return_mm: f("return_mm"), ramp: f("ramp"), max_offset: f("max_offset"),
-                     catches: i_("catches"), own_mm: f("own_mm"), immune_mm: f("immune_mm"), omega_max: f("omega_max") };
+                     catches: i_("catches"), own_mm: f("own_mm"), immune_mm: f("immune_mm"), omega_max: f("omega_max"),
+                     tick_linger: f("tick_linger"), rule_tol: f("rule_tol"), snap: f("snap"), tick_pitch: 6.3,
+                     rule_shared: f("rule_shared") };
     let answers = i_("answers").max(0) as usize;
     let (listen_k, straight_k) = (f("listen_k"), f("straight_k"));
     for (li, p) in m_parts.iter().enumerate() {
@@ -1397,7 +1638,7 @@ pub fn found_play(ctx: &Ctx, parts: &[Part], a: &Map<String, Value>) -> Result<(
                 breaks && k_own[i] < straight_k && kfj[i0.min(kfj.len() - 1)] < straight_k && c.abs() >= 0.985
             };
             let (pts, codes, caught) = contagion_walk(&mm, &regs, &mut rng, &wq, &gate)?;
-            for ri in caught {
+            for (ri, _) in caught {
                 play.infections.push(Caught { line: li, caught: regs[ri].name.clone() });
             }
             let mut tags: Vec<f64> = codes.iter().map(|&c| match c as i64 { 1 | 2 | 6 => 1.0, 3 => 6.0, 4 => 7.0, 5 => 8.0, 9 => 9.0, _ => 0.0 }).collect();
@@ -1414,7 +1655,7 @@ pub fn found_play(ctx: &Ctx, parts: &[Part], a: &Map<String, Value>) -> Result<(
             let reg2 = regions(&r2_pads, &pts)?;
             if has("R2") {
                 let inside: Vec<bool> = reg2.iter().map(|&r| r >= 0).collect();
-                if let Some((p2, t2)) = exit_motif(&pts, &tags, &inside, &reg2, &g_found, &owner, step, &pq, bounds) {
+                if let Some((p2, t2, _, _)) = exit_motif(&pts, &tags, &inside, &reg2, &g_found, &owner, step, &pq, bounds) {
                     pts = p2;
                     tags = t2;
                 }
@@ -1552,7 +1793,7 @@ pub fn found_play(ctx: &Ctx, parts: &[Part], a: &Map<String, Value>) -> Result<(
 }
 
 /// found_play's `answer_bridge`: the answer's Bézier kept inside the paper by shortening its handles.
-fn answer_bridge(a: Pt, ta: Pt, b: Pt, tb: Pt, step: f64, bounds: [f64; 4]) -> Vec<Pt> {
+pub(crate) fn answer_bridge(a: Pt, ta: Pt, b: Pt, tb: Pt, step: f64, bounds: [f64; 4]) -> Vec<Pt> {
     let qv = bridge(a, ta, b, tb, step);
     let (lo, hi) = ((bounds[0], bounds[1]), (bounds[2], bounds[3]));
     if qv.is_empty() || qv.iter().all(|p| p.0 >= lo.0 && p.1 >= lo.1 && p.0 <= hi.0 && p.1 <= hi.1) {

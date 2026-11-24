@@ -52,7 +52,9 @@ fn interp_channel(name: &str, s_new: &[f64], s_old: &[f64], v: &[f64]) -> Vec<f6
             let u: Vec<f64> = unwrap(&v.iter().map(|x| 2.0 * x).collect::<Vec<_>>()).into_iter().map(|x| x / 2.0).collect();
             interp(s_new, s_old, &u).into_iter().map(|x| pymod(x, PI)).collect()
         }
-        "voice" | "token" | "tok_turn" | "machine" | "mn_specimen" | "neg" | "glyph" | "bold" | "catch" | "acc_rel" => {
+        "voice" | "token" | "tok_turn" | "machine" | "mn_specimen" | "neg" | "glyph" | "bold" | "catch" | "acc_rel"
+        // voices_handover / voices_passage / voices_rivers
+        | "src_corner" | "src_bend" | "src_turn" | "src_length" | "stage" | "section" | "n_sources" | "thread" => {
             // searchsorted(side="right") - 1, clipped; the nearer of j and j + 1
             let n = v.len();
             s_new.iter().map(|&s| {
@@ -145,6 +147,7 @@ pub fn modulate(ctx: &Ctx, spec: &Map<String, Value>, marks: Vec<Mark>) -> Resul
         "measure_next_rechain" => super::kitnext::measure_next_rechain(ctx, spec, marks),
         "handover" => super::kitmachine::handover(ctx, spec, marks),
         "annotate" => super::kitmachine::annotate(ctx, spec, marks),
+        "place" if super::kit::synthesis_kit() => super::synth::place(ctx, spec, marks),
         other => Err(format!("kit modulator {other:?} is not ported")),
     }
 }

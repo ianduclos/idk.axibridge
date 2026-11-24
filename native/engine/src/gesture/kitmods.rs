@@ -163,12 +163,13 @@ fn token_channels(dl: &handdrift::DriftLine) -> (Vec<f64>, Vec<f64>) {
     (j.iter().map(|&k| k as f64).collect(), j.iter().map(|&k| turns[k]).collect())
 }
 
-fn drift_marks(ctx: &Ctx, dl: handdrift::DriftLine, tokens: bool, hands: &[&str]) -> Vec<Mark> {
+fn drift_marks(ctx: &Ctx, dl: handdrift::DriftLine, tokens: bool, hands: &[&str], length: f64) -> Vec<Mark> {
     let vc = voice_channel(&dl);
     let tk = if tokens { Some(token_channels(&dl)) } else { None };
     let mut ms = fitted(vec![(dl.points, None, None)], ctx.box_);
     ms[0].ch.insert("voice".into(), vc);
     ms[0].meta.voices = Some(Arc::new(hands.iter().map(|h| h.to_string()).collect()));
+    ms[0].meta.length_r = Some(length);
     if let Some((t, tt)) = tk {
         ms[0].ch.insert("token".into(), t);
         ms[0].ch.insert("tok_turn".into(), tt);
@@ -192,13 +193,13 @@ pub fn voice(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
     match s(v, "id") {
         "hand" => {
             let dl = grow(ctx, &[s(v, "hand")], f(v, "length"), false, s(v, "joins") == "chain", 0.12)?;
-            Ok(drift_marks(ctx, dl, false, &[s(v, "hand")]))
+            Ok(drift_marks(ctx, dl, false, &[s(v, "hand")], f(v, "length")))
         }
         id @ ("drift" | "drift_tokens") => {
             let hands: Vec<&str> = v["hands"].as_array().unwrap().iter().map(|h| h.as_str().unwrap()).collect();
             let dl = grow(ctx, &hands, f(v, "length"), s(v, "blend") == "interp", s(v, "joins") == "chain",
                           f(v, "plateau"))?;
-            Ok(drift_marks(ctx, dl, id == "drift_tokens", &hands))
+            Ok(drift_marks(ctx, dl, id == "drift_tokens", &hands, f(v, "length")))
         }
         "belt" => belt(ctx, v),
         "dance" => super::kitcorpus::dance(ctx, v),
@@ -210,6 +211,9 @@ pub fn voice(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
         "revisit_glyph" => super::kitrevisit::revisit_glyph(ctx, v),
         "oehlen_found_river" => super::kitfound::oehlen_found_river(ctx, v),
         "trail_brood" => trail_brood(ctx, v),
+        "gmorph" => super::kitmorph::gmorph(ctx, v),
+        "morph_handover" => super::kitmorph::morph_handover(ctx, v),
+        "passage" => super::kitmorph::passage(ctx, v),
         other => Err(format!("kit voice {other:?} is not ported")),
     }
 }
@@ -345,7 +349,15 @@ fn trail_brood(ctx: &Ctx, v: &Map<String, Value>) -> Result<Vec<Mark>, String> {
     let larvae: Vec<_> = grown.into_iter().flatten().collect();
     lines.push((mm, None, Some("mother")));
     lines.extend(larvae);
-    Ok(fitted(lines, ctx.box_))
+    // meta "voices" [mother, larvae] and the `voice` channel (0 the mother, 1 a larva), as Python writes them
+    let voices = Arc::new(vec![s(v, "mother").to_string(), s(v, "larvae").to_string()]);
+    let mut out = fitted(lines, ctx.box_);
+    for m in &mut out {
+        let k = if m.role == Some("larva") { 1.0 } else { 0.0 };
+        m.ch.insert("voice".into(), vec![k; m.points.len()]);
+        m.meta.voices = Some(voices.clone());
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------

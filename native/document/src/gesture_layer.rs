@@ -14,6 +14,8 @@ impl Document {
     fn gesture_completed(module: &str, params: Obj) -> Option<Obj> {
         match module {
             "gesture_studies" => gesture_route::complete_gesture_params(&params).ok(),
+            // `SynthesisSource.complete_params` pins the library from a play: Python's (the door's) for now.
+            "synthesis" => None,
             // `HandDriftSource` keeps the default `complete_params` (the identity).
             _ => Some(params),
         }

@@ -19,6 +19,10 @@
 
 pub mod accel;
 pub mod clothoid;
+pub mod devices;
+pub mod devmdoc;
+pub mod devmeas;
+pub mod devread;
 pub mod gfast;
 pub mod handdrift;
 pub mod kit;
@@ -34,6 +38,7 @@ pub mod kitlisten;
 pub mod kitmachine;
 pub mod kitmeasure;
 pub mod kitmods;
+pub mod kitmorph;
 pub mod kitnext;
 pub mod kitnib;
 pub mod kitpen;
@@ -54,6 +59,12 @@ pub mod prosody;
 pub mod regime;
 pub mod scipy;
 pub mod study;
+pub mod synccolour;
+pub mod synlisten;
+pub mod synrel;
+pub mod synth;
+
+pub(crate) use synth::truthy as synth_truthy;
 
 use serde_json::{Map, Value};
 

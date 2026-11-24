@@ -81,6 +81,19 @@ pub fn engine_of(module: &str) -> &'static str {
 
 /// The preview of `module` at `params` (the full params: defaults with the bench's values over them).
 pub fn generate(module: &str, params: &Value) -> Result<Drawing, String> {
+    // Synthesis: the Rust engine's preview with the bench's extra (its layer rows, played relations and device notes, in
+    // the door's shape: native/engine/RESULTS-rssyn.md), else the door below (what the port does not cover, or
+    // AXENGINE_RSSYN=0). Keep / Replace group and the writers stay Python's.
+    if module == "synthesis"
+        && let Ok(s) = axibridge_document::gesture_route::synthesis_preview(params)
+    {
+        let paths: Vec<&axibridge_engine::Path> = s.doc.layers.iter().flat_map(|l| l.paths.iter()).collect();
+        let inks = style_inks(Some(&s.styles), paths.len(), &s.doc);
+        let place = placement(module, params, s.doc.width, s.doc.height);
+        let mut d = finish(&paths, inks, place, Some(s.extra), None, s.doc.layers.len(), "rust");
+        d.voices = voices(&s.doc);
+        return Ok(d);
+    }
     // Gesture Studies and Hand Drift: the Rust engine when it draws this request, else the door (`gesture_route`).
     if axibridge_document::gesture_route::handles(module)
         && let axibridge_document::gesture_route::Route::Drawn(doc, _) = axibridge_document::gesture_route::draw(module, params)
@@ -112,19 +125,24 @@ pub fn generate(module: &str, params: &Value) -> Result<Drawing, String> {
     let options = axibridge_document::door::GenOptions { keep: false, assets: (!assets.is_empty()).then_some(assets), ..Default::default() };
     let g = axibridge_document::door::generate(module, params, &options)?;
     let paths: Vec<&axibridge_engine::Path> = g.doc.layers.iter().flat_map(|l| l.paths.iter()).collect();
-    // The source's own runs of ink (Gesture Studies' styles), else each document layer's colour.
-    let mut runs: Vec<Color32> = Vec::new();
-    for run in g.styles.as_ref().and_then(Value::as_array).into_iter().flatten() {
-        let c = run.get("color").and_then(Value::as_str).and_then(|c| Color32::from_hex(c).ok()).unwrap_or(INK);
-        let n = run.get("paths").and_then(Value::as_u64).unwrap_or(0) as usize;
-        runs.extend(std::iter::repeat_n(c, n));
-    }
-    let inks = if runs.len() == paths.len() { Some(runs) } else { layer_inks(&g.doc) };
+    let inks = style_inks(g.styles.as_ref(), paths.len(), &g.doc);
     let place = placement(module, params, g.doc.width, g.doc.height);
     let process = g.extra.as_ref().and_then(|e| e.get("process")).cloned();
     let mut d = finish(&paths, inks, place, g.extra, process, g.doc.layers.len(), "python");
     d.voices = voices(&g.doc);
     Ok(d)
+}
+
+/// The source's own runs of ink (`preview_styles`: `[{"color", "paths"}]`, Gesture Studies' and Synthesis'), one colour
+/// per path, when they cover every path; else each document layer's colour.
+fn style_inks(styles: Option<&Value>, paths: usize, doc: &axibridge_engine::PathDocument) -> Option<Vec<Color32>> {
+    let mut runs: Vec<Color32> = Vec::new();
+    for run in styles.and_then(Value::as_array).into_iter().flatten() {
+        let c = run.get("color").and_then(Value::as_str).and_then(|c| Color32::from_hex(c).ok()).unwrap_or(INK);
+        let n = run.get("paths").and_then(Value::as_u64).unwrap_or(0) as usize;
+        runs.extend(std::iter::repeat_n(c, n));
+    }
+    if runs.len() == paths { Some(runs) } else { layer_inks(doc) }
 }
 
 /// Each path's colour from its document layer, when the document has several layers of different colours.
@@ -182,6 +200,24 @@ mod tests {
         assert_eq!(engine_of("venation"), "rust");
         assert!(!d.strokes.is_empty());
         assert!(d.process.is_none(), "polygon has no time axis");
+    }
+
+    /// Synthesis' bench preview draws in Rust with the bench's extra (its played relations), unless the port is off.
+    #[test]
+    fn synthesis_previews_in_rust_with_its_extra() {
+        if !axibridge_engine::gesture::synth::enabled() {
+            return; // AXENGINE_RSSYN=0: the door answers
+        }
+        let score = serde_json::json!({"version": 2, "seed": 7, "layers": [
+            {"id": "A", "role": "speaker", "pen": "black", "part": {"voice": {"id": "hand", "hand": "matisse"}}},
+            {"id": "B", "role": "listener", "pen": "red", "part": {"voice": {"id": "hand", "hand": "hokusai"}}}],
+            "relations": [{"id": "X", "kind": "crossing"}]});
+        let d = generate("synthesis", &serde_json::json!({"score": score})).expect("synthesis draws");
+        assert_eq!(d.engine, "rust");
+        assert_eq!(d.layers, 2);
+        assert!(!d.strokes.is_empty());
+        assert!(d.inks.as_ref().is_some_and(|i| i.len() == d.strokes.len()), "an ink per stroke");
+        assert!(d.extra.as_ref().is_some_and(|e| e["synthesis"]["relations"]["X"]["applied"].as_u64().is_some_and(|n| n > 0)));
     }
 
     /// Homeostat and Second Reading draw in Rust and carry their step report (the bench's trace) with the drawing.
