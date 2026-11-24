@@ -5062,14 +5062,26 @@ def step_motion(run):
         rep = wait("the preview drawn", lambda: (lambda r: r if r["open"] and r["preview"] and r["preview"]["done"] else None)(anim_report(run)), timeout=90)
         check(rep["preview"]["frames"] == 5 and sorted(rep["preview"]["size"]) == [654, 900], f"the preview: {rep['preview']}")
         run.shot("motion-preview")
+        # Play steps only to pictures drawn at the document's current revision, and a change to the document (a late
+        # pens reload, say) starts the preview over: wait for it drawn at the revision there is now, and while Play
+        # runs, give a preview that started over the time to be drawn again before counting.
+        def drawn_now():
+            r = anim_report(run)
+            return r if r["preview"] and r["preview"]["done"] and r["preview"]["rev"] == run.engine.rev() else None
+        wait("the preview drawn at the current revision", drawn_now, timeout=90)
         dialog_click(run, "Play")
-        seen = set()
+        seen, history = set(), []
         deadline = time.monotonic() + 5
         while len(seen) < 3 and time.monotonic() < deadline:
-            seen.add(anim_report(run)["preview"]["at"])
+            pv = anim_report(run)["preview"]
+            history.append((round(time.monotonic() - deadline + 5, 2), pv["rev"], pv["drawn"], pv["done"], pv["playing"], pv["at"]))
+            if not pv["done"]:
+                # started over: the pictures come back one by one; Play resumes on them
+                deadline = max(deadline, time.monotonic() + 5)
+            seen.add(pv["at"])
             time.sleep(0.05)
         dialog_click(run, "Pause")
-        check(len(seen) >= 3, f"Play showed {len(seen)} pictures")
+        check(len(seen) >= 3, f"Play showed {len(seen)} pictures; (s, rev, drawn, done, playing, at): {history[:3]} ... {history[-3:]}")
         # Exports, off the window's thread: GIF, frames, MP4 when the machine has ffmpeg.
         out = os.path.join(run.home, "motion-exports")
         os.makedirs(out, exist_ok=True)
