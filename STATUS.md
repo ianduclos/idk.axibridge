@@ -3,10 +3,10 @@ project: idk.axibridge
 state: active
 updated: 2026-11-24
 machine: mac+pi
-summary: The native Rust app covers most of the web app (documents, tools, pens, animation, sheets, library, gallery, images, a bench for every generator incl. Linedraw, the UI decisions of 23 November built except the timeline redesign) and nearly every generator and effect now draws in Rust; it passes a 38-step scripted check, but Ian has hand-tested only an early build and nothing has been plotted from it on hardware.
+summary: The native Rust app covers most of the web app (documents, tools, pens, animation, sheets, library, gallery, images, a bench for every generator incl. Linedraw, the UI decisions of 23 November built except the timeline redesign) and nearly every generator and effect now draws in Rust; it passes a 41-step scripted check, but Ian has hand-tested only an early build and nothing has been plotted from it on hardware.
 next:
-  - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, built from b184e60); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
-  - Ian — say whether the 31 merged helper branches and their worktrees under ~/worktrees/claude/ may be removed, and whether main (about 200 local commits) is pushed
+  - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, built from dfc8a93); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
+  - Ian — say whether the 32 merged helper branches and their worktrees under ~/worktrees/claude/ may be removed, and whether main (about 200 local commits) is pushed
   - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
   - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
   - Ian — decide on the UUNA TEK 3.0 A2 (docs/research/uunatek-3-a2-2026-11-23.md)
@@ -39,8 +39,18 @@ parity scripts, door, MCP tests, `check.py` twice).
   a door race on reopen (`5e4d425`). Open: Python's eigen_fill output can
   depend on what the process drew before (`native/engine/RESULTS-rsfx2.md`,
   finding 2).
+- After Ian's first hand test of this build (evening): a generator picker in
+  the bench, a New layer menu in the Layers footer, Bench from the title bar
+  opening the last generator or a catalogue (`73bdcdb`); a step's parameters
+  unfold in the Inspector list by default, the palette is a setting
+  (`fa865d4`, his ruling, recorded in the design note); pen, drawing, brush
+  and shape tweens in Rust, the timeline's endless wait fixed, a working
+  status bar carrying the timeline readout (`dfc8a93`). Mosca 2 tweens are
+  still refused.
 - Still Python: video import, Mosca, Linedraw v3, plotting, the MCP server.
-- Last run by the main session on `b184e60`: `check.py` 38 of 38. Nothing
+- Last run by the main session on `dfc8a93`: `check.py` 41 of 41 (one earlier
+  run failed step 14v once; the step was made stricter in `969819c`, cause
+  unproven). Nothing
   hand-tested; nothing plotted on hardware. Two commits in history (the rsfx
   and rsperf merges) do not build alone; `2cab325` repairs them.
 
