@@ -5,7 +5,7 @@
 //! the open one; the open row of each layer is kept for the session, and a layer seen for the first time opens the
 //! row of the kind that was open last (`State::open_row`).
 //!
-//! In the palette arrangement (J1 D, the default; View > Step Parameters in a Palette), the open step's controls (the
+//! In the palette arrangement (J1 D, off by default since 2026-11-24; View > Step Parameters in a Palette), the open step's controls (the
 //! generator's or an effect's) show in a palette beside the selection on the canvas, and the list stays one-line rows:
 //! the open row's disclosure says which step the palette shows. The layer's own rows (Layer, Placement, Pen) still
 //! open in the list. Off, every row opens in the list, as before.

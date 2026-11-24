@@ -10,8 +10,9 @@
 //! - **A switcher in the title bar** (W3 B, W8): Compose, Bench, Sheets, Plot; the lit word is where you are.
 //! - **The options bar** under the title bar is always there (Q8, Q9 B, Q10 B, Q11; `tool_options.rs`), so the canvas
 //!   never jumps when the tool changes and the paper is never covered.
-//! - **A step's parameters open in a palette beside the selection** (J1 D, tentative: View > Step Parameters in a
-//!   Palette, off for the old in-list opening; `inspector.rs`).
+//! - **A step's parameters open in the list**, the row unfolding in place (Ian, 2026-11-24, after trying the palette:
+//!   "i prefer a collapsible dropdown than this thing"). The palette beside the selection (J1 D) stays as a setting,
+//!   off by default: View > Step Parameters in a Palette (`inspector.rs`).
 //!
 //! The settings are the window's, not the document's: `CONFIG_DIR/native-window.json`.
 
@@ -49,7 +50,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { layers: LayersAt::Left, layers_hidden: false, palette: true }
+        Settings { layers: LayersAt::Left, layers_hidden: false, palette: false }
     }
 }
 
@@ -446,10 +447,10 @@ mod tests {
     fn settings_default_and_partial_files() {
         let s: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(s, Settings::default());
-        assert!(s.palette && !s.layers_hidden && s.layers == LayersAt::Left);
+        assert!(!s.palette && !s.layers_hidden && s.layers == LayersAt::Left);
         let s: Settings = serde_json::from_str(r#"{"layers": "right"}"#).unwrap();
         assert_eq!(s.layers, LayersAt::Right);
-        assert!(s.palette);
+        assert!(!s.palette);
         let text = serde_json::to_string(&Settings { layers: LayersAt::Right, layers_hidden: true, palette: false }).unwrap();
         assert_eq!(text, r#"{"layers":"right","layers_hidden":true,"palette":false}"#);
     }

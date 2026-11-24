@@ -62,9 +62,12 @@ These are Ian's words and apply to every surface, not one block.
 
 ## Inspector and bench
 
-- **A step's parameters open in a palette at the selection** (J1 D, "maybe
-  this is not bad"). The stack stays a list of one-line rows. Tentative: judge
-  it in the app.
+- **A step's parameters open in the list, the row unfolding in place.** The
+  palette at the selection (J1 D) was built and tried; Ian, 2026-11-24: "tbh
+  i prefer a collapsible dropdown than this thing, unless its a whole popup
+  where i can see all parameters and drag around". The palette stays as a
+  setting, off by default (View > Step Parameters in a Palette). A movable
+  window with every parameter is the open alternative, not built.
 - **Label beside the dial** (J2 B), in the Inspector and the benches.
 - **Dials in groups** (J3 true, J7 B): the web bench's groups for Territory.
   For a row of buttons such as the fill style: its own line, or aligned with
