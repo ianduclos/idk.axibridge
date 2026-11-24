@@ -231,6 +231,8 @@ pub struct Form {
     /// Each slider row's decimals and each row's tooltip, by key: what a bench's locked row draws again (`bench_dial.rs`).
     places: HashMap<String, u32>,
     tips: HashMap<String, Label>,
+    /// The fields a bench's rows have changed since the form was built ([`Form::bench_edits`]).
+    touched: std::cell::RefCell<std::collections::HashSet<String>>,
 }
 
 /// The field that holds whether a group of a form is open.
@@ -287,6 +289,7 @@ impl Form {
             stacked: false,
             places: HashMap::new(),
             tips: HashMap::new(),
+            touched: Default::default(),
         };
         for (key, spec) in properties {
             if truthy(spec.get("hidden")) {
@@ -371,7 +374,9 @@ impl Form {
             let rotate = ctx.portrait && tag("viewRotate");
             let orient = ctx.portrait && tag("viewOrient");
             let mut ids = Vec::new();
-            for option in options {
+            // `enumLabels`, beside `enum` in the same order: the words each option shows (a bench's own schema hint).
+            let labels = s.get("enumLabels").and_then(Value::as_array);
+            for (at, option) in options.iter().enumerate() {
                 let Some(id) = number_id(option) else { continue };
                 let label = if rotate {
                     // The enum lists what is shown (0/90/180/270); the id is what it stores.
@@ -381,6 +386,8 @@ impl Form {
                     continue;
                 } else if orient {
                     swap_orient(&id).to_owned()
+                } else if let Some(words) = labels.and_then(|l| l.get(at)).and_then(Value::as_str) {
+                    words.to_owned()
                 } else {
                     id.clone()
                 };
@@ -534,10 +541,24 @@ impl Form {
     /// The properties the user changed since the form opened, as the JSON to store, in the
     /// machine frame.
     pub fn edits(&self) -> Vec<(String, Value)> {
+        self.edits_where(|_, moved| moved)
+    }
+
+    /// A bench's edits: every field its rows have changed since the form was built, including one changed back to its
+    /// opening value. The bench lays these over a recipe that already holds the earlier change (a choice turned back,
+    /// a box unticked again), so `edits`, which leaves out a field back at its opening value, would keep the change.
+    pub fn bench_edits(&self) -> Vec<(String, Value)> {
+        for (key, _) in self.edits_where(|_, moved| moved) {
+            self.touched.borrow_mut().insert(key);
+        }
+        self.edits_where(|key, moved| moved || self.touched.borrow().contains(key))
+    }
+
+    fn edits_where(&self, keep: impl Fn(&str, bool) -> bool) -> Vec<(String, Value)> {
         let mut out = Vec::new();
         for (key, field) in &self.meta {
             let now = self.fields.get(key);
-            if now == self.opened.get(key) {
+            if !keep(key, now != self.opened.get(key)) {
                 continue;
             }
             let Some(now) = now else { continue };
@@ -710,5 +731,22 @@ mod tests {
         assert_eq!(swap_axis("Map y (mm)"), "Map x (mm)");
         assert!(has_word("Map y (mm)", "y"));
         assert!(!has_word("Pivot dy", "y"));
+    }
+
+    /// A bench's row turned back to its opening value still applies (the recipe already holds the earlier change);
+    /// the inspector's `edits` leaves it out, as before. Option labels show the `enumLabels` words.
+    #[test]
+    fn a_choice_turned_back_is_a_bench_edit() {
+        let schema = serde_json::json!({"properties": {"style": {"type": "string", "enum": ["a", "b"], "enumLabels": ["Alpha", "Beta"], "title": "Style"}}});
+        let catalog = crate::server::Catalog::default();
+        let mut form = Form::build("t", &schema, &serde_json::Map::new(), &Ctx { portrait: false, catalog: &catalog });
+        assert!(form.bench_edits().is_empty());
+        form.fields.set("style", FieldValue::Text("b".into()));
+        assert_eq!(form.bench_edits(), vec![("style".to_owned(), Value::from("b"))]);
+        form.fields.set("style", FieldValue::Text("a".into()));
+        assert_eq!(form.bench_edits(), vec![("style".to_owned(), Value::from("a"))]);
+        assert!(form.edits().is_empty());
+        let row = form.rows.iter().find(|p| p.key == "style").expect("the style row");
+        assert!(format!("{:?}", row.kind).contains("Beta"), "{:?}", row.kind);
     }
 }

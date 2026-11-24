@@ -81,6 +81,72 @@ pub fn engine_of(module: &str) -> &'static str {
 
 /// The preview of `module` at `params` (the full params: defaults with the bench's values over them).
 pub fn generate(module: &str, params: &Value) -> Result<Drawing, String> {
+    generate_until(module, params, &|| false)
+}
+
+/// Linedraw v3's drawing job as last polled: its fraction and stage (the bench's readout while it draws).
+pub fn linedraw_progress() -> Option<(f64, String)> {
+    LINEDRAW_PROGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+static LINEDRAW_PROGRESS: std::sync::Mutex<Option<(f64, String)>> = std::sync::Mutex::new(None);
+
+/// A Linedraw v3 job through the door (`linedraw`, `/api/linedraw/jobs` in the web app): started, polled until it
+/// ends, and cancelled cooperatively as soon as `stale` says a newer try wants the drawing instead (the job ends its
+/// model process group itself; ending the whole worker, as a stale `generate` is ended, would orphan it). Returns the
+/// job's result (accepted params, preview, warnings, diagnostics).
+pub fn linedraw_job(operation: &str, params: &Value, stale: &dyn Fn() -> bool) -> Result<Value, String> {
+    use axibridge_document::door;
+    let assets = axibridge_document::ops::asset_ops::door_files(params).ok().filter(|a| !a.is_empty());
+    let set = |p: Option<(f64, String)>| *LINEDRAW_PROGRESS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = p;
+    let mut job = door::linedraw("start", &serde_json::json!({"params": params, "operation": operation, "revision": "native-bench"}), assets.as_ref())?;
+    let id = job.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let outcome = loop {
+        match job.get("state").and_then(Value::as_str).unwrap_or("") {
+            "complete" => break job.get("result").cloned().ok_or_else(|| "the drawing job answered no result".to_owned()),
+            "failed" => break Err(job.get("error").and_then(Value::as_str).unwrap_or("the drawing job failed").to_owned()),
+            "cancelled" => break Err(door::INTERRUPTED.into()),
+            _ => {}
+        }
+        if stale() {
+            let _ = door::linedraw("cancel", &serde_json::json!({"id": id}), None);
+            break Err(door::INTERRUPTED.into());
+        }
+        set(Some((job.get("progress").and_then(Value::as_f64).unwrap_or(0.0), job.get("message").and_then(Value::as_str).unwrap_or("").to_owned())));
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        job = door::linedraw("get", &serde_json::json!({"id": id}), None)?;
+    };
+    set(None);
+    outcome
+}
+
+/// Linedraw v3's preview as a bench drawing: its components (contours, form, cores) in order, in the document's ink,
+/// placed as a kept layer opens; `extra.linedraw` carries the job's warnings, device and component counts.
+fn linedraw_v3(params: &Value, stale: &dyn Fn() -> bool) -> Result<Drawing, String> {
+    let result = linedraw_job("render", params, stale)?;
+    let preview = result.get("preview").cloned().unwrap_or(Value::Null);
+    let mut paths: Vec<axibridge_engine::Path> = Vec::new();
+    let mut counts = Vec::new();
+    for c in preview.get("components").and_then(Value::as_array).into_iter().flatten() {
+        let lines = c.get("lines").and_then(Value::as_array).cloned().unwrap_or_default();
+        counts.push(serde_json::json!({"id": c.get("id"), "count": lines.len()}));
+        for line in lines {
+            let points: Vec<(f64, f64)> = line.as_array().into_iter().flatten().filter_map(|p| Some((p.get(0)?.as_f64()?, p.get(1)?.as_f64()?))).collect();
+            paths.push(axibridge_engine::Path::new(points, false));
+        }
+    }
+    let refs: Vec<&axibridge_engine::Path> = paths.iter().collect();
+    let place = placement("linedraw_v3", params, preview.get("width").and_then(Value::as_f64), preview.get("height").and_then(Value::as_f64));
+    let extra = serde_json::json!({"linedraw": {"warnings": result.get("warnings"), "diagnostics": result.get("diagnostics"), "components": counts,
+                                                "width": preview.get("width"), "height": preview.get("height")}});
+    Ok(finish(&refs, None, place, Some(extra), None, counts.len(), "python"))
+}
+
+/// [`generate`], given a way to tell that a newer try has made this one stale (Linedraw v3's jobs stop then).
+pub fn generate_until(module: &str, params: &Value, stale: &dyn Fn() -> bool) -> Result<Drawing, String> {
+    if module == "linedraw_v3" {
+        return linedraw_v3(params, stale);
+    }
     // Gesture Studies and Hand Drift: the Rust engine when it draws this request, else the door (`gesture_route`).
     if axibridge_document::gesture_route::handles(module)
         && let axibridge_document::gesture_route::Route::Drawn(doc, _) = axibridge_document::gesture_route::draw(module, params)

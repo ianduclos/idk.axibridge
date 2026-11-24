@@ -55,6 +55,13 @@ Commands:
   the document to store beside a kept layer as `Session.add_generated_layer` stores it. Nothing is written: the
   mosca-draw folder is only read, and a prepared recording lives in this process's cache.
 
+- `linedraw`: header `{op, assets, ...}`: the Linedraw v3 bench's analysis and drawing jobs, as `/api/linedraw/*`
+  answers them (`linedraw_api`): `status` (the local models' readiness), `start {params, operation, revision}`
+  (`analyze` or `render`; answers the job at once), `get {id}` (its state, progress and, once complete, the result:
+  the accepted params with detected faces and identities, the preview's components in millimetres, warnings) and
+  `cancel {id}` (cooperative: the model process group is ended by the job itself). The jobs run on the job manager's
+  own thread in this process, so polling and cancelling never wait for one; nothing touches a project.
+
 Progress (additive): a request whose header carries `"progress": true` may be answered by any number of progress
 frames before its reply, each `u8 2 | str header JSON {frac, msg} | no payload`: `registry.report_progress` as the
 web app's bench status bar receives it (`X-Axb-Task`, docs/MODULES.md "Bench status bar"), throttled the same way. A
@@ -434,6 +441,25 @@ class Door:
             return {"recording": h["recording"], "size": len(data)}, data
         raise ValueError(f"unknown mosca op: {op!r}")
 
+    def linedraw(self, h: dict) -> dict:
+        """The Linedraw v3 bench's jobs (`linedraw_api`): `status`, `start`, `get`, `cancel`. A job reads its image from
+        this process's asset store (the `assets` table names it); its evidence is cached in this process as in the web
+        app's, so a later `generate` of the same recipe (Keep) reuses it."""
+        from .linedraw import runtime
+        from .linedraw.jobs import manager
+        self.use_assets(h.get("assets"))
+        op = h.get("op")
+        if op == "status":
+            return runtime.status()
+        if op == "start":
+            return manager.start(str(h.get("revision") or "native"), dict(h.get("params") or {}), str(h.get("operation") or ""))
+        if op in ("get", "cancel"):
+            try:
+                return getattr(manager, op)(str(h.get("id") or ""))
+            except KeyError:
+                raise ValueError("Drawing job expired") from None
+        raise ValueError(f"unknown linedraw op: {op!r}")
+
     def placement_frame(self, h: dict) -> dict:
         from .registry import get_source
         frame = get_source(h["module"]).placement_frame(h.get("params") or {})
@@ -589,6 +615,8 @@ def _dispatch(door: "Door", command: str, header: dict, payload: bytes) -> tuple
         return door.mosca(header)
     if command == "synthesis":
         return door.synthesis(header), b""
+    if command == "linedraw":
+        return door.linedraw(header), b""
     if command in ("hello", "catalog", "complete_effect", "placement_frame"):
         return getattr(door, command)(header), b""
     raise ValueError(f"unknown door command: {command!r}")
