@@ -9,8 +9,10 @@
 //!   ticks are the frames, its diamonds the keyframes of the animations that follow it (a click on one jumps there).
 //!   Play steps one frame at a time and waits for each frame's drawing, so its speed is honest: the bar shows the rate
 //!   reached when the drawing is slower than the one asked for.
-//! - **Pending work** shows with its elapsed time ("drawing frame 3/8… 0.4 s"); Rest or another position is the way
-//!   out (a newer position replaces the one drawing).
+//! - **Pending work** shows in the status bar's timeline segment with its elapsed time ("drawing frame 3/8… 0.4 s");
+//!   Rest or another position is the way out (a newer position replaces the one drawing). A position whose resolve
+//!   comes back without a drawing (unsupported, failed) ends the wait and says so once ("frame 8/8 cannot be drawn",
+//!   why in the tooltip); one drawn with nothing in the animations says it is empty.
 //! - **The selected animation:** its keys as buttons (a click selects the key and jumps to it), Add key, Remove key,
 //!   Easing (per segment; ping-pong is global), Follows timeline, Un-animate. A plain layer gets Animate; a layer that
 //!   reads a frame sequence gets Follows timeline and its frame offset.
@@ -130,6 +132,29 @@ pub fn plot_label(ctx: &egui::Context, scene: &Scene) -> String {
             }
         }
     }
+}
+
+/// What the bar says about the position it moved to, drawn by the status bar in its timeline segment (fixed width,
+/// at its right end): drawing (with the time it takes), cannot be drawn (once, with why), empty, playing, drawn.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Readout {
+    pub text: String,
+    /// The full sentence, for the tooltip.
+    pub tip: String,
+    /// Drawn in the warning colour.
+    pub warn: bool,
+}
+
+fn readout_id() -> egui::Id {
+    egui::Id::unique("axibridge-timeline-readout")
+}
+
+/// The timeline's readout for the status bar, while the bar is on screen.
+pub fn readout(ctx: &egui::Context, scene: &Scene) -> Option<Readout> {
+    if !wanted(scene) {
+        return None;
+    }
+    ctx.data(|d| d.get_temp::<Readout>(readout_id()))
 }
 
 /// The bar's own state, kept in egui's memory: none of it is document state.
@@ -256,9 +281,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let (set, drawn) = remote.master_t();
     let now = Instant::now();
     let animating = scene.layers.iter().any(|l| follows_master(l) || l.frame_follow);
-    // A drawing that landed at the position asked for ends the wait.
+    // A drawing that landed at the position asked for ends the wait, and so does a resolve of it that came back
+    // without one (unsupported, failed): the host publishes no drawing then, so `drawn` never reaches `t`.
+    let undrawn = remote.undrawn().filter(|_| animating);
     let waiting = match (set, bar.sent) {
-        (Some(t), Some((sent, at))) if (t - sent).abs() < 1e-12 && animating && drawn != Some(t) => Some(at.elapsed()),
+        (Some(t), Some((sent, at))) if (t - sent).abs() < 1e-12 && animating && drawn != Some(t) && undrawn.is_none() => Some(at.elapsed()),
         _ => None,
     };
     if waiting.is_none() {
@@ -275,6 +302,14 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     {
         bar.lit.2.insert(k);
     }
+    // The position drawn at this revision, with nothing in any animation that follows the timeline.
+    let empty = match (set, published.drawing.as_ref()) {
+        (Some(t), Some((rev, _, drawing))) if drawn == Some(t) && *rev == published.rev => {
+            let tweens: Vec<&str> = scene.layers.iter().filter(|l| l.visible && follows_master(l)).map(|l| l.id.as_str()).collect();
+            !tweens.is_empty() && tweens.iter().all(|id| drawing.layers.iter().find(|(lid, _)| lid == id).is_none_or(|(_, p)| p.is_empty()))
+        }
+        _ => false,
+    };
     drop(published);
 
     // Selecting a keyframe of a following animation jumps there, once per selection.
@@ -405,11 +440,14 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             (Some(t), Some(i)) => format!("t {t:.3} · frame {}/{n}", i + 1),
             (Some(t), None) => format!("t {t:.3}"),
         };
-        Text::new(readout).show(ui);
+        // Places of fixed width, digits tabular (`status.rs`): a changing readout never moves the buttons after it.
+        let place = crate::status::width_of(ui, "t 0.000 · frame 240/240");
+        crate::status::line(ui, &readout, place, crate::status::Look::Normal, None);
         if Button::new("−").id_salt("tl-fewer").tooltip("Fewer frames on the grid").enabled(n > 2).show(ui).clicked() {
             g.frames = n - 1;
         }
-        Text::new(format!("{n} frames")).shade(Shade::Faint).show(ui);
+        let place = crate::status::width_of(ui, "240 frames");
+        crate::status::line(ui, &format!("{n} frames"), place, crate::status::Look::Faint, None);
         if Button::new("+").id_salt("tl-more").tooltip("More frames on the grid").enabled(n < 240).show(ui).clicked() {
             g.frames = n + 1;
         }
@@ -418,27 +456,36 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
         }
     });
 
-    // Row two: what is drawing, and the selected animation's controls.
+    // What is drawing goes to the status bar's timeline segment (`readout`); row two holds only controls.
+    let what = match set {
+        Some(t) => g.frame_of(t).map_or_else(|| format!("t {t:.3}"), |i| format!("frame {}/{n}", i + 1)),
+        None => "the drawing at rest".to_owned(),
+    };
+    let plain = |text: String, tip: &str| Readout { text, tip: tip.to_owned(), warn: false };
+    let said = if let Some(elapsed) = waiting {
+        plain(format!("drawing {what}… {:.1} s", elapsed.as_secs_f64()), "The position asked for is being drawn")
+    } else if let Some(u) = &undrawn {
+        let why = u.error.clone().unwrap_or_else(|| crate::local::plain_unsupported(&u.unsupported));
+        Readout { text: format!("{what} cannot be drawn"), tip: format!("{what} cannot be drawn: {why}"), warn: true }
+    } else if bar.playing {
+        let rate = match bar.played {
+            (k, Some(start)) if k > 2 => {
+                let s = start.elapsed().as_secs_f64();
+                if s > 0.0 { format!("playing {:.1} fps of {:.0}", (k - 1) as f64 / s, g.fps) } else { "playing".to_owned() }
+            }
+            _ => "playing".to_owned(),
+        };
+        plain(rate, "The rate reached: each frame is drawn before the next")
+    } else if !animating {
+        plain("nothing follows the timeline yet".to_owned(), "No animation follows the timeline")
+    } else if empty {
+        plain(format!("{what} is empty"), "Drawn: the animations that follow the timeline draw nothing at this position")
+    } else {
+        plain("drawn".to_owned(), "The position shown is drawn")
+    };
+    ui.ctx().data_mut(|d| d.insert_temp(readout_id(), said));
     let row2 = Rect::from_min_size(rect.min + vec2(8.0, 32.0), vec2(rect.width() - 16.0, 26.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(row2).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-        if let Some(elapsed) = waiting {
-            let what = set.and_then(|t| g.frame_of(t)).map_or_else(|| "this position".to_owned(), |i| format!("frame {}/{n}", i + 1));
-            Text::new(format!("drawing {what}… {:.1} s", elapsed.as_secs_f64())).show(ui);
-        } else if bar.playing {
-            let rate = match bar.played {
-                (k, Some(start)) if k > 2 => {
-                    let s = start.elapsed().as_secs_f64();
-                    if s > 0.0 { format!("playing {:.1} fps of {:.0}", (k - 1) as f64 / s, g.fps) } else { "playing".to_owned() }
-                }
-                _ => "playing".to_owned(),
-            };
-            Text::new(rate).show(ui);
-        } else if !animating {
-            Text::new("nothing follows the timeline yet").shade(Shade::Faint).show(ui);
-        } else {
-            Text::new("drawn").shade(Shade::Faint).show(ui);
-        }
-        ui.add_space(12.0);
         controls(ui, scene, &mut bar, &mut select_key, &mut jump);
     });
 
@@ -713,7 +760,7 @@ impl Scene {
 }
 
 /// `doc.timeline {t?}`: the master timeline (`master_t` as set, `drawn_t` of the newest drawing, `exact_t` of the newest
-/// exact one), whether anything follows it, and every following tween's keyframe positions. With `t` (a number, or
+/// exact one, `undrawn` when the position set came back without a drawing), whether anything follows it, and every following tween's keyframe positions. With `t` (a number, or
 /// null for rest) it moves the timeline first, as the bar does; it never edits the document.
 pub fn control(doc: &axibridge_document::host::Remote, params: &Value) -> Result<Value, String> {
     if let Some(t) = params.get("t") {
@@ -729,8 +776,9 @@ pub fn control(doc: &axibridge_document::host::Remote, params: &Value) -> Result
         .map(|k| json!({ "tween": k.tween, "key": k.key, "index": k.index, "t": k.t }))
         .collect();
     let drawn_rev = p.drawing.as_ref().map(|(rev, exact, _)| json!({ "rev": rev, "exact": exact }));
+    let undrawn = doc.undrawn().map(|u| json!({ "rev": u.rev, "t": u.t, "unsupported": u.unsupported, "error": u.error }));
     Ok(json!({
         "master_t": p.master_t, "drawn_t": p.drawn_t, "exact_t": p.exact_t, "rev": p.rev, "drawing": drawn_rev,
-        "follows": axibridge_document::timeline::follows(&p.state), "keys": keys,
+        "undrawn": undrawn, "follows": axibridge_document::timeline::follows(&p.state), "keys": keys,
     }))
 }

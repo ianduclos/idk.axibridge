@@ -3944,6 +3944,128 @@ def step_animation(run):
             f"t=1; scrub snapped to 3/7 (frame 4/8), no revision; frame steps; Play showed {len(seen)} positions, Pause held; "
             "Add key (chain A B C at 0, 0.5, 1, drawn exactly); Ease one step, undone; grouped and moved with its group "
             "(Rust resolve); Un-animate from the bar kept A in the group, one step, bar gone, undone; saved at t=0.5, reopened at rest with the family")
+def status_timeline(state):
+    """The status bar's timeline segment as the window drew it (`ui.inspect`'s `status_bar.timeline`), or None."""
+    return (state.get("status_bar") or {}).get("timeline")
+
+
+def step_animate_drawing(run):
+    """A layer drawn with the pointer, animated with three keys (RESULTS-animfix.md): Animate, Add key, key C's stroke
+    moved 60 mm by an agent. The tween resolves in Rust (no "cannot be drawn"); half way from B to C the stroke is half
+    way (a morph, not a jump); To the last frame from the bar draws frame 8/8 at key C's place, not empty; the wait
+    ends and the status bar's timeline segment says drawn, plainly; the timeline bar's buttons stay where they were
+    while its readout changes. Undone back to the plain drawing."""
+    drawings = layers_of(run, "drawing")
+    if not drawings:
+        # The pen tools' step draws one; on its own, draw one here the same way (N, one drag).
+        state = run.inspect()
+        run.key("N")
+        state = run.settled(lambda s: pen_of(s)["name"] == "draw", "N takes Draw")
+        s0 = screen_in_view(state, (40.0, 40.0))
+        x1, y1 = screen_in_view(state, (110.0, 60.0))
+        run.call("ui.click", {"x": s0[0], "y": s0[1], "hold": True})
+        for i in range(1, 25):
+            t = i / 24
+            run.call("ui.move", {"x": s0[0] + (x1 - s0[0]) * t, "y": s0[1] + (y1 - s0[1]) * t + 25 * math.sin(t * math.pi * 2)})
+        run.call("ui.release", {"x": x1, "y": y1})
+        wait("the stroke stored", lambda: layers_of(run, "drawing"))
+        run.key("Escape")
+        drawings = layers_of(run, "drawing")
+    drawing = drawings[0]
+    did, name = drawing["id"], drawing["name"]
+    run.click(*centre(row_of(run.inspect(), "Layers", name)))
+    run.settled(lambda s: s["selected"] == [did], f"`{name}` selected")
+    rev0 = run.engine.rev()
+    run.call("app.command", {"id": "axibridge.animate"})
+    state = run.settled(lambda s: any(t["text"] == "Rest" for t in s["texts"]) and find(s, "Layers", name + " ▸ A"), "the drawing animated, its bar")
+    master = next(l for l in run.engine.project()["layers"] if l["source"]["type"] == "tween" and l["name"] == name)
+    run.click(*centre(bar_text(state, "Add key")))
+    state = run.settled(lambda s: any(t["text"] == "C" for t in bar_texts(s)), "key C in the bar")
+    chain = run.engine.layer(master["id"])["source"]["params"]["keys"]
+    check(len(chain) == 3, f"not three keys: {chain}")
+    key_c = chain[2]
+    params = run.engine.layer(key_c)["source"]["params"]
+    moved = [[[x + 60.0, y, t] for x, y, t in stroke] for stroke in params["strokes"]]
+    run.engine.request("POST", f"/api/layers/{key_c}/regenerate", {"params": {**params, "strokes": moved}})
+    wait("key C's stroke moved", lambda: run.engine.layer(key_c)["source"]["params"]["strokes"] == moved)
+    # At rest: the bar's buttons and the status bar's segment where they are.
+    run.call("doc.timeline", {"t": None})
+    timeline_at(run, None, "the animation at rest")
+    rest_state = run.settled(lambda s: any(t["text"] == "at rest" for t in bar_texts(s)), "the bar at rest")
+    fixed = ("8 frames", "Animation…", "Add key", "Remove key")
+    at_rest = {w: bar_text(rest_state, w)["x"] for w in fixed}
+    a0 = centroid_of(run, master["id"])
+    # Half way from B to C (t = 0.75 of the chain A, B, C): the stroke half way, so it morphs.
+    run.call("doc.timeline", {"t": 0.75})
+    tl = timeline_at(run, 0.75, "the drawing half way from B to C")
+    check(tl.get("undrawn") is None, f"t = 0.75 was not drawn: {tl.get('undrawn')}")
+    half = centroid_of(run, master["id"])
+    check(abs(half[0] - a0[0] - 30.0) < 0.05 and abs(half[1] - a0[1]) < 0.05, f"half way from B to C the stroke moved {half[0] - a0[0]:.3f} mm, not 30 (a jump, not a morph?)")
+    # To the last frame from the bar: the wait the bar shows ends, and frame 8/8 is drawn at key C's place.
+    run.call("doc.timeline", {"t": None})
+    timeline_at(run, None, "back at rest")
+    state = run.settled(lambda s: any(t["text"] == "at rest" for t in bar_texts(s)), "the bar at rest again")
+    run.click(*bar_icon(state, 4))
+    tl = timeline_at(run, 1.0, "frame 8/8 drawn")
+    check(tl.get("undrawn") is None, f"frame 8/8 was not drawn: {tl.get('undrawn')}")
+    paths = run.engine.paths_of(master["id"]) or []
+    check(paths and sum(len(p["points"]) for p in paths) > 3, "frame 8/8 is empty")
+    last = centroid_of(run, master["id"])
+    check(abs(last[0] - a0[0] - 60.0) < 0.05, f"frame 8/8 is not at key C's place: {last[0] - a0[0]:.3f} mm")
+    state = run.settled(lambda s: (status_timeline(s) or {}).get("text") == "drawn" and not (status_timeline(s) or {}).get("warn")
+                        and any(t["text"].endswith("frame 8/8") for t in bar_texts(s)), "the status bar to say drawn at frame 8/8")
+    check(not any("drawing frame" in t["text"] or "cannot be drawn" in t["text"] for t in state["texts"]),
+          f"a wait or a refusal still on screen: {[t['text'] for t in state['texts'] if 'frame' in t['text']]}")
+    check(not state["status_bar"]["warning"] and "cannot draw" not in state["status"], f"the status bar warns: {state['status']}")
+    seg = [t for t in state["texts"] if t["text"] == "drawn"]
+    check(seg and all(t["y"] > bar_text(state, "Rest")["y"] + 40 for t in seg), "`drawn` is not in the status bar, under the timeline bar")
+    moved_x = {w: bar_text(state, w)["x"] for w in fixed}
+    check(all(abs(moved_x[w] - at_rest[w]) < 0.5 for w in fixed), f"the bar's buttons moved with its readout: {at_rest} -> {moved_x}")
+    time.sleep(1.2)
+    again = run.inspect()
+    check((status_timeline(again) or {}).get("text") == "drawn", f"the readout changed after the frame was drawn: {status_timeline(again)}")
+    run.shot("animfix-last-frame")
+    # Undone: the regenerate, Add key, Animate.
+    for _ in range(3):
+        run.call("app.command", {"id": "edit.undo"})
+    wait("the plain drawing back", lambda: run.engine.rev() and not any(l["source"]["type"] == "tween" and l["name"] == name for l in run.engine.project()["layers"]))
+    check(run.engine.layer(did)["source"]["params"]["strokes"] == params["strokes"], "undo did not bring the drawing back as it was")
+    run.settled(lambda s: True, "the app to settle")
+    # An animation this build cannot draw (Mosca 2 is Python's alone): the wait ends at once, the segment says the
+    # frame cannot be drawn, once, the message says why in plain words, in the warning colour. Undone.
+    rev0 = run.engine.rev()
+    ids_before = {l["id"] for l in run.engine.project()["layers"]}
+    run.engine.request("POST", "/api/layers/generate", {"module": "mosca2", "params": {}})
+    mosca = wait("the Mosca 2 layer", lambda: next((l for l in run.engine.project()["layers"] if l["id"] not in ids_before), None))
+    run.click(*centre(row_of(run.settled(lambda s: find(s, "Layers", mosca["name"]), "the Mosca 2 row"), "Layers", mosca["name"])))
+    run.settled(lambda s: s["selected"] == [mosca["id"]], "the Mosca 2 layer selected")
+    run.call("app.command", {"id": "axibridge.animate"})
+    state = run.settled(lambda s: any(t["text"] == "Rest" for t in s["texts"]) and find(s, "Layers", mosca["name"] + " ▸ A"), "Mosca 2 animated")
+    run.click(*bar_icon(state, 4))
+    started = time.monotonic()
+    tl = wait("frame 8/8 to end undrawn", lambda: (lambda t: t if t.get("undrawn") and t["master_t"] == 1.0 else None)(run.call("doc.timeline")), timeout=30)
+    state = run.settled(lambda s: (status_timeline(s) or {}).get("text") == "frame 8/8 cannot be drawn" and status_timeline(s)["warn"]
+                        and s["status_bar"]["warning"], "the status bar to say frame 8/8 cannot be drawn")
+    ended = time.monotonic() - started
+    check("cannot draw" in state["status"] and "not resolvable" not in state["status"], f"the message is not in plain words: {state['status']!r}")
+    check(not any("drawing frame" in t["text"] for t in state["texts"]), "a running clock is still on screen")
+    time.sleep(1.2)
+    again = run.inspect()
+    check(status_timeline(again) == status_timeline(state), f"the readout went on changing: {status_timeline(state)} -> {status_timeline(again)}")
+    run.shot("animfix-cannot-be-drawn")
+    # One undo per step taken (an undo is a revision of its own).
+    for _ in range(run.engine.rev() - rev0):
+        before = run.engine.rev()
+        run.call("app.command", {"id": "edit.undo"})
+        wait("an undo", lambda: run.engine.rev() != before)
+    run.call("doc.timeline", {"t": None})
+    run.settled(lambda s: not any(l["id"] not in ids_before for l in run.engine.project()["layers"]), "Mosca 2 undone")
+    return (f"`{name}` animated (A, B, Add key C, C's stroke +60 mm): drawn in Rust; t = 0.75 at +{half[0] - a0[0]:.2f} mm (a morph); "
+            f"To the last frame: frame 8/8 at +{last[0] - a0[0]:.2f} mm, {len(paths)} paths; the wait ended, the status bar says "
+            "`drawn`, no warning; the bar's buttons stayed put; undone in 3 steps; "
+            f"Mosca 2 animated: frame 8/8 cannot be drawn, said once ({ended:.1f} s), in plain words, warning colour; undone; message: {state['status']!r}")
+
+
 # -- sheets, the tray and the exports (document mode; native/app/RESULTS-sheets.md) -----------
 
 SHEET_PROJECT = "check-sheets"
@@ -5226,6 +5348,7 @@ DOCUMENT_STEPS = {
                                      ("14g pens: editor, a pen on two layers, registration, save and reopen", step_pens),
                                      ("14h library and gallery: stars, presets, apply, save, preview, insert", step_library),
                                      ("14i animation: animate, scrub, keys, play, a group, save, un-animate", step_animation),
+                                     ("14ia animation of a pointer drawing: three keys, a morph, the last frame drawn, the status bar", step_animate_drawing),
                                      ("14j tools: fill, occlusion, versions, pen modes, brushes, Finder", step_tools),
                                      ("14t toolsmore: subtract, sketch, knife, brushes, show only, stars, presets, gallery frames, zoom", step_toolsmore),
                                      ("14k benches for every generator: generic, a time axis, Magnetic field, Synthesis", step_benches_every_generator),
@@ -5685,6 +5808,7 @@ def main():
     options.add_argument("--keep", action="store_true", help="keep the temporary config, projects and app log")
     options.add_argument("--deep", action="store_true", help="the fine-grained scenarios, one per feature, instead of the one path")
     options.add_argument("--front", action="store_true", help="keep the window in front and focused (the old way)")
+    options.add_argument("--only", default=None, help="development: only the steps whose names start with one of these comma-separated words (with step 1, the open); never the proof")
     options.add_argument("--engine", action="store_true", help="engine mode: the app starts the engine and edits it over HTTP (the path before the document)")
     args = options.parse_args()
     shots = os.path.abspath(args.shots) if args.shots else tempfile.mkdtemp(prefix="axibridge-native-shots-")
@@ -5693,6 +5817,9 @@ def main():
     steps = DEEP if args.deep else PATH
     if run.document:
         steps = document_steps(steps)
+    if args.only:
+        words = [w.strip() for w in args.only.split(",") if w.strip()]
+        steps = [(n, st) for i, (n, st) in enumerate(steps) if i == 0 or any(n.split()[0] == w for w in words)]
     results = []
     started = time.monotonic()
     # Ctrl-C and a plain kill end the run through the same teardown.

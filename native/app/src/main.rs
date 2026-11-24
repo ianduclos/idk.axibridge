@@ -51,6 +51,7 @@ mod server;
 mod timeline;
 mod output;
 mod sheets;
+mod status;
 mod show_only;
 mod tool_options;
 mod versions;
@@ -63,7 +64,7 @@ mod motion;
 
 use craft::layers::ui::options::LayersSettings;
 use craft::theme::ModeChoice;
-use craft::ui::bars::{Bar, BarKind, StatusItem, StatusValues};
+use craft::ui::bars::{Bar, BarKind};
 use craft::ui::canvas::{Momentary, NavigationOptions, ViewCommands};
 use craft::ui::contract::{BodyCx, CommandSet, Show as _, ShowContainer as _, SizeLimits};
 use craft::ui::display::{Divider, Text};
@@ -303,7 +304,9 @@ struct Scene {
     /// Document mode could not open a project (its name, why): the window reopens it in engine mode.
     fallback: Option<(String, String)>,
     status: String,
-    status_item: StatusItem,
+    /// The status message that is a warning (an error, something that cannot be drawn): drawn in the warning colour
+    /// while it is the one shown, so any later message, set anywhere, reads plainly again.
+    status_warning: Option<String>,
     view: CanvasView,
     momentary: Momentary,
     /// Whether the project is shown a quarter turn clockwise.
@@ -479,6 +482,10 @@ impl Scene {
                     }
                 }
                 Outcome::Status(note) => self.status = note,
+                Outcome::Warning(note) => {
+                    self.status_warning = Some(note.clone());
+                    self.status = note;
+                }
                 Outcome::NewPens(pens) => self.pens_to_store.extend(pens),
                 Outcome::Then(..) => {}
                 Outcome::Fallback(name, why) => {
@@ -491,8 +498,10 @@ impl Scene {
                     if self.after_save.take().is_some() {
                         // The save before a replacement failed: nothing is replaced.
                         self.status = format!("{error}; the document was not replaced");
+                        self.status_warning = Some(self.status.clone());
                         continue;
                     }
+                    self.status_warning = Some(error.clone());
                     self.status = error;
                     // A placement shown here that the engine may not hold: read the project again.
                     if self.edit.refused() {
@@ -1076,6 +1085,10 @@ impl ShellApp for App {
                     selected: scene.selection_ids(),
                     project: scene.name.clone(),
                     status: scene.status.clone(),
+                    status_bar: {
+                        let timeline = timeline::readout(ui.ctx(), scene).map(|r| json!({ "text": r.text, "tip": r.tip, "warn": r.warn }));
+                        json!({ "warning": scene.status_warning.as_deref() == Some(scene.status.as_str()), "timeline": timeline })
+                    },
                     pending: scene.worker.pending(),
                     dirty: scene.dirty,
                     canvas: scene.canvas_state(),
@@ -1143,33 +1156,47 @@ fn title_bar(ui: &mut Ui, state: &mut State) {
     }
 }
 
-/// The status bar: the zoom field, the bed's size and what the engine last did.
+/// The status bar: what the app last did, from the left edge and cut at the right (whole in a tooltip; a warning in
+/// the warning colour); at the right end, outside the scroll, the timeline's readout in a place of fixed width, the
+/// zoom field and the bed's size.
 fn status_bar(ui: &mut Ui, state: &mut State) {
     let scene = &mut state.scene;
-    let values = StatusValues::default();
     let bed = scene.plot.bed;
-    let mut picked = None;
-    let _ = Bar::new("Status", BarKind::Status).show(ui, |ui, _| {
-        if scene.bench_ws.is_some() {
-            // A bench always fits its paper to its stage: there is no zoom to read or set (the canvas's field would show
-            // the hidden canvas's zoom, in device pixels per millimetre).
-            Text::new("Fit").show(ui);
-        } else {
-            // 100 % is the real size on this screen, Fit the fitted bed (`real_size.rs`; Craft's readout read device
-            // pixels per millimetre, and its info items had nothing to show here).
-            real_size::zoom_field(ui, &mut scene.view, bed);
-            let _ = (&values, &mut picked);
-        }
-        Divider::vertical().show(ui);
-        Text::new(format!("{:.0} × {:.0} mm", bed.width, bed.height)).show(ui);
-        Divider::vertical().show(ui);
-        let working = if scene.worker.pending() > 0 { "working… " } else { "" };
-        Text::new(format!("{working}{}", scene.status)).show(ui);
-    });
-    if let Some(item) = picked {
-        scene.status_item = item;
-    }
+    let readout = timeline::readout(ui.ctx(), scene);
+    let working = if scene.worker.pending() > 0 { "working… " } else { "" };
+    let message = format!("{working}{}", scene.status);
+    let warn = scene.status_warning.as_deref() == Some(scene.status.as_str());
+    let bench = scene.bench_ws.is_some();
+    let view = &mut scene.view;
+    let _ = Bar::new("Status", BarKind::Status)
+        .trailing(|ui, _| {
+            if let Some(r) = &readout {
+                let look = if r.warn { status::Look::Warning } else { status::Look::Normal };
+                status::line(ui, &r.text, TIMELINE_READOUT, look, Some(&r.tip));
+                Divider::vertical().show(ui);
+            }
+            if bench {
+                // A bench always fits its paper to its stage: there is no zoom to read or set (the canvas's field would
+                // show the hidden canvas's zoom, in device pixels per millimetre).
+                Text::new("Fit").show(ui);
+            } else {
+                // 100 % is the real size on this screen, Fit the fitted bed (`real_size.rs`; Craft's readout read
+                // device pixels per millimetre, and its info items had nothing to show here).
+                real_size::zoom_field(ui, view, bed);
+            }
+            Divider::vertical().show(ui);
+            Text::new(format!("{:.0} × {:.0} mm", bed.width, bed.height)).show(ui);
+        })
+        .show(ui, |ui, _| {
+            // The body scrolls sideways in Craft's bar: the message takes the room it shows, never more.
+            let room = (ui.clip_rect().right() - ui.cursor().min.x - 4.0).min(ui.available_width()).max(40.0);
+            let look = if warn { status::Look::Warning } else { status::Look::Normal };
+            status::line(ui, &message, room, look, None);
+        });
 }
+
+/// The width of the status bar's timeline segment: "drawing frame 240/240… 99.9 s" fits.
+const TIMELINE_READOUT: f32 = 230.0;
 
 /// The menus of the system menu bar, built from the same commands the keys fire.
 #[cfg(target_os = "macos")]
@@ -1449,7 +1476,7 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             worker,
             fallback: None,
             status,
-            status_item: StatusItem::default(),
+            status_warning: None,
             view: CanvasView::new(egui::Rect::NOTHING, center, 1.0).rotation(turn_of(portrait)),
             momentary: Momentary::new(options),
             portrait,

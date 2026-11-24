@@ -187,10 +187,25 @@ pub struct Published {
     pub master_t: Option<f64>,
     pub drawn_t: Option<f64>,
     pub exact_t: Option<f64>,
+    /// The newest full resolve that ended without a drawing (unsupported, failed): `drawn_t` does not move then, so a
+    /// reader waiting for a position learns here that the wait is over, and why.
+    pub undrawn: Option<Undrawn>,
     /// An opened package's revision whose saved drawing is still being checked against today's exact
     /// resolve (D6 (a)): its stored drawing is published at once (exact), so this says whether that
     /// check has landed. Cleared only after the check's events (`held`, `waits`) are sent.
     pub checking: Option<u64>,
+}
+
+/// A resolve that ended without a drawing ([`Published::undrawn`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Undrawn {
+    pub rev: u64,
+    /// The position it was resolved at (`timeline::effective`).
+    pub t: Option<f64>,
+    /// What the Rust engine lacks (`Event::Unsupported`'s list), or empty for a failure.
+    pub unsupported: Vec<String>,
+    /// The failure (`Event::Failed`'s error), when it failed.
+    pub error: Option<String>,
 }
 
 impl Published {
@@ -255,6 +270,14 @@ impl Remote {
     pub fn master_t(&self) -> (Option<f64>, Option<f64>) {
         let p = self.shared.published.lock().unwrap_or_else(PoisonError::into_inner);
         (p.master_t, p.drawn_t)
+    }
+
+    /// The newest revision's resolve at the position `master_t` reports as set, when it ended without a drawing
+    /// (unsupported or failed): the wait for that position is over.
+    pub fn undrawn(&self) -> Option<Undrawn> {
+        let p = self.shared.published.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = crate::timeline::effective(&p.state, p.master_t);
+        p.undrawn.as_ref().filter(|u| u.rev == p.rev && u.t == at).cloned()
     }
 
     /// The machine pen library changed: the document takes it (`Command::SetPens`); does not wait.
@@ -585,6 +608,7 @@ impl Host {
             p.master_t = None;
             p.drawn_t = None;
             p.exact_t = None;
+            p.undrawn = None;
             p.checking = None;
         }
         *self.shared.master_t.lock().unwrap_or_else(PoisonError::into_inner) = None;
@@ -1115,6 +1139,7 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
                         p.exact_t = t;
                     }
                     p.unsupported = None;
+                    p.undrawn = None;
                     p.held = held;
                 }
                 if !silent {
@@ -1126,11 +1151,20 @@ fn resolver_loop(shared: Arc<Shared>, report: Sender<Event>, wake: Arc<dyn Fn() 
             }
             Ok(Err(what)) => {
                 if !preview {
-                    shared.published.lock().unwrap_or_else(PoisonError::into_inner).unsupported = Some((rev, what.clone()));
+                    let mut p = shared.published.lock().unwrap_or_else(PoisonError::into_inner);
+                    p.unsupported = Some((rev, what.clone()));
+                    p.undrawn = Some(Undrawn { rev, t, unsupported: what.clone(), error: None });
                 }
                 events.push(Event::Unsupported { rev, what });
             }
-            Err(error) => events.push(Event::Failed { error: format!("resolve: {error}"), tag: 0 }),
+            Err(error) => {
+                let error = format!("resolve: {error}");
+                if !preview {
+                    let undrawn = Undrawn { rev, t, unsupported: Vec::new(), error: Some(error.clone()) };
+                    shared.published.lock().unwrap_or_else(PoisonError::into_inner).undrawn = Some(undrawn);
+                }
+                events.push(Event::Failed { error, tag: 0 });
+            }
         }
         // A check that ended without a drawing (unsupported, failed) has ended all the same.
         if checked.is_none() && exact && !preview && t.is_none() {
@@ -1225,5 +1259,36 @@ mod cancel_tests {
         let p = handle.published();
         assert_eq!(exact_revs.last().copied(), Some(p.rev), "the newest revision's exact drawing");
         assert!(p.exact_current().is_some());
+    }
+
+    /// A position whose resolve comes back unsupported ends the wait for it: `drawn_t` does not move, `undrawn`
+    /// says why, at the position set, and not at another one.
+    #[test]
+    fn an_unsupported_position_is_undrawn_not_pending() {
+        let key = |id: &str| json!({ "id": id, "name": id, "visible": false,
+                                     "source": { "type": "generator", "generator": "no_such_generator", "params": {} } });
+        let state = State::from_python_json(&json!({ "name": "t", "layers": [
+            { "id": "T", "name": "tw", "source": { "type": "tween", "params": { "a": "A", "b": "B", "follow_master": true } } },
+            key("A"), key("B"),
+        ] })).unwrap();
+        let mut handle = Handle::start(Document::new(state), || {});
+        let remote = handle.remote();
+        remote.set_master_t(Some(0.5));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let undrawn = loop {
+            assert!(Instant::now() < deadline, "the position never ended");
+            let _ = handle.poll();
+            if let Some(u) = remote.undrawn() {
+                break u;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(undrawn.t, Some(0.5));
+        assert!(!undrawn.unsupported.is_empty(), "{undrawn:?}");
+        assert_eq!(remote.master_t(), (Some(0.5), None));
+        remote.set_master_t(Some(0.25));
+        std::thread::sleep(Duration::from_millis(1));
+        let at_new = remote.undrawn();
+        assert!(at_new.is_none() || at_new.as_ref().is_some_and(|u| u.t == Some(0.25)), "{at_new:?}");
     }
 }
