@@ -1547,10 +1547,12 @@ fit, slice 5 part 3b) and nib inks, as in the studies they come from.
 
 ## Synthesis (slice 9, branch native/rssyn, 2026-11-23): handoff
 
-**State (slice D1 done, 2026-11-23).** The device layer (`src/gesture/devices.rs`: `check_specs`, `apply_devices`'
-placement and growing frame, the notes, the Measure group, `show: measure`) and the six general devices draw in Rust,
-bit-identical (114 device cases). The process devices (`meas_*`, `mdoc_*`) answer "not ported" (slice D2). Every
-listen, arch and ccolour writer score draws in Rust, as before:
+**State (slice D2 done, 2026-11-24).** Every measuring device the Synthesis bench offers draws in Rust,
+bit-identical: the six general devices (D1, `devices.rs`) and the process devices (D2): `meas_*` in `devmeas.rs`,
+`mdoc_*` in `devmdoc.rs`, their readers in `devread.rs`. The one reading left to Python: `mdoc_provenance` on a
+sealed `listen` / `arch` composer's hand-less lines ("not ported"). Every listen, arch and ccolour writer score
+draws in Rust, as before. Last full run (after D2): `parity/rssyn.py` 901 identical, 47 raise in both, 2 not ported,
+0 FAIL of 950; the full `parity/gesture.py` `NO FAILURES` (2,314 identical, 1 known divergent):
 
 `src/gesture/synth.rs` plays a v2 score exactly as `SynthesisSource().generate(SynthesisParams(**p))`
 does, with its preview styles and extra; `synrel.rs` and `synlisten.rs` hold the relations. Bit-identical on every
@@ -1564,39 +1566,24 @@ case drawn (227; 31 raise in both), the fast mode pinned off. Results, speed, th
 | C | `relations_ccolour` (all thirteen, `synccolour.rs`), `catch`'s walk with the chart's plate regime (`kitplay.rs`), cKDTree's `query` tie order (`synrel::Grid`) | **done**, bit-identical: every arch writer score, the ccolour writer's voice-free ones |
 | C2 | the ccolour writer's voices `gmorph`, `morph_handover`, `passage` (`kitmorph.rs`; identical in both kits, so in `kit::PORTED`), `Grammar.draw`'s `knn` / `weights` path (`handdrift::Grammar::draw_knn`), each library hand's training strokes (`Grammar::strokes`), `catch` with `legend` | **done**, bit-identical: every ccolour writer seed (17) and ccolour-4545 draw in Rust. `voices_rivers` (no writer uses them) still "not ported" |
 | D1 | the device layer: `devices.check_specs` (table-driven from `data/syn_specs.json` "devices", exported from the frozen registry and the bench's catalogue), `apply_devices` (over / under / margin / beside, each beside panel growing the frame in turn, seeds, under inks first), the app's note per device (`KitError` -> `error`, nothing drawn), `layer_paths`' Measure group (first when every device sits under), `measure_colour`, `show: measure`, the extra's `devices` / `measure_layer`; the general devices `scale_ruler`, `density_isoline` (Pillow wide lines + BOX by 8, `gaussian_filter` constant, `map_coordinates`, marching squares in dict order), `heading_rose`, `arc_ticks`, `survey_marks` (principal axis through `eigh`), `misfit_grid` | **done**, bit-identical, `--group devices` (114 cases) |
-| D2 | the process devices (`meas_air`, `meas_ledger`, `meas_arcs`, `meas_inventory`, `meas_stations`, `meas_turning`, `meas_roll` on `devices_meas_read`), then the `mdoc_*` documents, `relations_dig`, `mdoc_outcomes`, `complete_params` | not started: "not ported" names the device |
+| D2 | the process devices: `devices_meas_read` (units by line / step, who spoke each line, families, the played score, `layer_marks`), `devices_mdoc_read` (layers in drawing order, crossings from the log or the geometry census), the seven `meas_*` and six `mdoc_*` (`mdoc_unheard` / `mdoc_sympathy` replay the written score: `synth::replay`) | **done**, bit-identical: `--group process` (316: 314 identical, 2 not ported by design), `--group events` (188 of 188: every earlier score's events' `at` / `s`). Left: `relations_dig`, `mdoc_outcomes`, `complete_params`, `mdoc_provenance` on a sealed listen / arch composer |
 
 **How a fresh helper continues.**
 
 1. `.venv/bin/python native/engine/parity/rssyn.py` (about 20 min under load, Python is most of it; `--group NAME`
-   for one of fixtures, aware, score, pins, sealed, raise, listen, ccolour, morph, devices; `-v` per case; `--only TEXT`). It must
+   for one of fixtures, aware, score, pins, sealed, raise, listen, ccolour, morph, devices, process, events; `-v` per case; `--only TEXT`). It must
    end `NO FAILURES`. A label holding `[draw]` must draw in Rust ("not ported" is a FAIL there): when a ccolour
    voice lands, give the ccolour writer's `nocatch` cases the tag too (`ccolour_cases`, `tag = ...`).
    `--group morph` holds slice C2's cases (each voice with every dial forked, the legend colouring).
-2. Slice D2: the process devices. D1 left a framework for them: add the id to `devices::PORTED` and an arm to
-   `devices::run_device`; a device gets `DCtx` (frame, region, drawing box, place, seed, id) and `DevSheet` (frame,
-   every layer's marks in layer order as `Arc<Mark>`, the inks, the recipe seed) and returns `DInk`s, or
-   `DevErr::Kit` for a refusal the note reports. `DInk` carries no meta: a process device with an `ink` / `bars`
-   param (a Flexoki name or "source") must grow it a colour name, which `synth::generate_inner` turns into the
-   style (`engine.ink_style`: meta "colour" hex, else the named pen, else black) and `measure_colour` counts. The
-   `--group devices` cases are where their parity cases go (`GENERAL_DEVICES` lists what must draw).
-   What the port needs, as scoped before D1:
-   - **Framework**: `kit/_devices.py` `apply_devices` (placement over / under / margin / beside / stacked
-     beside, the frame growing, `DCtx.rng`, seed `recipe.seed + 1000 * (i + 1)`, every ink tagged
-     `layer: device`), the app side `_gesture_studies/devices.py` (`check_specs`, `grown_frame`, `apply` with
-     a note per device, `MAX_DEVICES` 13) and `_synthesis/devices.py` (adds the six `mdoc_*` to the catalogue),
-     `engine.layer_paths`' Measure group (`MEASURE`, first when every device sits under) and
-     `synthesis.measure_colour`, `show: measure`. (D1: all done for Synthesis. The Gesture Studies route still
-     answers "measuring devices" not ported: its app side differs, a Measure layer per device with
-     `measure_device` / `measure_role`, and is not wired to `devices::apply`.)
-   - **Order** (D1 did the first step): the six general devices first (`devices_measg1`: `scale_ruler`, `density_isoline` (scipy
-     `gaussian_filter` + `map_coordinates` + marching squares), `heading_rose`; `devices_measg2`: `arc_ticks`,
-     `survey_marks`, `misfit_grid` (through `eigh` / `svd`: rule 40, Accelerate)). They read sheet geometry only
-     and use `voices_machine_diagram.text` (ported in `kitmachine`).
-   - **Then the process devices** (`meas_*`, on `devices_meas_read.units` / who-spoke-each-line): they read
-     mark meta the Rust `Meta` does not carry yet (the ccolour plan's obj -> hand, the cimpro log, river_zoom's
-     stem, `u_km`, `dance_t`, `notes.score`), so `Meta` / the sheet meta must grow first. Then `mdoc_*`
-     (`mdoc_unheard` replays the score without relations), `relations_dig`, `mdoc_outcomes`, `complete_params`.
+2. (D2 done.) What is left is small and no writer reaches it: `relations_dig` and `mdoc_outcomes` (relations),
+   `complete_params` (Keep), and `mdoc_provenance` on a sealed `listen` / `arch` composer, which needs the inner
+   score (`kitlisten` / `kitarch` would have to build `_score.Score` as Python's arrangers do and `synth::grow_layer`
+   keep it, with the kit marks' own `layer` meta for `inner_layer`) or the arch plan (`marks[0].meta["arch"]`).
+   A process device gets [`devread::Sheet`]: the marks, the inks with their part and colour, the played score
+   (`Played`, rebuilt from the validated score and the log as `_synth.played_score` does), the library, the river
+   stems the run used. Mark meta is `{**kit meta, **score tags}`: `devread::mstr` reads the score tags (`Meta::syn`)
+   first, then the typed kit fields. `parity/rssyn_log.py GROUP` diffs the played log field by field (Rust writes it
+   into the extra under `AXENGINE_SYNLOG=1`): run it after any relation change, since only the devices see `at`/`s`.
 3. Speed: `morph_handover` is only about 4x (its proposals regrow two hands' chains each time: the chain's
    draw, a distance over the whole pool and numpy's introselect per token, shared by every hand voice).
 
@@ -1653,6 +1640,26 @@ case drawn (227; 31 raise in both), the fast mode pinned off. Results, speed, th
    exactly 2^19 of 2^22, so each pass is `(sum + 4) >> 3`, rows first (`devices::box_reduce`).
 17. (slice D1) the app's device memo (`devices._MEMO`) outlives `engine.clear()`; the harness clears it so Python's
    times are honest. It never changes a line.
+
+18. (slice D2) CPython 3.12+'s built-in `sum()` of floats is Neumaier-compensated (`pyfloat::sum`), not a left
+   fold: `Unit.length`, `meas_roll`'s total, the bar's lengths and `detour`'s `s0` all moved an ulp (and a
+   stretched note 0.03 mm) until they used it. `np.sum` stays pairwise (`npmath::sum`), `+=` stays a fold.
+19. (slice D2) The process devices are the first readers of the played log's `at` and `s`, which the extra never
+   shows: `mask` (the mean of the dst points strictly inside the void, else of the polygon), `refuse` (each detour's
+   midpoint, `kitlisten::detour` now returns it) and `catch` (the infections' `contact`, `np.round(p, 2)`; the rule
+   log's points rounded to 0.1, the needle break's not) were missing them. `parity/rssyn_log.py` finds such gaps.
+20. (slice D2) Python voices stamp meta `voices` where Rust's renderers never needed it: `hdist_zoom` (the relay's
+   hands, else the hand), `accrue_walk`, `trail_brood` (and its `voice` channel, 0 the mother, 1 a larva).
+   `Part.voice` stamps `voice_id` (`Meta::voice_id`, the readers' river_zoom test).
+21. (slice D2) A replay the executor refuses (`RecipeError`, e.g. the unheard score leaves a relation-grown layer
+   with nothing to grow it) is the device's note, not a failure; the note prints Python's `str(e)`, whose reprs
+   quote with `'` (Rust's `{:?}` writes `"`).
+22. (slice D2) The app's spec check lets a device's string params through only for inks, `kinds` / `exclude` and
+   `drawn_by`: `drop`, `outcomes`, `dots`, `changed_ink` keep their defaults on the bench. Their other branches are
+   ported but unreachable from a score.
+23. (slice D2) `max(set(cs), key=cs.count)` (`meas_arcs`' layer colour with `ink: source`) breaks ties by the set's
+   hash order, which varies per Python process; Rust takes the first seen. Only a layer whose lines are inked in
+   two colours equally often can reach it; never seen.
 
 **Not reproduced, recorded.** cKDTree's k = 1 index on an exact tie between DISTINCT points in different leaves
 (taken by tree rank, trap 7); never seen.
