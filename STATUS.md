@@ -1,19 +1,48 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-11-23
+updated: 2026-11-24
 machine: mac+pi
-summary: The native Rust app now covers most of the web app's ground (documents, tools, pens, animation, sheets, library, gallery, images, benches for every generator, Gesture Studies drawn in Rust, Plot over the Python engine on the simulator); it passes a 33-step scripted check, Ian has hand-tested only an early build, and he has ruled on the window, bench, pen and plot design, which is not built yet.
+summary: The native Rust app covers most of the web app (documents, tools, pens, animation, sheets, library, gallery, images, a bench for every generator incl. Linedraw, the UI decisions of 23 November built except the timeline redesign) and nearly every generator and effect now draws in Rust; it passes a 38-step scripted check, but Ian has hand-tested only an early build and nothing has been plotted from it on hardware.
 next:
-  - Build the UI decisions in docs/design/2026-11-23-native-ui-ideas.md, in the order written at its foot (look and bench shell, window, pen and knife, plot workspace and dialogs, timeline last)
-  - Finish the Gesture Studies port (branch native/gesture-port, 27 of 31 studies in Rust; handoff in native/engine/GESTURE-PORT.md) and merge it
-  - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app); reports per area are native/app/RESULTS-*.md
-  - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run; the web app's plot path (axibridge/plotting.py) has not met paper since the move
-  - Ian — decide on the UUNA TEK 3.0 A2 (docs/research/uunatek-3-a2-2026-11-23.md); per-machine bed size is the large part and is not started
+  - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, built from b184e60); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
+  - Ian — say whether the 31 merged helper branches and their worktrees under ~/worktrees/claude/ may be removed, and whether main (about 200 local commits) is pushed
+  - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
+  - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
+  - Ian — decide on the UUNA TEK 3.0 A2 (docs/research/uunatek-3-a2-2026-11-23.md)
 handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**24 November, the UI wave and the engine ports:** all on `main` through
+`b184e60`, each merge proven on the merged tree (release build, cargo tests,
+parity scripts, door, MCP tests, `check.py` twice).
+
+- UI wave: the look (buttons, bench colours, labels), the split window with
+  the Layers switch, the title bar switcher, the options bar, pen and knife
+  behaviour, the Plot workspace (connect, pass choice, Stop and Return home),
+  the Pens list, Versions tab, one catalogue, Sheets tab. Not built: the
+  timeline redesign with lanes and diamonds.
+- Engine in Rust, default on, each with an opt-out switch (`AXENGINE_*`,
+  listed in `native/engine/PORTING.md`): fast marching, magnetic field,
+  homeostat, second reading, venation, text, the remaining effects
+  (contract_expand, offset_fill_v2, bitmap, lineart edges and hatch, hand,
+  eigen_fill), all 31 Gesture Studies, Synthesis with its measuring devices
+  (901 identical, 0 FAIL of 950), and the Linedraw sketch. Fast routes
+  without GEOS for the live preview; anchored offset fills; gesture fast mode
+  by default with a drift guard. Plotting reads the Exact result only.
+- Linedraw bench (`native/app/RESULTS-linedraw.md`): v3 goes through the door
+  to Python. Not built: Keep separate layers, typed coordinates, exclusion
+  polygons. Real models untested.
+- Fixed on the way: `eigen_fill` raster origin in both engines (`413bda2`);
+  a door race on reopen (`5e4d425`). Open: Python's eigen_fill output can
+  depend on what the process drew before (`native/engine/RESULTS-rsfx2.md`,
+  finding 2).
+- Still Python: video import, Mosca, Linedraw v3, plotting, the MCP server.
+- Last run by the main session on `b184e60`: `check.py` 38 of 38. Nothing
+  hand-tested; nothing plotted on hardware. Two commits in history (the rsfx
+  and rsperf merges) do not build alone; `2cab325` repairs them.
 
 **23 November, the native app towards a full app:** Ian: "i wanna continue
 implementing stuff", "and i want a full app". Built in two waves by Opus

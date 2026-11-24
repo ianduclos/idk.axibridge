@@ -1,14 +1,14 @@
 ---
 project: idk.axibridge
-updated: 2026-11-23
+updated: 2026-11-24
 entries: 40
 ---
 
-### Native app: two build waves merged; UI decisions made, not built — opened 2026-11-19, updated 2026-11-23, owner: ian
-- done: on `main` through `da042c9`: everything listed in STATUS.md's 23 November block. Main session's last runs: `check.py` document mode 33 of 33, document parity identical, door parity identical, MCP tests 136. Bundle rebuilt from that commit: `native/app/dist/AxiBridge Native.app`. Ian answered the UI review page; decisions are in `docs/design/2026-11-23-native-ui-ideas.md`.
-- next: build the UI decisions in the order at the foot of that note; finish and merge `native/gesture-port` (handoff: `native/engine/GESTURE-PORT.md`); Ian tries the bundle by hand.
-- blockers: none. Not verified anywhere: hardware (Plot has only met the simulator); power loss. Known: opening the Plot dialog with nothing on port 2942 starts an engine that auto-connects the machine (to change, Z11 in the note). Merged branches and worktrees under `~/worktrees/claude/` are not deleted and `main` is not pushed: both need Ian's word. Working method that held: a helper per area in its own worktree; the main session starts `git merge --no-ff --no-commit` in the main checkout and the helper resolves and proves it there, one merge at a time. Rust needs `PATH="/opt/homebrew/opt/rustup/bin:$PATH"`. Never port 2942 or `~/AxidrawProjects` in checks.
-- context: `native/app/RESULTS-*.md` (one report per area, with what was left out), `native/BACKLOG.md`, `native/DOCUMENT.md`, `docs/reviews/native-ui-2026-11-23/` (the review page's source), `docs/research/uunatek-3-a2-2026-11-23.md`.
+### Native app: UI wave and engine ports merged; hand test pending — opened 2026-11-19, updated 2026-11-24, owner: ian
+- done: on `main` through `b184e60`: everything in STATUS.md's 24 November block. Main session's last run: `check.py` 38 of 38; the merging helpers ran cargo tests, parity, docops, door and MCP 136 on the same tree. Bundle rebuilt from that commit: `native/app/dist/AxiBridge Native.app`.
+- next: Ian tries the bundle by hand; Ian rules on removing the merged helper branches and worktrees and on pushing `main`; then the timeline redesign (W4, W12 in `docs/design/2026-11-23-native-ui-ideas.md`).
+- blockers: none. Not verified anywhere: hardware (Plot has only met the simulator); power loss. All 31 `native/*` branches are merged; their worktrees under `~/worktrees/claude/` still exist (before removing, copy `native/app/shots-uipen` from the uipen worktree; never touch `codex/` worktrees). Local tag `pre-engine-merges` exists. Untracked `native/app/shots-*` folders in main are helper screenshots. Working method that held: a helper per area in its own worktree; `git merge --no-ff --no-commit` in the main checkout, the helper resolves and proves it there, the main session reruns the check and commits, one merge at a time. Rust needs `PATH="/opt/homebrew/opt/rustup/bin:$PATH"`, toolchain 1.100 (do not change). Never port 2942 or `~/AxidrawProjects` in checks.
+- context: `native/app/RESULTS-*.md`, `native/engine/RESULTS-*.md`, `native/engine/PORTING.md`, `native/BACKLOG.md`, `native/DOCUMENT.md`, `docs/design/2026-11-23-native-ui-ideas.md`, `docs/research/uunatek-3-a2-2026-11-23.md`.
 
 ### Native app: Ian's hands-on verdicts pending — opened 2026-11-20, owner: ian
 - done: list inspector, layer operations and file basics, canvas selection, GPU lines; each passes the scripted check. Bundle: `native/app/bundle.sh`, then `open "native/app/dist/AxiBridge Native.app"`.
