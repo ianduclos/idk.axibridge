@@ -2058,8 +2058,32 @@ def step_document_save_reopen(run):
     run.settled(lambda s: not in_dialog(s, "Restore unsaved work?") and s["dirty"] is False, "Discard: the saved document, clean")
     check(run.engine.layer(target)["visible"] is True, "Discard did not keep the saved state")
     check(not os.path.exists(recovery), "Discard left the recovery point")
+    # A person's close with unsaved changes asks first (Ian, 2026-11-25): Cancel keeps the window; Don't Save closes
+    # it and leaves nothing to offer at the next start, so an offer there means a crash or a kill.
+    run.click(*eye_of(row_of(run.inspect(), "Layers", POLYGON)))
+    run.settled(lambda s: s["dirty"] is True, "unkept before the close")
+    run.call("app.close")
+    state = run.settled(lambda s: in_dialog(s, "Save changes before closing?") and in_dialog(s, "Don't Save"), "the close question")
+    run.shot("close-question")
+    run.click(*centre(in_dialog(state, "Cancel")[0]))
+    run.settled(lambda s: not in_dialog(s, "Save changes before closing?") and s["dirty"] is True, "Cancel: the window stays, the work unkept")
+    check(run.app.poll() is None, "Cancel closed the window")
+    run.call("app.close")
+    state = run.settled(lambda s: in_dialog(s, "Don't Save"), "the close question again")
+    run.click(*centre(in_dialog(state, "Don't Save")[0]))
+    code = run.app.wait(20)
+    check(code == 0, f"exit {code} after Don't Save")
+    check(not os.path.exists(recovery), "Don't Save left a recovery point")
+    run.start(open_name="check-doc")
+    # By its file, not its name: the rename was undone above, so the saved document is named as the fixture.
+    state = run.settled(lambda s: find(s, "Layers", POLYGON) and (doc_file(run) or {}).get("path") == package, "the document open again after Don't Save", timeout=60)
+    time.sleep(1.0)
+    state = run.inspect()
+    check(not in_dialog(state, "Restore unsaved work?") and state["dirty"] is False, "a recovery offer after a clean close")
+    check(run.engine.layer(target)["visible"] is True, "Don't Save did not leave the saved document")
     return ("Save As check-doc (proposed beside the folder), eye on/off back to clean, reopened equal (project and exact drawing), undo past the "
-            "reopen; timer point + kill -9 -> offer, Restore equal, Save clears it; SIGTERM -> 143 and a point, Discard")
+            "reopen; timer point + kill -9 -> offer, Restore equal, Save clears it; SIGTERM -> 143 and a point, Discard; "
+            "close with unkept work asks: Cancel stays, Don't Save exits leaving no point and no offer")
 
 
 def to_python_request(op):
@@ -4812,9 +4836,14 @@ def step_window(run):
           f"the Inspector is not full height: {inspector} vs {canvas}")
     check(options[1] + options[3] <= canvas[1] + 1 and options[1] + options[3] <= inspector[1] + 1, f"the options bar is not above the canvas: {options} {canvas}")
     check(lay(state)["layers"] == "left" and not lay(state)["layers_hidden"], f"not the split: {lay(state)}")
+    # The rail holds its buttons whole (Ian, 2026-11-24: "buttons cut off in the right"): a 32-point button and the
+    # control padding on both sides.
+    check(rail[2] >= 44, f"the rail is narrower than its buttons: {rail}")
     # W3 B: the switcher's four words in the title bar.
     for word in ("Compose", "Bench", "Sheets", "Plot"):
         title_word(state, word)
+    # Sheets is the switcher's word only, not also a tab beside Layers (Ian, 2026-11-24).
+    check(len([t for t in state["texts"] if t["text"] == "Sheets"]) == 1, "Sheets is in two places: the switcher and a tab beside Layers")
     run.shot("uiwindow-split")
     # Q8, Q9 B, Q10 B, Q11: the options bar for each tool; the canvas never moves.
     seen = {}
@@ -4876,16 +4905,18 @@ def step_window(run):
     run.click(*centre(title_word(state, "Sheets")))
     state = run.settled(lambda s: lay(s).get("place") == "Sheets" and not s.get("workbench") and (s.get("sheets") or {}).get("open")
                         and any(t["text"].startswith("Showing:") for t in s["texts"]), "Sheets from the switcher: the tab in front, the sheet on the canvas", 60)
+    check(not [t for t in state["texts"] if t["text"] in ("Layers", "Versions")], "the Layers and Versions tabs stand beside Sheets: its column is not its own")
     run.shot("uiwindow-sheets-tab")
     run.click(*centre(title_word(state, "Compose")))
     state = run.settled(lambda s: lay(s).get("place") == "Compose" and not (s.get("sheets") or {}).get("open") and panel_rect(s, "Layers"), "Compose from the switcher: Layers in front")
-    # Plot is uiplot's Plot workspace (Z7 B), over the whole body; its Close brings the window back.
+    # Plot is uiplot's Plot workspace (Z7 B), over the whole body; the switcher leaves it as its Close does (Ian,
+    # 2026-11-24: "you cant leave the plot tab without clicking on close button").
     run.click(*centre(title_word(state, "Plot")))
     state = run.settled(lambda s: lay(s).get("place") == "Plot" and s.get("plot") is not None and panel_rect(s, "Inspector") is None, "Plot from the switcher: the workspace")
     state = run.settled(lambda s: [t for t in s["texts"] if t["text"] == "Close"], "the Plot workspace's Close")
     run.shot("uiwindow-plot")
-    run.click(*centre(dialog_button(run.inspect(), "Close")))
-    run.settled(lambda s: lay(s).get("place") == "Compose" and s.get("plot") is None and panel_rect(s, "Inspector"), "the Plot workspace closed")
+    run.click(*centre(title_word(state, "Compose")))
+    run.settled(lambda s: lay(s).get("place") == "Compose" and s.get("plot") is None and panel_rect(s, "Inspector"), "Compose from the switcher closes the Plot workspace")
     # The arrangement under the Inspector, persisted, and its takeover: Layers keeps the column's foot.
     state = window_command(run, "axibridge.layers_under", lambda s: lay(s).get("layers") == "right" and panel_rect(s, "Layers") and panel_rect(s, "Inspector"), "Layers under the Inspector")
     state = run.settled(lambda s: panel_rect(s, "Layers")[1] > panel_rect(s, "Inspector")[1] + 100, "the Layers panel laid out under the Inspector")

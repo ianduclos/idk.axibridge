@@ -584,7 +584,7 @@ impl PlotDialog {
         matches!(self.queue, Queue::Running(_)) || !matches!(self.job_state(), "idle" | "unknown")
     }
 
-    fn say(&mut self, line: impl Into<String>) {
+    pub(crate) fn say(&mut self, line: impl Into<String>) {
         self.log.push(line.into());
         if self.log.len() > 50 {
             self.log.remove(0);

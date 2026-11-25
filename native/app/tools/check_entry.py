@@ -136,7 +136,8 @@ def step_entry(run, g):
     run.call("app.command", {"id": "axibridge.tool_select"})
     hint = "No layers yet: New layer, below, adds one"
     state = run.settled(lambda s: [t for t in g["panel_texts"](s, "Layers") if t["text"] == hint], "the empty Layers list's hint")
-    check(g["in_inspector"](state, "No layers yet: New layer, under Layers, adds one"), "the empty Inspector does not point at New layer")
+    # One quiet line at the panel's top, as the Layers list's (no second heading, rule and icon over it).
+    check([t for t in g["panel_texts"](state, "Inspector") if t["text"] == "No layers yet: New layer, under Layers, adds one"], "the empty Inspector does not point at New layer")
     button = [t for t in g["panel_texts"](state, "Layers") if t["text"] == g["CATALOGUE_BUTTON"]]
     check(button, "no New layer button in the Layers footer")
     hint_t = [t for t in g["panel_texts"](state, "Layers") if t["text"] == hint][0]

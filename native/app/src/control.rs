@@ -8,6 +8,7 @@
 //!   app.command {id, params?}                                   fires a command as the native menu does
 //!   app.bench {motion, frames, zoom?, center?}                  the canvas pans or zooms by itself, timed
 //!   app.quit                                                    asks the window to close
+//!   app.close                                                   the window's close as a person's: unsaved work is asked about
 //!   doc.state                                                   the open document (document mode)
 //!   doc.resolved {points?, exact?}                              its resolved drawing
 //!   doc.apply {op, ...}                                         one document operation, as the owner's own
@@ -72,11 +73,12 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 /// Every method the channel answers; anything else is an error reply that names these.
-const METHODS: [&str; 36] = [
+const METHODS: [&str; 37] = [
     "app.bench",
     "app.command",
     "app.open_urls",
     "app.quit",
+    "app.close",
     "app.window",
     "doc.apply",
     "doc.catalog",
@@ -194,6 +196,8 @@ pub struct Control {
     pub bench: Option<(String, u32, Option<f64>, Option<[f64; 2]>)>,
     /// The open document, in document mode (set by the window every pass).
     pub doc: Option<axibridge_document::host::Remote>,
+    /// `app.quit` was called: the close is a script's, and is not asked about unsaved changes.
+    pub quit_asked: bool,
 }
 
 impl Control {
@@ -207,7 +211,7 @@ impl Control {
         let (requests, server) = listen(port, token.clone(), WindowHost::of(ctx)).unwrap_or_else(|error| usage(format!("cannot listen on 127.0.0.1:{port}: {error}")));
         eprintln!("axibridge-native: {}", options.token_notice(&token));
         eprintln!("axibridge-native: control server listening on {}", server.addr);
-        Some(Self { channel: ControlChannel::new(requests), _server: server, next_capture: 0, state: AppState::default(), texts: Vec::new(), window: (0.0, 0.0), bench: None, doc: None })
+        Some(Self { channel: ControlChannel::new(requests), _server: server, next_capture: 0, state: AppState::default(), texts: Vec::new(), window: (0.0, 0.0), bench: None, doc: None, quit_asked: false })
     }
 
     /// Before each pass, also while the window is hidden: collects the pictures that arrived, then
@@ -283,6 +287,12 @@ impl Control {
             "methods" => Reply::from_result(Ok(json!(METHODS.as_slice()))),
             // The window's own close path, so the project is checkpointed and an owned engine stopped.
             "app.quit" => {
+                self.quit_asked = true;
+                WindowHost::of(ctx).act(ViewportId::ROOT, WindowAction::Close);
+                Reply::from_result(Ok(Value::Null))
+            }
+            // The close button's press: a document with unsaved changes asks Save, Don't Save or Cancel first.
+            "app.close" => {
                 WindowHost::of(ctx).act(ViewportId::ROOT, WindowAction::Close);
                 Reply::from_result(Ok(Value::Null))
             }

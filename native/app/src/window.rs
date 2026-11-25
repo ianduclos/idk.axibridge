@@ -224,14 +224,23 @@ pub fn leave_takeover(scene: &mut Scene) {
 /// `Scene::bench_from_switcher`); Sheets opens the workspace; Plot opens today's Plot dialog over whatever is
 /// shown (Plot plots what the canvas shows).
 pub fn go(scene: &mut Scene, to: Place) {
-    let now = place(scene);
-    if now == to {
+    if place(scene) == to {
         return;
     }
-    // The Plot workspace closes by its own Close, which refuses while a job runs.
-    if now == Place::Plot {
-        scene.status = "Close Plot first (its Close, at the column's foot)".into();
-        return;
+    // Leaving Plot by the switcher closes it, as its own Close does (Ian, 2026-11-24: "you cant leave the plot tab
+    // without clicking on close button"); while a job runs it stays, so Stop stays on screen.
+    if let Some(dialog) = scene.plot_dialog.as_mut() {
+        if dialog.busy() {
+            dialog.say("A job is running: stop it before leaving Plot.");
+            scene.status = "A job is running: stop it before leaving Plot".into();
+            return;
+        }
+        scene.plot_dialog = None;
+        scene.status = "Plot closed".into();
+        // Plot stood over this place already (a bench, Sheets, or the drawing).
+        if place(scene) == to {
+            return;
+        }
     }
     // Leaving Sheets: the drawing again on the canvas, Layers in front.
     let sheets_front = scene.sheets_front;
@@ -345,12 +354,17 @@ pub fn body(ui: &mut Ui, state: &mut State) {
     scene.window.rects = Rects { rail: rects.rail, options: rects.options, ..Rects::default() };
     // Under the Inspector, a takeover's column keeps its foot for the Layers list (`takeover_in`); the dock hides it.
     let hidden = scene.window.settings.layers_hidden || (takeover && at == LayersAt::Right);
+    // Sheets is a place of the switcher, not a tab to find beside Layers (Ian, 2026-11-24: "confused by sheets being in
+    // 2 different places"): its tab shows only while the window is there, alone in the column; Compose brings Layers
+    // and Versions back.
+    let in_sheets = scene.sheets_front;
     let keep = move |panel: &Panel| match panel {
-        Panel::Layers | Panel::Sheets | Panel::Versions => !hidden,
+        Panel::Sheets => !hidden && in_sheets,
+        Panel::Layers | Panel::Versions => !hidden && !in_sheets,
         Panel::Inspector => !takeover,
         Panel::Canvas => true,
     };
-    let hide = if hidden || takeover { HidePanels::Except(&keep) } else { HidePanels::None };
+    let hide = HidePanels::Except(&keep);
     let _ = DockArea::new("Dock", Bind::bound(workspace), scene, craft::ui::docking::DockConfig::default().native_windows(false)).hide(hide).show(ui);
 }
 

@@ -317,6 +317,10 @@ struct Scene {
     doc_file: Value,
     /// Document mode: what replaces the document once the save in flight is done (the unkept-work question's Save).
     after_save: Option<file::Replace>,
+    /// The close question was answered Don't Save: the window closes once the unkept work is discarded.
+    quit_on_discard: bool,
+    /// The close question is settled (saved, or discarded): the window closes on the next pass, unasked.
+    quit_wanted: bool,
     /// Document mode: the package whose recovery offer was shown (offered once per open).
     offered: Option<String>,
     /// Document mode: recently opened and saved documents (Open Recent).
@@ -499,6 +503,7 @@ impl Scene {
                 Outcome::File(facts) => self.file_facts(facts),
                 Outcome::FileDone(what, info) => self.file_done(what, &info),
                 Outcome::Failed(error) => {
+                    self.quit_on_discard = false;
                     if self.after_save.take().is_some() {
                         // The save before a replacement failed: nothing is replaced.
                         self.status = format!("{error}; the document was not replaced");
@@ -619,6 +624,10 @@ struct App {
     close_after: Option<u32>,
     /// A close was refused once because the recovery checkpoint failed; the next one goes through.
     close_warned: bool,
+    /// The close question was answered: this close goes through unasked, and writes no recovery point.
+    close_settled: bool,
+    /// The close was asked for by a script (the control channel's `app.quit`, `--close-after`), not a person.
+    close_scripted: bool,
     /// The control channel a script drives the window through (`--control-port`).
     control: Option<control::Control>,
     /// `--background`: the window stays below every other window, for a scripted check that should not take the
@@ -902,13 +911,24 @@ impl ShellApp for App {
             }
             _ => None,
         };
-        // Document mode: unkept work gets a recovery point before the window goes (offered at the next open).
+        // Document mode: unsaved changes are asked about first (Save, Don't Save, Cancel); the answer closes the
+        // window itself (`quit_wanted`). A scripted close (`app.quit`, `--close-after`) is never asked.
+        let scripted = self.close_scripted || self.control.as_ref().is_some_and(|control| control.quit_asked);
+        if refusal.is_none() && !self.close_settled && !scripted {
+            if let Phase::Ready(state) = &mut self.phase {
+                if state.scene.ask_before_close() {
+                    return CloseDecision::Hold;
+                }
+            }
+        }
+        // Document mode: unkept work a scripted close leaves gets a recovery point before the window goes (offered at
+        // the next open).
         let refusal = refusal.or_else(|| {
             let remote = match &self.phase {
                 Phase::Ready(state) => state.scene.worker.remote(),
                 _ => None,
             }?;
-            if self.close_warned {
+            if self.close_warned || self.close_settled {
                 return None;
             }
             let failed = remote.checkpoint(std::time::Duration::from_secs(20)).err();
@@ -1028,6 +1048,10 @@ impl ShellApp for App {
                 gallery::show_save(ui, &mut state.scene);
                 assets::show(ui, &mut state.scene);
                 versions::show(ui, &mut state.scene);
+                if std::mem::take(&mut state.scene.quit_wanted) {
+                    self.close_settled = true;
+                    WindowHost::of(ui.ctx()).act(egui::ViewportId::ROOT, WindowAction::Close);
+                }
                 state.scene.sync_when_idle(ui.ctx());
                 state.scene.store_when_released(ui.ctx());
                 // An Open panel needs no parent window; it shows free-standing on macOS.
@@ -1053,6 +1077,7 @@ impl ShellApp for App {
             *frames = frames.saturating_sub(1);
             if *frames == 0 {
                 self.close_after = None;
+                self.close_scripted = true;
                 WindowHost::of(ui.ctx()).act(egui::ViewportId::ROOT, WindowAction::Close);
             }
             ui.ctx().request_repaint();
@@ -1498,6 +1523,8 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             projects: loaded.projects,
             doc_file: Value::Null,
             after_save: None,
+            quit_on_discard: false,
+            quit_wanted: false,
             offered: None,
             recent: local::recent(),
             open_dialogs: file::open_dialogs(ctx),
@@ -1704,6 +1731,8 @@ fn main() -> eframe::Result {
             open,
             close_after,
             close_warned: false,
+            close_settled: false,
+            close_scripted: false,
             control: control::Control::start(ctx, &control),
             background,
             cpu_ms: None,

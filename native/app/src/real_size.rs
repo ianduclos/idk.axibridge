@@ -78,7 +78,15 @@ pub fn zoom_field(ui: &mut Ui, view: &mut CanvasView, bed: craft_behavior::kurbo
     let id = ui.make_persistent_id("axibridge-real-zoom");
     let shown = label(view, bed, ppp);
     let mut text: String = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| shown.clone());
-    let response = ui.add(egui::TextEdit::singleline(&mut text).desired_width(52.0).id(id.with("edit"))).on_hover_text(
+    // A reading like the bed's size beside it, not a black box (Ian, 2026-11-24: "looks a bit off and cheap"): no
+    // frame at rest, the text in the middle, and a quiet plate behind it only under the pointer or while typing.
+    let plate = ui.painter().add(egui::Shape::Noop);
+    let response = ui.add(egui::TextEdit::singleline(&mut text).frame(egui::Frame::NONE).align(egui::Align2::CENTER_CENTER).text_color(ui.visuals().text_color()).min_size(egui::vec2(48.0, ui.spacing().interact_size.y)).desired_width(48.0).id(id.with("edit")));
+    if response.hovered() || response.has_focus() {
+        let fill = ui.visuals().widgets.hovered.weak_bg_fill;
+        ui.painter().set(plate, egui::Shape::rect_filled(response.rect.expand2(egui::vec2(2.0, 1.0)), crate::look::BUTTON_RADIUS, fill));
+    }
+    let response = response.on_hover_text(
         "Zoom: 100 % is the real size on this screen; Fit is the bed fitted. Type a percentage, or fit, then Enter.",
     );
     if response.has_focus() {

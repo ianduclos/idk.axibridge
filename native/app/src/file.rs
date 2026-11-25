@@ -38,6 +38,8 @@ pub enum Replace {
     Load(String),
     /// Document mode: a document, an old project folder or an untitled package, by path.
     Path(PathBuf),
+    /// Nothing: the window closes (document mode; the close asked about unsaved changes first).
+    Quit,
 }
 
 /// The file dialog open now, if any.
@@ -135,6 +137,19 @@ impl Scene {
         self.doc_file.get("path").and_then(Value::as_str).map(PathBuf::from)
     }
 
+    /// Document mode, the window's close with unsaved changes: Save, Don't Save or Cancel, as any Mac app asks (Ian,
+    /// 2026-11-25). A clean close therefore leaves no recovery point, and the recovery offers at the next start mean a
+    /// crash or a kill. Returns whether it asked (the close is then held).
+    pub fn ask_before_close(&mut self) -> bool {
+        if !self.is_document() || !(self.dirty || self.unsaved.is_some()) {
+            return false;
+        }
+        if !matches!(self.file, Some(FileDialog::Unkept { then: Replace::Quit, .. })) {
+            self.file = Some(FileDialog::Unkept { then: Replace::Quit, open: true });
+        }
+        true
+    }
+
     /// New or Open: asks about unsaved changes first, then replaces the project.
     pub fn replace(&mut self, then: Replace) {
         if self.dirty {
@@ -153,6 +168,7 @@ impl Scene {
             Replace::New => self.file_call("/api/project/new", json!({ "recovery_action": action }), "new project"),
             Replace::Load(name) => self.file_call("/api/project/load", json!({ "name": name, "recovery_action": action }), "opened"),
             Replace::Path(path) => self.status = format!("engine mode opens saved projects by name, not {}", path.display()),
+            Replace::Quit => self.quit_wanted = true,
         }
     }
 
@@ -170,11 +186,17 @@ impl Scene {
                 return;
             }
             Some("recover") => self.file_op(FileOp::Checkpoint),
+            // Closing: the window goes once the unkept work and its recovery points are gone (`file_done`).
+            Some("discard") if matches!(then, Replace::Quit) => {
+                self.quit_on_discard = true;
+                return self.file_op(FileOp::Discard);
+            }
             Some("discard") => self.file_op(FileOp::Discard),
             _ => {}
         }
         self.send_unsaved();
         match then {
+            Replace::Quit => self.quit_wanted = true,
             Replace::New => self.file_op(FileOp::New),
             Replace::Load(name) => self.worker.change(crate::server::Change::Open(name)),
             Replace::Path(path) => self.file_op(FileOp::Open(path)),
@@ -313,7 +335,12 @@ impl Scene {
                 self.status = format!("{n} layer(s) wait for Python: an effect only Python runs; their last drawing stays");
             }
             "recovery point" => {}
-            "recovery discarded" => self.status = "recovery discarded".to_owned(),
+            "recovery discarded" => {
+                self.status = "recovery discarded".to_owned();
+                if std::mem::take(&mut self.quit_on_discard) {
+                    self.quit_wanted = true;
+                }
+            }
             "drawing" => {}
             // An old folder's stored history attached below the undo steps: Undo simply reaches further.
             "history" => {}
@@ -376,13 +403,20 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let mut done: Option<Box<dyn FnOnce(&mut Scene)>> = None;
     let still_open = match dialog {
         FileDialog::Unkept { then, open } => {
-            let buttons = [
-                FooterButton::new("Save", DialogRole::Accept),
-                FooterButton::new("Continue with recovery", DialogRole::Other),
-                FooterButton::new("Discard", DialogRole::Destructive),
-                FooterButton::new("Cancel", DialogRole::Cancel),
-            ];
-            let (title, words) = if document {
+            let quit = matches!(then, Replace::Quit);
+            let buttons = if quit {
+                vec![FooterButton::new("Save", DialogRole::Accept), FooterButton::new("Don't Save", DialogRole::Destructive), FooterButton::new("Cancel", DialogRole::Cancel)]
+            } else {
+                vec![
+                    FooterButton::new("Save", DialogRole::Accept),
+                    FooterButton::new("Continue with recovery", DialogRole::Other),
+                    FooterButton::new("Discard", DialogRole::Destructive),
+                    FooterButton::new("Cancel", DialogRole::Cancel),
+                ]
+            };
+            let (title, words) = if quit {
+                ("Save changes before closing?", "This document has changes since its last save. Don't Save loses them.")
+            } else if document {
                 ("Replace unsaved document?", "This document has changes since its last save. Choose what happens to those changes before continuing.")
             } else {
                 ("Replace unfinished project?", "This project has changes since its last save. Choose what happens to those changes before continuing.")
@@ -392,6 +426,8 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             });
             let then = then.clone();
             let picked = if enter && *open { Some(0) } else { shown.picked };
+            // The close question has no "Continue with recovery": its second button is Don't Save.
+            let picked = if quit { picked.map(|at| if at == 1 { 2 } else if at == 2 { 3 } else { at }) } else { picked };
             match picked {
                 Some(0) if document => done = Some(Box::new(move |scene: &mut Scene| scene.replace_now(then, Some("save")))),
                 Some(0) => {

@@ -372,7 +372,11 @@ enum StepAction {
 pub fn show(ui: &mut Ui, state: &mut State, layer: Option<&mut ProjectLayer>, input: &Input<'_>) -> Vec<Edit> {
     let area = ui.max_rect();
     let Some(layer) = layer else {
-        Inspector::new("Inspector").empty(input.empty).show(ui, |_, _| {});
+        // One quiet line at the top, as the empty Layers list has: the tab already says Inspector, and the framework's
+        // notice (a second heading, a rule, an icon tight under it) read squeezed (Ian, 2026-11-24).
+        let weak = ui.visuals().weak_text_color();
+        let galley = ui.painter().layout(input.empty.to_owned(), egui::FontId::proportional(12.0), weak, (area.width() - 24.0).max(60.0));
+        ui.painter().galley(egui::pos2(area.left() + 12.0, area.top() + 14.0), galley, weak);
         state.of = None;
         return Vec::new();
     };

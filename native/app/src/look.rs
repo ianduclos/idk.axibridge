@@ -34,11 +34,17 @@ pub const SLIDERS: SliderFieldLayout = SliderFieldLayout::Inline;
 pub const TRACK_LEAST: f32 = 56.0;
 pub const NUMBER_CELL: f32 = 60.0;
 
+/// A tool rail button's side and the rail's width, in points. The presets' 40-point rail leaves its buttons 28 points
+/// between the slot's padding, less than the button drawn, which was cut at the rail's end edge (Ian, 2026-11-24:
+/// "buttons cut off in the right"). The width is the button and that padding on both sides.
+pub const RAIL_BUTTON: f32 = 32.0;
+pub const RAIL_WIDTH: f32 = 44.0;
+
 /// The root's size overrides: the button radius (the presets' is "full", a pill), the slider track's least length and
 /// the number cell (see [`TRACK_LEAST`]).
 pub fn sizes() -> Arc<AppSizes> {
     let text = format!(
-        r#"{{"all": {{"radius.button": {BUTTON_RADIUS}, "size.length.track": {TRACK_LEAST}, "size.length.number.md": {NUMBER_CELL}, "size.length.number.sm": {NUMBER_CELL}}}}}"#
+        r#"{{"all": {{"radius.button": {BUTTON_RADIUS}, "size.length.track": {TRACK_LEAST}, "size.length.number.md": {NUMBER_CELL}, "size.length.number.sm": {NUMBER_CELL}, "size.rail.button": {RAIL_BUTTON}, "size.rail.width": {RAIL_WIDTH}}}}}"#
     );
     Arc::new(AppSizes::parse_or_default(text.as_bytes()))
 }
@@ -93,6 +99,8 @@ mod tests {
         assert!(!sizes.is_empty(), "the sizes block was rejected");
         assert_eq!(sizes.all.get("radius.button"), Some(&craft::theme::SizeValue::Number(BUTTON_RADIUS)));
         assert_eq!(sizes.all.get("size.length.track"), Some(&craft::theme::SizeValue::Number(TRACK_LEAST)));
-        assert_eq!(sizes.all.len(), 4);
+        assert_eq!(sizes.all.get("size.rail.button"), Some(&craft::theme::SizeValue::Number(RAIL_BUTTON)));
+        assert_eq!(sizes.all.get("size.rail.width"), Some(&craft::theme::SizeValue::Number(RAIL_WIDTH)));
+        assert_eq!(sizes.all.len(), 6);
     }
 }

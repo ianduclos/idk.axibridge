@@ -33,12 +33,12 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     }
     if scene.plot_dialog.is_some() {
         name(ui, "Plot");
-        Text::new("Plots what the canvas showed; Close at the column's foot goes back".to_owned()).shade(Shade::Faint).show(ui);
+        Text::new("Plots what the canvas showed; Compose goes back".to_owned()).shade(Shade::Faint).show(ui);
         return;
     }
     if scene.sheets_front && scene.sheets.ws.is_some() {
         name(ui, "Sheets");
-        Text::new("The canvas shows the sheet; the Layers tab shows the drawing again".to_owned()).shade(Shade::Faint).show(ui);
+        Text::new("The canvas shows the sheet; Compose shows the drawing again".to_owned()).shade(Shade::Faint).show(ui);
         return;
     }
     match scene.tool {
