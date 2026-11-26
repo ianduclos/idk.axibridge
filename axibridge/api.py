@@ -127,6 +127,9 @@ def _estimate_plot(doc, params):
         from .native_estimate import estimate_native_job
         origin = manager.active.origin_offset() if manager.active.connected else (0.0, 0.0)
         return estimate_native_job(doc, params, origin=origin)
+    own = manager.active.estimate(doc, params)
+    if own is not None:
+        return own
     raw = params.model_dump()
     motion = MotionParams(**{k: v for k, v in raw.items() if k in MotionParams.model_fields})
     return plan_job(doc, motion, consts=_consts())
@@ -365,7 +368,7 @@ def get_limits() -> SoftLimits:
 @router.put("/limits")
 def put_limits(limits: SoftLimits) -> SoftLimits:
     manager.limits = limits
-    settings_store.update({"soft_limits": limits.model_dump()})  # survives restarts
+    manager.persist_limits()  # survives restarts, per physical machine
     return limits
 
 
@@ -1526,7 +1529,7 @@ def plan_handed_over_document(body: PlotHandover) -> dict[str, Any]:
     return {
         "target": handover.target,
         "job": job.model_dump(),
-        "warnings": manager.bed_problems(doc, *plot_handover.BED) + manager.check_envelope(doc),
+        "warnings": manager.bed_problems(doc, *manager.machine_bed(params)) + manager.check_envelope(doc),
         "estimator_note": _estimator_note(),
         "estimator_kind": "native" if manager.active_id == "native" else "approximate",
         "plotted": plot_handover.summary(doc),
@@ -2205,7 +2208,8 @@ def plot_handed_over_document(body: PlotHandover) -> dict[str, Any]:
     ``manager.start_plot``. Never resolves geometry and never touches the
     session's project. Refusals: 422 a malformed body, 400 a drawing that does
     not decode or validate, 409 busy / not connected / nothing to plot /
-    outside the bed (0..300 x 0..218 mm, with the machine origin, whatever the
+    outside the active machine's bed (``manager.machine_bed``; 0..300 x
+    0..218 mm on the AxiDraw V3; with the machine origin, whatever the
     soft-limit toggle says) / outside the soft envelope. Progress: the usual
     SSE ``job`` and ``status`` events. Wire format: plot_handover.py."""
     try:
@@ -2214,7 +2218,7 @@ def plot_handed_over_document(body: PlotHandover) -> dict[str, Any]:
         params = handover.params(manager.active_id)
         if not any(layer.paths for layer in doc.layers):
             raise RuntimeError("nothing to plot (no resolved geometry in target)")
-        manager.start_plot(doc, params, bed=plot_handover.BED)
+        manager.start_plot(doc, params, bed=manager.machine_bed(params))
     except (KeyError, ValueError, IndexError) as e:
         raise _fail(e, 400)
     except RuntimeError as e:

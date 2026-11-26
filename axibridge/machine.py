@@ -28,6 +28,7 @@ from .backends.base import ExecutionBackend, JobControl
 from .backends.pi_ssh import PiSshBackend
 from .backends.saxi import SaxiBackend
 from .backends.simulator import SimulatorBackend
+from .backends.uunatek import UUNATEK_TRAVELS, UunatekBackend
 from .events import bus
 from .model import PathDocument
 from .stores import settings_store
@@ -46,6 +47,10 @@ class SoftLimits(BaseModel):
 
     def check_point(self, x: float, y: float) -> bool:
         return (not self.enabled) or (0 <= x <= self.width and 0 <= y <= self.height)
+
+
+class _NoParams(BaseModel):
+    """Params of a backend that declares none."""
 
 
 #: sub-0.1mm overshoot is float noise, not a real envelope violation
@@ -71,13 +76,25 @@ def find_ebb_port() -> str | None:
 class MachineManager:
     def __init__(self) -> None:
         self.backends: dict[str, ExecutionBackend] = {}
-        for b in (NativeAxidrawBackend(), SimulatorBackend(), SaxiBackend(), PiSshBackend()):
+        for b in (NativeAxidrawBackend(), SimulatorBackend(), SaxiBackend(), PiSshBackend(),
+                  UunatekBackend()):
             self.backends[b.id] = b
         self.active_id = "simulator"  # safe default: usable with no hardware
-        try:  # soft limits persist machine-level (~/.axibridge/settings.json)
-            self.limits = SoftLimits(**settings_store.settings.soft_limits)
+        # Soft limits persist machine-level (~/.axibridge/settings.json). The
+        # AxiDraw backends (native, simulator, saxi, pi_ssh) drive one
+        # physical machine and share one envelope; a backend for another
+        # machine (``own_envelope``) keeps its own, so switching machines
+        # never carries the wrong envelope across.
+        try:
+            self._shared_limits = SoftLimits(**settings_store.settings.soft_limits)
         except Exception:
-            self.limits = SoftLimits()
+            self._shared_limits = SoftLimits()
+        self._own_limits: dict[str, SoftLimits] = {}
+        for bid, dump in settings_store.settings.soft_limits_by_backend.items():
+            try:
+                self._own_limits[bid] = SoftLimits(**dump)
+            except Exception:
+                pass
         self._lock = threading.RLock()
         self._job_thread: threading.Thread | None = None
         self._control: JobControl | None = None
@@ -85,23 +102,101 @@ class MachineManager:
         self._return_home = False  # stop(return_home=True) pending
         self._last_connect_info: dict[str, Any] = {}
 
+    # -- soft limits, per physical machine ---------------------------------
+
+    def _machine_of(self, backend_id: str) -> str | None:
+        """The backend whose physical machine ``backend_id`` drives when that
+        is not the AxiDraw (None = the AxiDraw, the shared envelope). The
+        simulator stands in for whichever machine its params name."""
+        if getattr(self.backends[backend_id], "own_envelope", False):
+            return backend_id
+        if backend_id == "simulator":
+            stand_in = getattr(self._stored_params("simulator"), "machine", "axidraw")
+            if getattr(self.backends.get(stand_in), "own_envelope", False):
+                return stand_in
+        return None
+
+    def _limits_for(self, backend_id: str) -> SoftLimits:
+        owner = self._machine_of(backend_id)
+        if owner is None:
+            return self._shared_limits
+        if owner not in self._own_limits:
+            w, h = self.backends[owner].bed(self._stored_params(owner))
+            self._own_limits[owner] = SoftLimits(width=w, height=h)
+        return self._own_limits[owner]
+
+    @property
+    def limits(self) -> SoftLimits:
+        """The active machine's soft envelope."""
+        return self._limits_for(self.active_id)
+
+    @limits.setter
+    def limits(self, value: SoftLimits) -> None:
+        self._set_limits(self.active_id, value)
+
+    def _set_limits(self, backend_id: str, value: SoftLimits, persist: bool = False) -> None:
+        owner = self._machine_of(backend_id)
+        if owner is None:
+            self._shared_limits = value
+            if persist:
+                settings_store.update({"soft_limits": value.model_dump()})
+        else:
+            self._own_limits[owner] = value
+            if persist:
+                settings_store.update({"soft_limits_by_backend": {
+                    bid: lim.model_dump() for bid, lim in self._own_limits.items()}})
+
+    def persist_limits(self) -> None:
+        self._set_limits(self.active_id, self.limits, persist=True)
+
+    def _stored_params(self, backend_id: str) -> BaseModel:
+        """A backend's machine-level params (no project overlay)."""
+        b = self.backends[backend_id]
+        model = getattr(b, "Params", None)
+        if model is None or model is BaseModel:
+            return _NoParams()
+        try:
+            return model(**settings_store.settings.backend_params.get(backend_id, {}))
+        except Exception:
+            return model()
+
+    def machine_bed(self, params: BaseModel | None = None) -> tuple[float, float]:
+        """The active machine's physical travel (width, height) in mm: the
+        hard limit of what may be sent to it. ``params`` are the job's
+        effective params; without them the machine-level stored ones."""
+        owner = self._machine_of(self.active_id)
+        if owner is not None and owner != self.active_id:  # the simulator standing in
+            return self.backends[owner].bed(self._stored_params(owner))
+        b = self.active
+        if not hasattr(b, "bed"):  # a duck-typed stand-in backend
+            return (300.0, 218.0)
+        if params is None or not isinstance(params, b.Params):
+            params = self._stored_params(self.active_id)
+        return b.bed(params)
+
+    def sync_limits_for_bed(self, backend_id: str, bed: tuple[float, float]) -> bool:
+        """Follow a backend's machine model to its physical travel, but ONLY
+        while that machine's limits still match a stock size. A hand-tuned
+        envelope is never stomped. Returns True when it changed (and
+        persisted) the limits."""
+        from .backends.axidraw_native import MODEL_TRAVELS
+        stock = set(MODEL_TRAVELS.values()) | set(UUNATEK_TRAVELS.values())
+        with self._lock:
+            limits = self._limits_for(backend_id)
+            current = (limits.width, limits.height)
+            if current == tuple(bed) or current not in stock:
+                return False  # already right, or a custom envelope: leave it
+            self._set_limits(backend_id, limits.model_copy(
+                update={"width": bed[0], "height": bed[1]}), persist=True)
+            return True
+
     def sync_limits_for_model(self, model: int) -> bool:
-        """Follow the native backend's AxiDraw model to its physical travel
-        envelope — but ONLY while the limits still match a stock model size.
-        A hand-tuned envelope is never stomped. Returns True when it changed
-        (and persisted) the limits."""
+        """The native backend's AxiDraw model -> its travel envelope."""
         from .backends.axidraw_native import MODEL_TRAVELS
         travel = MODEL_TRAVELS.get(int(model))
         if travel is None:
             return False
-        with self._lock:
-            current = (self.limits.width, self.limits.height)
-            if current == travel or current not in MODEL_TRAVELS.values():
-                return False  # already right, or a custom envelope — leave it
-            self.limits = self.limits.model_copy(
-                update={"width": travel[0], "height": travel[1]})
-            settings_store.update({"soft_limits": self.limits.model_dump()})
-            return True
+        return self.sync_limits_for_bed("native", travel)
 
     # -- introspection ---------------------------------------------------
 
@@ -122,6 +217,7 @@ class MachineManager:
             "job_state": self._job_state,
             "position": list(b.position()) if b.connected else None,
             "limits": self.limits.model_dump(),
+            "bed": dict(zip(("width", "height"), self.machine_bed())),
         }
 
     def describe_backends(self) -> list[dict[str, Any]]:

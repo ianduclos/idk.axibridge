@@ -3554,8 +3554,9 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
         machine = dict(settings_store.settings.backend_params)
         machine[backend_id] = dumped
         settings_store.update({"backend_params": machine})
-        if backend_id == "native" and "model" in values:
-            manager.sync_limits_for_model(validated.model)
+        if "model" in values and (backend_id == "native" or backend.own_envelope):
+            # the machine's travel changed: its envelope follows, unless hand-tuned
+            manager.sync_limits_for_bed(backend_id, manager.backends[backend_id].bed(validated))
         return dumped
 
     @staticmethod

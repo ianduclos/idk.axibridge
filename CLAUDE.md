@@ -84,7 +84,8 @@ npm run typecheck                      # tsc --noEmit; a lint pass, never a comp
 | Layer interpolation (tween layers, param/affine lerp; keyframe chains — `TweenParams.keys`, one layer, isometric segments, per-segment easing; the master timeline scrubs `follow_master` tweens via `session.resolved(master_t=…)`) | `axibridge/tween.py` |
 | Content-keyed `generate()` memo; all cache budgets scale with the `AXIBRIDGE_CACHE_BUDGET` env float (default 1.0). Multi-frame tween/shaped/occlusion caches: ARCHITECTURE.md "Caching" | `axibridge/gencache.py` |
 | Generators / effects / plot-pass ops | `axibridge/sources/` `effects/` `transforms/` |
-| Backends (native / simulator / saxi) + port arbitration | `axibridge/backends/`, `machine.py` |
+| Backends (native / simulator / saxi / pi_ssh / uunatek) + port arbitration; bed and soft envelope per physical machine (`manager.machine_bed()`, `manager.limits`) | `axibridge/backends/`, `machine.py` |
+| UUNA TEK 3.0 G-code backend (GRBL/FluidNC; written before the machine arrived, fake-port tested only) | `axibridge/backends/uunatek.py`, `grbl_link.py`, `tests/fake_grbl.py`; bring-up checklist in `docs/UUNATEK.md` |
 | Pen library & machine settings (global JSON stores) | `axibridge/stores.py` |
 | Roadmap / future direction | `ROADMAP.md` |
 | Project folder save/load/zip | `axibridge/project_io.py` |

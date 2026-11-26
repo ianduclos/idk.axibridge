@@ -72,9 +72,14 @@ class MotionParams(BaseModel):
 
 
 def _polyline_time(
-    pts: list[Point], v_max: float, a: float, cornering: float, const_speed: bool
+    pts: list[Point], v_max: float, a: float, cornering: float, const_speed: bool,
+    junction_deviation: float | None = None,
 ) -> float:
-    """Trapezoidal time over a polyline with junction speed limits."""
+    """Trapezoidal time over a polyline with junction speed limits.
+
+    ``junction_deviation`` (mm), when given, replaces the ``cornering``
+    heuristic by GRBL's own junction rule: the speed at which a circle of
+    that deviation rounds the corner under acceleration ``a``."""
     segs = [math.dist(a_, b_) for a_, b_ in zip(pts, pts[1:])]
     segs = [s for s in segs if s > 1e-9]
     if not segs:
@@ -95,6 +100,16 @@ def _polyline_time(
         nw = math.hypot(wx, wy) or 1.0
         cos_t = max(-1.0, min(1.0, (ux * wx + uy * wy) / (nu * nw)))
         # Straight-through (cos 1) -> full speed; reversal (cos -1) -> stop.
+        if junction_deviation is not None:
+            # GRBL planner: cos_t here is the cosine of the direction CHANGE,
+            # so the path's interior half-angle has sin = sqrt((1+cos_t)/2)
+            sin_half = math.sqrt(max((1.0 + cos_t) / 2.0, 0.0))
+            if sin_half > 0.999999:
+                v_junc[i] = v_max
+            else:
+                v_junc[i] = min(v_max, math.sqrt(
+                    a * junction_deviation * sin_half / (1.0 - sin_half)))
+            continue
         factor = (cos_t + 1.0) / 2.0
         v_junc[i] = v_max * (factor ** (1.0 / max(cornering / 25.0, 0.05)))
     # Forward pass: limited by acceleration from previous boundary.
@@ -134,6 +149,44 @@ def pen_lift_time(p: MotionParams, consts: EstimatorConstants = _DEFAULT_CONSTS)
 def pen_lower_time(p: MotionParams, consts: EstimatorConstants = _DEFAULT_CONSTS) -> float:
     swing = abs(p.pen_pos_up - p.pen_pos_down) / 100.0
     return consts.pen_swing_s * swing * (100.0 / p.pen_rate_lower) + max(p.pen_delay_down, 0) / 1000.0
+
+
+def plan_feed_job(
+    doc: PathDocument, *, v_down: float, v_up: float, accel: float,
+    junction_deviation: float, t_lower: float, t_lift: float,
+    start: Point = (0.0, 0.0), return_home: bool = True,
+) -> PlannedJob:
+    """:func:`plan_job` for a machine whose firmware plans the motion from
+    feed rates (GRBL): speeds in mm/s, acceleration in mm/s², GRBL's junction
+    deviation in mm, pen times in seconds. Same move list, same order."""
+    job = PlannedJob()
+    pos: Point = start
+
+    def travel(a_: Point, b_: Point) -> None:
+        d = math.dist(a_, b_)
+        t = _polyline_time([a_, b_], v_up, accel, 0.0, False, junction_deviation)
+        job.moves.append(PlannedMove(pen_down=False, points=[a_, b_], distance=d, duration=t))
+        job.travel_distance += d
+        job.travel_duration += t
+
+    for layer, path in doc.iter_paths():
+        checkpoint()
+        pts = path.points
+        if math.dist(pos, pts[0]) > 1e-9:
+            travel(pos, pts[0])
+        d = path.length()
+        t_draw = _polyline_time(pts, v_down, accel, 0.0, False, junction_deviation)
+        job.moves.append(PlannedMove(pen_down=True, points=list(pts), layer_id=layer.id,
+                                     distance=d, duration=t_lower + t_draw + t_lift))
+        job.pen_down_distance += d
+        job.pen_down_duration += t_draw
+        job.pen_lift_duration += t_lower + t_lift
+        job.pen_lifts += 1
+        pos = pts[-1]
+    if return_home and math.dist(pos, start) > 1e-9:
+        travel(pos, start)
+    job.total_duration = job.pen_down_duration + job.travel_duration + job.pen_lift_duration
+    return job
 
 
 def plan_job(

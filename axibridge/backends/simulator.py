@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -29,6 +29,13 @@ class SimulatorParams(MotionParams):
     time_scale: float = Field(
         default=10.0, ge=0.1, le=1000.0, title="Time scale ×",
         description="Simulated seconds per wall-clock second (10 = 10× faster than real time)",
+    )
+    machine: Literal["axidraw", "uunatek"] = Field(
+        default="axidraw", title="Stands in for",
+        description="Whose bed and soft envelope the simulator takes: the "
+                    "AxiDraw's, or the UUNA TEK's (its model is set on that "
+                    "backend). Timing stays the AxiDraw estimate either way.",
+        json_schema_extra={"group": "Machine"},
     )
 
 

@@ -118,6 +118,9 @@ class NativeAxidrawBackend(ExecutionBackend):
             )
         return True, ""
 
+    def bed(self, params: BaseModel | None = None) -> tuple[float, float]:
+        return MODEL_TRAVELS.get(int(getattr(params, "model", 1) or 1), MODEL_TRAVELS[1])
+
     def capabilities(self) -> BackendCapabilities:
         return BackendCapabilities(
             requires_serial_port=True,

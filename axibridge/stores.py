@@ -19,7 +19,7 @@ import uuid
 from pathlib import Path as FsPath
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 CONFIG_DIR = FsPath(os.environ.get("AXIBRIDGE_CONFIG_DIR", "~/.axibridge")).expanduser()
 
@@ -44,6 +44,11 @@ class Pen(BaseModel):
     opacity: float = Field(default=1.0, ge=0.05, le=1.0)
     pen_pos_down: float | None = Field(default=None, ge=0, le=100)
     pen_pos_up: float | None = Field(default=None, ge=0, le=100)
+    #: the same two overrides for a machine whose pen heights are millimetres
+    #: on a Z axis (UUNA TEK: 0 = fully up, larger = lower); the percentages
+    #: above mean nothing there, and these mean nothing on the AxiDraw
+    pen_z_down: float | None = Field(default=None, ge=0, le=12)
+    pen_z_up: float | None = Field(default=None, ge=0, le=12)
 
 
 class HolderCalibration(BaseModel):
@@ -84,6 +89,9 @@ class Settings(BaseModel):
     backend_params: dict[str, dict[str, Any]] = Field(default_factory=dict)
     #: soft-limit envelope (machine.SoftLimits dump) — survives restarts
     soft_limits: dict[str, Any] = Field(default_factory=dict)
+    #: the same for a backend that drives another physical machine than the
+    #: AxiDraw (backend id -> SoftLimits dump); see MachineManager.limits
+    soft_limits_by_backend: dict[str, dict[str, Any]] = Field(default_factory=dict)
     # Estimator calibration (formerly constants buried in estimate.py) and
     # server config. Both are set-once-per-machine, and the panel was a flat
     # list of six unrelated fields — so they declare `group`, which forms.js
@@ -104,7 +112,22 @@ class Settings(BaseModel):
         PaperPreset(name="A4", width=210, height=297),
         PaperPreset(name="A5", width=148, height=210),
         PaperPreset(name="A6", width=105, height=148),
+        PaperPreset(name="A3", width=297, height=420),
+        PaperPreset(name="A2", width=420, height=594),
     ])
+    #: which built-in presets a stored list has already been offered (a list
+    #: saved before A3/A2 existed gains them once; deleting one then sticks)
+    paper_presets_rev: int = 0
+
+    @model_validator(mode="after")
+    def _offer_new_presets(self):
+        if self.paper_presets_rev < 2:
+            have = {p.name for p in self.paper_presets}
+            for name, w, h in (("A3", 297, 420), ("A2", 420, 594)):
+                if name not in have:
+                    self.paper_presets.append(PaperPreset(name=name, width=w, height=h))
+            self.paper_presets_rev = 2
+        return self
 
     def projects_dir(self) -> FsPath:
         return FsPath(self.projects_root).expanduser()

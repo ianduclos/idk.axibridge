@@ -16,7 +16,7 @@ def client():
 
 def test_state_shape(client):
     st = client.get("/api/state").json()
-    assert {b["id"] for b in st["backends"]} == {"native", "simulator", "saxi", "pi_ssh"}
+    assert {b["id"] for b in st["backends"]} == {"native", "simulator", "saxi", "pi_ssh", "uunatek"}
     # sorted: registration order follows first-import order, which can differ
     # between machines (Mac/Pi share this suite) — the roster is the contract
     assert sorted(m["id"] for m in st["modules"]["effects"]) == [

@@ -149,6 +149,9 @@ def apply_pen_overrides(params, pen: Pen | None):
         overrides["pen_pos_down"] = pen.pen_pos_down
     if pen.pen_pos_up is not None and "pen_pos_up" in type(params).model_fields:
         overrides["pen_pos_up"] = pen.pen_pos_up
+    for key in ("pen_z_down", "pen_z_up"):  # millimetre machines
+        if getattr(pen, key) is not None and key in type(params).model_fields:
+            overrides[key] = getattr(pen, key)
     return params.model_copy(update=overrides) if overrides else params
 
 

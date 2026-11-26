@@ -43,6 +43,8 @@ class BackendCapabilities(BaseModel):
     jog: bool = False
     pen_control: bool = False
     set_origin: bool = False
+    #: a raw command console: EBB commands on the AxiDraw, G-code lines on a
+    #: G-code machine (the name is historical; ``notes`` says which)
     raw_ebb: bool = False
     pause_resume: bool = False
     live_position: bool = Field(default=False, description="Emits positions during plot (animates the preview marker)")
@@ -105,6 +107,21 @@ class ExecutionBackend(ABC):
 
     @abstractmethod
     def capabilities(self) -> BackendCapabilities: ...
+
+    def bed(self, params: BaseModel | None = None) -> tuple[float, float]:
+        """Physical travel (width, height) in mm of the machine this backend
+        drives under ``params``: the hard limit of what may be sent to it.
+        The default is the AxiDraw V3."""
+        return (300.0, 218.0)
+
+    #: True for a backend that drives a different physical machine than the
+    #: AxiDraw: it then keeps its own soft-limit envelope (machine.py)
+    own_envelope: bool = False
+
+    def estimate(self, doc: PathDocument, params: BaseModel) -> Any | None:
+        """A :class:`~axibridge.model.PlannedJob` for ``doc`` when the backend
+        has its own timing model; None = use the shared estimator."""
+        return None
 
     # -- lifecycle --------------------------------------------------------
 

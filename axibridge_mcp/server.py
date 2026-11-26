@@ -15,7 +15,8 @@ from .targets import Targets
 
 INSTRUCTIONS = """\
 axibridge is Ian's pen-plotter compositor (AxiDraw V3). Coordinates are
-millimetres in the machine frame (x right <= 300, y down <= 218).
+millimetres in the machine frame (x right <= 300, y down <= 218 on the
+AxiDraw; `state` gives the active machine's own bed under machine.bed).
 Targets: 'live' is Ian's open app — he sees every edit, and his cmd-Z undoes
 yours. 'native' is the open document of his native app (document mode), the
 same promise. 'sandbox' is a private server for experiments and dev checks.
