@@ -219,6 +219,17 @@ class PlotOptions(BaseModel):
     (this replaces v1's user-arranged global pipeline)."""
 
     sort: bool = Field(default=True, title="Sort paths (minimise pen-up travel)")
+    two_opt: bool = Field(
+        default=True, title="Shorten travel further (2-opt)",
+        description="A second pass over the sorted order that removes "
+                    "crossings in the pen-up route: about a fifth less travel. "
+                    "Skipped above 3000 paths in a layer, where it takes "
+                    "longer than it saves.")
+    sort_across_layers: bool = Field(
+        default=False, title="Sort across layers of one pen",
+        description="In a pass that uses a single pen, order the paths of "
+                    "all its layers together instead of layer by layer. "
+                    "Less travel; the layers no longer plot bottom to top.")
     merge: bool = Field(default=True, title="Merge near-coincident endpoints")
     # 0.05 mm (vpype's own default) is sub-visible: joins flattening seams
     # without chaining genuinely separate strokes into pen-down bridges the

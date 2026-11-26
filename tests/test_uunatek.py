@@ -378,10 +378,12 @@ def test_a_pens_millimetre_heights_override_the_params():
 
 
 @pytest.fixture()
-def machine(monkeypatch):
+def machine():
     """Restore the manager's process-wide state after a test switches machine."""
     before = (manager.active_id, manager._shared_limits, dict(manager._own_limits))
-    monkeypatch.setattr(manager, "active_id", manager.active_id)
+    # a known start, whatever earlier tests left in this process-wide object
+    manager.active_id, manager._shared_limits, manager._own_limits = "simulator", SoftLimits(), {}
+    settings_store.update({"soft_limits_by_backend": {}, "backend_params": {}})
     yield manager
     manager.active.deactivate()
     manager.active_id, manager._shared_limits = before[0], before[1]
@@ -398,19 +400,19 @@ def test_the_default_machine_is_still_the_axidraw(machine):
 
 def test_the_uunatek_has_its_own_bed_and_envelope(machine):
     machine.limits = SoftLimits(width=250, height=200)       # a hand-tuned AxiDraw envelope
-    machine.select_backend("uunatek")
+    machine.active_id = "uunatek"  # not select_backend: its event needs a live loop
     assert machine.machine_bed() == (594.0, 420.0)
     assert (machine.limits.width, machine.limits.height) == (594.0, 420.0)
     machine.limits = SoftLimits(width=500, height=400)
     machine.persist_limits()
     assert settings_store.settings.soft_limits_by_backend["uunatek"]["width"] == 500
-    machine.select_backend("simulator")
+    machine.active_id = "simulator"  # not select_backend: its event needs a live loop
     assert (machine.limits.width, machine.limits.height) == (250, 200), "never carried across"
 
 
 def test_the_model_sets_the_uunatek_envelope_until_it_is_hand_tuned(machine):
     from axibridge.session import session
-    machine.select_backend("uunatek")
+    machine.active_id = "uunatek"  # not select_backend: its event needs a live loop
     session.set_params("uunatek", {"model": "A3"})
     assert machine.machine_bed() == (420.0, 297.0)
     assert (machine.limits.width, machine.limits.height) == (420.0, 297.0)
