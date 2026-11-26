@@ -90,7 +90,7 @@ class BrushParams(BaseModel):
                     "overlapping strokes the way re-buffering each one would",
     )
     simplify: float = Field(
-        default=0.1, ge=0.0, le=1.0, title="Simplify (mm)",
+        default=0.02, ge=0.0, le=1.0, title="Simplify (mm)",
         description="Drop boundary vertices closer than this to the line they "
                     "sit on — a wide brush buffers to a lot of points",
         json_schema_extra={"group": "Fine tuning"},

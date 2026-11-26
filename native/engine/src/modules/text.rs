@@ -41,7 +41,7 @@ impl FromParams for TextParams {
             line_spacing: r.float("line_spacing", 1.2, ge_le(0.5, 3.0))?,
             tracking_mm: r.float("tracking_mm", 0.0, ge_le(-5.0, 10.0))?,
             dedupe: r.bool("dedupe", true)?,
-            flatten_tol: r.float("flatten_tol", 0.1, ge_le(0.02, 1.0))?,
+            flatten_tol: r.float("flatten_tol", 0.05, ge_le(0.02, 1.0))?,
         })
     }
 }

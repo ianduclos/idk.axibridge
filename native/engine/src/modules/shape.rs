@@ -67,7 +67,7 @@ impl FromParams for ShapeParams {
         Ok(ShapeParams {
             ops,
             grow: r.float("grow", 0.0, ge_le(-10.0, 10.0))?,
-            simplify: r.float("simplify", 0.1, ge_le(0.0, 1.0))?,
+            simplify: r.float("simplify", 0.02, ge_le(0.0, 1.0))?,
             smooth: r.int("smooth", 8, ge_le(2.0, 16.0))?,
             flatten_tol: r.float("flatten_tol", 0.05, ge_le(0.05, 2.0))?,
             bed_width: r.float("bed_width", BED_WIDTH, ge_le(10.0, 1200.0))?,

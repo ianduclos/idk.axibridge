@@ -143,6 +143,24 @@
       "minimum": 0.05,
       "title": "Curve tolerance (mm)",
       "type": "number"
+     },
+     "bed_width": {
+      "default": 300.0,
+      "description": "The project's bed, filled in at generate time",
+      "hidden": true,
+      "maximum": 1200.0,
+      "minimum": 10.0,
+      "title": "Bed width (mm)",
+      "type": "number"
+     },
+     "bed_height": {
+      "default": 218.0,
+      "description": "The project's bed, filled in at generate time",
+      "hidden": true,
+      "maximum": 1200.0,
+      "minimum": 10.0,
+      "title": "Bed height (mm)",
+      "type": "number"
      }
     },
     "title": "PenParams",
@@ -150,7 +168,9 @@
    },
    "defaults": {
     "subpaths": [],
-    "flatten_tol": 0.05
+    "flatten_tol": 0.05,
+    "bed_width": 300.0,
+    "bed_height": 218.0
    },
    "available": true,
    "unavailable_reason": "",
@@ -179,7 +199,9 @@
       ]
      }
     ],
-    "flatten_tol": 0.05
+    "flatten_tol": 0.05,
+    "bed_width": 300.0,
+    "bed_height": 218.0
    },
    "time_axis": null,
    "bench": null,
@@ -187,7 +209,9 @@
    "listed": true,
    "fields": [
     "subpaths",
-    "flatten_tol"
+    "flatten_tol",
+    "bed_width",
+    "bed_height"
    ],
    "completes": false,
    "orientation": "none",
@@ -262,7 +286,7 @@
       "type": "number"
      },
      "simplify": {
-      "default": 0.1,
+      "default": 0.02,
       "description": "Drop boundary vertices closer than this to the line they sit on — a wide brush buffers to a lot of points",
       "group": "Fine tuning",
       "maximum": 1.0,
@@ -278,6 +302,24 @@
       "minimum": 2,
       "title": "Roundness detail",
       "type": "integer"
+     },
+     "bed_width": {
+      "default": 300.0,
+      "description": "The project's bed, filled in at generate time",
+      "hidden": true,
+      "maximum": 1200.0,
+      "minimum": 10.0,
+      "title": "Bed width (mm)",
+      "type": "number"
+     },
+     "bed_height": {
+      "default": 218.0,
+      "description": "The project's bed, filled in at generate time",
+      "hidden": true,
+      "maximum": 1200.0,
+      "minimum": 10.0,
+      "title": "Bed height (mm)",
+      "type": "number"
      }
     },
     "title": "BrushParams",
@@ -286,8 +328,10 @@
    "defaults": {
     "strokes": [],
     "grow": 0.0,
-    "simplify": 0.1,
-    "smooth": 8
+    "simplify": 0.02,
+    "smooth": 8,
+    "bed_width": 300.0,
+    "bed_height": 218.0
    },
    "available": true,
    "unavailable_reason": "",
@@ -321,8 +365,10 @@
      }
     ],
     "grow": 0.0,
-    "simplify": 0.1,
-    "smooth": 8
+    "simplify": 0.02,
+    "smooth": 8,
+    "bed_width": 300.0,
+    "bed_height": 218.0
    },
    "time_axis": null,
    "bench": null,
@@ -332,7 +378,9 @@
     "strokes",
     "grow",
     "simplify",
-    "smooth"
+    "smooth",
+    "bed_width",
+    "bed_height"
    ],
    "completes": false,
    "orientation": "none",
@@ -718,6 +766,24 @@
       "group": "Velocity tube",
       "title": "Keep centerline",
       "type": "boolean"
+     },
+     "bed_width": {
+      "default": 300.0,
+      "description": "The project's bed, filled in at generate time",
+      "hidden": true,
+      "maximum": 1200.0,
+      "minimum": 10.0,
+      "title": "Bed width (mm)",
+      "type": "number"
+     },
+     "bed_height": {
+      "default": 218.0,
+      "description": "The project's bed, filled in at generate time",
+      "hidden": true,
+      "maximum": 1200.0,
+      "minimum": 10.0,
+      "title": "Bed height (mm)",
+      "type": "number"
      }
     },
     "title": "DrawingParams",
@@ -731,7 +797,9 @@
     "width_min": 1.0,
     "width_max": 6.0,
     "speed_smooth_mm": 8.0,
-    "keep_centerline": false
+    "keep_centerline": false,
+    "bed_width": 300.0,
+    "bed_height": 218.0
    },
    "available": true,
    "unavailable_reason": "",
@@ -767,7 +835,9 @@
     "width_min": 1.0,
     "width_max": 6.0,
     "speed_smooth_mm": 8.0,
-    "keep_centerline": false
+    "keep_centerline": false,
+    "bed_width": 300.0,
+    "bed_height": 218.0
    },
    "time_axis": null,
    "bench": null,
@@ -781,7 +851,9 @@
     "width_min",
     "width_max",
     "speed_smooth_mm",
-    "keep_centerline"
+    "keep_centerline",
+    "bed_width",
+    "bed_height"
    ],
    "completes": false,
    "orientation": "none",
@@ -3552,7 +3624,7 @@
       "type": "number"
      },
      "flatten_tol": {
-      "default": 0.2,
+      "default": 0.05,
       "description": "Lower is smoother: maximum curve approximation error in mm. Higher values use fewer points and may show facets in effects and plotting.",
       "group": "Fine tuning",
       "maximum": 1.0,
@@ -3579,7 +3651,7 @@
     "budget": 2,
     "violation": 0.2,
     "salience_bias": 0.7,
-    "flatten_tol": 0.2,
+    "flatten_tol": 0.05,
     "seed": 0
    },
    "available": true,
@@ -3595,7 +3667,7 @@
     "budget": 2,
     "violation": 0.2,
     "salience_bias": 0.7,
-    "flatten_tol": 0.2,
+    "flatten_tol": 0.05,
     "seed": 0
    },
    "time_axis": "iterations",
@@ -9658,7 +9730,7 @@
       "type": "number"
      },
      "simplify": {
-      "default": 0.1,
+      "default": 0.02,
       "description": "Drop boundary vertices closer than this to the line they sit on",
       "group": "Fine tuning",
       "maximum": 1.0,
@@ -9683,6 +9755,24 @@
       "minimum": 0.05,
       "title": "Pen curve tolerance (mm)",
       "type": "number"
+     },
+     "bed_width": {
+      "default": 300.0,
+      "description": "The project's bed, filled in at generate time",
+      "hidden": true,
+      "maximum": 1200.0,
+      "minimum": 10.0,
+      "title": "Bed width (mm)",
+      "type": "number"
+     },
+     "bed_height": {
+      "default": 218.0,
+      "description": "The project's bed, filled in at generate time",
+      "hidden": true,
+      "maximum": 1200.0,
+      "minimum": 10.0,
+      "title": "Bed height (mm)",
+      "type": "number"
      }
     },
     "title": "ShapeParams",
@@ -9691,9 +9781,11 @@
    "defaults": {
     "ops": [],
     "grow": 0.0,
-    "simplify": 0.1,
+    "simplify": 0.02,
     "smooth": 8,
-    "flatten_tol": 0.05
+    "flatten_tol": 0.05,
+    "bed_width": 300.0,
+    "bed_height": 218.0
    },
    "available": true,
    "unavailable_reason": "",
@@ -9728,9 +9820,11 @@
      }
     ],
     "grow": 0.0,
-    "simplify": 0.1,
+    "simplify": 0.02,
     "smooth": 8,
-    "flatten_tol": 0.05
+    "flatten_tol": 0.05,
+    "bed_width": 300.0,
+    "bed_height": 218.0
    },
    "time_axis": null,
    "bench": null,
@@ -9741,7 +9835,9 @@
     "grow",
     "simplify",
     "smooth",
-    "flatten_tol"
+    "flatten_tol",
+    "bed_width",
+    "bed_height"
    ],
    "completes": false,
    "orientation": "none",
@@ -10899,7 +10995,7 @@
       "type": "boolean"
      },
      "flatten_tol": {
-      "default": 0.1,
+      "default": 0.05,
       "description": "Lower is smoother; higher values use fewer points and may show facets in effects and plotting.",
       "group": "Fine tuning",
       "maximum": 1.0,
@@ -10918,7 +11014,7 @@
     "line_spacing": 1.2,
     "tracking_mm": 0.0,
     "dedupe": true,
-    "flatten_tol": 0.1
+    "flatten_tol": 0.05
    },
    "available": true,
    "unavailable_reason": "",
@@ -10933,7 +11029,7 @@
     "line_spacing": 1.2,
     "tracking_mm": 0.0,
     "dedupe": true,
-    "flatten_tol": 0.1
+    "flatten_tol": 0.05
    },
    "time_axis": null,
    "bench": null,
@@ -11033,7 +11129,7 @@
       "type": "number"
      },
      "flatten_tol": {
-      "default": 0.1,
+      "default": 0.05,
       "description": "Lower is smoother; higher values use fewer points and may show facets in effects and plotting.",
       "group": "Fine tuning",
       "maximum": 1.0,
@@ -11055,7 +11151,7 @@
     "slant": 0.0,
     "mono": 0.0,
     "casual": 0.0,
-    "flatten_tol": 0.1
+    "flatten_tol": 0.05
    },
    "available": true,
    "unavailable_reason": "",
@@ -11073,7 +11169,7 @@
     "slant": 0.0,
     "mono": 0.0,
     "casual": 0.0,
-    "flatten_tol": 0.1
+    "flatten_tol": 0.05
    },
    "time_axis": null,
    "bench": null,

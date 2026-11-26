@@ -186,7 +186,7 @@ impl FromParams for GrammarParams {
             budget: r.int("budget", 2, ge_le(0.0, 16.0))?,
             violation: r.float("violation", 0.2, ge_le(0.0, 1.0))?,
             salience_bias: r.float("salience_bias", 0.7, ge_le(0.0, 1.0))?,
-            flatten_tol: r.float("flatten_tol", 0.2, ge_le(0.05, 1.0))?,
+            flatten_tol: r.float("flatten_tol", 0.05, ge_le(0.05, 1.0))?,
             seed: r.int("seed", 0, ge_le(0.0, 99999.0))?,
         })
     }
