@@ -620,12 +620,13 @@ pub fn complete_guide(v: Option<&Value>) -> Result<Value, String> {
 pub fn complete_pen(v: &Value) -> Result<Value, String> {
     let empty = Obj::new();
     let m = v.as_object().unwrap_or(&empty);
-    let opt = |k: &str| -> Result<Value, String> {
+    let opt_in = |k: &str, hi: f64| -> Result<Value, String> {
         match m.get(k) {
             None | Some(Value::Null) => Ok(Value::Null),
-            Some(x) => float_field(k, Some(x), 0.0, Some(0.0), Some(100.0)),
+            Some(x) => float_field(k, Some(x), 0.0, Some(0.0), Some(hi)),
         }
     };
+    let opt = |k: &str| opt_in(k, 100.0);
     let mut out = Obj::new();
     out.insert("id".into(), json!(m.get("id").and_then(Value::as_str).unwrap_or("")));
     out.insert("name".into(), json!(m.get("name").and_then(Value::as_str).unwrap_or("unnamed pen")));
@@ -635,6 +636,9 @@ pub fn complete_pen(v: &Value) -> Result<Value, String> {
     out.insert("opacity".into(), float_field("opacity", m.get("opacity"), 1.0, Some(0.05), Some(1.0))?);
     out.insert("pen_pos_down".into(), opt("pen_pos_down")?);
     out.insert("pen_pos_up".into(), opt("pen_pos_up")?);
+    // Pen heights in mm for a Z-axis machine (the UUNA TEK): `Pen.pen_z_down` / `pen_z_up`, 0..12.
+    out.insert("pen_z_down".into(), opt_in("pen_z_down", 12.0)?);
+    out.insert("pen_z_up".into(), opt_in("pen_z_up", 12.0)?);
     Ok(Value::Object(out))
 }
 
