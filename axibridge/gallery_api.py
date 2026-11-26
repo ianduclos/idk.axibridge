@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from . import gallery, gencache
+from . import compose, gallery, gencache
 from .registry import get_source
 from .session import session
 
@@ -50,7 +50,7 @@ def prepare_capture(body: Annotated[LayerCapture | GeneratorCapture, Field(discr
             paths, name, origin = session.gallery_capture(body.layer_id, body.master_t)
         else:
             src = get_source(body.module)
-            doc = gencache.generate_cached(src, body.params)
+            doc = gencache.generate_cached(src, body.params, bed=compose.project_bed(session.project))
             paths = [p for layer in doc.layers for p in layer.paths]
             name, origin = src.label, {'kind': 'generator', 'module': src.id, 'label': src.label}
         return gallery.gallery_store.prepare(paths, name or 'Collected shape', origin)

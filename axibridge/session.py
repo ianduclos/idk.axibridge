@@ -586,10 +586,14 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             return Affine()
         if self._sequence_driven(generator_id, params):
             return Affine()
-        return Affine(e=(compose.BED_WIDTH - doc.width) / 2, f=(compose.BED_HEIGHT - doc.height) / 2)
+        bw, bh = self._bed()
+        return Affine(e=(bw - doc.width) / 2, f=(bh - doc.height) / 2)
 
-    @staticmethod
-    def _orientation_turn() -> Affine:
+    def _bed(self) -> tuple[float, float]:
+        """(width, height) of the open project's bed (``Project.bed``)."""
+        return compose.project_bed(self.project)
+
+    def _orientation_turn(self) -> Affine:
         """The quarter-turn a ``"geometry"``-oriented layer needs in
         portrait: the canvas draws portrait through ``translate(H 0)
         rotate(90)``, i.e. machine (x, y) appears at (H - y, x), so
@@ -601,14 +605,15 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
         is 0. Shared by ``_placement_transform`` (bakes it in once, at
         creation) and ``set_view`` (applies or undoes it on an EXISTING
         layer when the view toggles afterwards) — one formula, so the two
-        can't quietly drift apart the way this bug started as."""
-        return Affine(a=0.0, b=-1.0, c=1.0, d=0.0, e=0.0, f=compose.BED_HEIGHT)
+        can't quietly drift apart the way this bug started as. H is the
+        project's bed height: the sheet turns on the project's own bed."""
+        return Affine(a=0.0, b=-1.0, c=1.0, d=0.0, e=0.0, f=self._bed()[1])
 
-    @staticmethod
-    def _fit_frame_placement(frame: tuple[float, float], view: str) -> Affine:
-        """One affine for an element's entire declared physical frame."""
+    def _fit_frame_placement(self, frame: tuple[float, float], view: str) -> Affine:
+        """One affine for an element's entire declared physical frame, on
+        the project's bed."""
         width, height = frame
-        bw, bh = compose.BED_WIDTH, compose.BED_HEIGHT
+        bw, bh = self._bed()
         if view == "portrait":
             scale = min(1., bw / height, bh / width)
             return Affine(a=0., b=-scale, c=scale, d=0.,
@@ -646,15 +651,17 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
         if not pts:
             return base
         turned = _mul_affine(self._orientation_turn(), base)
-        # The portrait sheet is narrower than the landscape one (218 vs 300),
-        # so geometry laid out for the full width can now hang off the bed.
-        # Slide it back rather than hand the user something to rescue.
+        # The portrait sheet is narrower than the landscape one (218 vs 300
+        # on the default bed), so geometry laid out for the full width can now
+        # hang off the bed. Slide it back rather than hand the user something
+        # to rescue.
+        bw, bh = self._bed()
         corners = [turned.apply(x, y)
                    for x in (min(x for x, _ in pts), max(x for x, _ in pts))
                    for y in (min(y for _, y in pts), max(y for _, y in pts))]
         return turned.model_copy(update={
-            "e": turned.e + _nudge_onto([c[0] for c in corners], compose.BED_WIDTH),
-            "f": turned.f + _nudge_onto([c[1] for c in corners], compose.BED_HEIGHT),
+            "e": turned.e + _nudge_onto([c[0] for c in corners], bw),
+            "f": turned.f + _nudge_onto([c[1] for c in corners], bh),
         })
 
     def set_view(self, view: str, *, checkpoint_edit: bool = True) -> None:
@@ -726,6 +733,29 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             for key in values: setattr(self.project,key,getattr(candidate,key))
             if view is not None: self.set_view(view,checkpoint_edit=False)
 
+    def set_bed(self, width: float, height: float) -> None:
+        """Change the bed the project is made for (``Project.bed``, mm). One
+        undo step. It changes the bed ONLY: no layer moves or scales, the
+        paper guide stays where it is, nothing regenerates (a hand-drawn
+        source clamps to the new bed the next time it generates). The same
+        bed is a no-op with no undo step, like ``set_view``. Out-of-bounds
+        sizes raise before anything changes."""
+        bed = compose.Bed(width=width, height=height)
+        with self._lock:
+            if (bed.width, bed.height) == self._bed():
+                return
+            self._checkpoint()
+            self.project.bed = bed
+            # derived caches may hold bed-dependent results (a tween of
+            # hand-drawn layers regenerates on the bed; sheet frames and marks
+            # sit on it): drop them all, as undo does
+            self._shaped_cache.clear()
+            self._occlusion_cache.clear()
+            self._tween_cache.clear()
+            self._clip_cache.clear()
+            self._frame_lru.clear()
+            self._frame_bbox.clear()
+
     @_interrupt_preview
     def add_generated_layer(self, generator_id: str, params: dict[str, Any]) -> CanvasLayer:
         src = get_source(generator_id)
@@ -734,7 +764,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
         # test — which used to get seed 0 every time.
         params = self._rolled_seed(src, params)
         params = self._completed(src, params)
-        doc = gencache.generate_cached(src, params)
+        doc = gencache.generate_cached(src, params, bed=self._bed())
         paths = [p for layer in doc.layers for p in layer.paths]
         layer = CanvasLayer(
             name=src.label,
@@ -778,7 +808,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             # face must instead refuse any displacement of its paper geometry.
             src = get_source("pen")
             params = self._completed(src, {"subpaths": subpaths, "flatten_tol": .05})
-            doc = gencache.generate_cached(src, params)
+            doc = gencache.generate_cached(src, params, bed=self._bed())
             paths = [p for layer in doc.layers for p in layer.paths]
             if [p.points for p in paths] != flat:
                 raise ValueError("Selected face exceeds pen coordinate limits; move the source closer to the paper")
@@ -805,7 +835,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             candidate = self.preview_fill_face(point, gap_mm, detail, master_t)
             src = get_source("pen")
             params = self._completed(src, {"subpaths": candidate["subpaths"], "flatten_tol": .05})
-            doc = gencache.generate_cached(src, params)
+            doc = gencache.generate_cached(src, params, bed=self._bed())
             paths = [p for layer in doc.layers for p in layer.paths]
             effects = []
             if fill_effect is not None:
@@ -897,7 +927,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
                     "source": layer.source.model_copy(update={"params": params}),
                 })
             src = get_source(layer.source.generator)
-            doc = gencache.generate_cached(src, self._effective_gen_params(candidate))
+            doc = gencache.generate_cached(src, self._effective_gen_params(candidate), bed=self._bed())
             self._checkpoint(_regen_coalesce_key(layer_id, coalesce))
             if params is not None:
                 layer.source.params = params
@@ -954,7 +984,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             # re-validates internally (gencache validates first, always) —
             # cheap and keeps generate_cached's contract uniform; the raw
             # dict (not the pre-validated model) is what the cache key needs.
-            doc = gencache.generate_cached(src, new_params)
+            doc = gencache.generate_cached(src, new_params, bed=self._bed())
             self.source_geometry[layer.id] = [p for lyr in doc.layers for p in lyr.paths]
             self._shaped_cache.pop(layer_id, None)
             return layer
@@ -1065,7 +1095,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
                     and updated.source.generator
                     and effective_time_axis(get_source(updated.source.generator)) is not None):
                 src = get_source(updated.source.generator)
-                doc = gencache.generate_cached(src, self._effective_gen_params(updated))
+                doc = gencache.generate_cached(src, self._effective_gen_params(updated), bed=self._bed())
                 self.source_geometry[updated.id] = [p for lyr in doc.layers for p in lyr.paths]
                 self._shaped_cache.pop(updated.id, None)
             return updated
@@ -1467,7 +1497,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
         """The paper-guide rectangle grid sheets are laid on (bed if no guide)."""
         guide = self.project.guide
         if guide is None:
-            return 0.0, 0.0, compose.BED_WIDTH, compose.BED_HEIGHT
+            return 0.0, 0.0, *self._bed()
         return guide.x, guide.y, guide.width, guide.height
 
     def _frame_sig(self) -> tuple[int, int]:
@@ -1636,6 +1666,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
         crosshairs land on the SAME cell boundaries ``_grid_place`` used
         (a full mesh, so no reading-order remap needed, just the swap)."""
         x0, y0, w, h = self._sheet_rect()
+        bed_w, bed_h = self._bed()
         mcols, mrows = (rows, cols) if self.project.view == "portrait" else (cols, rows)
         out: list[Path] = []
         for i in range(mcols + 1):
@@ -1643,10 +1674,10 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
                 cx, cy = x0 + i * w / mcols, y0 + j * h / mrows
                 out.append(Path(points=[
                     (max(cx - arm_mm, 0.0), cy),
-                    (min(cx + arm_mm, compose.BED_WIDTH), cy)], filled=False))
+                    (min(cx + arm_mm, bed_w), cy)], filled=False))
                 out.append(Path(points=[
                     (cx, max(cy - arm_mm, 0.0)),
-                    (cx, min(cy + arm_mm, compose.BED_HEIGHT))], filled=False))
+                    (cx, min(cy + arm_mm, bed_h))], filled=False))
         return out
 
     def sheet_document(
@@ -1698,8 +1729,9 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
                 )
                 for j, (pid, paths) in enumerate(groups)
             ]
+            bed_w, bed_h = self._bed()
             return PathDocument(
-                layers=out_layers, width=compose.BED_WIDTH, height=compose.BED_HEIGHT,
+                layers=out_layers, width=bed_w, height=bed_h,
                 source=f"{self.project.name} [sheet {page + 1}/{n_pages}]",
             )
 
@@ -1854,8 +1886,9 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             Layer(id=j + 1, name=names[pid], color=colors[pid], paths=groups[pid])
             for j, pid in enumerate(sorted(groups, key=lambda p: rank.get(p, 1 << 30)))
         ]
+        bed_w, bed_h = self._bed()
         return PathDocument(
-            layers=layers, width=compose.BED_WIDTH, height=compose.BED_HEIGHT,
+            layers=layers, width=bed_w, height=bed_h,
             source=f"{self.project.name} [{target}]",
         )
 
@@ -2279,7 +2312,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             out_layer.source.file = None
             try:
                 src = get_source(la.source.generator)
-                doc = gencache.generate_cached(src, self._effective_gen_params(out_layer))
+                doc = gencache.generate_cached(src, self._effective_gen_params(out_layer), bed=self._bed())
                 return out_layer, [p for lyr in doc.layers for p in lyr.paths]
             except Exception as e:
                 warnings.append(f"{la.name}: generator interpolation failed ({e}); stepped at midpoint")
@@ -2733,7 +2766,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             # a fresh hand per band, and a different stack every press — the
             # presets name no seed, so every stack used to come out identical
             params = self._rolled_seed(src, params)
-            doc = gencache.generate_cached(src, params)
+            doc = gencache.generate_cached(src, params, bed=self._bed())
             paths = [p for lyr in doc.layers for p in lyr.paths]
             generated.append((
                 spec, params, paths,
@@ -2806,7 +2839,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             merged = {**params, **plate.get("params", {})}
             if gen_id != generator_id:
                 merged = {k: v for k, v in merged.items() if k in src.Params.model_fields}
-            doc = gencache.generate_cached(src, merged)
+            doc = gencache.generate_cached(src, merged, bed=self._bed())
             paths = [p for lyr in doc.layers for p in lyr.paths]
             transform = self._placement_transform(gen_id, merged, doc, paths)
             if misregistration_mm > 0:
@@ -3049,7 +3082,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
             if is_int_axis:
                 value = int(round(value))
             params = {**base, axis: value}
-            doc = gencache.generate_cached(src, params)
+            doc = gencache.generate_cached(src, params, bed=self._bed())
             paths = [p for lyr in doc.layers for p in lyr.paths]
             generated.append((params, paths))
 
@@ -3295,7 +3328,7 @@ class Session(GroupSessionMixin, GestureStudiesSessionMixin, SynthesisSessionMix
                 overrides[layer.id] = hit.paths  # same object -> shaped cache re-hits
                 continue
             try:
-                doc = gencache.generate_cached(gen, self._effective_gen_params(layer, master_t))
+                doc = gencache.generate_cached(gen, self._effective_gen_params(layer, master_t), bed=self._bed())
                 paths = [p for lyr in doc.layers for p in lyr.paths]
             except Exception:
                 continue  # fall back to stored base geometry for this layer

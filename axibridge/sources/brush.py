@@ -49,10 +49,12 @@ from pydantic import BaseModel, Field
 from shapely.geometry import LineString, Point, Polygon
 
 from ..model import Layer, Path, PathDocument
-from ..registry import SourceModule, register_source
+from ..registry import SourceModule, bed_field, register_source
 
-# Bed bounds mirror axibridge.compose.BED_WIDTH/BED_HEIGHT (not imported to
-# avoid a sources -> compose dependency; compose never imports sources).
+# The DEFAULT bed, mirroring axibridge.compose.BED_WIDTH/BED_HEIGHT (not
+# imported to avoid a sources -> compose dependency; compose never imports
+# sources). A layer generates on its params' bed_width/bed_height, which the
+# session fills in from the project (registry.with_bed).
 BED_WIDTH = 300.0
 BED_HEIGHT = 218.0
 
@@ -98,9 +100,12 @@ class BrushParams(BaseModel):
         description="Arc segments per quarter circle on the brush's round cap",
         json_schema_extra={"group": "Fine tuning"},
     )
+    bed_width: float = bed_field("width")
+    bed_height: float = bed_field("height")
 
 
-def _prepare_strokes(strokes: list[BrushStroke]) -> list[BrushStroke]:
+def _prepare_strokes(strokes: list[BrushStroke], bed_w: float = BED_WIDTH,
+                     bed_h: float = BED_HEIGHT) -> list[BrushStroke]:
     """Cap total density (raise) and clamp every point into the bed (never
     raise for a stray off-bed point — a regenerate must always succeed).
     Mirrors drawing.py's ``_prepare_strokes``."""
@@ -115,8 +120,8 @@ def _prepare_strokes(strokes: list[BrushStroke]) -> list[BrushStroke]:
             mode=s.mode,
             radius=s.radius,
             points=[
-                (min(BED_WIDTH, max(0.0, float(x))),
-                 min(BED_HEIGHT, max(0.0, float(y))),
+                (min(bed_w, max(0.0, float(x))),
+                 min(bed_h, max(0.0, float(y))),
                  max(0.0, float(t)))
                 for x, y, t in s.points
             ],
@@ -177,14 +182,16 @@ class BrushSource(SourceModule):
     label = "Brush (painted mass)"
     description = "Painted and erased circle-brush strokes merged into filled shapes."
     Params = BrushParams
+    uses_bed = True
 
     def generate(self, params: BrushParams) -> PathDocument:
-        strokes = _prepare_strokes(params.strokes)
+        bed_w, bed_h = params.bed_width, params.bed_height
+        strokes = _prepare_strokes(params.strokes, bed_w, bed_h)
         if not strokes:
             # an empty layer is a deliberate state ("＋ empty layer" button):
             # a blank target the brush tool paints into. Painting everything
             # and then erasing it all is likewise legal — an empty fold below
-            return PathDocument(layers=[], width=BED_WIDTH, height=BED_HEIGHT,
+            return PathDocument(layers=[], width=bed_w, height=bed_h,
                                 source="brush (empty)")
         region = _fold(strokes, params.smooth)
         if region is not None and not region.is_empty and params.grow != 0.0:
@@ -194,6 +201,6 @@ class BrushSource(SourceModule):
                  for ring in _rings(region, params.simplify)]
         return PathDocument(
             layers=[Layer(id=1, name="brush", paths=paths)],
-            width=BED_WIDTH, height=BED_HEIGHT,
+            width=bed_w, height=bed_h,
             source=f"brush {len(strokes)} stroke(s)",
         )

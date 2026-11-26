@@ -43,7 +43,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Iterator, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pydantic_core import PydanticUndefined
 
 from .render_work import checkpoint
@@ -157,9 +157,41 @@ class SourceModule(ABC):
     bench: dict[str, Any] | None = None
     bench_capabilities: tuple[str, ...] = ()
 
+    #: True for a source whose output depends on the project's bed (the
+    #: hand-drawn ones clamp their input to it and report it as their size).
+    #: Such a source declares hidden ``bed_width``/``bed_height`` params
+    #: (:func:`bed_field`); :func:`with_bed` writes the project's bed into
+    #: them at generate time — never into the stored params — so the memo key
+    #: carries the bed and a stored layer stays exactly what was saved.
+    uses_bed: bool = False
+
     @abstractmethod
     def generate(self, params: BaseModel) -> PathDocument:
         """Build and return a new document. Must not mutate shared state."""
+
+
+#: the default bed of a source that is told none (compose.BED_WIDTH/HEIGHT;
+#: repeated here because registry must not import compose)
+DEFAULT_BED = (300.0, 218.0)
+
+
+def bed_field(axis: str) -> Any:
+    """A hidden ``bed_width``/``bed_height`` param (mm) for a ``uses_bed``
+    source: the default bed unless :func:`with_bed` fills it in."""
+    i = 0 if axis == "width" else 1
+    return Field(default=DEFAULT_BED[i], ge=10.0, le=1200.0, title=f"Bed {axis} (mm)",
+                 description="The project's bed, filled in at generate time",
+                 json_schema_extra={"hidden": True})
+
+
+def with_bed(src: Any, params: dict[str, Any],
+             bed: tuple[float, float] | None) -> dict[str, Any]:
+    """``params`` with the project's ``bed`` written into a ``uses_bed``
+    source's ``bed_width``/``bed_height`` (a copy; the input is never
+    mutated). Identity for every other source, and when ``bed`` is None."""
+    if bed is None or not getattr(src, "uses_bed", False):
+        return params
+    return {**params, "bed_width": float(bed[0]), "bed_height": float(bed[1])}
 
 
 def effective_time_axis(src: Any) -> str | None:

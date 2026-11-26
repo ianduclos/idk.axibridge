@@ -704,7 +704,8 @@ def _source_paths_at(la: CanvasLayer, lb: CanvasLayer,
         off = ega[2] + (egb[2] - ega[2]) * t
         if off or ega[2] or egb[2]:
             params = fold_time_axis(src, params, off)
-        doc = generate_cached(src, params)
+        bed = (project.bed.width, project.bed.height) if project is not None else None
+        doc = generate_cached(src, params, bed=bed)
         return [p for lyr in doc.layers for p in lyr.paths]
     # structural mode: pointwise lerp (validated to match)
     return lerp_paths(geo_a, geo_b, t)

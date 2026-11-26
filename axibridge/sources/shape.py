@@ -36,8 +36,8 @@ from pydantic import BaseModel, Field
 from shapely.geometry import Polygon
 
 from ..model import Layer, Path, PathDocument
-from ..registry import SourceModule, register_source
-from .brush import BED_HEIGHT, BED_WIDTH, StrokePoint, _prepare_strokes, _rings, _stamp
+from ..registry import SourceModule, bed_field, register_source
+from .brush import StrokePoint, _prepare_strokes, _rings, _stamp
 from .brush import BrushStroke as _BrushStroke
 from .pen import PenAnchor, PenSubpath, _flatten_subpath, _prepare_subpaths
 
@@ -94,6 +94,8 @@ class ShapeParams(BaseModel):
         description="Lower is smoother. 0.05 mm is the smoothest setting for pen silhouettes; higher values use fewer points and may show facets.",
         json_schema_extra={"group": "Fine tuning"},
     )
+    bed_width: float = bed_field("width")
+    bed_height: float = bed_field("height")
 
 
 def _op_geometry(op: ShapeOp, p: ShapeParams):
@@ -102,12 +104,13 @@ def _op_geometry(op: ShapeOp, p: ShapeParams):
         # run through brush.py's preparation for bed-clamping and the shared
         # density cap — mode is irrelevant to the stamp, the fold owns modes
         [stroke] = _prepare_strokes(
-            [_BrushStroke(points=op.points, radius=op.radius)]) or [None]
+            [_BrushStroke(points=op.points, radius=op.radius)],
+            p.bed_width, p.bed_height) or [None]
         if stroke is None:
             return None
         return _stamp(stroke, p.smooth)
     [sp] = _prepare_subpaths(
-        [PenSubpath(anchors=op.anchors, closed=True)]) or [None]
+        [PenSubpath(anchors=op.anchors, closed=True)], p.bed_width, p.bed_height) or [None]
     if sp is None:
         return None
     pts = _flatten_subpath(sp, p.flatten_tol)
@@ -142,12 +145,13 @@ class ShapeSource(SourceModule):
     description = ("One ink mass the pen and brush tools both add to and "
                    "subtract from — chronological boolean ops, folded.")
     Params = ShapeParams
+    uses_bed = True
 
     def generate(self, params: ShapeParams) -> PathDocument:
         if not params.ops:
             # an empty layer is a deliberate state ("＋ empty layer" button):
             # the tool-agnostic blank target both tools commit ops into
-            return PathDocument(layers=[], width=BED_WIDTH, height=BED_HEIGHT,
+            return PathDocument(layers=[], width=params.bed_width, height=params.bed_height,
                                 source="shape (empty)")
         region = _fold_ops(params.ops, params)
         if region is not None and not region.is_empty and params.grow != 0.0:
@@ -157,6 +161,6 @@ class ShapeSource(SourceModule):
                  for ring in _rings(region, params.simplify)]
         return PathDocument(
             layers=[Layer(id=1, name="shape", paths=paths)],
-            width=BED_WIDTH, height=BED_HEIGHT,
+            width=params.bed_width, height=params.bed_height,
             source=f"shape {len(params.ops)} op(s)",
         )

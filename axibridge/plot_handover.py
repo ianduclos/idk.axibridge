@@ -31,11 +31,13 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import compose, plotting
-from .compose import CanvasLayer, LayerSource, PaperGuide, PlotOptions, Project
+from .compose import Bed, CanvasLayer, LayerSource, PaperGuide, PlotOptions, Project
 from .model import Path, PathDocument
 from .stores import Pen
 
-#: the bed the handover may plot on: nothing outside reaches the machine
+#: the default bed (the AxiDraw V3's). The hard limit of a handover is the
+#: ACTIVE machine's bed (``manager.machine_bed``), not this; this is only the
+#: document's bed when the handover does not name one.
 BED = (compose.BED_WIDTH, compose.BED_HEIGHT)
 
 
@@ -72,6 +74,10 @@ class PlotHandover(BaseModel):
     guide: PaperGuide | None = None
     #: display-only here (the plotted geometry is already in machine frame)
     view: Literal["portrait", "landscape"] = "portrait"
+    #: the document's bed (``Project.bed``): what ``plot_options.crop == "bed"``
+    #: crops to and the plotted document's size; left out = the default bed.
+    #: It is never the hard limit: that is the active machine's bed.
+    bed: Bed | None = None
     #: "all", a layer id of this drawing, or "pen:<pen id>" (one pen pass;
     #: "pen:" is the no-pen pass)
     target: str = Field(default="all", max_length=160)
@@ -154,6 +160,7 @@ class Handover:
             pens_used=dict(body.pens_used),
             backend_params={k: dict(v) for k, v in body.backend_params.items()},
             plot_options=opts,
+            bed=body.bed or Bed(),
         )
         self.resolved: dict[str, list[Path]] = {
             l.id: decode_geometry(l.geometry) for l in body.layers if l.geometry is not None}

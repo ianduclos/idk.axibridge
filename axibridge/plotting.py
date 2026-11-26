@@ -71,7 +71,7 @@ def crop_rect(project: Project) -> tuple[float, float, float, float] | None:
         g = project.guide
         x, y, w, h = g.x, g.y, g.width, g.height
     elif opts.crop == "bed":
-        x, y, w, h = 0.0, 0.0, compose.BED_WIDTH, compose.BED_HEIGHT
+        x, y, w, h = 0.0, 0.0, *compose.project_bed(project)
     else:  # "custom"
         x, y, w, h = opts.crop_x, opts.crop_y, opts.crop_w, opts.crop_h
     m = opts.crop_margin_mm
