@@ -151,14 +151,20 @@ def step_docbed(run, g):
     start = g["screen_in_view"](state, (450.0, 330.0))
     end = g["screen_in_view"](state, (585.0, 412.0))
     rev = rev_of(run)
+    # A drawing layer selected takes the stroke; with none, a new drawing layer does (pen.rs `store_stroke`).
+    layers_before = doc_state(run)["project"]["layers"]
+    counts = {l["id"]: len(l["source"]["params"].get("strokes") or []) for l in layers_before if l["source"].get("generator") == "drawing"}
     run.call("ui.click", {"x": start[0], "y": start[1], "hold": True})
     for i in range(1, 25):
         t = i / 24
         run.call("ui.move", {"x": start[0] + (end[0] - start[0]) * t, "y": start[1] + (end[1] - start[1]) * t + 12 * math.sin(t * math.pi)})
     run.call("ui.release", {"x": end[0], "y": end[1]})
     wait_rev(g, run, rev, "the stroke stored")
-    drawings = [l for l in doc_state(run)["project"]["layers"] if l["source"].get("generator") == "drawing"]
-    check(drawings, "no drawing layer")
+    log = run.call("doc.log")
+    stroke_steps = f"{rev_of(run) - rev}: {[(e.get('op') or e) if isinstance(e, dict) else e for e in log[-3:]]}"[:1500]
+    drawings = [l for l in doc_state(run)["project"]["layers"] if l["source"].get("generator") == "drawing"
+                and len(l["source"]["params"].get("strokes") or []) > counts.get(l["id"], 0)]
+    check(len(drawings) == 1, f"the stroke went to {len(drawings)} drawing layers")
     stroke = drawings[-1]["source"]["params"]["strokes"][-1]
     check(max(p[0] for p in stroke) > 560 and max(p[1] for p in stroke) > 395, f"the stroke was clamped: ends at {stroke[-1][:2]}")
     check("bed_width" not in drawings[-1]["source"]["params"], "the bed was stored in the params")
@@ -171,8 +177,19 @@ def step_docbed(run, g):
     notes.append(f"a Draw stroke on A2 kept to x {max(p[0] for p in stroke):.0f}, y {max(p[1] for p in stroke):.0f}")
 
     # -- back to the AxiDraw's bed: the select, then undo and redo ---------------------------------------------------------------
-    run.call("app.command", {"id": "edit.undo"})
-    wait("the stroke undone", lambda: len([l for l in doc_state(run)["project"]["layers"] if l["source"].get("generator") == "drawing"]) < len(drawings), timeout=15)
+    # The stroke's steps (a new drawing layer is one, and the app may give it the current pen as another).
+    for _ in range(rev_of(run) - rev):
+        run.call("app.command", {"id": "edit.undo"})
+    try:
+        wait("the stroke undone", lambda: doc_state(run)["project"]["layers"] == layers_before, timeout=15)
+    except Failed:
+        now = doc_state(run)["project"]["layers"]
+        diffs = []
+        for x, y in zip(layers_before, now):
+            for k in sorted(set(x) | set(y)):
+                if x.get(k) != y.get(k):
+                    diffs.append((x.get("id"), k, str(x.get(k))[:200], str(y.get(k))[:200]))
+        raise Failed(f"the undo did not restore the layers: {len(layers_before)} -> {len(now)} layers, stroke steps {stroke_steps}, differences {diffs[:4]}")
     run.call("app.command", {"id": "axibridge.plot"})
     wait("the workspace again", lambda: (lambda p: p and p["plan"])(plot(run)), timeout=60)
     rev = rev_of(run)
