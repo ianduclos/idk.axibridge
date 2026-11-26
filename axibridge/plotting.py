@@ -57,7 +57,22 @@ def plot_document(project: Project, resolved: dict[str, list[Path]],
     compensated, then plot-pass optimised."""
     doc = compose.flatten_to_document(project, resolved, pens, target,
                                       pen_offsets(project, pens))
-    return optimize(project, doc)
+    return optimize(project, doc, one_pen=_one_pen(project, resolved, target))
+
+
+def _one_pen(project: Project, resolved: dict[str, list[Path]], target: str) -> bool:
+    """Whether everything ``target`` plots is drawn with a single pen."""
+    if target.startswith("pen:"):
+        return True
+    used = {layer.pen_id or "" for layer in project.layers
+            if layer.visible and not layer.animation_owner_id and layer.id in resolved
+            and (target == "all" or layer.id == target)}
+    return len(used) <= 1
+
+
+#: above this many paths in a layer the 2-opt pass is skipped: it is
+#: quadratic (3 s at 5000 paths, 2 min at 30000 on the bench Mac, Nov 2026)
+TWO_OPT_MAX_PATHS = 3000
 
 
 def crop_rect(project: Project) -> tuple[float, float, float, float] | None:
@@ -82,11 +97,16 @@ def crop_rect(project: Project) -> tuple[float, float, float, float] | None:
     return (x, y, w, h)
 
 
-def optimize(project: Project, doc: PathDocument) -> PathDocument:
+def optimize(project: Project, doc: PathDocument, one_pen: bool = False) -> PathDocument:
     """The plot-pass optimiser under ``project.plot_options``: baseline +
     optional simplification per path, then crop / linemerge / reloop /
-    linesort through vpype."""
+    linesort through vpype. ``one_pen`` says the document is a single-pen
+    pass, which is what lets ``sort_across_layers`` fold its layers into one."""
     opts = project.plot_options
+    if one_pen and opts.sort and opts.sort_across_layers and len(doc.layers) > 1:
+        first = next((l for l in doc.layers if l.paths), doc.layers[0])
+        doc = doc.model_copy(update={"layers": [first.model_copy(
+            update={"paths": [p for l in doc.layers for p in l.paths]})]})
     rect = crop_rect(project)
     cmds: list[str] = []
     if rect is not None:
@@ -97,7 +117,9 @@ def optimize(project: Project, doc: PathDocument) -> PathDocument:
     if opts.reloop:
         cmds.append("reloop")
     if opts.sort:
-        cmds.append("linesort")
+        busiest = max((len(layer.paths) for layer in doc.layers), default=0)
+        cmds.append("linesort --two-opt"
+                    if opts.two_opt and busiest <= TWO_OPT_MAX_PATHS else "linesort")
     # Baseline applies even when a saved project disabled simplification.
     # Simplify passages before sorting/merging so dense recordings do not
     # send hundreds of thousands of redundant vertices through vpype.
