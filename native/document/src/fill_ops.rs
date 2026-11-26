@@ -61,13 +61,13 @@ impl Document {
         }
         let subpaths = match op.get("subpaths") {
             Some(Value::Array(subs)) => {
-                face::check_capture(subs, point)?;
+                face::check_capture(subs, point, self.state.bed())?;
                 subs.clone()
             }
-            _ => face::capture_face(&self.fill_paths(master_t)?, point, gap, detail)?.1,
+            _ => face::capture_face(&self.fill_paths(master_t)?, point, gap, detail, self.state.bed())?.1,
         };
         let params = json!({"subpaths": subpaths, "flatten_tol": 0.05});
-        let paths = Self::flatten(Self::generate("pen", &params)?);
+        let paths = Self::flatten(Self::generate("pen", &params, self.state.bed())?);
         let mut effects = Vec::new();
         if let Some(e) = &fill_effect {
             let mut defaults = crate::catalog::catalog()

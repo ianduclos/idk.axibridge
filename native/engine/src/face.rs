@@ -331,22 +331,23 @@ pub fn fit_face(face: &Face, detail: f64) -> Result<Vec<Value>, String> {
 
 /// What a click captures (`Session.preview_fill_face` after the resolve): the face and its fitted subpaths, refused as
 /// Python refuses (no face, a fit that excludes the click, a face beyond the pen's coordinate limits).
-pub fn capture_face(paths: &[Path], point: Pt, gap_mm: f64, detail: f64) -> Result<(Face, Vec<Value>), String> {
+/// `bed` is the project's bed (the pen source's coordinate limits follow it).
+pub fn capture_face(paths: &[Path], point: Pt, gap_mm: f64, detail: f64, bed: (f64, f64)) -> Result<(Face, Vec<Value>), String> {
     let face = find_face(paths, point, gap_mm)?.ok_or("Click strictly inside a bounded face; no face found here")?;
     let subpaths = fit_face(&face, detail)?;
-    check_capture(&subpaths, point)?;
+    check_capture(&subpaths, point, bed)?;
     Ok((face, subpaths))
 }
 
 /// The checks a fit must pass before it is stored: it holds the click, and the pen draws exactly what was fitted.
-pub fn check_capture(subpaths: &[Value], point: Pt) -> Result<(), String> {
+pub fn check_capture(subpaths: &[Value], point: Pt, bed: (f64, f64)) -> Result<(), String> {
     let flat = flat_rings(subpaths)?;
     let fitted = Geom::polygon_with_holes(&flat[0], &flat[1..])?;
     if !fitted.contains_plain(&Geom::point(point.0, point.1))? {
         return Err("Curve fit excluded the clicked point; raise Detail and try again".into());
     }
     let params = json!({"subpaths": subpaths, "flatten_tol": 0.05});
-    let doc = crate::registry::run_source("pen", &params)?;
+    let doc = crate::registry::run_source_on("pen", &params, Some(bed))?;
     let made: Vec<Vec<Pt>> = doc.layers.iter().flat_map(|l| l.paths.iter().map(|p| p.points.clone())).collect();
     if made != flat {
         return Err("Selected face exceeds pen coordinate limits; move the source closer to the paper".into());
@@ -387,7 +388,7 @@ mod tests {
         assert!((inner.area() - 100.0).abs() < 1e-9);
         assert!(find_face(&paths, (10.0, 20.0), 0.0).unwrap().is_none());
         assert!(find_face(&paths, (5.0, 5.0), 0.0).unwrap().is_none());
-        let (_, subs) = capture_face(&paths, (15.0, 15.0), 0.0, 1.0).unwrap();
+        let (_, subs) = capture_face(&paths, (15.0, 15.0), 0.0, 1.0, (300.0, 218.0)).unwrap();
         assert_eq!(subs.len(), 2);
         assert_eq!(subs[0]["anchors"].as_array().unwrap().len(), 4);
     }

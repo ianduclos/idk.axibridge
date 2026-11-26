@@ -39,6 +39,8 @@ struct Key {
     point: (f64, f64),
     gap: f64,
     detail: f64,
+    /// The document's bed (the pen's coordinate limits follow it).
+    bed: (f64, f64),
     /// The drawing searched: the canvas's lines (their buffers' identity) and the document revision shown.
     stamp: (usize, u64),
 }
@@ -164,7 +166,7 @@ impl FillState {
         let k = key.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = face::capture_face(&paths, k.point, k.gap, k.detail);
+            let result = face::capture_face(&paths, k.point, k.gap, k.detail, k.bed);
             let _ = send.send(Found { key: k, result });
             ctx.request_repaint();
         });
@@ -243,7 +245,8 @@ impl Scene {
     }
 
     fn fill_key(&self, p: Point) -> Key {
-        Key { point: (p.x, p.y), gap: self.fill.gap, detail: self.fill.detail, stamp: self.fill_stamp() }
+        Key { point: (p.x, p.y), gap: self.fill.gap, detail: self.fill.detail, bed: (self.plot.bed.width, self.plot.bed.height),
+              stamp: self.fill_stamp() }
     }
 
     fn fill_search(&mut self, key: Key, ctx: &egui::Context) {
@@ -291,10 +294,11 @@ impl Scene {
             return;
         }
         let (face, point, detail) = (latest.face.clone(), latest.point, self.fill.detail);
+        let bed = (self.plot.bed.width, self.plot.bed.height);
         let (send, receive) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let r = face::fit_face(&face, detail).and_then(|subs| face::check_capture(&subs, point).map(|_| subs));
+            let r = face::fit_face(&face, detail).and_then(|subs| face::check_capture(&subs, point, bed).map(|_| subs));
             let _ = send.send(r);
             ctx.request_repaint();
         });

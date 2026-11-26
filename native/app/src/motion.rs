@@ -150,7 +150,7 @@ fn frame_passes(state: &State, pens: &[Value], fp: u64, t: f64) -> Result<(Vec<P
 }
 
 fn picture(state: &State, pens: &[Value], passes: &[Pass]) -> image::RgbImage {
-    crate::output::raster(&crate::output::raster_layers(state, pens, passes), state.view() == "portrait", K)
+    crate::output::raster(&crate::output::raster_layers(state, pens, passes), state.bed(), state.view() == "portrait", K)
 }
 
 /// The pen colours a drawing may use, for the GIF palette.

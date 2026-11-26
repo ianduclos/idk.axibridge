@@ -92,6 +92,7 @@ pub fn request(state: &State, drawing: &Drawing, target: &str) -> Value {
         "backend_params": meta("backend_params", json!({})),
         "guide": meta("guide", Value::Null),
         "view": state.view(),
+        "bed": crate::model::bed_json(state.bed()),
         "target": target,
     })
 }
@@ -274,6 +275,7 @@ print(json.dumps({'paths': [{'filled': p.filled, 'bits': [[bits(x), bits(y)] for
         assert_eq!(r["plot_options"]["sort"], json!(false));
         assert_eq!(r["view"], json!("portrait"));
         assert!(r["guide"].is_object());
+        assert_eq!(r["bed"], json!({"width": 300.0, "height": 218.0}));
     }
 
     /// The body is accepted by the Python models, and the plot document Python builds from it

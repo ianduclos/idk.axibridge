@@ -83,7 +83,8 @@ impl Tool {
 /// The overlay's key for the selected pen layer, and for the draft when the overlay edits it (⌘ while drawing).
 const LAYER_KEY: u64 = 1;
 const DRAFT_KEY: u64 = 2;
-/// The bed, in millimetres: a freehand point is kept on it (`drawing.py` clamps the same way).
+/// The default bed, in millimetres. A freehand point is kept on the DOCUMENT's bed (`scene.plot.bed`;
+/// `drawing.py` clamps the same way).
 const BED: (f64, f64) = (300.0, 218.0);
 
 /// What the pen keeps between passes.
@@ -608,7 +609,8 @@ impl Scene {
 
     /// A finished freehand stroke: appended to the selected drawing layer (one undo step), or a new drawing layer.
     fn store_stroke(&mut self, stroke: Vec<[f64; 3]>) {
-        let clamp = |p: [f64; 3]| [p[0].clamp(0.0, BED.0), p[1].clamp(0.0, BED.1), p[2].max(0.0)];
+        let bed = (self.plot.bed.width, self.plot.bed.height);
+        let clamp = |p: [f64; 3]| [p[0].clamp(0.0, bed.0), p[1].clamp(0.0, bed.1), p[2].max(0.0)];
         match self.tool_target("drawing") {
             Some((id, m)) => {
                 let inverse = m.inverse();
@@ -1382,10 +1384,13 @@ pub struct ShapeTool {
     /// Subtract is on: the preview is dashed.
     pub subtract: bool,
     pub stored: u32,
+    /// The document's bed (mm) the shape is kept on; `None` = the default bed.
+    pub bed: Option<(f64, f64)>,
 }
 
-fn clamp_bed(p: Point) -> Point {
-    Point::new(p.x.clamp(0.0, BED.0), p.y.clamp(0.0, BED.1))
+fn clamp_bed(p: Point, bed: Option<(f64, f64)>) -> Point {
+    let (w, h) = bed.unwrap_or(BED);
+    Point::new(p.x.clamp(0.0, w), p.y.clamp(0.0, h))
 }
 
 impl ShapeTool {
@@ -1399,7 +1404,7 @@ impl ShapeTool {
                 let r = dx.hypot(dy);
                 (dx, dy) = (r * a.cos(), r * a.sin());
             }
-            let end = clamp_bed(Point::new(start.x + dx, start.y + dy));
+            let end = clamp_bed(Point::new(start.x + dx, start.y + dy), self.bed);
             return Some(Dragged::Line(start, end, (self.time - t0).max(0.0)));
         }
         if self.mods.shift {
@@ -1409,7 +1414,7 @@ impl ShapeTool {
         }
         let a = if self.mods.alt { Point::new(start.x - dx, start.y - dy) } else { start };
         let b = Point::new(start.x + dx, start.y + dy);
-        let (p, q) = (clamp_bed(Point::new(a.x.min(b.x), a.y.min(b.y))), clamp_bed(Point::new(a.x.max(b.x), a.y.max(b.y))));
+        let (p, q) = (clamp_bed(Point::new(a.x.min(b.x), a.y.min(b.y)), self.bed), clamp_bed(Point::new(a.x.max(b.x), a.y.max(b.y)), self.bed));
         Some(Dragged::Closed(if self.kind == ShapeKind::Ellipse { ellipse(p, q) } else { rectangle(p, q) }))
     }
 }
@@ -1430,7 +1435,7 @@ fn ellipse(p: Point, q: Point) -> EditSubpath {
 impl CanvasTool for ShapeTool {
     fn press(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) -> ToolAction {
         let Some(space) = cx.space() else { return ToolAction::Ignored };
-        let p = clamp_bed(space.view.to_doc(pointer.pos));
+        let p = clamp_bed(space.view.to_doc(pointer.pos), self.bed);
         self.start = Some((p, pointer.time));
         self.end = p;
         self.mods = pointer.mods;
@@ -2004,6 +2009,7 @@ pub fn other_pass(ui: &mut Ui, scene: &mut Scene, pass: Option<&ToolPass>) {
         Tool::Shape(kind) => {
             scene.shape.kind = kind;
             scene.shape.subtract = scene.subtract;
+            scene.shape.bed = Some((scene.plot.bed.width, scene.plot.bed.height));
             ToolHost::new().momentary(&mut momentary).run(ui, pass, &mut scene.shape).view
         }
         Tool::Knife => {

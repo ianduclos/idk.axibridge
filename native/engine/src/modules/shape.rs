@@ -25,6 +25,8 @@ pub struct ShapeParams {
     pub simplify: f64,
     pub smooth: i64,
     pub flatten_tol: f64,
+    pub bed_width: f64,
+    pub bed_height: f64,
 }
 
 fn read_op(v: &Value) -> Result<ShapeOp, String> {
@@ -68,6 +70,8 @@ impl FromParams for ShapeParams {
             simplify: r.float("simplify", 0.1, ge_le(0.0, 1.0))?,
             smooth: r.int("smooth", 8, ge_le(2.0, 16.0))?,
             flatten_tol: r.float("flatten_tol", 0.05, ge_le(0.05, 2.0))?,
+            bed_width: r.float("bed_width", BED_WIDTH, ge_le(10.0, 1200.0))?,
+            bed_height: r.float("bed_height", BED_HEIGHT, ge_le(10.0, 1200.0))?,
         })
     }
 }
@@ -76,7 +80,7 @@ impl FromParams for ShapeParams {
 fn op_geometry(op: &ShapeOp, p: &ShapeParams) -> Result<Option<Geom>, String> {
     match op {
         ShapeOp::Brush { stroke, .. } => {
-            let prepared = brush::prepare_strokes(std::slice::from_ref(stroke))?;
+            let prepared = brush::prepare_strokes(std::slice::from_ref(stroke), (p.bed_width, p.bed_height))?;
             match prepared.first() {
                 None => Ok(None),
                 Some(s) => Ok(Some(brush::stamp(s, p.smooth)?)),
@@ -88,7 +92,7 @@ fn op_geometry(op: &ShapeOp, p: &ShapeParams) -> Result<Option<Geom>, String> {
             }
             let sp = PenSubpath {
                 anchors: anchors.iter().map(|a| {
-                    let (x, y) = clamp_xy(a.x, a.y);
+                    let (x, y) = clamp_xy(a.x, a.y, (p.bed_width, p.bed_height));
                     PenAnchor { x, y, ..a.clone() }
                 }).collect(),
                 closed: true,
@@ -119,7 +123,7 @@ impl SourceModule for Shape {
 
     fn try_generate(p: &ShapeParams) -> Result<PathDocument, String> {
         if p.ops.is_empty() {
-            return Ok(PathDocument { layers: vec![], width: Some(BED_WIDTH), height: Some(BED_HEIGHT),
+            return Ok(PathDocument { layers: vec![], width: Some(p.bed_width), height: Some(p.bed_height),
                                      source: "shape (empty)".into() });
         }
         let mut acc: Option<Geom> = None;
@@ -142,8 +146,8 @@ impl SourceModule for Shape {
         let paths = brush::rings(region.as_ref(), p.simplify)?.into_iter().map(|r| Path::new(r, true)).collect();
         Ok(PathDocument {
             layers: vec![Layer::new(1, "shape", "#0066cc", paths)],
-            width: Some(BED_WIDTH),
-            height: Some(BED_HEIGHT),
+            width: Some(p.bed_width),
+            height: Some(p.bed_height),
             source: format!("shape {} op(s)", p.ops.len()),
         })
     }

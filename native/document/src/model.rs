@@ -113,8 +113,14 @@ pub fn made_with_imported(module: Option<&str>, folder: &str) -> Value {
     json!({"engine": "python", "module": module, "rev": 0, "imported_from": folder})
 }
 
-const PROJECT_FIELDS: [&str; 10] =
-    ["version", "name", "layers", "groups", "guide", "view", "pens_used", "backend_params", "plot_options", "staging"];
+const PROJECT_FIELDS: [&str; 11] =
+    ["version", "name", "layers", "groups", "guide", "view", "pens_used", "backend_params", "plot_options", "staging", "bed"];
+
+/// The default bed (the AxiDraw V3's, `compose.BED_WIDTH`/`BED_HEIGHT`): a document carries its
+/// own (`Project.bed`); one saved before the field existed is on this one.
+pub const DEFAULT_BED: (f64, f64) = (axibridge_engine::compose::BED_WIDTH, axibridge_engine::compose::BED_HEIGHT);
+/// `Bed`'s bounds (mm), each side.
+pub const BED_BOUNDS: (f64, f64) = (10.0, 1200.0);
 
 impl State {
     /// `Project.model_dump(mode="json")`.
@@ -124,6 +130,8 @@ impl State {
             match k {
                 "layers" => out.insert(k.into(), Value::Array(self.layers.iter().map(|l| Value::Object((**l).clone())).collect())),
                 "groups" => out.insert(k.into(), Value::Array(self.groups.iter().map(|g| Value::Object((**g).clone())).collect())),
+                // a document stored before the field existed: the default bed, as Python loads it
+                "bed" => out.insert(k.into(), self.meta.get(k).cloned().unwrap_or_else(|| bed_json(DEFAULT_BED))),
                 _ => out.insert(k.into(), self.meta.get(k).cloned().unwrap_or(Value::Null)),
             };
         }
@@ -157,6 +165,7 @@ impl State {
         meta.insert("backend_params".into(), m.get("backend_params").cloned().unwrap_or_else(|| json!({})));
         meta.insert("plot_options".into(), complete_plot_options(m.get("plot_options"))?);
         meta.insert("staging".into(), m.get("staging").cloned().unwrap_or_else(|| json!([])));
+        meta.insert("bed".into(), complete_bed(m.get("bed"))?);
         for (k, x) in m {
             if !PROJECT_FIELDS.contains(&k.as_str()) {
                 meta.insert(k.clone(), x.clone());
@@ -212,6 +221,14 @@ impl State {
 
     pub fn view(&self) -> &str {
         get_str(&self.meta, "view").unwrap_or("portrait")
+    }
+
+    /// `Project.bed` as (width, height) mm: the bed this drawing is made for; the default bed
+    /// for a document stored before the field existed.
+    pub fn bed(&self) -> (f64, f64) {
+        let bed = self.meta.get("bed");
+        let n = |k: &str, d: f64| bed.and_then(|b| b.get(k)).and_then(Value::as_f64).unwrap_or(d);
+        (n("width", DEFAULT_BED.0), n("height", DEFAULT_BED.1))
     }
 
     /// Pen id -> line diameter (mm) from `pens_used` with the machine `library` over it
@@ -572,6 +589,22 @@ pub fn complete_group(v: &Value, new_id: Option<&mut dyn FnMut() -> String>) -> 
     Ok(out)
 }
 
+/// `{"width": w, "height": h}`, `Bed.model_dump()`.
+pub fn bed_json((w, h): (f64, f64)) -> Value {
+    json!({"width": w, "height": h})
+}
+
+/// `Bed.model_validate(v).model_dump()`: each side 10..1200 mm, default 300 x 218.
+pub fn complete_bed(v: Option<&Value>) -> Result<Value, String> {
+    let empty = Obj::new();
+    let m = v.and_then(Value::as_object).unwrap_or(&empty);
+    let (lo, hi) = (Some(BED_BOUNDS.0), Some(BED_BOUNDS.1));
+    Ok(json!({
+        "width": float_field("bed.width", m.get("width"), DEFAULT_BED.0, lo, hi)?,
+        "height": float_field("bed.height", m.get("height"), DEFAULT_BED.1, lo, hi)?,
+    }))
+}
+
 pub fn complete_guide(v: Option<&Value>) -> Result<Value, String> {
     let empty = Obj::new();
     let m = v.and_then(Value::as_object).unwrap_or(&empty);
@@ -622,10 +655,10 @@ pub fn complete_plot_options(v: Option<&Value>) -> Result<Value, String> {
         "reloop": bool_field("reloop", m.get("reloop"), false)?,
         "crop": crop,
         "crop_margin_mm": float_field("crop_margin_mm", m.get("crop_margin_mm"), 0.0, Some(0.0), Some(100.0))?,
-        "crop_x": float_field("crop_x", m.get("crop_x"), 1.5, Some(0.0), Some(300.0))?,
-        "crop_y": float_field("crop_y", m.get("crop_y"), 4.0, Some(0.0), Some(218.0))?,
-        "crop_w": float_field("crop_w", m.get("crop_w"), 297.0, Some(1.0), Some(300.0))?,
-        "crop_h": float_field("crop_h", m.get("crop_h"), 210.0, Some(1.0), Some(218.0))?,
+        "crop_x": float_field("crop_x", m.get("crop_x"), 1.5, Some(0.0), Some(1200.0))?,
+        "crop_y": float_field("crop_y", m.get("crop_y"), 4.0, Some(0.0), Some(1200.0))?,
+        "crop_w": float_field("crop_w", m.get("crop_w"), 297.0, Some(1.0), Some(1200.0))?,
+        "crop_h": float_field("crop_h", m.get("crop_h"), 210.0, Some(1.0), Some(1200.0))?,
     }))
 }
 

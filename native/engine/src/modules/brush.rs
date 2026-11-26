@@ -13,6 +13,8 @@ use crate::params::{as_list, float_tuple, ge_le, FromParams, Params};
 use crate::pyfloat;
 use crate::registry::SourceModule;
 
+/// The default bed; a layer generates on its params' `bed_width`/`bed_height`, which the
+/// document fills in from the project (`registry::with_bed`).
 pub const BED_WIDTH: f64 = 300.0;
 pub const BED_HEIGHT: f64 = 218.0;
 const MAX_POINTS: usize = 30_000;
@@ -30,6 +32,8 @@ pub struct BrushParams {
     pub grow: f64,
     pub simplify: f64,
     pub smooth: i64,
+    pub bed_width: f64,
+    pub bed_height: f64,
 }
 
 /// `list[StrokePoint]` (`tuple[float, float, float]`)
@@ -71,12 +75,15 @@ impl FromParams for BrushParams {
             grow: r.float("grow", 0.0, ge_le(-10.0, 10.0))?,
             simplify: r.float("simplify", 0.1, ge_le(0.0, 1.0))?,
             smooth: r.int("smooth", 8, ge_le(2.0, 16.0))?,
+            bed_width: r.float("bed_width", BED_WIDTH, ge_le(10.0, 1200.0))?,
+            bed_height: r.float("bed_height", BED_HEIGHT, ge_le(10.0, 1200.0))?,
         })
     }
 }
 
-/// `_prepare_strokes`: density cap (raises), clamp into the bed, drop empties.
-pub fn prepare_strokes(strokes: &[BrushStroke]) -> Result<Vec<BrushStroke>, String> {
+/// `_prepare_strokes`: density cap (raises), clamp into the bed (`bed`: width, height), drop
+/// empties.
+pub fn prepare_strokes(strokes: &[BrushStroke], bed: (f64, f64)) -> Result<Vec<BrushStroke>, String> {
     let total: usize = strokes.iter().map(|s| s.points.len()).sum();
     if total > MAX_POINTS {
         return Err(format!("ValueError: brush too dense: {total} points (max {MAX_POINTS})"));
@@ -84,8 +91,8 @@ pub fn prepare_strokes(strokes: &[BrushStroke]) -> Result<Vec<BrushStroke>, Stri
     Ok(strokes.iter().filter(|s| !s.points.is_empty()).map(|s| BrushStroke {
         erase: s.erase,
         radius: s.radius,
-        points: s.points.iter().map(|&(x, y, t)| (pyfloat::min(BED_WIDTH, pyfloat::max(0.0, x)),
-                                                  pyfloat::min(BED_HEIGHT, pyfloat::max(0.0, y)),
+        points: s.points.iter().map(|&(x, y, t)| (pyfloat::min(bed.0, pyfloat::max(0.0, x)),
+                                                  pyfloat::min(bed.1, pyfloat::max(0.0, y)),
                                                   pyfloat::max(0.0, t))).collect(),
     }).collect())
 }
@@ -157,9 +164,9 @@ impl SourceModule for Brush {
     }
 
     fn try_generate(p: &BrushParams) -> Result<PathDocument, String> {
-        let strokes = prepare_strokes(&p.strokes)?;
+        let strokes = prepare_strokes(&p.strokes, (p.bed_width, p.bed_height))?;
         if strokes.is_empty() {
-            return Ok(PathDocument { layers: vec![], width: Some(BED_WIDTH), height: Some(BED_HEIGHT),
+            return Ok(PathDocument { layers: vec![], width: Some(p.bed_width), height: Some(p.bed_height),
                                      source: "brush (empty)".into() });
         }
         let mut acc: Option<Geom> = None;
@@ -178,8 +185,8 @@ impl SourceModule for Brush {
         let paths = rings(region.as_ref(), p.simplify)?.into_iter().map(|r| Path::new(r, true)).collect();
         Ok(PathDocument {
             layers: vec![Layer::new(1, "brush", "#0066cc", paths)],
-            width: Some(BED_WIDTH),
-            height: Some(BED_HEIGHT),
+            width: Some(p.bed_width),
+            height: Some(p.bed_height),
             source: format!("brush {} stroke(s)", strokes.len()),
         })
     }

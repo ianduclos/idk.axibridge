@@ -311,6 +311,8 @@ struct Scene {
     momentary: Momentary,
     /// Whether the project is shown a quarter turn clockwise.
     portrait: bool,
+    /// The project's plot options as the engine or the document last answered (the Plot workspace edits them).
+    plot_options: Value,
     /// The saved projects the File menu offers.
     projects: Vec<String>,
     /// Document mode: the document's file facts as the host last published them (`Document::file_json`).
@@ -423,6 +425,7 @@ impl Scene {
                     }
                     let selected: Vec<String> = self.selected.iter().filter_map(|at| self.layers.get(*at)).map(|layer| layer.id.clone()).collect();
                     (self.plot, self.pens) = plot;
+                    self.plot_options = project.plot_options.clone().unwrap_or(Value::Null);
                     let portrait = project.view.as_deref() == Some("portrait");
                     if portrait != self.portrait {
                         self.portrait = portrait;
@@ -1520,6 +1523,7 @@ fn state_of(worker: backend::Backend, loaded: Loaded, select: Option<String>, ct
             view: CanvasView::new(egui::Rect::NOTHING, center, 1.0).rotation(turn_of(portrait)),
             momentary: Momentary::new(options),
             portrait,
+            plot_options: project.plot_options.clone().unwrap_or(Value::Null),
             projects: loaded.projects,
             doc_file: Value::Null,
             after_save: None,

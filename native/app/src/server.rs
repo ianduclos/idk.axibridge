@@ -163,6 +163,9 @@ pub struct Project {
     /// "portrait" or "landscape": a display-only choice, the geometry stays in the machine frame.
     #[serde(default)]
     pub view: Option<String>,
+    /// The plot-pass options (`PlotOptions.model_dump()`): the Plot workspace's Optimisation section edits them.
+    #[serde(default)]
+    pub plot_options: Option<Value>,
     /// Changed since its last save (the engine's recovery status).
     #[serde(default)]
     pub dirty: bool,

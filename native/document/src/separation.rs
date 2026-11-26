@@ -110,7 +110,7 @@ impl Document {
             }
             let mv = Value::Object(merged.clone());
             let (paths, mut placement, follow, made_with) = if source_ported(&gen) {
-                let doc = Self::generate(&gen, &mv)?;
+                let doc = Self::generate(&gen, &mv, self.state.bed())?;
                 let (w, h) = (doc.width, doc.height);
                 let paths = Self::flatten(doc);
                 let placement = self.placement_transform(&info, &merged, w, h, &paths);

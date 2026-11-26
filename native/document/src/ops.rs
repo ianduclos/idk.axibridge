@@ -69,7 +69,8 @@ pub mod separation;
 mod visibility_ops;
 
 /// `BED_WIDTH`, `BED_HEIGHT`.
-pub const BED: (f64, f64) = (300.0, 218.0);
+/// The DEFAULT bed: a document carries its own (`State::bed`, `Project.bed`).
+pub const BED: (f64, f64) = crate::model::DEFAULT_BED;
 /// `tween.MAX_CHAIN_KEYS`
 const MAX_CHAIN_KEYS: usize = 24;
 
@@ -333,12 +334,13 @@ impl Document {
 
     // -- generation -----------------------------------------------------------------------
 
-    /// `gencache.generate_cached(src, params)` with the Rust port of `module`.
-    fn generate(module: &str, params: &Value) -> Result<axibridge_engine::PathDocument, String> {
+    /// `gencache.generate_cached(src, params, bed=project's bed)` with the Rust port of `module`:
+    /// a hand-drawn source generates on the document's `bed` (`registry::with_bed`).
+    fn generate(module: &str, params: &Value, bed: (f64, f64)) -> Result<axibridge_engine::PathDocument, String> {
         if !source_ported(module) {
             return Err(format!("generator {module} is not in the Rust engine yet; edit this layer in engine mode"));
         }
-        registry::run_source(module, params)
+        registry::run_source_on(module, params, Some(bed))
     }
 
     fn flatten(doc: axibridge_engine::PathDocument) -> Vec<Path> {
@@ -431,7 +433,7 @@ impl Document {
             && crate::model::generator(&updated).and_then(|g| SourceInfo::get(g)).is_some_and(|info| info.time_axis().is_some());
         if regen {
             let gen = crate::model::generator(&updated).unwrap().to_string();
-            let doc = Self::generate(&gen, &Self::effective_gen_params(&updated)?)?;
+            let doc = Self::generate(&gen, &Self::effective_gen_params(&updated)?, self.state.bed())?;
             p.geometry.insert(id.to_string(), Block::generated(Self::flatten(doc), &gen));
         }
         *p.layer_mut(idx) = updated.clone();
@@ -477,7 +479,7 @@ impl Document {
             let src = candidate.get_mut("source").and_then(Value::as_object_mut).ok_or("source")?;
             src.insert("params".into(), Value::Object(params.clone()));
         }
-        let doc = Self::generate(&gen, &Self::effective_gen_params(&candidate)?)?;
+        let doc = Self::generate(&gen, &Self::effective_gen_params(&candidate)?, self.state.bed())?;
         let mut p = self.state.clone();
         {
             let l = p.layer_mut(idx);
@@ -543,7 +545,7 @@ impl Document {
             }
         };
         let pv = Value::Object(new_params.clone());
-        let doc = Self::generate("shape", &pv)?;
+        let doc = Self::generate("shape", &pv, self.state.bed())?;
         let mut p = self.state.clone();
         {
             let l = p.layer_mut(idx);
@@ -588,7 +590,7 @@ impl Document {
         }
         let params = Self::completed_source(module, params)?;
         let pv = Value::Object(params.clone());
-        let doc = Self::generate(module, &pv)?;
+        let doc = Self::generate(module, &pv, self.state.bed())?;
         let (w, h) = (doc.width, doc.height);
         let paths = Self::flatten(doc);
         let placement = self.placement_transform(&info, &params, w, h, &paths);
@@ -615,12 +617,13 @@ impl Document {
     fn placement_transform(&self, info: &SourceInfo, params: &Obj, w: Option<f64>, h: Option<f64>, paths: &[Path]) -> Affine {
         if info.placement_frame() {
             if let Some(frame) = crate::gesture_route::placement_frame(info.entry.get("id").and_then(Value::as_str).unwrap_or(""), &Value::Object(params.clone())) {
-                return door_layer::fit_frame_placement(frame, self.state.view());
+                return door_layer::fit_frame_placement(frame, self.state.view(), self.state.bed());
             }
         }
         let base = match (w, h) {
             (Some(w), Some(h)) if info.has_field("image") && !sequence_driven(info, params) => {
-                Affine { e: (BED.0 - w) / 2.0, f: (BED.1 - h) / 2.0, ..Affine::IDENTITY }
+                let bed = self.state.bed();
+                Affine { e: (bed.0 - w) / 2.0, f: (bed.1 - h) / 2.0, ..Affine::IDENTITY }
             }
             _ => Affine::IDENTITY,
         };
@@ -631,7 +634,8 @@ impl Document {
         if pts.is_empty() {
             return base;
         }
-        let turn = Affine { a: 0.0, b: -1.0, c: 1.0, d: 0.0, e: 0.0, f: BED.1 };
+        let bed = self.state.bed();
+        let turn = Affine { a: 0.0, b: -1.0, c: 1.0, d: 0.0, e: 0.0, f: bed.1 };
         let turned = mul(&turn, &base);
         let pymin = |it: &mut dyn Iterator<Item = f64>| it.fold(f64::INFINITY, |m, v| if v < m { v } else { m });
         let pymax = |it: &mut dyn Iterator<Item = f64>| it.fold(f64::NEG_INFINITY, |m, v| if v > m { v } else { m });
@@ -645,7 +649,7 @@ impl Document {
         }
         let cx: Vec<f64> = corners.iter().map(|c| c.0).collect();
         let cy: Vec<f64> = corners.iter().map(|c| c.1).collect();
-        Affine { e: turned.e + nudge_onto(&cx, BED.0), f: turned.f + nudge_onto(&cy, BED.1), ..turned }
+        Affine { e: turned.e + nudge_onto(&cx, bed.0), f: turned.f + nudge_onto(&cy, bed.1), ..turned }
     }
 
     // -- rows 5, 6: delete ----------------------------------------------------------------
@@ -1143,7 +1147,7 @@ impl Document {
         }
         if let Some(view) = view {
             let old = p.view().to_string();
-            let mut step = Affine { a: 0.0, b: -1.0, c: 1.0, d: 0.0, e: 0.0, f: BED.1 };
+            let mut step = Affine { a: 0.0, b: -1.0, c: 1.0, d: 0.0, e: 0.0, f: p.bed().1 };
             if old == "portrait" {
                 step = invert(&step)?;
             }
@@ -1164,6 +1168,22 @@ impl Document {
         }
         self.commit(p, None);
         Ok(Applied { what: "project", select: None, answer: json!({}) })
+    }
+
+    /// `Session.set_bed(width, height)` behind `POST /api/project/bed`: the bed the document is
+    /// made for, one undo step. It changes the bed only: no layer moves or scales, nothing
+    /// regenerates (a hand-drawn source clamps to the new bed when it next generates). The same
+    /// bed is no step; a side outside 10..1200 mm is refused before anything changes.
+    pub fn set_bed(&mut self, width: f64, height: f64) -> Result<Applied, String> {
+        let bed = crate::model::complete_bed(Some(&json!({"width": width, "height": height})))?;
+        let (w, h) = (bed["width"].as_f64().unwrap_or(width), bed["height"].as_f64().unwrap_or(height));
+        if (w, h) == self.state.bed() {
+            return Ok(Applied { what: "bed", select: None, answer: json!({}) });
+        }
+        let mut p = self.state.clone();
+        Arc::make_mut(&mut p.meta).insert("bed".into(), bed.clone());
+        self.commit(p, None);
+        Ok(Applied { what: "bed", select: None, answer: json!({"bed": bed}) })
     }
 
     // -- row 17: assets (outside history) -------------------------------------------------
@@ -1488,5 +1508,76 @@ mod pen_tests {
         assert!(d.append_shape_op(&rect, &bite).unwrap_err().contains("only pen, brush and shape layers"));
         assert!(d.append_shape_op(&id, &json!({"kind": "pen", "mode": "nibble", "anchors": []})).is_err());
         assert_eq!(d.rev(), rev);
+    }
+}
+
+#[cfg(test)]
+mod bed_tests {
+    use super::*;
+
+    fn obj(v: Value) -> Obj {
+        v.as_object().cloned().unwrap()
+    }
+
+    fn stroke() -> Value {
+        json!({"strokes": [[[10.0, 10.0, 0.0], [550.0, 400.0, 0.5]]], "smooth": 0})
+    }
+
+    fn last_point(d: &Document, id: &str) -> (f64, f64) {
+        *d.state().geometry[id].paths[0].points.last().unwrap()
+    }
+
+    #[test]
+    fn a_document_without_a_bed_is_on_the_default_bed_and_keeps_it_through_a_round_trip() {
+        let old = State::from_stored(&json!({"name": "old", "layers": [], "groups": []})).unwrap();
+        assert_eq!(old.bed(), (300.0, 218.0));
+        assert_eq!(old.to_python_json()["bed"], json!({"width": 300.0, "height": 218.0}));
+        let imported = State::from_python_json(&json!({"name": "imported"})).unwrap();
+        assert_eq!(imported.to_python_json()["bed"], json!({"width": 300.0, "height": 218.0}));
+        let a2 = State::from_python_json(&json!({"bed": {"width": 594, "height": 420}})).unwrap();
+        assert_eq!(a2.bed(), (594.0, 420.0));
+        let back = State::from_stored(&a2.to_python_json()).unwrap();
+        assert_eq!(back.bed(), (594.0, 420.0));
+        assert_eq!(back.to_python_json(), a2.to_python_json());
+        assert!(State::from_python_json(&json!({"bed": {"width": 5000, "height": 420}})).is_err());
+        let keys: Vec<String> = a2.to_python_json().as_object().unwrap().keys().cloned().collect();
+        assert_eq!(keys.last().map(String::as_str), Some("bed"), "Python's field order: bed after staging");
+    }
+
+    #[test]
+    fn set_bed_is_one_undo_step_and_moves_nothing() {
+        let mut d = Document::new(State::from_python_json(&json!({"name": "bed"})).unwrap());
+        let added = d.add_generator_layer("drawing", &obj(stroke())).unwrap();
+        let id = added.select.unwrap()[0].clone();
+        assert_eq!(last_point(&d, &id), (300.0, 218.0), "clamped to the default bed");
+        let transform_before = transform(&d.state().layers[0]);
+        let rev = d.rev();
+        d.set_bed(594.0, 420.0).unwrap();
+        assert_eq!(d.state().bed(), (594.0, 420.0));
+        assert!(d.rev() > rev);
+        assert_eq!(transform(&d.state().layers[0]), transform_before, "no layer moves");
+        assert_eq!(last_point(&d, &id), (300.0, 218.0), "nothing regenerates");
+        let rev = d.rev();
+        d.set_bed(594.0, 420.0).unwrap();
+        assert_eq!(d.rev(), rev, "the same bed is no step");
+        assert!(d.set_bed(5.0, 420.0).is_err());
+        assert_eq!(d.rev(), rev);
+        d.regenerate(&id, Some(obj(stroke())), Coalesce::No).unwrap();
+        assert_eq!(last_point(&d, &id), (550.0, 400.0), "a regenerate clamps to the new bed");
+        assert!(!source(&d.state().layers[0]).get("params").unwrap().as_object().unwrap().contains_key("bed_width"),
+                "the bed is never stored in the params");
+        d.undo().unwrap();
+        d.undo().unwrap();
+        assert_eq!(d.state().bed(), (300.0, 218.0));
+        d.redo().unwrap();
+        assert_eq!(d.state().bed(), (594.0, 420.0));
+    }
+
+    #[test]
+    fn set_bed_replays_from_the_op_vocabulary() {
+        let mut d = Document::new(State::from_python_json(&json!({"name": "bed"})).unwrap());
+        crate::replay::apply(&mut d, &json!({"op": "set_bed", "width": 420.0, "height": 297.0})).unwrap();
+        assert_eq!(d.state().bed(), (420.0, 297.0));
+        assert_eq!(crate::http::op_of("POST", "/api/project/bed", &json!({"width": 594, "height": 420})).unwrap()["op"], json!("set_bed"));
     }
 }

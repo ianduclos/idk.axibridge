@@ -282,7 +282,7 @@ impl Document {
             let label = SourceInfo::get(&gen).map(|i| i.label().to_string()).unwrap_or_else(|| gen.clone());
             let block = if source_ported(&gen) {
                 let params = Self::effective_gen_params(&l)?;
-                Block::generated(Self::flatten(Self::generate(&gen, &params)?), &gen)
+                Block::generated(Self::flatten(Self::generate(&gen, &params, self.state.bed())?), &gen)
             } else {
                 let params = Value::Object(source(&l).get("params").and_then(Value::as_object).cloned().unwrap_or_default());
                 let shift = l.get("frame_offset").and_then(Value::as_f64).unwrap_or(0.0);

@@ -35,6 +35,8 @@ pub struct SketchTool {
     done: Option<(Vec<Point>, f64)>,
     escaped: bool,
     flip_subtract: bool,
+    /// The document's bed (mm) the samples are kept on; `None` = the default bed.
+    bed: Option<(f64, f64)>,
 }
 
 /// The most recent sketch while it can still be refitted.
@@ -271,7 +273,7 @@ impl Scene {
 impl CanvasTool for SketchTool {
     fn press(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) -> ToolAction {
         let Some(space) = cx.space() else { return ToolAction::Ignored };
-        let p = clamp_bed(space.view.to_doc(pointer.pos));
+        let p = clamp_bed(space.view.to_doc(pointer.pos), self.bed);
         self.points = vec![p];
         self.length = 0.0;
         ToolAction::Claimed
@@ -280,7 +282,7 @@ impl CanvasTool for SketchTool {
     fn drag(&mut self, pointer: &ToolPointer, cx: &mut ToolContext<'_>) {
         let Some(space) = cx.space() else { return };
         let Some(&last) = self.points.last() else { return };
-        let p = clamp_bed(space.view.to_doc(pointer.pos));
+        let p = clamp_bed(space.view.to_doc(pointer.pos), self.bed);
         let d = p.distance(last);
         if d < MIN_STEP_MM {
             return;
@@ -359,6 +361,7 @@ pub fn sketch_pass(ui: &mut Ui, rect: egui::Rect, scene: &mut Scene, pass: Optio
     scene.sketch_tick();
     let Some(pass) = pass else { return };
     let mut momentary = std::mem::replace(&mut scene.momentary, craft::ui::canvas::Momentary::new(craft::ui::canvas::NavigationOptions::default()));
+    scene.modes.sketch.tool.bed = Some((scene.plot.bed.width, scene.plot.bed.height));
     let reported = ToolHost::new().momentary(&mut momentary).run(ui, pass, &mut scene.modes.sketch.tool).view;
     scene.momentary = momentary;
     if let Some(view) = reported {
