@@ -1077,13 +1077,23 @@ fn option_num(o: &Value, k: &str, default: f64) -> f64 {
 /// A number row of the column: `label`, typed or scrubbed within `range`; Some when a value was committed.
 fn number_row(ui: &mut Ui, label: &str, value: f64, range: (f64, f64), step: f64, salt: &str) -> Option<f64> {
     let units = craft::ui::runtime::env::Env::of(ui).units();
-    let edited = craft::ui::text::NumberField::new(label.to_owned(), Bind::given(Some(value)))
-        .codec(craft::behavior::NumberCodec::new(units.reader(None), 2))
-        .range(range.0..=range.1)
-        .step(step)
-        .id_salt(("plot-doc", salt.to_owned()))
-        .show(ui);
-    edited.edit.value().cloned().flatten().filter(|v| v.is_finite() && *v != value)
+    // The label beside the field, as the column's other rows read (the field alone shows no label here).
+    ui.horizontal(|ui| {
+        Text::new(label.to_owned()).show(ui);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // clear of the column's scroll bar (W10: a number field is never clipped at the panel's edge)
+            ui.add_space(10.0);
+            let edited = craft::ui::text::NumberField::new(label.to_owned(), Bind::given(Some(value)))
+                .codec(craft::behavior::NumberCodec::new(units.reader(None), 2))
+                .range(range.0..=range.1)
+                .step(step)
+                .id_salt(("plot-doc", salt.to_owned()))
+                .show(ui);
+            edited.edit.value().cloned().flatten().filter(|v| v.is_finite() && *v != value)
+        })
+        .inner
+    })
+    .inner
 }
 
 /// The Document section: the bed the drawing is made for, and the plot-pass optimisation. Every change is one undo
@@ -1104,10 +1114,10 @@ fn document_section(ui: &mut Ui, d: &PlotDialog, doc: &DocSettings) -> Option<Cl
         {
             click = Some(Click::Bed(b.2, b.3));
         }
-        if let Some(v) = number_row(ui, "Bed width", w, (10.0, 1200.0), 1.0, "bed-w") {
+        if let Some(v) = number_row(ui, "Bed width (mm)", w, (10.0, 1200.0), 1.0, "bed-w") {
             click = Some(Click::Bed(v, h));
         }
-        if let Some(v) = number_row(ui, "Bed height", h, (10.0, 1200.0), 1.0, "bed-h") {
+        if let Some(v) = number_row(ui, "Bed height (mm)", h, (10.0, 1200.0), 1.0, "bed-h") {
             click = Some(Click::Bed(w, v));
         }
         let machine = d.machine.as_ref().and_then(|m| Some((m["bed"]["width"].as_f64()?, m["bed"]["height"].as_f64()?)));

@@ -648,6 +648,8 @@ pub fn complete_plot_options(v: Option<&Value>) -> Result<Value, String> {
     };
     Ok(json!({
         "sort": bool_field("sort", m.get("sort"), true)?,
+        "two_opt": bool_field("two_opt", m.get("two_opt"), true)?,
+        "sort_across_layers": bool_field("sort_across_layers", m.get("sort_across_layers"), false)?,
         "merge": bool_field("merge", m.get("merge"), true)?,
         "merge_tolerance_mm": float_field("merge_tolerance_mm", m.get("merge_tolerance_mm"), 0.05, Some(0.0), Some(10.0))?,
         "simplify": bool_field("simplify", m.get("simplify"), false)?,

@@ -2106,6 +2106,7 @@ def to_python_request(op):
         "reorder_layers": lambda: ("POST", "/api/layers/order", {"ids": o["ids"]}),
         "reparent_targets": lambda: ("POST", "/api/compose/selection/reparent", {"targets": o["targets"], "parent_id": t("parent_id"), "before_id": t("before_id")}),
         "update_project": lambda: ("PUT", "/api/project", o["patch"]),
+        "set_bed": lambda: ("POST", "/api/project/bed", {"width": o["width"], "height": o["height"]}),
         "undo": lambda: ("POST", "/api/undo", {}),
         "redo": lambda: ("POST", "/api/redo", {}),
     }
@@ -2114,7 +2115,7 @@ def to_python_request(op):
     return table[name]()
 
 
-MODEL_KEYS = ("version", "name", "layers", "groups", "guide", "view", "pens_used", "backend_params", "plot_options")
+MODEL_KEYS = ("version", "name", "layers", "groups", "guide", "view", "pens_used", "backend_params", "plot_options", "bed")
 
 
 def ids_in(project):
@@ -4526,6 +4527,13 @@ def step_uiplot(run):
     return check_uiplot.step_uiplot(run, globals())
 
 
+def step_docbed(run):
+    """The document's bed (set in the Plot workspace, A2, undo) and the Optimisation section (`check_docbed.py`)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_docbed
+    return check_docbed.step_docbed(run, globals())
+
+
 def step_linedraw(run):
     """The Linedraw bench: the sketch generator in Rust, Linedraw v3 through the door on synthetic evidence, guides
     drawn, moved, resized and undone on the stage, Keep, Command-B, Update, double click (`check_linedraw.py`)."""
@@ -5432,7 +5440,8 @@ DOCUMENT_STEPS = {
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),
                                 ("15c sheets: grid sheets, the tray, Plot of the sheet shown, exports", step_sheets),
-                                ("15d uiplot: Plot workspace, connect, pass choice, stop and home, no engine, Pens list, Versions tab, catalogue, Sheets tab", step_uiplot)],
+                                ("15d uiplot: Plot workspace, connect, pass choice, stop and home, no engine, Pens list, Versions tab, catalogue, Sheets tab", step_uiplot),
+                                ("15e docbed: the document's bed and the plot optimisation in the Plot workspace, undo, an A2 drawing", step_docbed)],
     "g open project": [("g document: open another, re-import", step_document_open)],
 }
 
