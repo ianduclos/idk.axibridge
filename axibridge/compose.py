@@ -54,9 +54,14 @@ from .model import Layer, Path, PathDocument, is_closed
 from .registry import EffectContext, get_effect
 from .stores import Pen
 
-#: AxiDraw V3/A4 usable travel — the canvas IS this rectangle, in mm.
+#: AxiDraw V3/A4 usable travel: the DEFAULT bed, in mm. A project carries its
+#: own (``Project.bed``); a project saved before that field existed loads with
+#: this one, so it resolves and plots exactly as before.
 BED_WIDTH = 300.0
 BED_HEIGHT = 218.0
+
+#: the largest bed a project may have (mm): the machine envelope's own bound
+BED_MAX_MM = 1200.0
 
 #: Line width of a layer with no pen assigned: what the canvas draws it at, what
 #: its effects read as the pen width, and the mask band of its stroke-only
@@ -244,10 +249,20 @@ class PlotOptions(BaseModel):
     crop_margin_mm: float = Field(
         default=0.0, ge=0.0, le=100.0, title="Crop margin (mm)",
         description="Inward inset from the crop rectangle's edges")
-    crop_x: float = Field(default=1.5, ge=0, le=300, title="Custom crop x (mm)")
-    crop_y: float = Field(default=4.0, ge=0, le=218, title="Custom crop y (mm)")
-    crop_w: float = Field(default=297.0, ge=1, le=300, title="Custom crop width (mm)")
-    crop_h: float = Field(default=210.0, ge=1, le=218, title="Custom crop height (mm)")
+    crop_x: float = Field(default=1.5, ge=0, le=1200, title="Custom crop x (mm)")
+    crop_y: float = Field(default=4.0, ge=0, le=1200, title="Custom crop y (mm)")
+    crop_w: float = Field(default=297.0, ge=1, le=1200, title="Custom crop width (mm)")
+    crop_h: float = Field(default=210.0, ge=1, le=1200, title="Custom crop height (mm)")
+
+
+class Bed(BaseModel):
+    """The bed a project was made for (mm, machine frame, origin at home).
+    The canvas is this rectangle. It is the drawing's, not the machine's:
+    the plot handover refuses a drawing that does not fit the ACTIVE
+    machine's bed (``manager.machine_bed``)."""
+
+    width: float = Field(default=BED_WIDTH, ge=10, le=BED_MAX_MM, title="Bed width (mm)")
+    height: float = Field(default=BED_HEIGHT, ge=10, le=BED_MAX_MM, title="Bed height (mm)")
 
 
 class LayerGroup(BaseModel):
@@ -322,6 +337,8 @@ class Project(BaseModel):
     backend_params: dict[str, dict[str, Any]] = Field(default_factory=dict)
     plot_options: PlotOptions = Field(default_factory=PlotOptions)
     staging: list[CaptureGroup] = Field(default_factory=list)
+    #: the bed this drawing was made for; change it through Session.set_bed
+    bed: Bed = Field(default_factory=Bed)
 
     @model_validator(mode="after")
     def _animation_families(self):
@@ -404,11 +421,18 @@ def transform_paths(paths: list[Path], t: Affine) -> list[Path]:
     return [Path(points=[t.apply(x, y) for x, y in p.points], filled=p.filled) for p in paths]
 
 
+def project_bed(project: Project | None) -> tuple[float, float]:
+    """(width, height) of the project's bed; the default bed without a project."""
+    if project is None:
+        return (BED_WIDTH, BED_HEIGHT)
+    return (project.bed.width, project.bed.height)
+
+
 def guide_page(project: Project) -> tuple[float, float, float, float]:
     """The page rect page-relative effects see (paper guide, else full bed)."""
     g = project.guide
     if g is None:
-        return (0.0, 0.0, BED_WIDTH, BED_HEIGHT)
+        return (0.0, 0.0, *project_bed(project))
     return (g.x, g.y, g.width, g.height)
 
 
@@ -1228,6 +1252,6 @@ def flatten_to_document(
             paths=paths,
         ))
     return PathDocument(
-        layers=out_layers, width=BED_WIDTH, height=BED_HEIGHT,
+        layers=out_layers, width=project.bed.width, height=project.bed.height,
         source=f"{project.name} [{target}]",
     )

@@ -157,7 +157,8 @@ def get_state() -> dict[str, Any]:
         "project_dir": session.project_dir,
         "assets": asset_store.info(),
         "fonts": _fonts_payload(),
-        "bed": {"width": compose.BED_WIDTH, "height": compose.BED_HEIGHT},
+        # the open project's bed (Project.bed; 300 x 218 unless set_bed changed it)
+        "bed": session.project.bed.model_dump(),
         # a machine-level install (ffmpeg), not a Python dependency — the render
         # popup's MP4 export button disables itself with this as its reason when
         # false. _find_ffmpeg() (not a bare shutil.which) so a Finder-launched
@@ -402,7 +403,8 @@ def preview_generator(body: GenerateBody) -> dict[str, Any]:
         with progress_scope(_gen_progress_sink()):
             # runs outside the session lock (a debounced slider hits this on
             # every move) — gencache has its own lock, so this is safe.
-            doc = gencache.generate_cached(src, body.params)
+            doc = gencache.generate_cached(src, body.params,
+                                           bed=compose.project_bed(session.project))
     except Exception as e:
         raise _fail(e, 400)
     paths = [p for layer in doc.layers for p in layer.paths]
@@ -1468,7 +1470,7 @@ def get_resolved(
                 "estimate_error": estimate_error,
             },
         })
-    return {"layers": layers_out, "bed": {"width": compose.BED_WIDTH, "height": compose.BED_HEIGHT}}
+    return {"layers": layers_out, "bed": session.project.bed.model_dump()}
 
 
 @router.get("/plan")
@@ -1717,8 +1719,9 @@ def _render_animation_frame(t: float, width_px: int, scale: float = 1.0) -> tupl
 
     aa = 2
     eff_width_px = max(1, int(round(width_px * scale)))
-    px_per_mm = eff_width_px / compose.BED_WIDTH
-    height_px = max(1, int(round(compose.BED_HEIGHT * px_per_mm)))
+    bed_w, bed_h = compose.project_bed(session.project)
+    px_per_mm = eff_width_px / bed_w
+    height_px = max(1, int(round(bed_h * px_per_mm)))
     draw_scale = px_per_mm * aa
     img = Image.new("RGB", (eff_width_px * aa, height_px * aa), "#faf7ef")
     draw = ImageDraw.Draw(img, "RGBA")
@@ -2382,6 +2385,24 @@ class ProjectPatch(BaseModel):
 @router.put("/project")
 def patch_project(body: ProjectPatch) -> dict[str, Any]:
     session.update_project(body.model_dump(exclude_none=True))
+    return _project_payload()
+
+
+class BedBody(BaseModel):
+    width: float
+    height: float
+
+
+@router.post("/project/bed")
+def set_project_bed(body: BedBody) -> dict[str, Any]:
+    """The bed the open project is made for (mm; 10..1200 each). Changes
+    the bed only: layers keep their transforms. One undo step. The canvas,
+    sheets, exports and the "bed" crop follow it; whether a drawing fits the
+    machine is still checked against the active machine's bed at plot time."""
+    try:
+        session.set_bed(body.width, body.height)
+    except ValueError as e:
+        raise _fail(e, 400)
     return _project_payload()
 
 

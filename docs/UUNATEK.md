@@ -32,11 +32,15 @@ The default machine is unchanged: AxiDraw, 300 × 218 mm. Nothing here is active
 - **Send tolerance.** Points that deviate less than 0.01 mm from the line are not sent. Geometry
   resolution is never tied to the machine; this only spares the firmware's planner.
 
+- **The document's own bed** (2026-11-26, branch `native/docbed`). A project records the bed it
+  was made for (`Project.bed`, default 300 × 218; 10..1200 mm a side), in both engines. The canvas,
+  the hand-drawn tools, the bed crop, sheets, exports and renders follow it; changing it
+  (`Session.set_bed`, `POST /api/project/bed`, the native app's Plot workspace > Document > Bed)
+  moves no layer. Whether a drawing fits is still the active machine's bed, at plot time.
+  Generators and benches with their own 300 × 218 frame stay that size, placed on the bed.
+
 ## Not built yet
 
-- The document's own bed (a drawing made for A2). The canvas, the tools and the sheets still
-  assume 300 × 218 in both engines; an A4-size drawing plots on the UUNA TEK today, a larger one
-  cannot be composed yet.
 - Auto-connect (it stays AxiDraw-only), the `pen_z_*` columns in the native app's Pens list, a
   pen-height test stroke for this machine, Wi-Fi.
 

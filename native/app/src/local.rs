@@ -514,7 +514,7 @@ pub fn plot_for(state: &State, drawing: &Drawing, project: Option<&Project>) -> 
     let project = match project {
         Some(project) => project,
         None => {
-            owned = serde_json::from_value::<Project>(state.to_python_json()).unwrap_or(Project { name: String::new(), layers: Vec::new(), groups: Vec::new(), view: None, dirty: false });
+            owned = serde_json::from_value::<Project>(state.to_python_json()).unwrap_or(Project { name: String::new(), layers: Vec::new(), groups: Vec::new(), view: None, plot_options: None, dirty: false });
             &owned
         }
     };
@@ -562,7 +562,8 @@ pub fn resolved_of(state: &State, drawing: &Drawing, library: &[Value]) -> Resol
         };
         layers.push(ResolvedLayer { id: id.to_owned(), color, line_diameter_mm, opacity, paths });
     }
-    Resolved { layers, bed: Bed { width: axibridge_document::ops::BED.0, height: axibridge_document::ops::BED.1 } }
+    let (width, height) = state.bed();
+    Resolved { layers, bed: Bed { width, height } }
 }
 
 /// The catalog the inspector's pickers read in document mode.

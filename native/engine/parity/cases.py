@@ -368,7 +368,11 @@ def bases(mid: str) -> list[tuple[str, dict]]:
                 ("tight handles", {"subpaths": [{"anchors": [{"x": 10, "y": 10, "out_handle": [0, 1e-9]},
                                                               {"x": 10, "y": 10, "in_handle": [0, 0]}]}]}),
                 ("with an empty subpath (raises)", {"subpaths": _pen_subpaths(rng, 3, empty=True)}),
-                ("2001 anchors (raises)", {"subpaths": [{"anchors": [{"x": i % 300, "y": 5} for i in range(2001)]}]})]
+                ("2001 anchors (raises)", {"subpaths": [{"anchors": [{"x": i % 300, "y": 5} for i in range(2001)]}]}),
+                # the document's bed (A2): anchors kept to one bed-size around 594 x 420
+                ("A2 bed, far anchors", {"subpaths": [{"anchors": [{"x": 100.5, "y": 100.25}, {"x": 1150.5, "y": 830.75},
+                                                                   {"x": -700.0, "y": 900.0}]}], "bed_width": 594.0, "bed_height": 420.0}),
+                ("custom bed 1200 x 10", {"subpaths": _pen_subpaths(rng, 3), "bed_width": 1200.0, "bed_height": 10.0})]
     if mid == "venation":
         # the grid over several seeds (a seed setting in the grid overrides its base)
         return [(f"seed {s}", {"seed": s}) for s in (0, 1, 7, 42, 2026, 99999)]
@@ -430,7 +434,8 @@ def bases(mid: str) -> list[tuple[str, dict]]:
                 ("all erased", {"strokes": [stroke(1), {"points": [[150, 100, 0]], "mode": "erase", "radius": 50}]}),
                 ("too dense (raises)", {"strokes": [{"points": [[1, 1, 0]] * 30_001}]}),
                 ("bad radius (raises)", {"strokes": [{"points": [[1, 1, 0]], "radius": 0.1}]}),
-                ("bad mode (raises)", {"strokes": [{"points": [[1, 1, 0]], "mode": "smear"}]})]
+                ("bad mode (raises)", {"strokes": [{"points": [[1, 1, 0]], "mode": "smear"}]}),
+                ("A2 bed, the far corner", {"strokes": strokes + [{"points": [[580.5, 410.25, 0], [610.0, 440.0, 0.2]], "radius": 3.0}], "bed_width": 594.0, "bed_height": 420.0})]
     if mid == "shape":
         def bop(n, mode):
             return {"kind": "brush", "mode": mode, "radius": rng.choice([0.5, 2.0, 8.0]),
@@ -448,7 +453,9 @@ def bases(mid: str) -> list[tuple[str, dict]]:
                 ("no kind (raises)", {"ops": [{"points": [[1, 1, 0]]}]}),
                 ("bad kind (raises)", {"ops": [{"kind": "lasso"}]}),
                 ("too dense pen (raises)", {"ops": [{"kind": "pen", "anchors": [{"x": i % 300, "y": 5}
-                                                                                 for i in range(2001)]}]})]
+                                                                                 for i in range(2001)]}]}),
+                ("A2 bed, ops in the far corner", {"ops": ops + [{"kind": "brush", "points": [[580.5, 410.25, 0], [520.0, 300.0, 0.5]], "radius": 4.0},
+                                                                 {"kind": "pen", "anchors": [{"x": 500, "y": 300}, {"x": 900, "y": 300}, {"x": 700, "y": 900}]}], "bed_width": 594.0, "bed_height": 420.0})]
     if mid == "magnetic_field":
         def scene(n, kinds=("bar", "north", "south"), w=240.0, h=170.0):
             return [_magnet(rng, rng.choice(kinds), w, h) for _ in range(n)]
@@ -478,7 +485,9 @@ def bases(mid: str) -> list[tuple[str, dict]]:
                    for _ in range(20)] + [[]]
         return [("20 strokes", {"strokes": strokes}),
                 ("tube", {"strokes": strokes, "render": "velocity_tube", "keep_centerline": True}),
-                ("too dense (raises)", {"strokes": [[[1, 1, 0]] * 50_001]})]
+                ("too dense (raises)", {"strokes": [[[1, 1, 0]] * 50_001]}),
+                ("A2 bed, into the far corner", {"strokes": strokes + [[[10.5, 10.25, 0.0], [550.5, 400.25, 0.5], [620.0, 440.0, 0.75]]], "bed_width": 594.0, "bed_height": 420.0}),
+                ("A2 tube", {"strokes": strokes + [[[300.5, 200.0, 0.0], [590.0, 415.0, 2.0]]], "render": "velocity_tube", "bed_width": 594.0, "bed_height": 420.0})]
     if mid == "second_reading":
         # the instrument's events: a stroke (Your turn), control changes, a branch (Try another)
         def stroke(turn, n, smoothing):

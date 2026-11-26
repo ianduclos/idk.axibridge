@@ -16,10 +16,12 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from ..model import Layer, Path, PathDocument
-from ..registry import SourceModule, register_source
+from ..registry import SourceModule, bed_field, register_source
 
-# Bed bounds mirror axibridge.compose.BED_WIDTH/BED_HEIGHT (not imported to
-# avoid a sources -> compose dependency; compose never imports sources).
+# The DEFAULT bed, mirroring axibridge.compose.BED_WIDTH/BED_HEIGHT (not
+# imported to avoid a sources -> compose dependency; compose never imports
+# sources). A layer generates on its params' bed_width/bed_height, which the
+# session fills in from the project (registry.with_bed).
 BED_WIDTH = 300.0
 BED_HEIGHT = 218.0
 
@@ -64,18 +66,21 @@ class PenParams(BaseModel):
         default=0.05, ge=0.05, le=2.0, title="Curve tolerance (mm)",
         description="Lower is smoother. 0.05 mm is the smoothest setting; higher values use fewer points and can show facets. Controls the actual path used by effects and plotting, not just the display.",
     )
+    bed_width: float = bed_field("width")
+    bed_height: float = bed_field("height")
 
 
-def _clamp_xy(x: float, y: float) -> XY:
+def _clamp_xy(x: float, y: float, bed_w: float = BED_WIDTH, bed_h: float = BED_HEIGHT) -> XY:
     """Bound an anchor to a margin of one bed-size around the bed. Params are
     in the layer's LOCAL frame (its transform is applied at resolve), so a
     moved layer legitimately holds local points off the bed; a hard bed clamp
     would displace them. Plot-time safety is machine.check_envelope's job."""
-    return (min(2 * BED_WIDTH, max(-BED_WIDTH, float(x))),
-            min(2 * BED_HEIGHT, max(-BED_HEIGHT, float(y))))
+    return (min(2 * bed_w, max(-bed_w, float(x))),
+            min(2 * bed_h, max(-bed_h, float(y))))
 
 
-def _prepare_subpaths(subpaths: list[PenSubpath]) -> list[PenSubpath]:
+def _prepare_subpaths(subpaths: list[PenSubpath], bed_w: float = BED_WIDTH,
+                      bed_h: float = BED_HEIGHT) -> list[PenSubpath]:
     """Bound every anchor position (see _clamp_xy) (never trust the client, mirroring
     drawing.py's _prepare_strokes) and cap total anchor count."""
     total = sum(len(sp.anchors) for sp in subpaths)
@@ -85,7 +90,7 @@ def _prepare_subpaths(subpaths: list[PenSubpath]) -> list[PenSubpath]:
     for sp in subpaths:
         anchors = []
         for a in sp.anchors:
-            x, y = _clamp_xy(a.x, a.y)
+            x, y = _clamp_xy(a.x, a.y, bed_w, bed_h)
             anchors.append(PenAnchor(x=x, y=y, in_handle=a.in_handle, out_handle=a.out_handle,
                                      join=a.join))
         out.append(PenSubpath(anchors=anchors, closed=sp.closed, filled=sp.filled, kind=sp.kind))
@@ -149,13 +154,15 @@ class PenSource(SourceModule):
     label = "Pen (anchors)"
     description = "Bezier anchor/handle paths drawn with the pen tool."
     Params = PenParams
+    uses_bed = True
 
     def generate(self, params: PenParams) -> PathDocument:
-        subpaths = _prepare_subpaths(params.subpaths)
+        bed_w, bed_h = params.bed_width, params.bed_height
+        subpaths = _prepare_subpaths(params.subpaths, bed_w, bed_h)
         if not subpaths:
             # an empty layer is a deliberate state ("＋ empty layer" button):
             # a blank target the pen tool appends subpaths into
-            return PathDocument(layers=[], width=BED_WIDTH, height=BED_HEIGHT,
+            return PathDocument(layers=[], width=bed_w, height=bed_h,
                                 source="pen (empty)")
         paths: list[Path] = []
         for sp in subpaths:
@@ -167,6 +174,6 @@ class PenSource(SourceModule):
                 paths.append(Path(points=pts, filled=False))
         return PathDocument(
             layers=[Layer(id=1, name="pen", paths=paths)],
-            width=BED_WIDTH, height=BED_HEIGHT,
+            width=bed_w, height=bed_h,
             source=f"pen {len(paths)} subpath(s)",
         )

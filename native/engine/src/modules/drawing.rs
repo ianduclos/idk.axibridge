@@ -12,6 +12,8 @@ use crate::params::{as_list, coerce_float, ge_le, FromParams, Params};
 use crate::pyfloat::{self, cos, dist, hypot, sin};
 use crate::registry::SourceModule;
 
+/// The default bed; a layer generates on its params' `bed_width`/`bed_height`, which the
+/// document fills in from the project (`registry::with_bed`).
 const BED_WIDTH: f64 = 300.0;
 const BED_HEIGHT: f64 = 218.0;
 const MAX_POINTS: usize = 50_000;
@@ -27,6 +29,8 @@ pub struct DrawingParams {
     pub width_max: f64,
     pub speed_smooth_mm: f64,
     pub keep_centerline: bool,
+    pub bed_width: f64,
+    pub bed_height: f64,
 }
 
 fn read_strokes(v: Option<&Value>) -> Result<Vec<Vec<P3>>, String> {
@@ -60,6 +64,8 @@ impl FromParams for DrawingParams {
             width_max: r.float("width_max", 6.0, ge_le(1.0, 25.0))?,
             speed_smooth_mm: r.float("speed_smooth_mm", 8.0, ge_le(1.0, 30.0))?,
             keep_centerline: r.bool("keep_centerline", false)?,
+            bed_width: r.float("bed_width", BED_WIDTH, ge_le(10.0, 1200.0))?,
+            bed_height: r.float("bed_height", BED_HEIGHT, ge_le(10.0, 1200.0))?,
         })
     }
 }
@@ -266,15 +272,15 @@ impl SourceModule for Drawing {
             .map(|s| {
                 s.iter()
                     .map(|&(x, y, t)| {
-                        (pyfloat::min(BED_WIDTH, pyfloat::max(0.0, x)),
-                         pyfloat::min(BED_HEIGHT, pyfloat::max(0.0, y)),
+                        (pyfloat::min(p.bed_width, pyfloat::max(0.0, x)),
+                         pyfloat::min(p.bed_height, pyfloat::max(0.0, y)),
                          pyfloat::max(0.0, t))
                     })
                     .collect()
             })
             .collect();
         if strokes.is_empty() {
-            return Ok(PathDocument { layers: vec![], width: Some(BED_WIDTH), height: Some(BED_HEIGHT),
+            return Ok(PathDocument { layers: vec![], width: Some(p.bed_width), height: Some(p.bed_height),
                                      source: "drawing (empty)".into() });
         }
         let mut paths = Vec::new();
@@ -295,8 +301,8 @@ impl SourceModule for Drawing {
         let n = paths.len();
         Ok(PathDocument {
             layers: vec![Layer::new(1, "drawing", "#0066cc", paths)],
-            width: Some(BED_WIDTH),
-            height: Some(BED_HEIGHT),
+            width: Some(p.bed_width),
+            height: Some(p.bed_height),
             source: format!("drawing {n} stroke(s)"),
         })
     }

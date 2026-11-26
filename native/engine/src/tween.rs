@@ -583,7 +583,8 @@ fn source_paths_at(sc: &Scene, la: &Value, lb: &Value, ga: &[Path], gb: &[Path],
             if off != 0.0 || a.2 != 0.0 || b.2 != 0.0 {
                 params = crate::registry::fold_time_axis(&a.0, &params, off).map_err(|_| Fail::Py)?;
             }
-            let doc = crate::registry::run_source(&a.0, &params).map_err(|_| Fail::Py)?;
+            let bed = crate::compose::project_bed(sc.json);
+            let doc = crate::registry::run_source_on(&a.0, &params, Some(bed)).map_err(|_| Fail::Py)?;
             return Ok(doc.layers.into_iter().flat_map(|l| l.paths).collect());
         }
     }

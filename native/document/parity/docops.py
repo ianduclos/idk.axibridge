@@ -327,6 +327,8 @@ def py_apply(s, op):
     if name == "update_project":
         from axibridge.api import ProjectPatch
         return s.update_project(ProjectPatch.model_validate(op["patch"]).model_dump(exclude_none=True))
+    if name == "set_bed":
+        return s.set_bed(op["width"], op["height"])
     if name == "animate_layer":
         return s.animate_layer(op["id"])
     if name == "unanimate_layer":
@@ -691,6 +693,26 @@ SCRIPTS: dict[str, tuple[str, list]] = {
         {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
         {"op": "add_generator_layer", "module": "rectangle", "params": {"width": 200, "height": 30}},
         {"op": "update_project", "patch": {"view": "landscape"}},
+    ]),
+    # The document's bed (Project.bed): A2, hand-drawn sources clamped to it (a stroke and a pen path into the far
+    # corner, a brush dab and a shape op there), the portrait turn on the A2 bed's height (view toggles re-orient
+    # with H = 420), the bed crop, refusals (out of bounds), the same bed (no step), undo and redo across it.
+    "bed-a2": ("family", [
+        {"op": "set_bed", "width": 594.0, "height": 420.0},
+        {"op": "set_bed", "width": 594.0, "height": 420.0},                    # the same bed: no step
+        {"op": "set_bed", "width": 5000.0, "height": 420.0},                   # out of bounds: refused
+        {"op": "add_generator_layer", "module": "drawing", "params": {"strokes": [[[10.5, 10.25, 0.0], [550.5, 400.25, 0.5], [590.0, 430.0, 0.75]]]}},
+        {"op": "add_generator_layer", "module": "pen", "params": {"subpaths": [{"anchors": [_corner(100.5, 100.25), _corner(1150.5, 830.75)], "closed": False}]}},
+        {"op": "add_generator_layer", "module": "brush", "params": {"strokes": [{"points": [[580.5, 410.25, 0.0]], "radius": 3.0}]}},
+        {"op": "add_generator_layer", "module": "shape", "params": {"ops": [{"kind": "brush", "points": [[580.5, 410.25, 0.0], [520.5, 300.0, 0.5]], "radius": 4.0}]}},
+        {"op": "regenerate", "id": "@-4", "params": {"strokes": [[[10.5, 10.25, 0.0], [560.5, 405.25, 0.5]]]}},
+        {"op": "update_project", "patch": {"view": "landscape"}},
+        {"op": "add_generator_layer", "module": "rectangle", "params": {"width": 500, "height": 30}},
+        {"op": "update_project", "patch": {"view": "portrait", "plot_options": {"crop": "bed", "crop_w": 590, "crop_h": 410}}},
+        {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
+        {"op": "set_bed", "width": 300.0, "height": 218.0},
+        {"op": "regenerate", "id": "@-5", "params": {"strokes": [[[10.5, 10.25, 0.0], [560.5, 405.25, 0.5]]]}},  # back on the AxiDraw's bed
+        {"op": "undo"}, {"op": "undo"}, {"op": "redo"},
     ]),
     "reorder": ("teste", [
         {"op": "reorder_layers", "ids": ["@5", "@4", "@3", "@2", "@1", "@0"]},

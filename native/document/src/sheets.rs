@@ -270,7 +270,10 @@ pub fn sheet_rect(state: &State) -> (f64, f64, f64, f64) {
             let n = |k: &str, d: f64| g.get(k).and_then(Value::as_f64).unwrap_or(d);
             (n("x", 0.0), n("y", 0.0), n("width", BED_W), n("height", BED_H))
         }
-        None => (0.0, 0.0, BED_W, BED_H),
+        None => {
+            let (w, h) = state.bed();
+            (0.0, 0.0, w, h)
+        }
     }
 }
 
@@ -337,14 +340,15 @@ fn grid_place(state: &State, frames: &[Arc<Frame>], chunk: std::ops::Range<usize
 pub fn marks(state: &State, cols: u32, rows: u32) -> Vec<Path> {
     let arm = 2.0;
     let (x0, y0, w, h) = sheet_rect(state);
+    let (bed_w, bed_h) = state.bed();
     let (mcols, mrows) = if state.view() == "portrait" { (rows, cols) } else { (cols, rows) };
     let mut out = Vec::new();
     for i in 0..=mcols {
         for j in 0..=mrows {
             let cx = x0 + f64::from(i) * w / f64::from(mcols);
             let cy = y0 + f64::from(j) * h / f64::from(mrows);
-            let (l, r) = (if cx - arm > 0.0 { cx - arm } else { 0.0 }, pymin(cx + arm, BED_W));
-            let (t, b) = (if cy - arm > 0.0 { cy - arm } else { 0.0 }, pymin(cy + arm, BED_H));
+            let (l, r) = (if cx - arm > 0.0 { cx - arm } else { 0.0 }, pymin(cx + arm, bed_w));
+            let (t, b) = (if cy - arm > 0.0 { cy - arm } else { 0.0 }, pymin(cy + arm, bed_h));
             out.push(Path { points: vec![(l, cy), (r, cy)], filled: false });
             out.push(Path { points: vec![(cx, t), (cx, b)], filled: false });
         }

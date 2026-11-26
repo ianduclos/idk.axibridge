@@ -109,8 +109,12 @@ npm run typecheck                      # tsc --noEmit; a lint pass, never a comp
   effects run in paper space (mm params stay mm at any layer scale); region
   layers then clip+effect everything below them, post-effect/pre-occlusion,
   bottom→top. Don't reorder. See ARCHITECTURE.md "Resolve order" for why.
-- Coordinates: millimetres, machine frame (x right ≤300, y down ≤218),
-  origin at carriage home. View rotation is display-only (`canvas.js`).
+- Coordinates: millimetres, machine frame (x right, y down), origin at
+  carriage home, on the PROJECT's bed (`Project.bed`, default 300 × 218;
+  `compose.project_bed`, Rust `State::bed`). Never read `BED_WIDTH`/`BED_HEIGHT`
+  for "this drawing's bed": they are the default. Hand-drawn sources get the
+  bed at generate time (`registry.with_bed`), never in stored params. View
+  rotation is display-only (`canvas.js`).
 - Effects/transforms must be pure (never mutate input paths) and preserve
   `Path.filled` + closure (first==last) — occlusion masks depend on both.
 - New module kinds register via decorator + drop-in file; params are Pydantic

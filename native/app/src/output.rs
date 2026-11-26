@@ -129,21 +129,21 @@ pub(crate) fn rgb(hex: &str) -> [u8; 3] {
 }
 
 /// The machine frame onto the picture: landscape as the bed lies, portrait a quarter turn as the
-/// canvas shows it (machine (x, y) -> (218 - y, x)).
-fn to_px(portrait: bool, k: f64, (x, y): (f64, f64)) -> (f64, f64) {
-    if portrait { ((sheets::BED_H - y) * k, x * k) } else { (x * k, y * k) }
+/// canvas shows it (machine (x, y) -> (H - y, x), H the bed's height: 218 on the default bed).
+fn to_px(bed: (f64, f64), portrait: bool, k: f64, (x, y): (f64, f64)) -> (f64, f64) {
+    if portrait { ((bed.1 - y) * k, x * k) } else { (x * k, y * k) }
 }
 
 /// The paper with `layers` drawn on it at `k` pixels a millimetre: round, anti-aliased lines of
-/// each pen's width (one pixel at least).
-pub fn raster(layers: &[([u8; 3], f64, Vec<Path>)], portrait: bool, k: f64) -> image::RgbImage {
-    let (w, h) = if portrait { (sheets::BED_H, sheets::BED_W) } else { (sheets::BED_W, sheets::BED_H) };
+/// each pen's width (one pixel at least). `bed` is the document's (width, height).
+pub fn raster(layers: &[([u8; 3], f64, Vec<Path>)], bed: (f64, f64), portrait: bool, k: f64) -> image::RgbImage {
+    let (w, h) = if portrait { (bed.1, bed.0) } else { (bed.0, bed.1) };
     let (pw, ph) = ((w * k).round() as u32, (h * k).round() as u32);
     let mut img = image::RgbImage::from_pixel(pw, ph, image::Rgb(PAPER));
     for (colour, width, paths) in layers {
         let r = (width * k / 2.0).max(0.5);
         for p in paths {
-            let pts: Vec<(f64, f64)> = p.points.iter().map(|&q| to_px(portrait, k, q)).collect();
+            let pts: Vec<(f64, f64)> = p.points.iter().map(|&q| to_px(bed, portrait, k, q)).collect();
             let segs: Vec<((f64, f64), (f64, f64))> = if pts.len() == 1 { vec![(pts[0], pts[0])] } else { pts.windows(2).map(|s| (s[0], s[1])).collect() };
             for (a, b) in segs {
                 let x0 = (a.0.min(b.0) - r - 1.0).floor().max(0.0) as u32;
@@ -232,7 +232,7 @@ pub fn run(remote: &Remote, kind: &Kind, path: &std::path::Path) -> Result<Value
                     by_id.get(id).map(|p| Pass { pen_id: axibridge_document::model::get_str(l, "pen_id").unwrap_or("").into(), paths: p.to_vec() })
                 })
                 .collect();
-            let img = raster(&raster_layers(&state, &pens, &passes), state.view() == "portrait", 8.0);
+            let img = raster(&raster_layers(&state, &pens, &passes), state.bed(), state.view() == "portrait", 8.0);
             wrote(png_bytes(&img)?, 1)
         }
         Kind::SheetSvg { spec, page } => {
@@ -249,7 +249,7 @@ pub fn run(remote: &Remote, kind: &Kind, path: &std::path::Path) -> Result<Value
         Kind::ContactPng { spec } => {
             let (state, pages) = all_pages(remote, spec)?;
             let portrait = state.view() == "portrait";
-            let imgs: Vec<image::RgbImage> = pages.iter().map(|passes| raster(&raster_layers(&state, &pens, passes), portrait, 4.0)).collect();
+            let imgs: Vec<image::RgbImage> = pages.iter().map(|passes| raster(&raster_layers(&state, &pens, passes), state.bed(), portrait, 4.0)).collect();
             wrote(png_bytes(&contact(&imgs))?, imgs.len())
         }
         Kind::TraySvg { group, sheet } => {

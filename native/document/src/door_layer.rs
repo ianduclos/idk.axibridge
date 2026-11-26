@@ -26,10 +26,11 @@ pub(super) fn refused(label: &str, error: String) -> String {
     }
 }
 
-/// `Session._fit_frame_placement(frame, view)`: one affine for a declared physical frame.
-pub(super) fn fit_frame_placement(frame: (f64, f64), view: &str) -> Affine {
+/// `Session._fit_frame_placement(frame, view)`: one affine for a declared physical frame, on the
+/// document's `bed`.
+pub(super) fn fit_frame_placement(frame: (f64, f64), view: &str, bed: (f64, f64)) -> Affine {
     let (width, height) = frame;
-    let (bw, bh) = BED;
+    let (bw, bh) = bed;
     let pymin = |vals: [f64; 3]| vals.into_iter().reduce(|m, v| if v < m { v } else { m }).unwrap();
     if view == "portrait" {
         let scale = pymin([1.0, bw / height, bh / width]);
@@ -52,9 +53,12 @@ impl Document {
             None => door::placement_frame(gen, &params).map_err(|e| refused(&label, e))?,
         };
         match frame {
-            Some(frame) => Ok(mul(&fit_frame_placement(frame, view), &invert(&fit_frame_placement(frame, old))?)),
+            Some(frame) => {
+                let bed = self.state.bed();
+                Ok(mul(&fit_frame_placement(frame, view, bed), &invert(&fit_frame_placement(frame, old, bed))?))
+            }
             None => {
-                let step = Affine { a: 0.0, b: -1.0, c: 1.0, d: 0.0, e: 0.0, f: BED.1 };
+                let step = Affine { a: 0.0, b: -1.0, c: 1.0, d: 0.0, e: 0.0, f: self.state.bed().1 };
                 if old == "portrait" { invert(&step) } else { Ok(step) }
             }
         }

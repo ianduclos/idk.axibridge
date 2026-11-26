@@ -11,8 +11,10 @@ use crate::params::{as_list, coerce_float, float_tuple, ge_le, FromParams, Param
 use crate::pyfloat::{hypot, max, min};
 use crate::registry::SourceModule;
 
-const BED_WIDTH: f64 = 300.0;
-const BED_HEIGHT: f64 = 218.0;
+/// The default bed; a layer generates on its params' `bed_width`/`bed_height`, which the
+/// document fills in from the project (`registry::with_bed`).
+pub const BED_WIDTH: f64 = 300.0;
+pub const BED_HEIGHT: f64 = 218.0;
 pub const MAX_ANCHORS: usize = 2000;
 const MAX_FLATTEN_DEPTH: u32 = 16;
 
@@ -35,6 +37,8 @@ pub struct PenSubpath {
 pub struct PenParams {
     pub subpaths: Vec<PenSubpath>,
     pub flatten_tol: f64,
+    pub bed_width: f64,
+    pub bed_height: f64,
 }
 
 fn handle(name: &str, v: Option<&Value>) -> Result<Option<Pt>, String> {
@@ -88,13 +92,18 @@ impl FromParams for PenParams {
             None => Vec::new(),
             Some(v) => as_list("subpaths", v)?.iter().map(read_subpath).collect::<Result<_, _>>()?,
         };
-        Ok(PenParams { subpaths, flatten_tol: r.float("flatten_tol", 0.05, ge_le(0.05, 2.0))? })
+        Ok(PenParams {
+            subpaths,
+            flatten_tol: r.float("flatten_tol", 0.05, ge_le(0.05, 2.0))?,
+            bed_width: r.float("bed_width", BED_WIDTH, ge_le(10.0, 1200.0))?,
+            bed_height: r.float("bed_height", BED_HEIGHT, ge_le(10.0, 1200.0))?,
+        })
     }
 }
 
-/// `_clamp_xy`: one bed-size of margin around the bed
-pub fn clamp_xy(x: f64, y: f64) -> Pt {
-    (min(2.0 * BED_WIDTH, max(-BED_WIDTH, x)), min(2.0 * BED_HEIGHT, max(-BED_HEIGHT, y)))
+/// `_clamp_xy`: one bed-size of margin around the bed (`bed`: width, height)
+pub fn clamp_xy(x: f64, y: f64, bed: (f64, f64)) -> Pt {
+    (min(2.0 * bed.0, max(-bed.0, x)), min(2.0 * bed.1, max(-bed.1, y)))
 }
 
 #[inline]
@@ -169,7 +178,7 @@ impl SourceModule for Pen {
             .iter()
             .map(|sp| PenSubpath {
                 anchors: sp.anchors.iter().map(|a| {
-                    let (x, y) = clamp_xy(a.x, a.y);
+                    let (x, y) = clamp_xy(a.x, a.y, (p.bed_width, p.bed_height));
                     PenAnchor { x, y, ..a.clone() }
                 }).collect(),
                 closed: sp.closed,
@@ -177,7 +186,7 @@ impl SourceModule for Pen {
             })
             .collect();
         if subpaths.is_empty() {
-            return Ok(PathDocument { layers: vec![], width: Some(BED_WIDTH), height: Some(BED_HEIGHT),
+            return Ok(PathDocument { layers: vec![], width: Some(p.bed_width), height: Some(p.bed_height),
                                      source: "pen (empty)".into() });
         }
         let mut paths = Vec::with_capacity(subpaths.len());
@@ -194,8 +203,8 @@ impl SourceModule for Pen {
         let n = paths.len();
         Ok(PathDocument {
             layers: vec![Layer::new(1, "pen", "#0066cc", paths)],
-            width: Some(BED_WIDTH),
-            height: Some(BED_HEIGHT),
+            width: Some(p.bed_width),
+            height: Some(p.bed_height),
             source: format!("pen {n} subpath(s)"),
         })
     }
@@ -231,6 +240,7 @@ mod tests {
 
     #[test]
     fn clamp() {
-        assert_eq!(clamp_xy(-1000.0, 1000.0), (-300.0, 436.0));
+        assert_eq!(clamp_xy(-1000.0, 1000.0, (BED_WIDTH, BED_HEIGHT)), (-300.0, 436.0));
+        assert_eq!(clamp_xy(-1000.0, 1000.0, (594.0, 420.0)), (-594.0, 840.0));
     }
 }

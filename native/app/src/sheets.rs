@@ -379,10 +379,10 @@ fn tray(ws: &mut Workspace, remote: &Remote, ctx: &egui::Context, word: &str, op
     ws.pending = Some((word.to_string(), Instant::now(), answer));
 }
 
-/// The machine frame onto the stage's paper rect.
-fn to_screen(paper: Rect, portrait: bool, (x, y): (f64, f64)) -> Pos2 {
-    let k = if portrait { paper.width() as f64 / sheets::BED_H } else { paper.width() as f64 / sheets::BED_W };
-    let (sx, sy) = if portrait { ((sheets::BED_H - y) * k, x * k) } else { (x * k, y * k) };
+/// The machine frame onto the stage's paper rect (the document's `bed`, width x height).
+fn to_screen(paper: Rect, bed: (f64, f64), portrait: bool, (x, y): (f64, f64)) -> Pos2 {
+    let k = if portrait { paper.width() as f64 / bed.1 } else { paper.width() as f64 / bed.0 };
+    let (sx, sy) = if portrait { ((bed.1 - y) * k, x * k) } else { (x * k, y * k) };
     paper.min + vec2(sx as f32, sy as f32)
 }
 
@@ -397,14 +397,15 @@ fn colour(hex: &str) -> Color32 {
 fn paint(painter: &egui::Painter, paper: Rect, portrait: bool, state: &axibridge_document::model::State, pens: &[Value], passes: &[Pass], alpha: f32) {
     let total: usize = passes.iter().flat_map(|p| p.paths.iter()).map(|p| p.points.len()).sum();
     let every = (total / 400_000).max(1);
-    let k = paper.width() / if portrait { sheets::BED_H as f32 } else { sheets::BED_W as f32 };
+    let bed = state.bed();
+    let k = paper.width() / if portrait { bed.1 as f32 } else { bed.0 as f32 };
     for p in passes {
         let (_, hex) = sheets::pen_label(state, pens, &p.pen_id);
         let w = (axibridge_document::export::width_of(state, pens, &p.pen_id) as f32 * k).clamp(0.6, 2.5);
         let stroke = Stroke::new(w, colour(&hex).gamma_multiply(alpha));
         for path in &p.paths {
             let n = path.points.len();
-            let pts: Vec<Pos2> = path.points.iter().enumerate().filter(|(i, _)| i % every == 0 || *i == n - 1).map(|(_, &q)| to_screen(paper, portrait, q)).collect();
+            let pts: Vec<Pos2> = path.points.iter().enumerate().filter(|(i, _)| i % every == 0 || *i == n - 1).map(|(_, &q)| to_screen(paper, bed, portrait, q)).collect();
             if pts.len() > 1 {
                 painter.add(egui::Shape::line(pts, stroke));
             }
@@ -504,22 +505,23 @@ pub fn stage(ui: &mut Ui, scene: &mut Scene) {
     let label = if ws.view == View::Live { ws.label() } else { format!("Tray sheet (frozen) · {}", ws.said) };
     painter.text(stage.left_top() + vec2(24.0, 14.0), egui::Align2::LEFT_TOP, format!("Showing: {label}"), egui::FontId::proportional(14.0), ui.visuals().strong_text_color());
     let room = Rect::from_min_max(stage.min + vec2(24.0, 44.0), stage.max - vec2(24.0, 24.0));
-    let paper = fit(room, if portrait { (sheets::BED_H / sheets::BED_W) as f32 } else { (sheets::BED_W / sheets::BED_H) as f32 });
+    let bed = p.state.bed();
+    let paper = fit(room, if portrait { (bed.1 / bed.0) as f32 } else { (bed.0 / bed.1) as f32 });
     painter.rect_filled(paper, 0.0, PAPER);
     // The guide and, on a live sheet, its cells, faint.
     let (gx, gy, gw, gh) = sheets::sheet_rect(&p.state);
-    let guide = Rect::from_two_pos(to_screen(paper, portrait, (gx, gy)), to_screen(paper, portrait, (gx + gw, gy + gh)));
+    let guide = Rect::from_two_pos(to_screen(paper, bed, portrait, (gx, gy)), to_screen(paper, bed, portrait, (gx + gw, gy + gh)));
     let faint = Stroke::new(1.0, Color32::from_rgba_unmultiplied(0x6F, 0x6E, 0x69, 70));
     painter.rect_stroke(guide, 0.0, faint, egui::StrokeKind::Inside);
     if ws.view == View::Live {
         let (mcols, mrows) = if portrait { (ws.spec.rows, ws.spec.cols) } else { (ws.spec.cols, ws.spec.rows) };
         for i in 1..mcols {
             let x = gx + f64::from(i) * gw / f64::from(mcols);
-            painter.line_segment([to_screen(paper, portrait, (x, gy)), to_screen(paper, portrait, (x, gy + gh))], faint);
+            painter.line_segment([to_screen(paper, bed, portrait, (x, gy)), to_screen(paper, bed, portrait, (x, gy + gh))], faint);
         }
         for j in 1..mrows {
             let y = gy + f64::from(j) * gh / f64::from(mrows);
-            painter.line_segment([to_screen(paper, portrait, (gx, y)), to_screen(paper, portrait, (gx + gw, y))], faint);
+            painter.line_segment([to_screen(paper, bed, portrait, (gx, y)), to_screen(paper, bed, portrait, (gx + gw, y))], faint);
         }
     }
     let now = current(ws);

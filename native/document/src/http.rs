@@ -61,6 +61,7 @@ pub fn op_of(method: &str, path: &str, body: &Value) -> Result<Value, String> {
         ("POST", ["compose", "selection", "delete"]) => json!({ "op": "delete_targets", "targets": get("targets") }),
         ("POST", ["compose", "selection", "ungroup"]) => json!({ "op": "ungroup_targets", "targets": get("targets") }),
         ("PUT", ["project"]) => json!({ "op": "update_project", "patch": body }),
+        ("POST", ["project", "bed"]) => json!({ "op": "set_bed", "width": get("width"), "height": get("height") }),
         // The tray (ops::staging), as the web app's staging routes.
         ("POST", ["staging", "capture"]) => json!({ "op": "capture_to_staging", "params": body }),
         ("PATCH", ["staging", "groups", id]) => json!({ "op": "rename_capture_group", "group_id": id, "name": get("name") }),

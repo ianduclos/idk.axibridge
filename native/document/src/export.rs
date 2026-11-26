@@ -148,7 +148,10 @@ pub fn crop_rect(state: &State) -> Option<(f64, f64, f64, f64)> {
     let (x, y, w, h) = match o.get("crop").and_then(Value::as_str).unwrap_or("off") {
         "off" => return None,
         "guide" => crate::sheets::sheet_rect(state),
-        "bed" => (0.0, 0.0, crate::sheets::BED_W, crate::sheets::BED_H),
+        "bed" => {
+            let (w, h) = state.bed();
+            (0.0, 0.0, w, h)
+        }
         _ => (n("crop_x", 0.0), n("crop_y", 0.0), n("crop_w", 300.0), n("crop_h", 218.0)),
     };
     let m = n("crop_margin_mm", 0.0);
@@ -307,7 +310,8 @@ pub fn drawing_svg(state: &State, library: &[Value], drawing: &crate::resolve::D
         kept.push((get_str(l, "name").unwrap_or("layer").to_string(), colour, width_of(state, library, pen), paths));
     }
     let layers: Vec<SvgLayer> = kept.iter().map(|(n, c, w, p)| SvgLayer { name: n.clone(), color: c.clone(), width_mm: *w, paths: p }).collect();
-    layered_svg(&layers, crate::sheets::BED_W, crate::sheets::BED_H)
+    let (bw, bh) = state.bed();
+    layered_svg(&layers, bw, bh)
 }
 
 /// A sheet's (or a tray sheet's) passes as a layered SVG of the bed: one layer per pass, named and
@@ -327,7 +331,8 @@ pub fn passes_svg(state: &State, library: &[Value], passes: &[crate::sheets::Pas
         })
         .collect();
     let layers: Vec<SvgLayer> = kept.iter().map(|(n, c, w, p)| SvgLayer { name: n.clone(), color: c.clone(), width_mm: *w, paths: p }).collect();
-    layered_svg(&layers, crate::sheets::BED_W, crate::sheets::BED_H)
+    let (bw, bh) = state.bed();
+    layered_svg(&layers, bw, bh)
 }
 
 // -- the web app's folder (DOCUMENT.md E3) -----------------------------------------------------

@@ -118,6 +118,34 @@ pub fn run_source(id: &str, params: &Value) -> Result<PathDocument, String> {
     (m.prepare)(params)?()
 }
 
+/// `SourceModule.uses_bed`: the source's output depends on the project's bed (the hand-drawn
+/// ones clamp to it and report it as their size). Such a source has `bed_width`/`bed_height`.
+pub fn uses_bed(id: &str) -> bool {
+    get_source(id).is_some_and(|m| (m.fields)().iter().any(|f| f.name == "bed_width"))
+}
+
+/// `registry.with_bed`: `params` with the project's `bed` written into a bed-using source's
+/// `bed_width`/`bed_height` (a copy). Identity for every other source and for `None`.
+pub fn with_bed(id: &str, params: &Value, bed: Option<(f64, f64)>) -> Value {
+    match (bed, params.as_object()) {
+        (Some((w, h)), Some(m)) if uses_bed(id) => {
+            let mut m = m.clone();
+            m.insert("bed_width".into(), Value::from(w));
+            m.insert("bed_height".into(), Value::from(h));
+            Value::Object(m)
+        }
+        _ => params.clone(),
+    }
+}
+
+/// `gencache.generate_cached(src, params, bed=bed)`: [`run_source`] on the project's bed.
+pub fn run_source_on(id: &str, params: &Value, bed: Option<(f64, f64)>) -> Result<PathDocument, String> {
+    if bed.is_none() {
+        return run_source(id, params);
+    }
+    run_source(id, &with_bed(id, params, bed))
+}
+
 /// A time-axis source's step report beside its drawing (the door's
 /// `extra.process`: `turn`, `telemetry`, `trace`); `None` when the engine has
 /// none for `id`.

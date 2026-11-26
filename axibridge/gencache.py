@@ -78,8 +78,14 @@ def _evict_locked(protect_key: tuple[str, str, int]) -> None:
         del _cache[victim]
 
 
-def generate_cached(src: Any, params: dict[str, Any]) -> PathDocument:
+def generate_cached(src: Any, params: dict[str, Any],
+                    bed: tuple[float, float] | None = None) -> PathDocument:
     """Content-keyed memo of ``src.generate(src.Params(**params))``.
+
+    ``bed`` is the project's bed (mm). A ``uses_bed`` source gets it in its
+    hidden ``bed_width``/``bed_height`` params (``registry.with_bed``) before
+    validation, so the key below — the validated params — carries it; every
+    other source ignores it. None leaves the params as given (the default bed).
 
     Validation happens FIRST, unconditionally, so a bad ``params`` dict
     raises exactly as a direct call would (callers' try/except around
@@ -96,7 +102,8 @@ def generate_cached(src: Any, params: dict[str, Any]) -> PathDocument:
     legal only because generate() must be pure and callers never mutate what
     it returns (the same contract effects/transforms already have)."""
     checkpoint()
-    validated = src.Params(**params)
+    from .registry import with_bed
+    validated = src.Params(**with_bed(src, params, bed))
     if not getattr(src, "cacheable", True):
         return src.generate(validated)
     identity = getattr(src, "cache_identity", lambda: "")()

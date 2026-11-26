@@ -116,6 +116,9 @@ class Invert(EffectModule):
     Params = InvertParams
 
     def apply(self, paths: list[Path], params: InvertParams, ctx: EffectContext) -> list[Path]:
+        # ctx.page is the project's guide page whenever a project resolves
+        # (compose.guide_page, which falls back to the project's bed); None
+        # only in a hand-built context, where the default bed is the page
         px, py, pw, ph = ctx.page or (0.0, 0.0, compose.BED_WIDTH, compose.BED_HEIGHT)
         if pw - 2 * params.margin <= 0 or ph - 2 * params.margin <= 0:
             return []  # margin collapsed the page rect (box() would normalise

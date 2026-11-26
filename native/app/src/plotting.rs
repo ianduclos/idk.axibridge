@@ -26,6 +26,7 @@
 use crate::Scene;
 use axibridge_document::host::Remote;
 use craft::ui::buttons::Button;
+use craft::ui::choice::Checkbox;
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _};
 use craft::ui::display::{Shade, Text};
 use craft::ui::pickers::Select;
@@ -253,6 +254,8 @@ pub struct PlotDialog {
     pub finished: Vec<bool>,
     /// A pass was stopped: Return home is offered (Z12 B), until the carriage is home or another pass starts.
     pub homeable: bool,
+    /// The document's bed or plot options were changed here: estimated again once the change has landed.
+    pub settings_changed: bool,
 }
 
 fn http_error(url: &str, error: ureq::Error) -> String {
@@ -548,6 +551,7 @@ impl PlotDialog {
             choice: None,
             finished: Vec::new(),
             homeable: false,
+            settings_changed: false,
         }
     }
 
@@ -1042,10 +1046,160 @@ enum Click {
     Home,
     Estimate,
     Close,
+    /// The document's bed (`set_bed`): width, height in mm.
+    Bed(f64, f64),
+    /// Plot options changed: the whole `plot_options`, the change merged in (`update_project`).
+    Options(Value),
+}
+
+/// The document's settings the column shows and edits (document-level, beside the plot they shape).
+pub struct DocSettings {
+    pub bed: (f64, f64),
+    pub plot_options: Value,
+}
+
+/// Bed presets: AxiDraw V3 and the UUNA TEK's A3 and A2 travels (mm).
+const BEDS: [(&str, &str, f64, f64); 3] = [
+    ("axidraw", "AxiDraw V3 · 300 × 218", 300.0, 218.0),
+    ("a3", "UUNA TEK A3 · 420 × 297", 420.0, 297.0),
+    ("a2", "UUNA TEK A2 · 594 × 420", 594.0, 420.0),
+];
+
+/// Python's `PlotOptions` defaults, for a key the document does not hold.
+fn option_bool(o: &Value, k: &str, default: bool) -> bool {
+    o.get(k).and_then(Value::as_bool).unwrap_or(default)
+}
+
+fn option_num(o: &Value, k: &str, default: f64) -> f64 {
+    o.get(k).and_then(Value::as_f64).unwrap_or(default)
+}
+
+/// A number row of the column: `label`, typed or scrubbed within `range`; Some when a value was committed.
+fn number_row(ui: &mut Ui, label: &str, value: f64, range: (f64, f64), step: f64, salt: &str) -> Option<f64> {
+    let units = craft::ui::runtime::env::Env::of(ui).units();
+    // The label beside the field, as the column's other rows read (the field alone shows no label here).
+    ui.horizontal(|ui| {
+        Text::new(label.to_owned()).show(ui);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // clear of the column's scroll bar (W10: a number field is never clipped at the panel's edge)
+            ui.add_space(10.0);
+            let edited = craft::ui::text::NumberField::new(label.to_owned(), Bind::given(Some(value)))
+                .codec(craft::behavior::NumberCodec::new(units.reader(None), 2))
+                .range(range.0..=range.1)
+                .step(step)
+                .id_salt(("plot-doc", salt.to_owned()))
+                .show(ui);
+            edited.edit.value().cloned().flatten().filter(|v| v.is_finite() && *v != value)
+        })
+        .inner
+    })
+    .inner
+}
+
+/// The Document section: the bed the drawing is made for, and the plot-pass optimisation. Every change is one undo
+/// step of the document (`set_bed`, `update_project`); nothing changes while a pass runs.
+fn document_section(ui: &mut Ui, d: &PlotDialog, doc: &DocSettings) -> Option<Click> {
+    let mut click = None;
+    let free = !d.busy() && !matches!(d.queue, Queue::Running(_));
+    heading(ui, "Document");
+    ui.add_enabled_ui(free, |ui| {
+        // ---- the bed
+        let (w, h) = doc.bed;
+        let preset = BEDS.iter().find(|b| b.2 == w && b.3 == h).map_or("custom", |b| b.0);
+        let mut entries: Vec<Entry<String>> = BEDS.iter().map(|b| Entry::new(b.0.to_owned(), b.1.to_owned())).collect();
+        entries.push(Entry::new("custom".to_owned(), format!("Custom · {} × {}", fmt_mm(w), fmt_mm(h))));
+        if let Some(picked) = Select::new("Bed", Bind::given(preset.to_owned()), &entries).id_salt("plot-bed").show(ui).value()
+            && picked != preset
+            && let Some(b) = BEDS.iter().find(|b| b.0 == picked)
+        {
+            click = Some(Click::Bed(b.2, b.3));
+        }
+        if let Some(v) = number_row(ui, "Bed width (mm)", w, (10.0, 1200.0), 1.0, "bed-w") {
+            click = Some(Click::Bed(v, h));
+        }
+        if let Some(v) = number_row(ui, "Bed height (mm)", h, (10.0, 1200.0), 1.0, "bed-h") {
+            click = Some(Click::Bed(w, v));
+        }
+        let machine = d.machine.as_ref().and_then(|m| Some((m["bed"]["width"].as_f64()?, m["bed"]["height"].as_f64()?)));
+        if let Some((mw, mh)) = machine
+            && (w > mw || h > mh)
+        {
+            ui.label(egui::RichText::new(format!("This machine's bed is {} × {} mm: Plot refuses a drawing that leaves it.", fmt_mm(mw), fmt_mm(mh)))
+                .color(Color32::from_rgb(0xD0, 0xA2, 0x15)));
+        }
+        muted(ui, "The bed changes nothing that is drawn: layers keep their places.");
+        ui.add_space(10.0);
+        // ---- the optimisation of every pass
+        Text::new("Optimisation").shade(Shade::Muted).show(ui);
+        let o = &doc.plot_options;
+        let mut set = |key: &str, v: Value| {
+            let mut next = o.as_object().cloned().unwrap_or_default();
+            next.insert(key.to_owned(), v);
+            click = Some(Click::Options(Value::Object(next)));
+        };
+        let checks: [(&str, &str, bool); 6] = [
+            ("sort", "Sort paths (less travel)", true),
+            ("two_opt", "Improve the order (2-opt)", true),
+            ("sort_across_layers", "Sort across layers", false),
+            ("merge", "Merge near ends", true),
+            ("simplify", "Coarser simplification", false),
+            ("reloop", "Reloop closed paths", false),
+        ];
+        for (key, label, default) in checks {
+            let on = option_bool(o, key, default);
+            if let Some(v) = Checkbox::new(Bind::given(on)).label(label).id_salt(("plot-opt", key)).show(ui).value().cloned()
+                && v != on
+            {
+                set(key, json!(v));
+            }
+            if key == "merge" && on {
+                if let Some(v) = number_row(ui, "Merge tolerance (mm)", option_num(o, "merge_tolerance_mm", 0.05), (0.0, 10.0), 0.01, "merge-tol") {
+                    set("merge_tolerance_mm", json!(v));
+                }
+            }
+            if key == "simplify" && on {
+                if let Some(v) = number_row(ui, "Simplify tolerance (mm)", option_num(o, "simplify_tolerance_mm", 0.05), (0.001, 2.0), 0.01, "simplify-tol") {
+                    set("simplify_tolerance_mm", json!(v));
+                }
+            }
+        }
+        let crop = o.get("crop").and_then(Value::as_str).unwrap_or("off").to_owned();
+        let crops: Vec<Entry<String>> = [("off", "No crop"), ("guide", "Paper guide"), ("bed", "Whole bed"), ("custom", "Custom rectangle")]
+            .iter()
+            .map(|(k, l)| Entry::new((*k).to_owned(), (*l).to_owned()))
+            .collect();
+        if let Some(picked) = Select::new("Crop to", Bind::given(crop.clone()), &crops).id_salt("plot-crop").show(ui).value()
+            && *picked != crop
+        {
+            set("crop", json!(picked));
+        }
+        if crop != "off" {
+            if let Some(v) = number_row(ui, "Crop margin (mm)", option_num(o, "crop_margin_mm", 0.0), (0.0, 100.0), 0.5, "crop-margin") {
+                set("crop_margin_mm", json!(v));
+            }
+        }
+        if crop == "custom" {
+            let fields = [("crop_x", "Crop x (mm)", 1.5, 0.0), ("crop_y", "Crop y (mm)", 4.0, 0.0), ("crop_w", "Crop width (mm)", 297.0, 1.0), ("crop_h", "Crop height (mm)", 210.0, 1.0)];
+            for (key, label, default, lo) in fields {
+                if let Some(v) = number_row(ui, label, option_num(o, key, default), (lo, 1200.0), 1.0, key) {
+                    set(key, json!(v));
+                }
+            }
+        }
+    });
+    if !free {
+        muted(ui, "Settings wait while a pass runs.");
+    }
+    click
+}
+
+/// Millimetres without a needless ".0".
+fn fmt_mm(v: f64) -> String {
+    if v.fract() == 0.0 { format!("{v:.0}") } else { format!("{v}") }
 }
 
 /// The column: the machine, the line that matters now, the passes, the actions. Stop is set apart.
-fn column(ui: &mut Ui, d: &PlotDialog, label: &str) -> Option<Click> {
+fn column(ui: &mut Ui, d: &PlotDialog, label: &str, doc: &DocSettings) -> Option<Click> {
     use craft::theme::Variant as ButtonVariant;
     let mut click = None;
     let state = d.job_state().to_owned();
@@ -1289,6 +1443,13 @@ fn column(ui: &mut Ui, d: &PlotDialog, label: &str) -> Option<Click> {
             Text::new(entry.clone()).shade(Shade::Muted).show(ui);
         }
     }
+    // ---- the document's own settings, below the plot they shape
+    ui.add_space(18.0);
+    ui.separator();
+    ui.add_space(6.0);
+    if let Some(c) = document_section(ui, d, doc) {
+        click = Some(c);
+    }
     click
 }
 
@@ -1298,8 +1459,15 @@ pub fn workspace(ui: &mut Ui, scene: &mut Scene) {
     let canvas_label = crate::timeline::plot_label(ui.ctx(), scene);
     let bed = (scene.plot.bed.width, scene.plot.bed.height);
     let portrait = scene.portrait;
+    let doc = DocSettings { bed, plot_options: scene.plot_options.clone() };
+    let pending = scene.worker.pending();
     let Some(dialog) = scene.plot_dialog.as_mut() else { return };
     dialog.receive();
+    // A bed or option changed here: estimated again once the document has it (the request in flight answered).
+    if dialog.settings_changed && pending == 0 && !dialog.busy() && !matches!(dialog.queue, Queue::Running(_)) {
+        dialog.settings_changed = false;
+        dialog.estimate_again();
+    }
     let label = dialog.shown.as_ref().map_or(canvas_label, |s| s.label.clone());
     let full = ui.max_rect();
     let stage_rect = Rect::from_min_max(full.min, egui::pos2(full.max.x - COLUMN, full.max.y));
@@ -1310,7 +1478,7 @@ pub fn workspace(ui: &mut Ui, scene: &mut Scene) {
     let mut click = None;
     egui::ScrollArea::vertical().id_salt("plot-column").show(&mut inner, |ui| {
         ui.set_max_width(COLUMN - 32.0);
-        click = column(ui, dialog, &label);
+        click = column(ui, dialog, &label, &doc);
     });
     if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         click = click.or(Some(Click::Close));
@@ -1318,7 +1486,7 @@ pub fn workspace(ui: &mut Ui, scene: &mut Scene) {
     let mut close = false;
     match click {
         Some(Click::StartEngine) => dialog.start_engine(),
-        Some(Click::Pick(id)) => dialog.machine_call("Machine", "/api/backend/select", json!({"backend": id, "connect": false})),
+        Some(Click::Pick(ref id)) => dialog.machine_call("Machine", "/api/backend/select", json!({"backend": id, "connect": false})),
         Some(Click::Connect) => dialog.machine_call("Connect", "/api/connect", json!({})),
         Some(Click::Disconnect) => dialog.machine_call("Disconnect", "/api/disconnect", json!({})),
         Some(Click::Choose(choice)) => dialog.choose(choice),
@@ -1340,7 +1508,19 @@ pub fn workspace(ui: &mut Ui, scene: &mut Scene) {
         }
         Some(Click::Close) if dialog.busy() => dialog.say("A job is running: stop it before closing Plot."),
         Some(Click::Close) => close = true,
+        Some(Click::Bed(..) | Click::Options(_)) => {}
         None => {}
+    }
+    match click {
+        Some(Click::Bed(w, h)) => {
+            dialog.settings_changed = true;
+            scene.call("POST", "/api/project/bed", json!({"width": w, "height": h}), "bed", crate::server::Pick::Keep);
+        }
+        Some(Click::Options(options)) => {
+            dialog.settings_changed = true;
+            scene.call("PUT", "/api/project", json!({"plot_options": options}), "plot options", crate::server::Pick::Keep);
+        }
+        _ => {}
     }
     if close {
         scene.plot_dialog = None;

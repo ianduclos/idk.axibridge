@@ -11,10 +11,10 @@ use crate::model::id_of;
 use crate::ops::{Applied, Coalesce, Document};
 
 /// Every operation name `apply` accepts.
-pub const OPS: [&str; 39] = [
+pub const OPS: [&str; 40] = [
     "add_fill_layer", "keep_gesture_study_group", "keep_synthesis_group", "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets",
     "duplicate_layer", "duplicate_targets", "group_targets", "ungroup_targets", "transform_targets", "patch_group", "reorder_layers",
-    "reparent_targets", "update_project", "append_shape_op", "assign_pen", "insert_gallery_asset", "undo", "redo", "noop",
+    "reparent_targets", "update_project", "set_bed", "append_shape_op", "assign_pen", "insert_gallery_asset", "undo", "redo", "noop",
     "animate_layer", "unanimate_layer", "add_chain_keyframe", "remove_chain_keyframe", "reorder_chain_keyframes", "set_tween_params",
     "create_tween_layer", "explode_tween",
     // the tray (ops::staging)
@@ -102,6 +102,10 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
         "reorder_layers" => doc.reorder_layers(&strings(&op, "ids")?),
         "reparent_targets" => doc.reparent_targets(&targets(&op)?, op.get("parent_id").and_then(Value::as_str), op.get("before_id").and_then(Value::as_str)),
         "update_project" => doc.update_project(&obj(&op, "patch")?),
+        "set_bed" => {
+            let n = |k: &str| op.get(k).and_then(Value::as_f64).ok_or_else(|| format!("`{k}`: a number of mm is required"));
+            doc.set_bed(n("width")?, n("height")?)
+        }
         "append_shape_op" => doc.append_shape_op(s(&op, "id")?, op.get("shape").ok_or("`shape`: a shape op object is required")?),
         "add_fill_layer" => doc.add_fill_layer(&op),
         "assign_pen" => doc.assign_pen(&strings(&op, "ids")?, op.get("pen_id").and_then(Value::as_str)),

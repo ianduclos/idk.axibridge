@@ -47,8 +47,17 @@ use crate::geom::poly::{self, Buffer, Frozen, Geom, GeomLike, GeomOps, ReadOnly,
 use crate::geom::{is_closed, Path, Pt};
 use crate::pyfloat;
 
+/// The DEFAULT bed (the AxiDraw V3's): a project carries its own (`Project.bed`, [`project_bed`]).
 pub const BED_WIDTH: f64 = 300.0;
 pub const BED_HEIGHT: f64 = 218.0;
+
+/// `compose.project_bed`: (width, height) of a project JSON's `bed`, the default bed when it has
+/// none (a project saved before the field existed).
+pub fn project_bed(v: &Value) -> (f64, f64) {
+    let bed = v.get("bed");
+    let n = |k: &str, d: f64| bed.and_then(|b| b.get(k)).and_then(Value::as_f64).unwrap_or(d);
+    (n("width", BED_WIDTH), n("height", BED_HEIGHT))
+}
 pub const DEFAULT_LINE_DIAMETER_MM: f64 = 0.2;
 const DEDUPE_EPS: f64 = 1e-7;
 
@@ -221,7 +230,10 @@ impl Project {
                 let n = |k: &str, d: f64| g.get(k).and_then(Value::as_f64).unwrap_or(d);
                 (n("x", 0.0), n("y", 0.0), n("width", 297.0), n("height", 210.0))
             }
-            _ => (0.0, 0.0, BED_WIDTH, BED_HEIGHT),
+            _ => {
+                let (w, h) = project_bed(v);
+                (0.0, 0.0, w, h)
+            }
         };
         Ok(Project { layers, groups, page })
     }

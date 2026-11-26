@@ -37,7 +37,7 @@ impl Document {
             Route::Door(_) => return self.add_door_layer(module, &params),
         };
         let (Some(w), Some(h)) = (doc.width, doc.height) else { return self.add_door_layer(module, &params) };
-        let placement = super::door_layer::fit_frame_placement((w, h), self.state.view());
+        let placement = super::door_layer::fit_frame_placement((w, h), self.state.view(), self.state.bed());
         let paths = Self::flatten(doc);
         let id = self.new_id();
         let layer = complete_layer(

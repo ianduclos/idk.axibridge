@@ -27,10 +27,12 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from ..model import Layer, Path, PathDocument
-from ..registry import SourceModule, register_source
+from ..registry import SourceModule, bed_field, register_source
 
-# Bed bounds mirror axibridge.compose.BED_WIDTH/BED_HEIGHT (not imported to
-# avoid a sources -> compose dependency; compose never imports sources).
+# The DEFAULT bed, mirroring axibridge.compose.BED_WIDTH/BED_HEIGHT (not
+# imported to avoid a sources -> compose dependency; compose never imports
+# sources). The bed a layer generates on is its params' bed_width/bed_height,
+# which the session fills in from the project (registry.with_bed).
 BED_WIDTH = 300.0
 BED_HEIGHT = 218.0
 
@@ -85,10 +87,13 @@ class DrawingParams(BaseModel):
                     "(off: the tube alone is the stroke)",
         json_schema_extra={"group": "Velocity tube"},
     )
+    bed_width: float = bed_field("width")
+    bed_height: float = bed_field("height")
 
 
-def _prepare_strokes(strokes: list[list[tuple[float, float, float]]]
-                      ) -> list[list[tuple[float, float, float]]]:
+def _prepare_strokes(strokes: list[list[tuple[float, float, float]]],
+                     bed_w: float = BED_WIDTH, bed_h: float = BED_HEIGHT,
+                     ) -> list[list[tuple[float, float, float]]]:
     """Cap total density (raise) and clamp every point into the bed (never
     raise for a stray off-bed point — a regenerate must always succeed)."""
     total = sum(len(stroke) for stroke in strokes)
@@ -99,8 +104,8 @@ def _prepare_strokes(strokes: list[list[tuple[float, float, float]]]
         if not stroke:
             continue
         out.append([
-            (min(BED_WIDTH, max(0.0, float(x))),
-             min(BED_HEIGHT, max(0.0, float(y))),
+            (min(bed_w, max(0.0, float(x))),
+             min(bed_h, max(0.0, float(y))),
              max(0.0, float(t)))
             for x, y, t in stroke
         ])
@@ -276,13 +281,15 @@ class DrawingSource(SourceModule):
     label = "Drawing (pointer)"
     description = "Freehand pointer strokes captured on the canvas."
     Params = DrawingParams
+    uses_bed = True
 
     def generate(self, params: DrawingParams) -> PathDocument:
-        strokes = _prepare_strokes(params.strokes)
+        bed_w, bed_h = params.bed_width, params.bed_height
+        strokes = _prepare_strokes(params.strokes, bed_w, bed_h)
         if not strokes:
             # an empty layer is a deliberate state ("＋ empty layer" button):
             # a blank target the draw tool appends strokes into
-            return PathDocument(layers=[], width=BED_WIDTH, height=BED_HEIGHT,
+            return PathDocument(layers=[], width=bed_w, height=bed_h,
                                 source="drawing (empty)")
         paths: list[Path] = []
         for stroke in strokes:
@@ -298,6 +305,6 @@ class DrawingSource(SourceModule):
                 paths.append(Path(points=[(x, y) for x, y, _t in pts], filled=False))
         return PathDocument(
             layers=[Layer(id=1, name="drawing", paths=paths)],
-            width=BED_WIDTH, height=BED_HEIGHT,
+            width=bed_w, height=bed_h,
             source=f"drawing {len(paths)} stroke(s)",
         )
