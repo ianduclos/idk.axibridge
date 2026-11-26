@@ -1,19 +1,48 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-11-24
+updated: 2026-11-26
 machine: mac+pi
-summary: The native Rust app covers most of the web app (documents, tools, pens, animation, sheets, library, gallery, images, a bench for every generator incl. Linedraw, the UI decisions of 23 November built except the timeline redesign) and nearly every generator and effect now draws in Rust; it passes a 41-step scripted check, but Ian has hand-tested only an early build and nothing has been plotted from it on hardware.
+summary: The native Rust app covers most of the web app and passes a 42-step scripted check; the code is now prepared for the UUNA TEK 3.0 (G-code backend, bed per machine and per project up to 1200 mm, finer default tolerances) but that backend has only met a fake serial port, and Ian has hand-tested only an early native build.
 next:
   - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, built from dfc8a93); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
   - Ian — say whether the 32 merged helper branches and their worktrees under ~/worktrees/claude/ may be removed, and whether main (about 200 local commits) is pushed
   - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
   - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
-  - Ian — decide on the UUNA TEK 3.0 A2 (docs/research/uunatek-3-a2-2026-11-23.md)
+  - Ian — check Plot > Document in the native app by hand (bed presets, Optimisation section); list in native/app/RESULTS-docbed.md
+  - When the UUNA TEK 3.0 arrives (about late January 2027) — the 11-step bring-up in docs/UUNATEK.md, before any real plot
 handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**26 November, prepared for the UUNA TEK 3.0** (on `main` through `28bc931`,
+not pushed; the machine arrives in about two months):
+
+- New backend `uunatek` (GRBL/FluidNC G-code over serial): `axibridge/backends/uunatek.py`,
+  `grbl_link.py`. Tested against a fake port only (`tests/fake_grbl.py`, 34 tests).
+  What is built, what is not, and the bring-up checklist: `docs/UUNATEK.md`.
+- Bed and soft envelope are per physical machine (`manager.machine_bed()`, `machine.bed`
+  in `/api/state`); the simulator can stand in for either machine. The G-code backend
+  drops points closer than 0.01 mm at send.
+- A project carries its own bed (`Project.bed`, default 300 x 218, up to 1200 mm; both
+  engines; `POST /api/project/bed`, undoable). The handover refuses a drawing that does
+  not fit the active machine. Native app: Plot > Document has bed presets and an
+  Optimisation section. Report: `native/app/RESULTS-docbed.md`.
+- Plot optimisation: a 2-opt pass on the sorted order (on by default, up to 3000 paths
+  per layer) and optional sorting across layers of one pen.
+- Finer defaults in both engines: curve tolerance 0.05 mm for grammar, text, text_fill;
+  simplify 0.02 mm for brush and shape. Saved layers keep their stored values.
+- Verified on the merged tree: cargo engine 125 / document 83 / app 63, parity for the
+  changed modules, docops, door, roundtrip, 151 touched Python tests. Full Python suite
+  on `7e40401` (before the merge): 2722 passed, 1 failed, 2 skipped; the helper's full
+  run on its branch: 2743 passed, 2 failed, 3 skipped. All three failures are web UI
+  tests that pass alone; `tests/test_fill_tool_ui.py`'s `frontend_mode` fixture moves
+  `axibridge/static_dist` aside while another fixture rebuilds it, which is a likely
+  cause (not confirmed). The full suite was not rerun after the merge.
+- Not built: UUNA auto-connect, pen heights in the native Pens list, a pen-height test
+  stroke for this machine, Wi-Fi, a Rust-side optimiser; the web app's own drawing tools
+  and the MCP jog bounds still assume 300 x 218.
 
 **24 November, the UI wave and the engine ports:** all on `main` through
 `b184e60`, each merge proven on the merged tree (release build, cargo tests,

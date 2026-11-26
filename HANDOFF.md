@@ -1,8 +1,14 @@
 ---
 project: idk.axibridge
-updated: 2026-11-24
-entries: 40
+updated: 2026-11-26
+entries: 41
 ---
+
+### UUNA TEK 3.0 preparation: built, hardware bring-up pending — opened 2026-11-26, owner: ian
+- done: on `main` through `28bc931` (not pushed): G-code backend `uunatek`, bed and envelope per machine, `Project.bed` in both engines with native Plot > Document controls, 2-opt and cross-layer sorting, finer default tolerances. Details and what was run: STATUS.md's 26 November block.
+- next: Ian checks Plot > Document by hand (`native/app/RESULTS-docbed.md`, "For Ian to check by hand"). When the machine arrives: the bring-up checklist in `docs/UUNATEK.md`, step by step, before any real plot; every machine fact in the code is second-hand until then.
+- blockers: the machine (expected about late January 2027). Open: three web UI tests fail intermittently in full runs and pass alone (STATUS.md names the suspect fixture); the full Python suite was not rerun after the merge. Branch `native/docbed` and its worktree `~/worktrees/claude/axibridge-docbed` are merged and still exist; removing them is Ian's call.
+- context: `docs/UUNATEK.md`, `docs/research/uunatek-3-a2-2026-11-23.md`, `native/app/RESULTS-docbed.md`, `tests/test_uunatek.py`, `tests/test_project_bed.py`.
 
 ### Native app: UI wave and engine ports merged; hand test pending — opened 2026-11-19, updated 2026-11-24, owner: ian
 - done: on `main` through `969819c`: everything in STATUS.md's 24 November block, including the fixes after Ian's first hand test (bench picker, New layer menu, parameters in the list, hand-drawn tweens, status bar). Main session's last run: `check.py` 41 of 41 on `dfc8a93`; the merging helpers ran cargo tests, parity, docops, door and MCP 136 on the same tree. Bundle rebuilt from `dfc8a93` (app code unchanged since): `native/app/dist/AxiBridge Native.app`.
