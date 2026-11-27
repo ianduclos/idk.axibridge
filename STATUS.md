@@ -1,12 +1,12 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-11-26
+updated: 2026-11-27
 machine: mac+pi
 summary: The native Rust app covers most of the web app and passes a 42-step scripted check; the code is now prepared for the UUNA TEK 3.0 (G-code backend, bed per machine and per project up to 1200 mm, finer default tolerances) but that backend has only met a fake serial port, and Ian has hand-tested only an early native build.
 next:
   - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, built from dfc8a93); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
-  - Ian — say whether the 32 merged helper branches and their worktrees under ~/worktrees/claude/ may be removed, and whether main (about 200 local commits) is pushed
+  - Ian — say whether the 33 merged helper branches and their worktrees under ~/worktrees/claude/ may be removed
   - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
   - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
   - Ian — check Plot > Document in the native app by hand (bed presets, Optimisation section); list in native/app/RESULTS-docbed.md
@@ -17,7 +17,7 @@ handoff_for: ian
 # idk.axibridge — status
 
 **26 November, prepared for the UUNA TEK 3.0** (on `main` through `28bc931`,
-not pushed; the machine arrives in about two months):
+pushed to GitHub 27 November; the machine arrives in about two months):
 
 - New backend `uunatek` (GRBL/FluidNC G-code over serial): `axibridge/backends/uunatek.py`,
   `grbl_link.py`. Tested against a fake port only (`tests/fake_grbl.py`, 34 tests).

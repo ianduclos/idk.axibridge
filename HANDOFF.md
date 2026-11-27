@@ -1,18 +1,18 @@
 ---
 project: idk.axibridge
-updated: 2026-11-26
+updated: 2026-11-27
 entries: 41
 ---
 
 ### UUNA TEK 3.0 preparation: built, hardware bring-up pending — opened 2026-11-26, owner: ian
-- done: on `main` through `28bc931` (not pushed): G-code backend `uunatek`, bed and envelope per machine, `Project.bed` in both engines with native Plot > Document controls, 2-opt and cross-layer sorting, finer default tolerances. Details and what was run: STATUS.md's 26 November block.
+- done: on `main` through `28bc931` (pushed 27 November): G-code backend `uunatek`, bed and envelope per machine, `Project.bed` in both engines with native Plot > Document controls, 2-opt and cross-layer sorting, finer default tolerances. Details and what was run: STATUS.md's 26 November block.
 - next: Ian checks Plot > Document by hand (`native/app/RESULTS-docbed.md`, "For Ian to check by hand"). When the machine arrives: the bring-up checklist in `docs/UUNATEK.md`, step by step, before any real plot; every machine fact in the code is second-hand until then.
 - blockers: the machine (expected about late January 2027). Open: three web UI tests fail intermittently in full runs and pass alone (STATUS.md names the suspect fixture); the full Python suite was not rerun after the merge. Branch `native/docbed` and its worktree `~/worktrees/claude/axibridge-docbed` are merged and still exist; removing them is Ian's call.
 - context: `docs/UUNATEK.md`, `docs/research/uunatek-3-a2-2026-11-23.md`, `native/app/RESULTS-docbed.md`, `tests/test_uunatek.py`, `tests/test_project_bed.py`.
 
 ### Native app: UI wave and engine ports merged; hand test pending — opened 2026-11-19, updated 2026-11-24, owner: ian
 - done: on `main` through `969819c`: everything in STATUS.md's 24 November block, including the fixes after Ian's first hand test (bench picker, New layer menu, parameters in the list, hand-drawn tweens, status bar). Main session's last run: `check.py` 41 of 41 on `dfc8a93`; the merging helpers ran cargo tests, parity, docops, door and MCP 136 on the same tree. Bundle rebuilt from `dfc8a93` (app code unchanged since): `native/app/dist/AxiBridge Native.app`.
-- next: Ian tries the bundle by hand; Ian rules on removing the merged helper branches and worktrees and on pushing `main`; open offers to him: a movable window with every parameter, a large preview in the effect browser, a disk cache for Linedraw v3 and Mosca previews; then the timeline redesign (W4, W12 in `docs/design/2026-11-23-native-ui-ideas.md`).
+- next: Ian tries the bundle by hand; Ian rules on removing the merged helper branches and worktrees (`main` was pushed 27 November); open offers to him: a movable window with every parameter, a large preview in the effect browser, a disk cache for Linedraw v3 and Mosca previews; then the timeline redesign (W4, W12 in `docs/design/2026-11-23-native-ui-ideas.md`).
 - blockers: none. Not verified anywhere: hardware (Plot has only met the simulator); power loss. All 32 `native/*` branches are merged; their worktrees under `~/worktrees/claude/` still exist (before removing, copy `native/app/shots-uipen` and `shots-linedraw` from their worktrees; never touch `codex/` worktrees). Local tag `pre-engine-merges` exists. Untracked `native/app/shots-*` folders in main are helper screenshots. Working method that held: a helper per area in its own worktree; `git merge --no-ff --no-commit` in the main checkout, the helper resolves and proves it there, the main session reruns the check and commits, one merge at a time. Rust needs `PATH="/opt/homebrew/opt/rustup/bin:$PATH"`, toolchain 1.100 (do not change). Never port 2942 or `~/AxidrawProjects` in checks.
 - context: `native/app/RESULTS-*.md`, `native/engine/RESULTS-*.md`, `native/engine/PORTING.md`, `native/BACKLOG.md`, `native/DOCUMENT.md`, `docs/design/2026-11-23-native-ui-ideas.md`, `docs/research/uunatek-3-a2-2026-11-23.md`.
 
