@@ -39,17 +39,39 @@ The default machine is unchanged: AxiDraw, 300 × 218 mm. Nothing here is active
   moves no layer. Whether a drawing fits is still the active machine's bed, at plot time.
   Generators and benches with their own 300 × 218 frame stay that size, placed on the bed.
 
+- **Auto-connect.** At startup an AxiDraw still comes first, unchanged. Only when no AxiDraw is
+  plugged in does the app look at CH340 ports. Each is asked for a status report (`?`: no G-code
+  line, nothing moves). If exactly one answers as GRBL, the UUNA TEK backend is selected and
+  connected. If several answer, nothing happens and the log says so; pick the port by hand. Picking
+  the UUNA TEK backend by hand runs the same search for this machine only, never switching back to
+  an AxiDraw. Nothing happens while a job runs or something is connected.
+- **Pen-height ladder** (Settings › Pen & origin › Pen height test, shown for the UUNA TEK and
+  the simulator standing in for it; `POST /api/calibration/zladder`). One plot of short vertical
+  strokes side by side (15 mm long, 5 mm apart, from 20, 20), stroke i lowered to
+  start + i × step mm. Count 1..20, step above 0; a ladder that would go past 12 mm is refused. It is a normal job: Stop,
+  Pause, the soft envelope and the bed check apply. The reply and the log list the heights left
+  to right. The per-stroke height rides in the job's params (`layer_pen_z_down`: layer id →
+  mm, never stored, not in the form), not in the drawing: layers never carry pen heights.
+- **Mechanical home** (Motion parameters › Bring-up › Mechanical home: off, `$H`, `G28`; off by
+  default). When it is not off, Settings › Pen & origin shows a Mechanical home button (with a
+  confirmation; `POST /api/machine/mechanical_home`). It lifts the pen, sends `$H` or `G90 G28`,
+  waits for Idle (3 minutes at most), then reads the position back from the machine. Afterwards
+  the custom origin is cleared: the origin is machine zero again, so set it again if you had one.
+  A refused command (`error:n`, e.g. a firmware without homing) changes nothing. An alarm (a
+  failed homing cycle) ends like a stop: reset, unlock, pen up, position re-read. `G28` is not a
+  homing cycle: it moves at the firmware's maximum rate (the rate the Y gantry is said to lose
+  steps at) to the stored G28 position, machine zero unless changed.
+
 ## Not built yet
 
-- Auto-connect (it stays AxiDraw-only), the `pen_z_*` columns in the native app's Pens list, a
-  pen-height test stroke for this machine, Wi-Fi.
+- Wi-Fi. (The native app's Pens list has the `pen_z_*` columns since 2026-12-11.)
 
 ## Bring-up checklist (needs the machine)
 
 Switch the plotter on with the carriage in its home corner: it has no limit switches, and
 machine zero is wherever it stood at power-on. (Unconfirmed: the maker's extension V7.0.2 shows a
 "Mechanical Home" button, hidden in V7.0.1. Its Stop returns to the work origin. Whether homing
-does anything on this machine is a bring-up question; don't press it before step 3.)
+does anything on this machine is a bring-up question; ours is off until after step 3.)
 
 The maker's own software (Inkscape extension V7.0.2, Mac/Windows, from their Google Drive
 "Inkscape Software and Extension for UUNA TEK 3.0") still converts drawings on their server,
@@ -62,9 +84,18 @@ keyed to the machine code. It is a reference for commands and defaults, not a de
    at the home corner. If an axis runs the wrong way, set Invert X / Invert Y / Swap X and Y. If
    it must run into negative machine coordinates, read the firmware's soft-limit setting (`$20`)
    before going on.
-4. Pen heights with no paper risk: Pen down at 2 mm, then lower 0.5 mm at a time until it marks.
-   Set "Pen height: down" there and "up" about 2 mm above. For reference, the maker's extension
-   V7.0.2 defaults to up Z 1.0, down Z 5.0 (V7.0.1 had down Z 7.0).
+
+   Optional, after the jogs: Mechanical home. Only if the machine turns out to have limit
+   switches, or `$$` shows the firmware homes (`$22=1`). Otherwise leave "Mechanical home" off and
+   skip this. Set it to `$H`, press Mechanical home with a hand near the power switch, and note
+   where the carriage ends and the position the log reports. If that is not the home corner at
+   about 0, 0, set it back to off and write down what happened here. Try `G28` only knowing it
+   runs at the firmware's maximum rate.
+4. Pen heights with no paper risk: the pen-height ladder, from 2 mm in 0.5 mm steps (the
+   defaults: 11 strokes, 2 to 7 mm). The first stroke that marks, counted from the left, is the
+   pen-down height; the log lists the heights left to right. Set "Pen height: down" there and "up"
+   about 2 mm above. For reference, the maker's extension V7.0.2 defaults to up Z 1.0, down Z 5.0
+   (V7.0.1 had down Z 7.0).
 5. A 20 mm square at the origin. Check size with a ruler (steps per mm), closure, and that the
    pen lifts between paths.
 6. Stop in the middle of a long line: the pen must lift and the reported position must match
@@ -76,4 +107,6 @@ keyed to the machine code. It is a reference for commands and defaults, not a de
 10. Compare the estimate with a timed plot; set "Acceleration for estimates" if `$120` was not
     read.
 11. Whether opening the port resets the controller, and the port's name on macOS
-    (`/dev/cu.wchusbserial*` expected).
+    (`/dev/cu.wchusbserial*` expected). Auto-connect at startup opens the port twice (a status
+    probe, then the connection); if opening resets the controller and that fails, connect by
+    hand and note it here.

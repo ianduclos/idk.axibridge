@@ -65,11 +65,19 @@ def register(tool, targets: Targets) -> None:
         return f"pen {'down' if down else 'up'}"
 
     @tool
-    def jog(dx: Annotated[float, Field(ge=-300.0, le=300.0)] = 0.0,
-            dy: Annotated[float, Field(ge=-218.0, le=218.0)] = 0.0,
+    def jog(dx: Annotated[float, Field(ge=-1200.0, le=1200.0)] = 0.0,
+            dy: Annotated[float, Field(ge=-1200.0, le=1200.0)] = 0.0,
             target: TargetName = "live") -> str:
-        """MOVES THE MACHINE. Pen-up relative move in mm."""
+        """MOVES THE MACHINE. Pen-up relative move in mm. A move larger than
+        the active machine's bed (`state` machine.bed) is refused."""
         c = targets.live_only(target)
+        bed = (c.get("/api/state").get("machine") or {}).get("bed") or {}
+        w, h = bed.get("width"), bed.get("height")
+        if w is None or h is None:
+            raise ToolError("could not read the active machine's bed from /api/state — not jogging")
+        if abs(dx) > w or abs(dy) > h:
+            raise ToolError(f"refused: a jog of ({dx:g}, {dy:g}) mm is larger than the active "
+                            f"machine's bed {w:g} × {h:g} mm")
         r = c.post("/api/machine/jog", {"dx": dx, "dy": dy})
         return f"position {r['position']}"
 

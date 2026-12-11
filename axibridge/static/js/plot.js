@@ -53,12 +53,24 @@ const MACHINE_PANELS = `    <div class="panel" id="panel-pen">
         <button id="btn-origin-guide" title="Put the carriage on the paper guide corner first, then press">Origin = guide corner</button>
         <span class="hint">position: <span id="pos-readout">—</span></span>
       </div>
+      <div class="row" id="mech-home-row" style="display:none">
+        <button id="btn-mech-home" title="Lift the pen, run the machine's home command, re-read the position. Clears a custom origin.">Mechanical home</button>
+        <span class="hint" id="mech-home-cmd"></span>
+      </div>
       <details class="ld-section" data-fold="pen-height">
         <summary>Pen height test <span class="hint">(live — tweak heights above, then:)</span></summary>
         <div class="row">
           <button id="btn-pen-cycle">Cycle ↓↑</button>
           <button id="btn-test-stroke">Test stroke (20mm)</button>
           <select id="save-heights-pen"><option value="">save heights to pen…</option></select>
+        </div>
+        <div class="row" id="zladder-row" style="display:none"
+             title="One plot of short strokes side by side, each one lower than the last: the first that marks is the pen-down height">
+          <span class="hint">Z ladder (mm)</span>
+          <label class="hint">from <input type="number" id="zl-start" value="2" min="0" max="12" step="any" style="width:4em"></label>
+          <label class="hint">step <input type="number" id="zl-step" value="0.5" min="0.05" max="4" step="any" style="width:4em"></label>
+          <label class="hint">× <input type="number" id="zl-count" value="11" min="1" max="20" step="1" style="width:3.5em"></label>
+          <button id="btn-zladder">Plot ladder</button>
         </div>
       </details>
     </div>
@@ -600,6 +612,28 @@ export function initPlotTab() {
   };
   $("btn-test-stroke").onclick = () =>
     api.post("/api/calibration/teststroke", {}).then(() => actions.log("test stroke started")).catch(actions.oops);
+  // UUNA TEK only (applyCapabilities shows them): the pen-height ladder, and
+  // Mechanical home once its Bring-up param is set to something other than off
+  $("btn-zladder").onclick = () => {
+    const body = {
+      z_start: Number($("zl-start").value),
+      z_step: Number($("zl-step").value),
+      count: Math.round(Number($("zl-count").value)),
+    };
+    api.post("/api/calibration/zladder", body)
+      .then((r) => actions.log(`pen-height ladder started, left to right: ${r.heights.join(", ")} mm`))
+      .catch(actions.oops);
+  };
+  $("btn-mech-home").onclick = async () => {
+    const cmd = motionValues.home_command === "$H" ? "$H" : "G90 G28";
+    if (!confirm(`Mechanical home: lift the pen, then send ${cmd}.\n\n` +
+                 "The carriage drives to its home position. A custom origin is cleared. Continue?")) return;
+    try {
+      const r = await api.post("/api/machine/mechanical_home", {});
+      actions.log(`mechanical home done (${r.home.command})`);
+      await actions.refreshState();
+    } catch (e) { actions.oops(e); }
+  };
   $("save-heights-pen").onchange = async (e) => {
     const penId = e.target.value;
     e.target.value = "";
@@ -2291,6 +2325,7 @@ function renderMotionForm() {
   renderForm($("motion-form"), b.params_schema, motionValues, actions.debounce(async () => {
     try {
       await api.put(`/api/params/${b.id}`, motionValues);
+      renderUunatekControls();  // Mechanical home / stand-in may have just changed
       await actions.refreshPlan(); // the core loop: tweak → fresh estimate
     } catch (e) { actions.oops(e); }
   }, 300));
@@ -2348,6 +2383,7 @@ export function applyCapabilities() {
   $("btn-pen-up").disabled = $("btn-pen-down").disabled = $("btn-pen-cycle").disabled =
     !(caps.pen_control && connected && idle);
   $("btn-test-stroke").disabled = $("btn-cal-mark").disabled = !(connected && idle);
+  renderUunatekControls(b, connected && idle);
   $("raw-send").disabled = $("raw-input").disabled = $("raw-block").disabled = !(caps.raw_ebb && connected && idle);
   $("btn-plot").disabled = !(connected && idle);
   // once connected, Connect is no longer the thing to do — stop styling it as
@@ -2402,6 +2438,23 @@ export function applyCapabilities() {
   }
   renderPlotViewControls();
   renderAnimStepper();
+}
+
+// The UUNA TEK's own machine controls. Read from motionValues — the form's
+// live values for the active backend — so flipping "Mechanical home" in
+// Bring-up shows the button without waiting for a state refresh.
+function renderUunatekControls(b = S.state.backends.find((x) => x.active),
+                               ready = S.state.machine.connected && S.state.machine.job_state === "idle") {
+  if (!b || !$("zladder-row")) return;
+  const vals = { ...b.params_defaults, ...motionValues };
+  const uunatek = b.id === "uunatek";
+  const standIn = b.id === "simulator" && vals.machine === "uunatek";
+  $("zladder-row").style.display = uunatek || standIn ? "" : "none";
+  $("btn-zladder").disabled = !ready;
+  const home = uunatek ? vals.home_command : "off";
+  $("mech-home-row").style.display = home && home !== "off" ? "" : "none";
+  $("mech-home-cmd").textContent = home === "$H" ? "sends $H (homing cycle)" : "sends G90 G28";
+  $("btn-mech-home").disabled = !ready;
 }
 
 function setPos(pos) {

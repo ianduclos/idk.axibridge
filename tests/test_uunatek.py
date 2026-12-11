@@ -449,3 +449,358 @@ def test_a3_and_a2_paper_presets_are_offered_once():
     assert [p.name for p in old.paper_presets] == ["A4", "A3", "A2"]
     kept = Settings(**{**old.model_dump(), "paper_presets": [{"name": "A4", "width": 210, "height": 297}]})
     assert [p.name for p in kept.paper_presets] == ["A4"], "a deleted preset stays deleted"
+
+
+# -- per-layer pen-down heights (the ladder's hook) ------------------------------------
+
+
+def test_a_job_can_lower_each_layers_paths_to_its_own_height():
+    two = PathDocument(layers=[Layer(id=1, paths=[Path(points=[(0, 0), (0, 5)])]),
+                               Layer(id=2, paths=[Path(points=[(5, 0), (5, 5)])])])
+    p = UunatekParams(layer_pen_z_down={2: 6.5})
+    downs = [ln for ln in GcodeWriter(p).document(two) if ln.startswith("G1 Z") and not ln.startswith("G1 Z1 ")]
+    assert downs == ["G1 Z4 F3000", "G1 Z6.5 F3000"], "layer 1 the params' height, layer 2 its own"
+
+
+def test_the_per_layer_heights_are_never_stored_or_shown_and_are_bounded():
+    p = UunatekParams(layer_pen_z_down={1: 3.0})
+    assert "layer_pen_z_down" not in p.model_dump()
+    assert "layer_pen_z_down" not in UunatekParams.model_json_schema()["properties"]
+    with pytest.raises(ValueError):
+        UunatekParams(layer_pen_z_down={1: 13.0})
+
+
+# -- mechanical home ---------------------------------------------------------------------
+
+
+def test_mechanical_home_is_off_by_default_and_refuses(rig):
+    backend, fake = rig()
+    assert UunatekParams().home_command == "off"
+    start = len(fake.lines)
+    with pytest.raises(RuntimeError, match="Mechanical home is off"):
+        backend.mechanical_home(UunatekParams())
+    assert fake.lines[start:] == [], "nothing sent"
+
+
+def test_mechanical_home_refuses_when_not_connected():
+    with pytest.raises(RuntimeError, match="not connected"):
+        UunatekBackend().mechanical_home(UunatekParams(home_command="$H"))
+
+
+def test_mechanical_home_lifts_homes_rereads_and_clears_the_origin(rig):
+    backend, fake = rig()
+    p = UunatekParams(home_command="$H")
+    backend.jog(30, 40, p)
+    backend.set_origin(0, 0)
+    backend.pen(True, p)
+    fake.home_pos = (0.5, 0.25, 0.0)       # where this firmware says the homed carriage is
+    start = len(fake.lines)
+    info = backend.mechanical_home(p)
+    assert fake.lines[start:] == ["G1 Z1 F3000", "$H"], "the pen lifts before anything moves"
+    assert info == {"command": "$H", "position": [0.5, 0.25], "origin_cleared": True}
+    assert backend.origin_offset() == (0.0, 0.0)
+    assert backend.position() == (0.5, 0.25), "read back from the machine, not assumed"
+
+
+def test_g28_home_is_the_makers_command(rig):
+    backend, fake = rig()
+    p = UunatekParams(home_command="G28")
+    backend.jog(10, 10, p)
+    info = backend.mechanical_home(p)
+    assert fake.lines[-1] == "G90 G28" and info["command"] == "G90 G28"
+    assert backend.position() == (0.0, 0.0) and info["origin_cleared"] is False
+
+
+def test_a_firmware_without_homing_refuses_and_nothing_changes(rig):
+    backend, fake = rig()
+    fake.homing = "error"
+    p = UunatekParams(home_command="$H")
+    backend.jog(30, 40, p)
+    backend.set_origin(0, 0)
+    with pytest.raises(RuntimeError, match=r"refused \$H .*error:5.*set Mechanical home back to off"):
+        backend.mechanical_home(p)
+    assert backend.connected and fake.resets == 0
+    assert backend.origin_offset() == (30.0, 40.0), "a refused command keeps the origin"
+    assert backend.position() == (0.0, 0.0)
+
+
+def test_a_failed_homing_cycle_resets_unlocks_and_lifts(rig):
+    backend, fake = rig()
+    fake.homing = "alarm"
+    with pytest.raises(RuntimeError, match="homing failed.*reset and unlocked"):
+        backend.mechanical_home(UunatekParams(home_command="$H"))
+    assert backend.connected and not fake.alarm and "$X" in fake.lines
+    assert fake.resets == 1 and fake.lines[-1] == "G1 Z1 F3000"
+
+
+# -- the probe auto-connect uses ---------------------------------------------------------
+
+
+class _Silent:
+    def write(self, data): return len(data)
+    def readline(self):
+        time.sleep(0.01)
+        return b""
+    def close(self): pass
+
+
+def test_the_probe_asks_for_status_and_sends_no_gcode():
+    fake = FakeGrbl()
+    backend = UunatekBackend()
+    backend._open = lambda port: fake
+    assert backend.probe("fake")
+    assert b"?" in fake.realtime and fake.closed
+    assert not [ln for ln in fake.lines if ln], "no G-code line, no $ command"
+    backend.PROBE_TIMEOUT_S = 0.2
+    backend._open = lambda port: _Silent()
+    assert not backend.probe("other")
+
+
+# -- through the manager and the API (the fake port behind the real singletons) ---------
+
+
+def _wait_idle(timeout=10.0):
+    assert _wait(lambda: manager.job_state == "idle", timeout), "the job never finished"
+
+
+@pytest.fixture()
+def live_uunatek(machine, bus_messages, monkeypatch):
+    """The manager's own UUNA TEK backend, selected and connected to a fake
+    port; the session's uunatek params back to defaults afterwards."""
+    from axibridge.session import session
+
+    uu = manager.backends["uunatek"]
+    fake = FakeGrbl()
+    for name, value in (("LOST_OK_S", 0.3), ("POLL_S", 0.02), ("RESET_SETTLE_S", 0.02),
+                        ("POSITION_EMIT_S", 0.01), ("_open", lambda port: fake)):
+        monkeypatch.setattr(uu, name, value)
+    manager.active_id = "uunatek"  # not select_backend: its event needs a live loop
+    manager.connect("fake")
+    yield uu, fake
+    uu.deactivate()  # also when a test switched the manager away from it
+    session.set_params("uunatek", {})
+
+
+@pytest.fixture()
+def bus_messages(monkeypatch):
+    from axibridge.events import bus
+    seen: list[dict] = []
+    monkeypatch.setattr(bus, "emit", seen.append)  # also: no live event loop needed
+    return seen
+
+
+def _messages(events):
+    return [e["message"] for e in events if e.get("kind") == "message"]
+
+
+def test_mechanical_home_through_the_manager_and_the_api(live_uunatek, bus_messages):
+    from axibridge.session import session
+    uu, fake = live_uunatek
+    with TestClient(create_app()) as client:
+        r = client.post("/api/machine/mechanical_home")
+        assert r.status_code == 409 and "Mechanical home is off" in r.json()["detail"]
+        session.set_params("uunatek", {"home_command": "$H"})
+        r = client.post("/api/machine/mechanical_home")
+        assert r.status_code == 200, r.text
+        assert r.json()["home"]["command"] == "$H" and "$H" in fake.lines
+    assert any(m.startswith("mechanical home ($H) done") for m in _messages(bus_messages))
+
+
+def test_mechanical_home_refuses_while_a_job_runs(live_uunatek):
+    uu, fake = live_uunatek
+    manager._job_state = "plotting"
+    try:
+        with pytest.raises(RuntimeError, match="busy plotting"):
+            manager.mechanical_home(UunatekParams(home_command="$H"))
+    finally:
+        manager._job_state = "idle"
+    assert "$H" not in fake.lines
+
+
+def test_a_backend_without_homing_refuses(machine, bus_messages):
+    manager.connect(None)  # the simulator
+    with pytest.raises(RuntimeError, match="no mechanical home"):
+        manager.mechanical_home(manager.active.Params())
+
+
+def test_the_existing_test_stroke_runs_on_the_uunatek(live_uunatek):
+    uu, fake = live_uunatek
+    start = len(fake.lines)
+    with TestClient(create_app()) as client:
+        r = client.post("/api/calibration/teststroke", json={})
+        assert r.status_code == 200, r.text
+        _wait_idle()
+        sent = fake.lines[start:]  # inside: the app's shutdown disconnects (pen up)
+    assert sent[:4] == ["G21", "G90", "G94", "G1 Z1 F3000"]
+    assert "G1 X20 Y20 F8000" in sent and "G1 Z4 F3000" in sent and "G1 X40 Y20 F3000" in sent
+    assert sent[-1] == "G1 X0 Y0 F8000"
+
+
+# -- the pen-height ladder ----------------------------------------------------------------
+
+
+def test_ladder_heights_step_down_and_stay_in_the_pens_travel():
+    from axibridge import calibration
+    assert calibration.z_heights(2.0, 0.5, 4) == [2.0, 2.5, 3.0, 3.5]
+    assert calibration.z_heights(2.0, 0.1, 4) == [2.0, 2.1, 2.2, 2.3], "no float noise"
+    assert calibration.z_heights(9.0, 1.0, 4) == [9.0, 10.0, 11.0, 12.0]
+    with pytest.raises(ValueError):
+        calibration.z_heights(10.0, 1.0, 4)   # would reach 13 mm: refused, never clamped
+    with pytest.raises(ValueError):
+        calibration.z_heights(2.0, 0.0, 4)
+    with pytest.raises(ValueError):
+        calibration.z_heights(2.0, 0.5, 21)
+    assert (calibration.Z_MIN_MM, calibration.Z_MAX_MM) == (
+        UunatekParams.model_fields["pen_z_down"].metadata[0].ge,
+        UunatekParams.model_fields["pen_z_down"].metadata[1].le)
+
+
+def test_ladder_geometry_is_parallel_strokes_left_to_right():
+    from axibridge import calibration
+    d = calibration.z_ladder([2.0, 2.5, 3.0], x=20, y=20, length=15, spacing=5)
+    assert [layer.id for layer in d.layers] == [1, 2, 3]
+    assert [layer.paths[0].points for layer in d.layers] == [
+        [(20, 20), (20, 35)], [(25, 20), (25, 35)], [(30, 20), (30, 35)]]
+
+
+def test_the_ladder_plots_each_stroke_lower_in_one_job(live_uunatek, bus_messages):
+    uu, fake = live_uunatek
+    start = len(fake.lines)
+    with TestClient(create_app()) as client:
+        r = client.post("/api/calibration/zladder", json={"z_start": 2, "z_step": 0.5, "count": 4})
+        assert r.status_code == 200, r.text
+        assert r.json()["heights"] == [2.0, 2.5, 3.0, 3.5]
+        _wait_idle()
+        sent = fake.lines[start:]
+    downs = [ln for ln in sent if ln.startswith("G1 Z") and not ln.startswith("G1 Z1 ")]
+    assert downs == ["G1 Z2 F3000", "G1 Z2.5 F3000", "G1 Z3 F3000", "G1 Z3.5 F3000"]
+    xs = [ln for ln in sent if ln.endswith("F8000")]
+    assert xs[:4] == ["G1 X20 Y20 F8000", "G1 X25 Y20 F8000", "G1 X30 Y20 F8000", "G1 X35 Y20 F8000"]
+    assert "pen-height ladder, left to right: 2, 2.5, 3, 3.5 mm" in _messages(bus_messages)
+
+
+def test_the_ladder_is_a_normal_job_stop_applies(live_uunatek):
+    uu, fake = live_uunatek
+    fake.line_delay = 0.01
+    with TestClient(create_app()) as client:
+        r = client.post("/api/calibration/zladder", json={"count": 20, "z_step": 0.1})
+        assert r.status_code == 200, r.text
+        assert manager.job_state == "plotting"
+        client.post("/api/plot/stop", json={})
+        _wait_idle()
+        assert fake.resets == 1 and fake.lines[-1] == "G1 Z1 F3000"
+        assert len([ln for ln in fake.lines if ln.startswith("G1 Z") and ln != "G1 Z1 F3000"]) < 20
+
+
+def test_the_ladder_refuses_off_the_bed_and_off_the_uunatek(live_uunatek, machine):
+    with TestClient(create_app()) as client:
+        r = client.post("/api/calibration/zladder", json={"x": 590, "count": 5})
+        assert r.status_code == 409 and "outside the bed" in r.json()["detail"]
+        r = client.post("/api/calibration/zladder", json={"z_step": 0})
+        assert r.status_code == 422
+        manager.active_id = "simulator"  # an AxiDraw, pen heights in percent
+        r = client.post("/api/calibration/zladder", json={})
+        assert r.status_code == 409 and "for the UUNA TEK" in r.json()["detail"]
+
+
+def test_the_simulator_standing_in_can_rehearse_the_ladder(machine, bus_messages):
+    from axibridge.session import session
+    session.set_params("simulator", {"machine": "uunatek", "time_scale": 1000})
+    try:
+        manager.connect(None)
+        with TestClient(create_app()) as client:
+            r = client.post("/api/calibration/zladder", json={"count": 3})
+            assert r.status_code == 200, r.text
+            assert r.json()["heights"] == [2.0, 2.5, 3.0]
+            _wait_idle()
+    finally:
+        session.set_params("simulator", {})
+
+
+# -- auto-connect -------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def ports(machine, bus_messages, monkeypatch):
+    """Port discovery and the serial ports themselves, faked: ``grbl`` names
+    the CH340 ports where a GRBL controller answers; the rest stay silent."""
+    import axibridge.machine as machine_mod
+    from axibridge.backends import uunatek as uunatek_mod
+
+    uu = manager.backends["uunatek"]
+    state = {"ebb": None, "ch340": [], "grbl": set(), "opened": []}
+    for name, value in (("LOST_OK_S", 0.3), ("POLL_S", 0.02), ("PROBE_TIMEOUT_S", 0.2)):
+        monkeypatch.setattr(uu, name, value)
+
+    def open_port(port):
+        state["opened"].append(port)
+        return FakeGrbl() if port in state["grbl"] else _Silent()
+
+    monkeypatch.setattr(uu, "_open", open_port)
+    monkeypatch.setattr(machine_mod, "find_ebb_port", lambda: state["ebb"])
+    monkeypatch.setattr(uunatek_mod, "find_ch340_ports", lambda: list(state["ch340"]))
+    return state
+
+
+def test_auto_connect_picks_the_one_ch340_that_answers_as_grbl(ports, bus_messages):
+    ports["ch340"] = ["/dev/cu.wchusbserial1", "/dev/cu.wchusbserial2"]
+    ports["grbl"] = {"/dev/cu.wchusbserial2"}
+    assert manager.auto_connect()
+    assert manager.active_id == "uunatek" and manager.active.connected
+    assert manager.status()["connect_info"]["port"] == "/dev/cu.wchusbserial2"
+    assert "auto-connected to the UUNA TEK on /dev/cu.wchusbserial2" in _messages(bus_messages)
+
+
+def test_auto_connect_does_nothing_with_two_grbl_controllers_and_says_why(ports, bus_messages):
+    ports["ch340"] = ["/dev/a", "/dev/b"]
+    ports["grbl"] = {"/dev/a", "/dev/b"}
+    assert not manager.auto_connect()
+    assert manager.active_id == "simulator" and not manager.active.connected
+    assert any("2 G-code controllers answered" in m for m in _messages(bus_messages))
+
+
+def test_auto_connect_does_nothing_without_an_answer(ports, bus_messages):
+    assert not manager.auto_connect() and ports["opened"] == []       # no candidate at all
+    ports["ch340"] = ["/dev/arduino"]
+    assert not manager.auto_connect(), "a CH340 that is not GRBL"
+    assert manager.active_id == "simulator" and _messages(bus_messages) == []
+
+
+def test_the_axidraw_still_comes_first(ports, monkeypatch):
+    ports["ebb"] = "/dev/cu.usbmodem1"
+    ports["ch340"], ports["grbl"] = ["/dev/a"], {"/dev/a"}
+    native = manager.backends["native"]
+    monkeypatch.setattr(native, "available", lambda: (False, "no pyaxidraw in this test"))
+    assert not manager.auto_connect()
+    assert ports["opened"] == [], "an EBB port found: the CH340 is never looked at"
+    assert manager.active_id == "simulator"
+
+
+def test_never_while_connected_or_plotting(ports):
+    ports["ch340"], ports["grbl"] = ["/dev/a"], {"/dev/a"}
+    manager._job_state = "plotting"
+    try:
+        assert not manager.auto_connect()
+    finally:
+        manager._job_state = "idle"
+    manager.connect(None)  # the simulator
+    assert not manager.auto_connect()
+    assert ports["opened"] == [] and manager.active_id == "simulator"
+
+
+def test_after_a_manual_pick_only_that_machine(ports):
+    ports["ebb"] = "/dev/cu.usbmodem1"
+    ports["ch340"], ports["grbl"] = ["/dev/a"], {"/dev/a"}
+    manager.active_id = "uunatek"  # picked by hand (not select_backend: its event needs a live loop)
+    assert manager.auto_connect(only="uunatek")
+    assert ports["opened"] == ["/dev/a"], "one candidate, already the backend: connect confirms, no probe"
+    manager.active.disconnect()
+    manager.active_id = "native"
+    ports["opened"].clear()
+    manager.backends["native"].available = lambda: (False, "test")
+    try:
+        assert not manager.auto_connect(only="native")
+    finally:
+        del manager.backends["native"].available
+    assert ports["opened"] == [] and manager.active_id == "native", "never a switch to the UUNA TEK"
+

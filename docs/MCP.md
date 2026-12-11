@@ -109,12 +109,17 @@ Every tool takes `target`:
   (`add_layer`, `edit_layer`, `delete_layers`, `reorder_layers`, `undo`,
   `redo`) and `sandbox` tools run unprompted, since ⌘Z covers the edits.
   `project`, `save_project` and `call_api` stay prompted: ⌘Z can't undo them.
-- `jog` is a pen-up move.
+- `jog` is a pen-up move. Its schema allows ±1200 mm (the largest bed); at
+  call time it refuses a move larger than the active machine's bed
+  (`state` machine.bed: 300 × 218 on the AxiDraw, up to the A0 UUNA TEK).
+  The app's soft limits still check the target.
 - `go_home` goes to the design origin (0, 0): the physical home corner only
   when there is no custom origin. On `pi_ssh` it runs axicli `walk_home`
   (EBB step counters, so it is right even after a killed job).
 - `stop` and `pause` are always safe.
-- `call_api` refuses machine motion, calibration, non-GET `/api/limits` on
+- `call_api` refuses machine motion (including the UUNA TEK's
+  `/api/machine/mechanical_home`), calibration (including the pen-height
+  ladder `/api/calibration/zladder`), non-GET `/api/limits` on
   live ("changes the machine's soft limits") and (on live) server restart,
   after normalising the path (percent-encoding, dot segments, slashes).
   Machine motion includes `POST /api/plot/document` (the native app's

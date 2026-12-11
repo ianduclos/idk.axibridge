@@ -20,7 +20,7 @@ misregistration is wanted as an artifact).
 
 **Pen height testing** is interactive (live param changes + pen/stroke
 actuation through the existing backend ops); only the test-stroke geometry is
-built here.
+built here, and the UUNA TEK's pen-height ladder (one stroke per height).
 """
 
 from __future__ import annotations
@@ -59,6 +59,41 @@ def test_stroke(x: float = 20.0, y: float = 20.0, length: float = 20.0) -> PathD
                       paths=[Path(points=[(x, y), (x + length, y)])])],
         width=300, height=218, source="pen height test stroke",
     )
+
+
+#: the UUNA TEK's pen travel, as bounded by UunatekParams.pen_z_down (0..12 mm)
+Z_MIN_MM, Z_MAX_MM = 0.0, 12.0
+
+
+def z_heights(z_start: float, z_step: float, count: int) -> list[float]:
+    """``count`` pen-down heights from ``z_start`` in steps of ``z_step`` mm.
+    Refuses a count outside 1..20, a step that does not go down, or a ladder
+    that would leave the pen's travel (a clamp would repeat strokes at the
+    limit and hide the mistake)."""
+    if not 1 <= count <= 20:
+        raise ValueError(f"count must be 1..20 (got {count})")
+    if not z_step > 0:
+        raise ValueError(f"z_step must be above 0 mm (got {z_step:g})")
+    heights = [round(z_start + i * z_step, 3) for i in range(count)]
+    if heights[0] < Z_MIN_MM or heights[-1] > Z_MAX_MM:
+        raise ValueError(f"the ladder runs {heights[0]:g}..{heights[-1]:g} mm, outside the pen's "
+                         f"{Z_MIN_MM:g}..{Z_MAX_MM:g} mm; lower the start, the step or the count")
+    return heights
+
+
+def z_ladder(heights: list[float], x: float = 20.0, y: float = 20.0,
+             length: float = 15.0, spacing: float = 5.0) -> PathDocument:
+    """The pen-height ladder for a millimetre-Z machine (UUNA TEK bring-up,
+    docs/UUNATEK.md step 4): one short vertical stroke per height, side by
+    side left to right, one layer each (layer id i+1 draws at heights[i]).
+    The heights themselves travel in the job's params
+    (``UunatekParams.layer_pen_z_down``), never in this geometry."""
+    layers = [
+        Layer(id=i + 1, name=f"Z {z:g} mm", color="#26241f",
+              paths=[Path(points=[(x + i * spacing, y), (x + i * spacing, y + length)])])
+        for i, z in enumerate(heights)
+    ]
+    return PathDocument(layers=layers, width=300, height=218, source="pen height ladder")
 
 
 def compute_holder_vector(

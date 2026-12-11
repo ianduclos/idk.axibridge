@@ -63,7 +63,15 @@ def test_motion_tools_refuse_the_sandbox_without_starting_it(srv, targets):
 
 
 def test_jog_is_bounded(srv):
-    assert call(srv, "jog", {"dx": 500}).is_error
+    assert call(srv, "jog", {"dx": 1500}).is_error   # the schema: the largest bed is 1200
+
+
+def test_jog_is_bounded_by_the_active_machines_bed(srv, axb):
+    # the default machine is the AxiDraw, 300 x 218: legal for the schema, not for this bed
+    r = call(srv, "jog", {"dx": 500})
+    assert r.is_error and "larger than the active machine's bed 300" in text(r)
+    r = call(srv, "jog", {"dy": -250})
+    assert r.is_error and "218" in text(r)
 
 
 def test_jog_then_go_home(srv, axb):

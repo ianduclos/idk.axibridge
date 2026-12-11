@@ -17,7 +17,8 @@ from .render import png
 from .targets import TargetName, Targets
 
 _MOTION = [
-    (re.compile(r"^/api/machine/(pen|jog|goto|origin|raw|block)$"), "moves the machine"),
+    (re.compile(r"^/api/machine/(pen|jog|goto|origin|raw|block|mechanical_home)$"),
+     "moves the machine"),
     # /api/plot/document: the native app's handed-over drawing (native/DOCUMENT.md G)
     (re.compile(r"^/api/plot/(start|resume|document)$"), "starts motion"),
     (re.compile(r"^/api/calibration(/.*)?$"), "calibration moves the pen"),

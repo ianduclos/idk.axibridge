@@ -28,6 +28,7 @@ from .backends.base import ExecutionBackend, JobControl
 from .backends.pi_ssh import PiSshBackend
 from .backends.saxi import SaxiBackend
 from .backends.simulator import SimulatorBackend
+from .backends import uunatek as uunatek_backend  # find_ch340_ports, patched by tests
 from .backends.uunatek import UUNATEK_TRAVELS, UunatekBackend
 from .events import bus
 from .model import PathDocument
@@ -124,6 +125,12 @@ class MachineManager:
             w, h = self.backends[owner].bed(self._stored_params(owner))
             self._own_limits[owner] = SoftLimits(width=w, height=h)
         return self._own_limits[owner]
+
+    def active_machine(self) -> str:
+        """The physical machine the active backend drives: ``"axidraw"``, or
+        the id of a backend with its own machine (``"uunatek"``), the
+        simulator's stand-in included."""
+        return self._machine_of(self.active_id) or "axidraw"
 
     @property
     def limits(self) -> SoftLimits:
@@ -324,6 +331,24 @@ class MachineManager:
         with self._lock:
             self._require_idle().block()
 
+    def mechanical_home(self, params: BaseModel) -> dict[str, Any]:
+        """The active backend's homing (the UUNA TEK only, and only when its
+        ``home_command`` is on). Blocks until the machine has homed."""
+        with self._lock:
+            b = self._require_idle()
+            home = getattr(b, "mechanical_home", None)
+            if home is None:
+                raise RuntimeError(f"backend {b.id!r} has no mechanical home")
+            try:
+                info = home(params)
+            finally:
+                self._emit_status()
+        note = " (custom origin cleared)" if info.get("origin_cleared") else ""
+        bus.emit({"type": "job", "kind": "message",
+                  "message": f"mechanical home ({info['command']}) done; position "
+                             f"{info['position'][0]:.2f}, {info['position'][1]:.2f} mm{note}"})
+        return info
+
     # -- plotting ----------------------------------------------------------------
 
     def check_envelope(self, doc: PathDocument) -> list[str]:
@@ -452,17 +477,22 @@ class MachineManager:
         # state flips to idle when the worker exits (which then walks home
         # if return_home was requested — see start_plot's finally)
 
-    def auto_connect(self) -> bool:
-        """If an AxiDraw is plugged in and nothing is connected, select the
-        native backend and connect to it. Called in a background thread at
-        startup (serial connect blocks for a couple of seconds) and after
-        the native backend is selected manually. Returns True on connect."""
+    def auto_connect(self, only: str | None = None) -> bool:
+        """If a plotter is plugged in and nothing is connected, select its
+        backend and connect to it. Called in a background thread at startup
+        (serial connect blocks for a couple of seconds) with ``only=None``:
+        an AxiDraw first, exactly as before; only when no EBB port is found,
+        the UUNA TEK. After a manual pick, the API calls it with ``only`` set
+        to that backend ("native" or "uunatek") so it never switches away
+        from the machine just chosen. Returns True on connect."""
         with self._lock:
             if self.active.connected or self._job_state != "idle":
                 return False
+            if only not in (None, "native"):
+                return self._auto_connect_uunatek() if only == "uunatek" else False
             port = find_ebb_port()
             if port is None:
-                return False
+                return self._auto_connect_uunatek() if only is None else False
             native = self.backends.get("native")
             if native is None or not native.available()[0]:
                 return False
@@ -477,6 +507,44 @@ class MachineManager:
             bus.emit({"type": "job", "kind": "message",
                       "message": f"auto-connected to AxiDraw on {info.get('port', port)}"})
             return True
+
+    def _auto_connect_uunatek(self) -> bool:
+        """The UUNA TEK's half of :meth:`auto_connect` (caller holds the lock
+        and has checked nothing is connected and no job runs). Its USB chip,
+        the CH340, is a generic one, so a candidate port counts only once a
+        GRBL controller answers on it (``probe``: a status request, nothing
+        moves). Exactly one answer: select the backend, connect. None: do
+        nothing. Several: do nothing and say so, the port is a human's pick.
+        Already the active backend with a single candidate: connect directly,
+        since connecting confirms GRBL by itself."""
+        uu = self.backends.get("uunatek")
+        if uu is None or not hasattr(uu, "probe") or not uu.available()[0]:
+            return False
+        candidates = uunatek_backend.find_ch340_ports()
+        if not candidates:
+            return False
+        if self.active_id == "uunatek" and len(candidates) == 1:
+            confirmed = candidates
+        else:
+            confirmed = [dev for dev in candidates if uu.probe(dev)]
+        if len(confirmed) > 1:
+            bus.emit({"type": "job", "kind": "message",
+                      "message": f"auto-connect: {len(confirmed)} G-code controllers answered "
+                                 f"({', '.join(confirmed)}); pick the UUNA TEK's port by hand"})
+            return False
+        if not confirmed:
+            return False
+        try:
+            if self.active_id != "uunatek":
+                self.select_backend("uunatek")
+            info = self.connect(confirmed[0])
+        except Exception as exc:
+            bus.emit({"type": "job", "kind": "message",
+                      "message": f"auto-connect failed: {exc}"})
+            return False
+        bus.emit({"type": "job", "kind": "message",
+                  "message": f"auto-connected to the UUNA TEK on {info.get('port', confirmed[0])}"})
+        return True
 
     def shutdown(self) -> None:
         self.stop()

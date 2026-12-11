@@ -252,8 +252,9 @@ def select_backend(body: SelectBackendBody) -> dict[str, Any]:
         manager.select_backend(body.backend)
     except (KeyError, RuntimeError) as e:
         raise _fail(e)
-    if body.connect and body.backend == "native" and not manager.active.connected:
-        manager.auto_connect()  # machine present? grab it right away
+    if body.connect and body.backend in ("native", "uunatek") and not manager.active.connected:
+        # machine present? grab it right away — that machine only, never a switch away
+        manager.auto_connect(only=body.backend)
     return manager.status()
 
 
@@ -334,6 +335,18 @@ def set_origin(body: OriginBody | None = None) -> dict[str, Any]:
     except (RuntimeError, NotImplementedError) as e:
         raise _fail(e)
     return manager.status()
+
+
+@router.post("/machine/mechanical_home")
+def mechanical_home() -> dict[str, Any]:
+    """Run the active machine's homing (UUNA TEK, when its ``home_command``
+    is not ``off``): pen up, ``$H`` or ``G90 G28``, wait for Idle, position
+    re-read; a custom origin is cleared. Blocks until homed (minutes at most)."""
+    try:
+        info = manager.mechanical_home(session.params_for(manager.active_id))
+    except (RuntimeError, NotImplementedError) as e:
+        raise _fail(e)
+    return {**manager.status(), "home": info}
 
 
 class RawBody(BaseModel):
@@ -2365,6 +2378,44 @@ def plot_test_stroke(body: TestStrokeBody) -> dict[str, Any]:
     except RuntimeError as e:
         raise _fail(e)
     return manager.status()
+
+
+class ZLadderBody(BaseModel):
+    z_start: float = Field(default=2.0, ge=0, le=12, description="Pen-down height of the left stroke (mm)")
+    z_step: float = Field(default=0.5, gt=0, le=4, description="Each stroke this much lower (mm)")
+    count: int = Field(default=11, ge=1, le=20)
+    x: float = Field(default=20, ge=0, le=1200)
+    y: float = Field(default=20, ge=0, le=1200)
+    length: float = Field(default=15, ge=2, le=100)
+    spacing: float = Field(default=5, ge=1, le=50)
+
+
+@router.post("/calibration/zladder")
+def plot_z_ladder(body: ZLadderBody) -> dict[str, Any]:
+    """Pen-height ladder for the UUNA TEK (docs/UUNATEK.md step 4): one plot
+    of short parallel strokes, stroke i lowered to z_start + i*z_step mm
+    (refused outside 0..12). A normal job through ``manager.start_plot`` with the
+    bed check, so Stop, Pause and the envelope apply. Refused unless the
+    active backend drives a UUNA TEK (the simulator standing in counts)."""
+    try:
+        if manager.active_machine() != "uunatek":
+            raise RuntimeError("the pen-height ladder is for the UUNA TEK (pen heights in mm): "
+                               "select its backend, or the simulator standing in for it")
+        heights = calibration.z_heights(body.z_start, body.z_step, body.count)
+        params = session.params_for(manager.active_id)
+        if "layer_pen_z_down" in type(params).model_fields:   # the simulator has none
+            params = type(params)(**params.model_dump(),
+                                  layer_pen_z_down={i + 1: z for i, z in enumerate(heights)})
+        doc = calibration.z_ladder(heights, body.x, body.y, body.length, body.spacing)
+        manager.start_plot(doc, params, bed=manager.machine_bed(params))
+    except ValueError as e:
+        raise _fail(e, 422)
+    except RuntimeError as e:
+        raise _fail(e)
+    listed = ", ".join(f"{z:g}" for z in heights)
+    bus.emit({"type": "job", "kind": "message",
+              "message": f"pen-height ladder, left to right: {listed} mm"})
+    return {**manager.status(), "heights": heights}
 
 
 # -- project ------------------------------------------------------------------------------

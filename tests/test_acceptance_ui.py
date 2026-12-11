@@ -927,6 +927,38 @@ def test_the_machine_menu_drives_the_real_controls(ui):
     assert ui.evaluate("() => window.__hit") == ["btn-pen-up", "btn-goto-origin"]
 
 
+def test_the_uunatek_controls_show_only_for_the_uunatek(ui):
+    """The pen-height ladder and Mechanical home are UUNA TEK controls in
+    Settings › Pen & origin. The ladder shows whenever the UUNA TEK is the
+    backend; Mechanical home only once its Bring-up param is not "off" (the
+    default). Neither shows for the AxiDraw. Nothing is connected: what is
+    under test is what the user is offered, not the plotter."""
+    shown = """id => { const el = document.getElementById(id);
+                       return !!el && el.style.display !== 'none'; }"""
+    try:
+        _post(f"{ui.base}/api/backend/select", {"backend": "simulator", "connect": False})
+        reload_app(ui)
+        ui.wait_for_selector("#zladder-row", state="attached", timeout=15_000)
+        assert not ui.evaluate(f"({shown})('zladder-row')")
+        assert not ui.evaluate(f"({shown})('mech-home-row')")
+
+        _post(f"{ui.base}/api/backend/select", {"backend": "uunatek", "connect": False})
+        reload_app(ui)
+        ui.wait_for_function(f"() => ({shown})('zladder-row')", timeout=15_000)
+        assert not ui.evaluate(f"({shown})('mech-home-row')"), "off by default"
+        assert ui.is_disabled("#btn-zladder"), "not connected"
+
+        _put(f"{ui.base}/api/params/uunatek", {"home_command": "$H"})
+        reload_app(ui)
+        ui.wait_for_function(f"() => ({shown})('mech-home-row')", timeout=15_000)
+        assert "$H" in ui.evaluate("() => document.getElementById('mech-home-cmd').textContent")
+        assert ui.is_disabled("#btn-mech-home"), "not connected"
+    finally:
+        _put(f"{ui.base}/api/params/uunatek", {})
+        _post(f"{ui.base}/api/backend/select", {"backend": "simulator", "connect": False})
+    assert not ui.errors
+
+
 def test_machine_state_is_visible_without_opening_a_tab(ui):
     """Position, pen, progress, time left and Stop, in the status line that is
     always on screen — previously all of it needed the Plot tab open, which is

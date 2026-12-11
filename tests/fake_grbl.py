@@ -39,6 +39,11 @@ class FakeGrbl:
         self.error_on: str | None = None    # substring -> error:20
         self.alarm_on: str | None = None    # substring -> ALARM:2
         self.die_on: str | None = None      # substring -> the port dies
+        # $H: "ok" homes to home_pos (taking move_s), "error" answers error:5
+        # (homing not enabled, as FluidNC without homing does), "alarm" fails
+        # the cycle with ALARM:9. G28 always moves to machine zero.
+        self.homing = "ok"
+        self.home_pos = (0.0, 0.0, 0.0)
         self.pending = 0                    # bytes received, not yet answered
         self.max_pending = 0
         self._busy_until = 0.0
@@ -170,6 +175,22 @@ class FakeGrbl:
                 return "error:3"
             for num, val in sorted(self.settings.items()):
                 self._emit(f"${num}={val:.3f}")
+            return "ok"
+        if line == "$H":
+            if self.homing == "error":
+                return "error:5"
+            if self.homing == "alarm":
+                self.alarm = True
+                self._emit("ALARM:9")
+                return None
+            if self.move_s:
+                time.sleep(self.move_s)   # GRBL answers $H when the cycle has ended
+            self.pos = list(self.home_pos)
+            return "ok"
+        if "G28" in line:
+            self.pos = [0.0, 0.0, 0.0]
+            if self.move_s:
+                self._busy_until = max(self._busy_until, time.monotonic()) + self.move_s
             return "ok"
         moved = False
         for axis, val in re.findall(r"([XYZ])(-?\d+(?:\.\d+)?)", line):

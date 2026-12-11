@@ -3,8 +3,9 @@ import pytest
 from _mcp_harness import axb, call, images, srv, targets, text  # noqa: F401
 
 BLOCKED = ["/api/machine/jog", "/api/machine/pen", "/api/machine/goto", "/api/machine/origin",
-           "/api/machine/raw", "/api/machine/block", "/api/plot/start", "/api/plot/resume",
-           "/api/calibration/teststroke", "/api/calibration/holder/mark"]
+           "/api/machine/raw", "/api/machine/block", "/api/machine/mechanical_home",
+           "/api/plot/start", "/api/plot/resume",
+           "/api/calibration/teststroke", "/api/calibration/holder/mark", "/api/calibration/zladder"]
 # Review Focus 2: spellings that reach the same route
 SNEAKY = ["/api/machine/%6Aog", "/api/machine/jog/", "//api/machine/jog",
           "/api/layers/../machine/jog", "/api/machine/jog?x=1", "/api/machine/%2E%2E/machine/jog"]

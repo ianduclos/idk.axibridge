@@ -34,9 +34,10 @@ import logging
 import math
 import threading
 import time
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from ..model import PathDocument, PlannedJob
 from .base import BackendCapabilities, EmitFn, ExecutionBackend, JobControl
@@ -110,6 +111,22 @@ class UunatekParams(BaseModel):
     invert_x: bool = Field(default=False, title="Invert X", json_schema_extra=_BRINGUP)
     invert_y: bool = Field(default=False, title="Invert Y", json_schema_extra=_BRINGUP)
     swap_xy: bool = Field(default=False, title="Swap X and Y", json_schema_extra=_BRINGUP)
+    home_command: Literal["off", "$H", "G28"] = Field(
+        default="off", title="Mechanical home",
+        description="Leave off until bring-up shows the machine homes. "
+                    "$H = GRBL's homing cycle (needs limit switches; a firmware "
+                    "without homing refuses it). G28 = what the maker's software "
+                    "sends: a move at the firmware's maximum rate to the stored "
+                    "G28 position (machine zero unless changed), not a homing "
+                    "cycle. Either one clears a custom origin.",
+        json_schema_extra=_BRINGUP)
+    #: Per-job, never stored, never in the form: pen-down height (mm) for the
+    #: paths of a given layer id, over ``pen_z_down``. The pen-height ladder
+    #: (``calibration.z_ladder``) is the one user. It lives here, on the
+    #: execution side, because the IPR's layers never carry pen heights
+    #: (model.py). The estimate ignores it (Z time is a small share).
+    layer_pen_z_down: SkipJsonSchema[dict[int, Annotated[float, Field(ge=0, le=12)]]] = Field(
+        default_factory=dict, exclude=True)
 
 
 def _fmt(v: float) -> str:
@@ -161,8 +178,10 @@ class GcodeWriter:
     def header(self) -> list[str]:
         return ["G21", "G90", "G94"]
 
-    def pen(self, down: bool) -> list[str]:
-        z = self.p.pen_z_down if down else self.p.pen_z_up
+    def pen(self, down: bool, z: float | None = None) -> list[str]:
+        """Lower or raise; ``z`` overrides the pen-down height (mm)."""
+        if z is None:
+            z = self.p.pen_z_down if down else self.p.pen_z_up
         lines = [f"G1 Z{_fmt(z - self.wco[2])} F{_fmt(self.p.feed_z)}"]
         delay = self.p.pen_delay_down if down else self.p.pen_delay_up
         if delay > 0:
@@ -172,11 +191,15 @@ class GcodeWriter:
     def travel(self, x: float, y: float) -> str:
         return f"G1 {self.user_xy(x, y)} F{_fmt(self.p.feed_travel)}"
 
-    def path(self, points: list[tuple[float, float]]) -> list[str]:
+    def layer_z(self, layer_id: int) -> float | None:
+        """The pen-down height a layer's paths use when the job sets one."""
+        return self.p.layer_pen_z_down.get(layer_id)
+
+    def path(self, points: list[tuple[float, float]], z_down: float | None = None) -> list[str]:
         """One polyline: travel, lower, draw, raise."""
         pts = thin(points, self.p.send_tolerance_mm)
         lines = [self.travel(*pts[0])]
-        lines += self.pen(True)
+        lines += self.pen(True, z_down)
         feed = f" F{_fmt(self.p.feed_draw)}"
         for x, y in pts[1:]:
             lines.append(f"G1 {self.user_xy(x, y)}{feed}")
@@ -188,8 +211,8 @@ class GcodeWriter:
         """The whole job as text (for tests and a dry look): header, pen up,
         every path, return to the user origin."""
         lines = self.header() + self.pen(False)
-        for _, path in doc.iter_paths():
-            lines += self.path(path.points)
+        for layer, path in doc.iter_paths():
+            lines += self.path(path.points, self.layer_z(layer.id))
         lines.append(self.travel(0.0, 0.0))
         return lines
 
@@ -222,6 +245,9 @@ class UunatekBackend(ExecutionBackend):
     LOST_OK_S = 5.0
     POLL_S = 0.25
     RESET_SETTLE_S = 0.5
+    #: a homing cycle searches slowly, then again slower; minutes on a big bed
+    HOME_TIMEOUT_S = 180.0
+    PROBE_TIMEOUT_S = 2.0
 
     def __init__(self) -> None:
         self._link: GrblLink | None = None
@@ -247,7 +273,8 @@ class UunatekBackend(ExecutionBackend):
             progress_granularity="path",
             notes="G-code machine: the raw console takes GRBL lines ($$, $I, ?), "
                   "not EBB commands. Switch it on with the carriage in the home "
-                  "corner: it has no limit switches and no homing.",
+                  "corner: it is assumed to have no limit switches and no homing "
+                  "(Mechanical home stays off until bring-up shows otherwise).",
         )
 
     def bed(self, params: BaseModel | None = None) -> tuple[float, float]:
@@ -450,6 +477,82 @@ class UunatekBackend(ExecutionBackend):
             link.wait_idle()
             self._sync_position(link.status)
 
+    def mechanical_home(self, params: UunatekParams) -> dict[str, Any]:
+        """Run the configured home command (``home_command``): lift the pen,
+        send ``$H`` or ``G90 G28``, wait for Idle, read the machine position.
+
+        Afterwards the custom origin is cleared: the origin is the machine
+        zero again, whatever set-origin said before. ``$H`` may redefine the
+        machine coordinates, so an origin kept from before would point at
+        a different physical spot; ``G28`` does not, but one rule for both
+        keeps "after homing, the origin is home" true. Set it again after.
+
+        A refused command (``error:n``, e.g. a firmware with no homing) moved
+        nothing and changes nothing. An alarm (a failed homing cycle) ends
+        the way a stop does: reset, unlock, pen up, position re-read."""
+        if params.home_command == "off":
+            raise RuntimeError("Mechanical home is off (Motion parameters > Bring-up): "
+                               "turn it on only once bring-up has shown the machine homes")
+        line = "$H" if params.home_command == "$H" else "G90 G28"
+        with self._lock:
+            if self._plotting:
+                raise RuntimeError("a job is running")
+            link = self._require()
+            try:
+                link.send(self._writer(params).pen(False)[0])
+                if not link.wait_idle(timeout=30.0):
+                    raise RuntimeError("the pen did not lift in time; nothing else was sent")
+                link.send(line)       # $H answers when the cycle has ended
+                done = link.wait_idle(timeout=self.HOME_TIMEOUT_S)
+            except GrblError as exc:
+                if exc.kind == "link" or link.dead:
+                    self._drop()
+                    raise RuntimeError(f"the link was lost while homing: {exc}") from exc
+                if exc.kind == "error":
+                    link.clear_faults()
+                    self._sync_position(link.query_status(timeout=3.0))
+                    raise RuntimeError(
+                        f"the controller refused {line} ({exc}); nothing moved. This firmware "
+                        "probably does not home that way: set Mechanical home back to off") from exc
+                self._recover(link, params)
+                raise RuntimeError(
+                    f"homing failed ({exc}); the controller was reset and unlocked, the pen "
+                    "lifted and the position re-read. Check the carriage by eye before "
+                    "trusting the position") from exc
+            if not done:
+                self._halt(link, params)
+                raise RuntimeError(
+                    f"homing did not end within {self.HOME_TIMEOUT_S:g} s; stopped, "
+                    "position re-read from the machine")
+            st = link.query_status(timeout=3.0)
+            self._sync_position(st)
+            cleared = self._origin != (0.0, 0.0)
+            self._origin = (0.0, 0.0)
+            return {"command": line, "position": list(self.position()),
+                    "origin_cleared": cleared}
+
+    def probe(self, port: str) -> bool:
+        """Whether a GRBL controller answers on ``port``. Sends a newline and
+        a status request (``?``), never a G-code line: nothing moves. The
+        port is closed again; auto-connect uses this to tell a plotter from
+        any other CH340 device before selecting this backend."""
+        with self._lock:
+            if self.connected:
+                return False
+            try:
+                link = GrblLink(self._open(port), lost_ok_s=self.LOST_OK_S, poll_s=self.POLL_S)
+            except Exception:
+                return False
+            try:
+                link.realtime(b"\n")
+                time.sleep(0.1)
+                link.query_status(timeout=self.PROBE_TIMEOUT_S)
+                return True
+            except Exception:
+                return False
+            finally:
+                link.close()
+
     # -- estimate -----------------------------------------------------------------
 
     def accel(self, params: UunatekParams) -> float:
@@ -500,7 +603,7 @@ class UunatekBackend(ExecutionBackend):
             failed = False
             try:
                 stream.run(w.header() + w.pen(False))
-                for i, (_, path) in enumerate(paths):
+                for i, (layer, path) in enumerate(paths):
                     if control.stopped:
                         break
                     if control.paused:           # pen is up here in either mode
@@ -508,7 +611,7 @@ class UunatekBackend(ExecutionBackend):
                         control.wait_if_paused()
                         if control.stopped:
                             break
-                    stream.run(w.path(path.points))
+                    stream.run(w.path(path.points, w.layer_z(layer.id)))
                     done_len += path.length()
                     emit({"kind": "progress", "paths_done": i + 1, "paths_total": paths_total,
                           "progress": done_len / total_len,
