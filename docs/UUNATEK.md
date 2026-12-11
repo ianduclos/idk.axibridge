@@ -47,7 +47,13 @@ The default machine is unchanged: AxiDraw, 300 × 218 mm. Nothing here is active
 ## Bring-up checklist (needs the machine)
 
 Switch the plotter on with the carriage in its home corner: it has no limit switches, and
-machine zero is wherever it stood at power-on.
+machine zero is wherever it stood at power-on. (Unconfirmed: the maker's extension V7.0.2 shows a
+"Mechanical Home" button, hidden in V7.0.1. Its Stop returns to the work origin. Whether homing
+does anything on this machine is a bring-up question; don't press it before step 3.)
+
+The maker's own software (Inkscape extension V7.0.2, Mac/Windows, from their Google Drive
+"Inkscape Software and Extension for UUNA TEK 3.0") still converts drawings on their server,
+keyed to the machine code. It is a reference for commands and defaults, not a dependency.
 
 1. Select the backend, connect. Note the firmware string and whether a travel was read.
 2. Raw console: `$I`, `$$`, `?`. Save the replies in this file. If `$$` is refused, set the model
@@ -57,7 +63,8 @@ machine zero is wherever it stood at power-on.
    it must run into negative machine coordinates, read the firmware's soft-limit setting (`$20`)
    before going on.
 4. Pen heights with no paper risk: Pen down at 2 mm, then lower 0.5 mm at a time until it marks.
-   Set "Pen height: down" there and "up" about 2 mm above.
+   Set "Pen height: down" there and "up" about 2 mm above. For reference, the maker's extension
+   V7.0.2 defaults to up Z 1.0, down Z 5.0 (V7.0.1 had down Z 7.0).
 5. A 20 mm square at the origin. Check size with a ruler (steps per mm), closure, and that the
    pen lifts between paths.
 6. Stop in the middle of a long line: the pen must lift and the reported position must match
