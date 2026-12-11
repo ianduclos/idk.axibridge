@@ -1,20 +1,40 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-11-27
+updated: 2026-12-11
 machine: mac+pi
-summary: The native Rust app covers most of the web app and passes a 42-step scripted check; the code is now prepared for the UUNA TEK 3.0 (G-code backend, bed per machine and per project up to 1200 mm, finer default tolerances) but that backend has only met a fake serial port, and Ian has hand-tested only an early native build.
+summary: The native Rust app covers most of the web app and passes a 42-step scripted check; the UUNA TEK 3.0 is prepared down to a bring-up kit (G-code backend, bed per machine and project, mechanical home, auto-connect, pen-height ladder, Z heights per pen in both apps) but has only met a fake serial port, and Ian has hand-tested only an early native build.
 next:
-  - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, built from dfc8a93); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
+  - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, rebuilt 2026-12-11 with the Pens list Z columns); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
   - Ian — say whether the 33 merged helper branches and their worktrees under ~/worktrees/claude/ may be removed
   - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
   - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
   - Ian — check Plot > Document in the native app by hand (bed presets, Optimisation section); list in native/app/RESULTS-docbed.md
-  - When the UUNA TEK 3.0 arrives (about late January 2027) — the 11-step bring-up in docs/UUNATEK.md, before any real plot
+  - When the UUNA TEK 3.0 arrives (about late January 2027) — the 11-step bring-up in docs/UUNATEK.md (step 4 now uses the pen-height ladder), before any real plot
 handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**11 December, UUNA TEK bring-up kit** (on `main`, `4992d77`..`1e5962a`, not pushed):
+
+- Read the maker's software (Inkscape extension V7.0.2, their Drive) and the iDraw 2.0 API zip:
+  the latter is a different line (DrawCore board), not ours. Notes in `docs/UUNATEK.md`.
+- Mechanical home (`$H` or `G90 G28`) behind `home_command`, off by default; clears a custom
+  origin. `POST /api/machine/mechanical_home`, blocked in the MCP.
+- Auto-connect also finds the UUNA TEK when no AxiDraw is present and exactly one CH340 port
+  answers a GRBL `?` (it opens and pings any CH340 device at startup).
+- Pen-height ladder: one job of up to 20 strokes, each lower (`POST /api/calibration/zladder`,
+  per-job `layer_pen_z_down`, never stored); refuses heights past 12 mm.
+- MCP jog checks the active machine's bed. Native Pens list: Z down / Z up columns (dialog now
+  ~1200 pt wide; merging the height columns is an option if it feels cramped).
+- Tests: UUNA/MCP 114 passed; UI files rerun 436 passed (the full run had 109 UI fixture
+  errors under load, all passing on rerun); native pens 6/6, `check.py` 42/42.
+  `test_module_refinements_ui.py::test_effect_category_chips_describe_input_geometry` fails
+  every time with a JS "Cannot access 'C' before initialization", on the previous commit too:
+  pre-existing, not investigated.
+- Open for Ian: whether auto-connect may ping unknown CH340 devices at startup (an Arduino
+  clone would reset on open); whether homing should also clear the origin after `G28`.
 
 **26 November, prepared for the UUNA TEK 3.0** (on `main` through `28bc931`,
 pushed to GitHub 27 November; the machine arrives in about two months):

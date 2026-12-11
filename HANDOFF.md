@@ -1,13 +1,13 @@
 ---
 project: idk.axibridge
-updated: 2026-11-27
+updated: 2026-12-11
 entries: 41
 ---
 
-### UUNA TEK 3.0 preparation: built, hardware bring-up pending — opened 2026-11-26, owner: ian
-- done: on `main` through `28bc931` (pushed 27 November): G-code backend `uunatek`, bed and envelope per machine, `Project.bed` in both engines with native Plot > Document controls, 2-opt and cross-layer sorting, finer default tolerances. Details and what was run: STATUS.md's 26 November block.
+### UUNA TEK 3.0 preparation: built, hardware bring-up pending — opened 2026-11-26, updated 2026-12-11, owner: ian
+- done: on `main` through `28bc931` (pushed 27 November): G-code backend `uunatek`, bed and envelope per machine, `Project.bed` in both engines with native Plot > Document controls, 2-opt and cross-layer sorting, finer default tolerances. 11 December (`1e5962a`, not pushed): mechanical home (off by default), UUNA auto-connect, pen-height ladder, MCP jog per bed, Z heights in the native Pens list. Details: STATUS.md's 26 November and 11 December blocks.
 - next: Ian checks Plot > Document by hand (`native/app/RESULTS-docbed.md`, "For Ian to check by hand"). When the machine arrives: the bring-up checklist in `docs/UUNATEK.md`, step by step, before any real plot; every machine fact in the code is second-hand until then.
-- blockers: the machine (expected about late January 2027). Open: three web UI tests fail intermittently in full runs and pass alone (STATUS.md names the suspect fixture); the full Python suite was not rerun after the merge. Branch `native/docbed` and its worktree `~/worktrees/claude/axibridge-docbed` are merged and still exist; removing them is Ian's call.
+- blockers: the machine (expected about late January 2027). Open: UI tests error under load in full runs and pass on rerun; one UI test (`test_effect_category_chips_describe_input_geometry`) fails every time, pre-existing. Ian's calls: auto-connect pinging unknown CH340 devices; origin cleared after `G28`. Branch `native/docbed` and its worktree `~/worktrees/claude/axibridge-docbed` are merged and still exist; removing them is Ian's call.
 - context: `docs/UUNATEK.md`, `docs/research/uunatek-3-a2-2026-11-23.md`, `native/app/RESULTS-docbed.md`, `tests/test_uunatek.py`, `tests/test_project_bed.py`.
 
 ### Native app: UI wave and engine ports merged; hand test pending — opened 2026-11-19, updated 2026-11-24, owner: ian
