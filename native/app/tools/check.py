@@ -3675,7 +3675,17 @@ def step_pens(run):
     check(width_cell, "no Line mm cell on the new pen's row")
     type_into(run, width_cell[0], "1.2")
     run.settled(lambda s: (library_pen(run, INK) or {}).get("line_diameter_mm") == 1.2 and s["pens"]["writing"] == 0, "the width stored")
+    # The Z heights (mm, for a Z-axis machine): a typed value is stored, the same way.
+    state = run.inspect()
+    zcolumn = dialog_texts(state, "Z down mm")[0]
+    # An unset optional cell paints no text: it is found by its heading's column and the row's line.
+    run.click(centre(zcolumn)[0], row_y)
+    run.key("A", command=True)
+    run.call("ui.type", {"text": "2.5"})
+    run.key("Enter")
+    run.settled(lambda s: (library_pen(run, INK) or {}).get("pen_z_down") == 2.5 and s["pens"]["writing"] == 0, "the Z down height stored")
     engine_pen = next(p for p in python.get("/api/pens") if p["id"] == pid)
+    check(engine_pen["pen_z_down"] == 2.5, f"the engine's Z down: {engine_pen}")
     check(engine_pen["name"] == INK and engine_pen["color"] == INK_COLOR and engine_pen["line_diameter_mm"] == 1.2, f"the engine's pen: {engine_pen}")
     check(next(p for p in file_pens(run) if p["id"] == pid) == engine_pen, "pens.json and the engine disagree")
     run.shot("pens-editor")

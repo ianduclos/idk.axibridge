@@ -244,7 +244,7 @@ fn fields_of(pen: &Value) -> DialogFields {
     let text = |k: &str| pen.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
     fields.set("name", FieldValue::Text(text("name")));
     fields.set("color", FieldValue::Text(text("color")));
-    for k in ["barrel_diameter_mm", "line_diameter_mm", "opacity", "pen_pos_down", "pen_pos_up"] {
+    for k in ["barrel_diameter_mm", "line_diameter_mm", "opacity", "pen_pos_down", "pen_pos_up", "pen_z_down", "pen_z_up"] {
         if let Some(v) = pen.get(k).and_then(Value::as_f64) {
             fields.set(k, FieldValue::Number(v));
         }
@@ -266,7 +266,7 @@ fn pen_of(held: &Value, fields: &DialogFields) -> Value {
             pen[k] = json!(v);
         }
     }
-    for k in ["pen_pos_down", "pen_pos_up"] {
+    for k in ["pen_pos_down", "pen_pos_up", "pen_z_down", "pen_z_up"] {
         pen[k] = fields.number(k).map_or(Value::Null, |v| json!(v));
     }
     pen
@@ -314,6 +314,8 @@ fn params() -> Vec<Param> {
         Param::new("barrel_diameter_mm", Label::from("Barrel diameter (mm)"), ParamKind::number(Some(1.0), Some(30.0), 10.0, 0.5, 2)),
         Param::new("pen_pos_down", Label::from("Pen-down height (%)"), ParamKind::optional_number(0.0, 100.0, None, 30.0, 0)),
         Param::new("pen_pos_up", Label::from("Pen-up height (%)"), ParamKind::optional_number(0.0, 100.0, None, 60.0, 0)),
+        Param::new("pen_z_down", Label::from("Pen-down height Z (mm)"), ParamKind::optional_number(0.0, 12.0, None, 0.5, 1)),
+        Param::new("pen_z_up", Label::from("Pen-up height Z (mm)"), ParamKind::optional_number(0.0, 12.0, None, 0.5, 1)),
     ]
 }
 
@@ -348,6 +350,12 @@ pub fn summary(pen: &Value) -> String {
     }
     if let Some(u) = f("pen_pos_up") {
         text.push_str(&format!(" · up {}", crate::layer_form::short(u, 0)));
+    }
+    if let Some(d) = f("pen_z_down") {
+        text.push_str(&format!(" · Z down {} mm", crate::layer_form::short(d, 1)));
+    }
+    if let Some(u) = f("pen_z_up") {
+        text.push_str(&format!(" · Z up {} mm", crate::layer_form::short(u, 1)));
     }
     text
 }
@@ -430,7 +438,7 @@ impl Scene {
 }
 
 /// The list's columns: a heading and the width of its cells, in points.
-const COLUMNS: [(&str, f32); 8] = [("", 22.0), ("Name", 150.0), ("Colour", 118.0), ("Line mm", 64.0), ("Opacity", 64.0), ("Barrel mm", 70.0), ("Down %", 58.0), ("Up %", 58.0)];
+const COLUMNS: [(&str, f32); 10] = [("", 22.0), ("Name", 150.0), ("Colour", 118.0), ("Line mm", 64.0), ("Opacity", 64.0), ("Barrel mm", 70.0), ("Down %", 58.0), ("Up %", 58.0), ("Z down mm", 70.0), ("Z up mm", 62.0)];
 const ROW_H: f32 = 28.0;
 const GAP: f32 = 8.0;
 
@@ -504,6 +512,8 @@ fn pen_row(ui: &mut Ui, pen: &Value, fields: &mut DialogFields, selected: bool) 
         lefts.push(cell(ui, COLUMNS[5].1, |ui| number_cell(ui, fields, &id, "barrel_diameter_mm", (1.0, 30.0), 0.5, 2, false)));
         lefts.push(cell(ui, COLUMNS[6].1, |ui| number_cell(ui, fields, &id, "pen_pos_down", (0.0, 100.0), 1.0, 0, true)));
         lefts.push(cell(ui, COLUMNS[7].1, |ui| number_cell(ui, fields, &id, "pen_pos_up", (0.0, 100.0), 1.0, 0, true)));
+        lefts.push(cell(ui, COLUMNS[8].1, |ui| number_cell(ui, fields, &id, "pen_z_down", (0.0, 12.0), 0.1, 1, true)));
+        lefts.push(cell(ui, COLUMNS[9].1, |ui| number_cell(ui, fields, &id, "pen_z_up", (0.0, 12.0), 0.1, 1, true)));
     });
     let rect = row.response.rect.expand2(egui::vec2(6.0, 2.0));
     if selected {
@@ -873,6 +883,24 @@ mod tests {
         assert_eq!(edited["pen_pos_down"], Value::Null);
         assert_eq!(edited["pen_pos_up"], json!(70.0));
         assert_eq!(edited["name"], json!("unnamed pen"));
+        // The Z heights (mm, optional) follow the same way: set, cleared to null, and bounded 0..12.
+        let mut z = p.clone();
+        z["pen_z_down"] = json!(2.5);
+        let mut zf = fields_of(&z);
+        assert_eq!(pen_of(&z, &zf), z);
+        assert_eq!(zf.number("pen_z_down"), Some(2.5));
+        zf.set("pen_z_up", FieldValue::Number(7.5));
+        zf.remove("pen_z_down");
+        let zed = pen_of(&z, &zf);
+        assert_eq!(zed["pen_z_down"], Value::Null);
+        assert_eq!(zed["pen_z_up"], json!(7.5));
+        assert_eq!(summary(&zed), "line 0.4 mm · barrel 10 mm · down 30 · Z up 7.5 mm");
+        for k in ["pen_z_down", "pen_z_up"] {
+            assert!(doc_pens::completed(&json!({ "id": "p", k: -0.1 })).is_err(), "{k} below 0");
+            assert!(doc_pens::completed(&json!({ "id": "p", k: 12.1 })).is_err(), "{k} above 12");
+            assert!(doc_pens::completed(&json!({ "id": "p", k: 12.0 })).is_ok(), "{k} = 12");
+            assert!(doc_pens::completed(&json!({ "id": "p", k: null })).is_ok(), "{k} = null");
+        }
         assert_eq!(hex_of("#C02050").as_deref(), Some("#c02050"));
         assert_eq!(hex_of("abc").as_deref(), Some("#aabbcc"));
         assert_eq!(hex_of("#c0205080"), None);
