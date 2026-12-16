@@ -80,6 +80,11 @@ keyed to the machine code. It is a reference for commands and defaults, not a de
 1. Select the backend, connect. Note the firmware string and whether a travel was read.
 2. Raw console: `$I`, `$$`, `?`. Save the replies in this file. If `$$` is refused, set the model
    by hand.
+   Then settle homing, the first question about this machine: does it find home by itself after
+   a power cut, as the AxiDraw cannot? Look at the home corner for small limit switches, and read
+   `$22` in the `$$` reply (homing enabled = 1). Expect no: then it is like the AxiDraw, the
+   power-on spot is home, and after a power cut the carriage goes back to the corner by hand
+   before switching on. Do not send `$H` until step 3 has shown the axis directions.
 3. Jog +10 mm in x, then y. The app's frame is x right, y toward you (down on the canvas), origin
    at the home corner. If an axis runs the wrong way, set Invert X / Invert Y / Swap X and Y. If
    it must run into negative machine coordinates, read the firmware's soft-limit setting (`$20`)

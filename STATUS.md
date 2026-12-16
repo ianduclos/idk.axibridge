@@ -1,7 +1,7 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-12-11
+updated: 2026-12-16
 machine: mac+pi
 summary: The native Rust app covers most of the web app and passes a 42-step scripted check; the UUNA TEK 3.0 is prepared down to a bring-up kit (G-code backend, bed per machine and project, mechanical home, auto-connect, pen-height ladder, Z heights per pen in both apps) but has only met a fake serial port, and Ian has hand-tested only an early native build.
 next:
@@ -33,8 +33,10 @@ handoff_for: ian
   `test_module_refinements_ui.py::test_effect_category_chips_describe_input_geometry` fails
   every time with a JS "Cannot access 'C' before initialization", on the previous commit too:
   pre-existing, not investigated.
-- Open for Ian: whether auto-connect may ping unknown CH340 devices at startup (an Arduino
-  clone would reset on open); whether homing should also clear the origin after `G28`.
+- Ian: the native app is the main surface from now on; the web app stays as the lab.
+- Homing: expected to be like the AxiDraw (power-on spot is home, no switches). Settled at
+  bring-up step 2 (`$22`, a look at the corner). Clearing the origin after `G28` stays as is;
+  specifics as we go. Open: whether auto-connect may ping unknown CH340 devices at startup.
 
 **26 November, prepared for the UUNA TEK 3.0** (on `main` through `28bc931`,
 pushed to GitHub 27 November; the machine arrives in about two months):
