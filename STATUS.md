@@ -1,12 +1,11 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-12-16
+updated: 2026-12-18
 machine: mac+pi
 summary: The native Rust app covers most of the web app and passes a 42-step scripted check; the UUNA TEK 3.0 is prepared down to a bring-up kit (G-code backend, bed per machine and project, mechanical home, auto-connect, pen-height ladder, Z heights per pen in both apps) but has only met a fake serial port, and Ian has hand-tested only an early native build.
 next:
   - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, rebuilt 2026-12-11 with the Pens list Z columns); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
-  - Ian — say whether the 33 merged helper branches and their worktrees under ~/worktrees/claude/ may be removed
   - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
   - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
   - Ian — check Plot > Document in the native app by hand (bed presets, Optimisation section); list in native/app/RESULTS-docbed.md
@@ -171,8 +170,8 @@ Last runs by the main session: `check.py` document mode 22 of 22, document
 tests 44, app tests 15, door parity and effects parity identical. Full Python
 suite (helper's run, before the bench): 2668 passed, 2 skipped, 2 browser UI
 failures that pass alone. Nothing here was tried by hand. Not pushed (55 local
-commits). Branches `native/pen-tools` and `native/plot` are merged and still
-exist with their worktrees under `~/worktrees/claude/`.
+commits). 18 December: all merged helper worktrees and branches were removed
+to free disk (see HANDOFF.md); only `main` and `codex/split-workspace` remain.
 
 **21 November, the document's file (stage two of native/DOCUMENT.md):** built
 by one Opus helper in three phases, each reviewed, rerun and committed by the
