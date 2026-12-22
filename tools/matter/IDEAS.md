@@ -29,3 +29,10 @@ Note: this opens fills and hatching as a subject. The gesture bank's "never hatc
 - Themes proposed: inside/outside (3D, sections); surface (fills, light, colour at a distance); a line that knows itself (descriptors, feedback); borrowed behaviour (corpus mined for decisions). One slot kept open for a round 2 surprise.
 - Ian's answer: go with your gut; and the result must be generators (see PROCESS.md, "What counts as a result"). So a pair trades code and generator output, not drawings: each ends with a parameterised generator.
 - Asked Ian: a theme that isn't technical? does he want to be in a pair? one shared sheet or two that disagree?
+- **Second half: the shuffle (Ian, 2026-12-22).** "once all of them are done, shuffle the themes and make them switch partners and roles with another group". Claude's proposal for how, not yet confirmed:
+  - Everyone gets a new partner, a new theme and the opposite role. Opus/Fable stays the mix in each pair.
+  - Each helper carries one thing from its old pair: a working piece of code, not the theme or its look.
+  - The new pair inherits the theme's generator from people who are gone: code, parameters and unpicked runs, without the write-up at first, so they can misread it.
+  - They must end with a generator that neither first-half pair could have made. First-half generators stay frozen, for comparison.
+  - Ian's notes on the first half could come before the shuffle, so the second half also answers them.
+- `outsider_gen.py` (round 2) has a natural open slot for Ian: its clock can spread from any line, so from one he draws.
