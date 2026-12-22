@@ -6,6 +6,10 @@ dont really understand myself". This file is guesses about them, with evidence.
 breeding towards a score flattened everything once (gesture bank, round 10). Update it after
 each round: what a new note supports, contradicts or adds. Keep the contradictions.
 
+Ian, on the rope/wild theory failing: "i think that's the whole tricky part of this
+experiment. perhaps there are no rules, who knows. for sure if there are they are not
+simple". So a failed theory is a normal entry here, and exceptions are worth more than averages.
+
 | # | Vector (a pull, not a rule) | For | Against, or limits |
 |---|---|---|---|
 | V1 | **Clearly something, barely recognisable**: devices, schematics, luggage x-rays, text that isn't text | tool p2-ridge_errand, almost-2, almost-6, edge a-solids, errand p02-push-b2 | Ian on this: "a bit narrow, it's not a rule, just the vibe that caught me more from the stuff you made". The gesture studies he loved were far more abstract |
