@@ -1,0 +1,144 @@
+{
+ "title": "Matter round 9: regimes",
+ "cards": true,
+ "side": 2800,
+ "total": 18,
+ "hero": "under2/seed-011",
+ "read": [
+  "<b>From your last notes:</b> six loves, four of them from the generator. The note I built this page on is the one under seed 8: more texture, sparser, busier, rougher, off script, another regime.",
+  "<b>The change:</b> before, lines were only pushed around. Now a line can become another kind of line on the way, and all the pens follow it, so the colour effect survives.",
+  "<b>I'd look first at</b> seeds 1, 6, 11 and 12, and the gathered marks.",
+  "<b>What I'm unsure of:</b> whether some of these are now too busy, and whether the coil texture turns up too often."
+ ],
+ "threads": [
+  {
+   "id": "s1",
+   "dir": "between-g",
+   "nav": "Regimes",
+   "title": "The line changes kind",
+   "lead": "You asked for other textures, sparse and busy places, roughness, and going off script. Until now every line was only moved. Here it can turn into coils, marks, tremor or zigzag, or drop out.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "g01-regimes-in-one-rope",
+     "say": "The melting rope again, with five kinds of line. The textures nearly cover the rope.",
+     "q": "Several regimes on one sheet.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "g06-gathered-marks-pushed",
+     "say": "From seed 3, the one you were most excited about.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "g02-insect-in-the-weather",
+     "say": "The grounds now run off the paper, and only the thing in the middle is left. It has a spine, legs with joints, and part of an old mechanism.",
+     "q": "More machine, more insect.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "g03-your-picture-with-air",
+     "say": "Lines drop out where nothing happens, and the dark parts get their own texture.",
+     "q": "Your picture, less busy.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "g05-off-script",
+     "say": "On reaching one place, some lines leave the sheet and go off as a Gesture hand.",
+     "q": "Going off script.",
+     "wide": 1
+    },
+    {
+     "f": "g04-three-quiet-rooms",
+     "say": "You mentioned Raoul De Keyser. Three pieces, uneven ends, and the rest left alone. Maybe too little.",
+     "q": "Quieter rooms.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "dir": "under2",
+   "nav": "Seeds 1–6",
+   "title": "The second generator",
+   "lead": "Up to four textures, two ways of reacting on the same sheet, places where lines drop out, and strays. The first twelve in order, nothing left out.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "seed-001",
+     "say": "White gaps, three textures, and lines that wander off.",
+     "q": "Seeds 1 to 6, in order.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "seed-002",
+     "say": "Only one new texture. The simplest of the twelve.",
+     "wide": 1
+    },
+    {
+     "f": "seed-003",
+     "wide": 1
+    },
+    {
+     "f": "seed-004",
+     "wide": 1
+    },
+    {
+     "f": "seed-005",
+     "say": "Mostly off script. A bit thin?",
+     "wide": 1
+    },
+    {
+     "f": "seed-006",
+     "pick": 1,
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "dir": "under2",
+   "nav": "Seeds 7–12",
+   "title": "The second generator, continued",
+   "lead": "Same generator, next six seeds.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "seed-007",
+     "q": "Seeds 7 to 12, in order.",
+     "wide": 1
+    },
+    {
+     "f": "seed-008",
+     "say": "One of the insects.",
+     "wide": 1
+    },
+    {
+     "f": "seed-009",
+     "say": "The softest one.",
+     "wide": 1
+    },
+    {
+     "f": "seed-010",
+     "say": "The other insect.",
+     "wide": 1
+    },
+    {
+     "f": "seed-011",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "seed-012",
+     "pick": 1,
+     "wide": 1
+    }
+   ]
+  }
+ ]
+}

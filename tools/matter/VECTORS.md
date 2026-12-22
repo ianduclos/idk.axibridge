@@ -83,3 +83,10 @@ Open questions
 - V19, new: **shape and ground blended**, with irregularity and surprise in the ground too (e05, e06). This settles the V14 contradiction from round 5 a little: a motif made of its ground works, a motif cut out of it does not.
 - Repels: tone done as line weight ("a normal hatch pattern"), straight visible seams ("too geometric"), clean optical design ("a bit too graphic designy").
 - "Not weird enough in my conception of weird": a smooth body is not weird. What weird means to Ian is still open.
+
+## Round 8 (6 love, 5 good; `results/round8-review.md`)
+- V19 (shape and ground blended) confirmed: f01 "good shit", f04, seeds 5, 6, 12.
+- V20, new: **several regimes on one sheet**: "more sparse at times, more busy at times, rougher, going off script, shifting into another regime". Close to the interlocking regimes Ian liked in the earlier generator work.
+- A hint about weird: "more machinic or insect-like"; "very weird and intricate finish" (gathered lines round a chimera).
+- Repels: "too 3d", "bit generic" (evenly ringed moire), "lines too homogenous in finish".
+- White space is welcome when the sheet melts into it (seed 5). For rooms, wants a subtler composition, "more raoul de keyser".

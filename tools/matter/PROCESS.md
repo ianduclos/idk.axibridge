@@ -37,7 +37,8 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 | 5, 2026-12-22 | between: several pens draw one sheet, hidden things move some of them. The lead alone, no helpers | 34 images, no generators. Kit `between.py`, probes `between_a/b/c.py`. Page: https://claude.ai/artifact/3pEkCkUcPCoZ5h6sC99dJA. 5 love, 13 good. `results/round5-review.md` |
 | 6, 2026-12-22 | under the sheet: plain dense sheets on large paper, kept drawings, a depth map and a print hidden beneath, and fills used as fills. The lead alone | 13 images, no generators. Probes `between_d.py`, images in `out/between-d`. Page: https://claude.ai/artifact/71KQY2mew93usjy9Eq4qfe. 8 love, no refusals. `results/round6-review.md` |
 | 7, 2026-12-22 | weight and moire: each request in the round 6 notes taken up. The lead alone | 12 images, no generators. Probes `between_e.py`, images in `out/between-e`. Page: https://claude.ai/artifact/Tq8o6qr9PetDEv5HCQHcYT. 2 love, 2 good, 1 no. `results/round7-review.md` |
-| 8, 2026-12-22 | melting: shape and ground as one field, irregular moires; first generator of this line. The lead alone | 8 probes (`between_f.py`) and 12 consecutive seeds (`under_gen.py`), 20 images. Page: https://claude.ai/artifact/1T2ciudaQiLfV7puHK5hfn. Waiting for Ian's notes |
+| 8, 2026-12-22 | melting: shape and ground as one field, irregular moires; first generator of this line. The lead alone | 8 probes (`between_f.py`) and 12 consecutive seeds (`under_gen.py`), 20 images. Page: https://claude.ai/artifact/1T2ciudaQiLfV7puHK5hfn. 6 love (4 of them seeds), 5 good. `results/round8-review.md` |
+| 9, 2026-12-22 | regimes: the line itself changes kind from place to place. The lead alone | 6 probes (`between_g.py`) and 12 consecutive seeds of the second generator (`under_gen2.py`), 18 images. Page: https://claude.ai/artifact/UamEvg7LatZDme8r5Tbgvv. Waiting for Ian's notes |
 
 ## Lessons
 - Helpers dropped things Ian loved because they looked like exercises. So: raw probes count as results.
@@ -71,3 +72,5 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **Round 7.** One clean idea shown clearly is what the lead keeps picking and Ian keeps calling graphic design. Weight that copies a picture's tone is ordinary hatching.
 - **Irregular moire**: bend the sheet with a Gesture hand blurred until unreadable (`weather`), and let each pen feel a different one. `melt` mixes blurs of one drawing across the paper, so it dissolves into the ground.
 - **Upload limits**: 32 MB a file and 64 MB a call; send the rest in a second call.
+- **Round 8.** First generator in Matter with loved seeds. It worked because it was built from things already loved, and shown as consecutive seeds with nothing left out.
+- **Regimes** (`texture`, `stray`, `land` in `between_g.py`): change the sheet before any pen reads it, so all pens share the new texture and the colour effect survives.
