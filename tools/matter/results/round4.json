@@ -1,10 +1,16 @@
 {
  "title": "Matter round 4",
  "cards": true,
- "total": 100,
+ "total": 121,
  "hero": "r4-kimono/q06-raked-and-left-for-the-night",
  "read": [
-  "pending"
+  "<b>Better than round 3, I think, and for a simple reason:</b> each image had to answer a question. Some helpers proved themselves wrong and said so.",
+  "<b>My order:</b> fitting, shape and fill, large, emptiness, crossing over, free.",
+  "<b>Shape and fill:</b> three threads came to nearly the same place without being told. Put the fill down first, let something happen to it, and the shape is what that leaves. Sweeping piles it into an edge (the raked field), dragging tears it (the plough), and stopping it leaves a white body (the river of paper). None of them needs an outline.",
+  "<b>Large compositions:</b> the ones that hold had something done to the whole paper, or had one event run through them. Placing things around a big sheet didn't work once.",
+  "<b>What worries me:</b> evenly ruled rows are the starting material far too often. They work when they get wrecked and are dull when they don't. If the round looks like one material to you, that's why.",
+  "<b>Also:</b> the free thread has the best questions and the thinnest pictures. Many need their story, and I'm not sure that is good enough.",
+  "<b>If I had to choose now,</b> I'd make generators from the plough, the raked field, and the four drawings that stop at one body. My ten: the plough, the ruled deck, what noticed, the tilted deck, raked and left for the night, walked while folded, mended, one body under four, changing hands, rows work the parts."
  ],
  "threads": [
   {
@@ -231,6 +237,124 @@
     },
     {
      "f": "q10-pulled-home"
+    }
+   ]
+  },
+  {
+   "id": "r4-fitting",
+   "nav": "Fitting",
+   "title": "What happens when unlike things have to share a space?",
+   "lead": "It took its tests from trades: printers, stowage, dry stone walls, kilns, glass. The answer it found: trouble in a crowd travels in branches, and drawing only what it reached leaves big empty parts that have a reason.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q14-the-plough",
+     "say": "A push without a pusher. The path is drawn by its two torn edges.",
+     "q": "The floor is ruled with rows first. Then one huge thing is dragged across it, and is never drawn.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q12-ruled-deck",
+     "say": "Only the rows are drawn. What hardly moved is drawn best.",
+     "q": "The same ruled floor, tilted until everything on it slides.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q08-list",
+     "say": "A tilted deck without the rows. The scrapes begin along outlines that are no longer there.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q11-what-noticed",
+     "say": "Only those are drawn, with where they had been. The rest of the wall is the blank.",
+     "q": "One stone is pulled from the bottom of a wall. Which ones notice?",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q01-least-that-holds",
+     "say": "A moment before everything drops. Nobody placed the empty parts.",
+     "q": "Things are locked in a frame, and it is lifted. How little still holds?",
+     "pick": 1
+    },
+    {
+     "f": "q06-what-each-one-carries",
+     "say": "The same page, filled with its own strain. The fill belongs to where two things touch, not to either one.",
+     "pick": 1
+    },
+    {
+     "f": "q07-shored-by-crumbs",
+     "say": "There is no sudden fall. The hold leaks away.",
+     "q": "One big thing is held up by crumbs, and they are taken away one by one.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q09-draught",
+     "say": "The white shapes are whole crowds it never entered.",
+     "q": "Fire goes through a packed kiln. Only the fire is drawn."
+    },
+    {
+     "f": "q09-what-stays-raw",
+     "say": "The things it never touched, put back."
+    },
+    {
+     "f": "q13-only-the-cracks",
+     "say": "The cracks join into long lines nobody planned.",
+     "q": "Tighten a page until things crack."
+    },
+    {
+     "f": "q04-careless-cutter",
+     "say": "Each shape misses its fill in its own way.",
+     "q": "Sheet metal swells while it is cut. Does an outline still fit its own fill?",
+     "pick": 1
+    },
+    {
+     "f": "q05-drawer-corrected",
+     "say": "The crowd is near the hand.",
+     "q": "A drawer is used 420 times. Where does everything end up?",
+     "pick": 1
+    },
+    {
+     "f": "q05-floor-corrected",
+     "say": "The scratches on the floor of the drawer."
+    },
+    {
+     "f": "q05-floor-of-the-drawer",
+     "say": "Made while the simulation had a fault, so it is a picture and not a result. The dark rings are the fault, and I still like it.",
+     "pick": 1
+    },
+    {
+     "f": "q05-drawer",
+     "say": "Made while the simulation had a fault, so it is a picture and not a result."
+    },
+    {
+     "f": "q10-only-what-the-empty-sees",
+     "say": "Only the edges you could see from the middle of each blank.",
+     "q": "Tests that didn't hold, or are only evidence."
+    },
+    {
+     "f": "q02-hide-and-pairs",
+     "say": "A specimen chart."
+    },
+    {
+     "f": "q03-offcuts-bare",
+     "say": "Made while the simulation had a fault, so it is a picture and not a result."
+    },
+    {
+     "f": "q03-offcuts-weave",
+     "say": "Made while the simulation had a fault, so it is a picture and not a result."
+    },
+    {
+     "f": "q01-only-the-load",
+     "say": "Made while the simulation had a fault, so it is a picture and not a result."
+    },
+    {
+     "f": "q01-lift-test-pie",
+     "say": "Made while the simulation had a fault, so it is a picture and not a result."
     }
    ]
   },

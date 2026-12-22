@@ -4,11 +4,11 @@ updated: 2026-12-22
 entries: 42
 ---
 
-### Matter, round 4: to be agreed — opened 2026-12-22, owner: ian
-- done: round 3 reviewed (`tools/matter/results/round3-review.md`). Ian: "a bit of a fail", not exploratory, too many siblings; good materials (solids, surface2, mechanism's cut plates).
-- next: Ian's go on the lead's proposal: composition as the subject, using those materials; short experiments, no generators until he chooses.
-- open to Ian: the proposal itself; later the separate Matter bench and the Rust ports.
-- context: `tools/matter/PROCESS.md` (read first), `VECTORS.md`, `IDEAS.md`. Images are local only, in `.local/matter/out/`.
+### Matter, round 4: with Ian for review — opened 2026-12-22, owner: ian
+- done: six research helpers finished (121 images); page: https://claude.ai/artifact/XnKWJWNF6f66QLuxf4oHbE. The lead's read was written before Ian's: `tools/matter/results/round4-lead-notes.md`.
+- next: Ian's marks and notes. Then compare with the lead's read first, write `results/round4-review.md`, update `VECTORS.md`, and build generators only from what Ian chooses.
+- open to Ian: whether to download about 20 colour prints from the Met's open collection (patterned robes); later the separate Matter bench and the Rust ports.
+- context: `tools/matter/PROCESS.md` (read first), `VECTORS.md`, `IDEAS.md`. Images are local only, in `.local/matter/out/r4-*/all/`; rebuild the page with `tools/matter/review.py tools/matter/results/round4.json .local/matter/review-r4`.
 
 ### UUNA TEK 3.0 preparation: built, hardware bring-up pending — opened 2026-11-26, updated 2026-12-11, owner: ian
 - done: on `main` through `28bc931` (pushed 27 November): G-code backend `uunatek`, bed and envelope per machine, `Project.bed` in both engines with native Plot > Document controls, 2-opt and cross-layer sorting, finer default tolerances. 11 December (`1e5962a`, not pushed): mechanical home (off by default), UUNA auto-connect, pen-height ladder, MCP jog per bed, Z heights in the native Pens list. Details: STATUS.md's 26 November and 11 December blocks.

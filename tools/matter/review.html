@@ -93,6 +93,7 @@ const card=(p,g)=>{NAME[p.k]=p.f;if(p.say)SAY[p.k]=say(p);return `${p.q?`<h3 cla
 const tile=([k,f])=>{NAME[k]=f;return `<button data-all="${k}"><span><img data-pk="${k}" alt=""></span><em>${esc(f)}</em></button>`};
 const N=D.threads.flatMap(t=>t.gens).length, U=D.threads.flatMap(t=>t.gens.flatMap(g=>g.runs)).length;
 $("#tot").textContent=D.cards?`${D.threads.length} research threads, ${D.total} images, each under the question it came from. Failures included.`:`${D.threads.length} threads, ${N} generators, ${D.total} images, duds included. Also ${U} drawings from seeds nobody chose, so you can judge the generators and not my taste.`;
+if(D.cards)$("#new").hidden=true;
 $("#rd").innerHTML=D.read.map(x=>`<li>${x}</li>`).join("");
 $("#nv").innerHTML=[...D.threads.map(t=>[t.id,t.nav||t.id[0].toUpperCase()+t.id.slice(1)]),...["pairs","again","maps"].filter(k=>D[k].length||$("#"+k).remove()).map(k=>[k,k[0].toUpperCase()+k.slice(1)])].map(([a,b])=>`<a href="#${a}">${b}</a>`).join("");
 $("#ts").innerHTML=D.threads.map(t=>`<section id="${t.id}"><div class="in"><h2>${esc(t.title)}</h2><p>${esc(t.lead)}</p>
