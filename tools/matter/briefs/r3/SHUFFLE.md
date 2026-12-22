@@ -9,3 +9,11 @@ Everyone now has a new partner, a new theme and the opposite role. The common br
 4. End with a generator that neither first-half pair could have made, that needs both carried pieces, and isn't just the old one with extras.
    If the old one was better, say so plainly in the notes and show the comparison.
 5. Work as the theme file says, with roles reversed as your prompt says. Its quoted notes are still true. 60 to 120 images.
+
+## What the first half showed (from the lead, who has seen the images)
+- Bare is not the same as dry. A single exact outline can also be merely correct. The line itself should have character: something at stake in how it is drawn.
+- `exceptions`: the first law described its drawing so exactly that the builder redrew it unseen. A law that rebuilds its source has failed: the new LAW
+  must be one whose *consequences* nobody could trace back. The LAW picks its own exception, from any thread of any round
+  (`.local/matter/out/*/all/`), and names it to nobody until the end, in the notes. The second law of the first half came from the pair's own mistakes and was the better one.
+- `solids`: the ribbon and ring family returns quickly over seeds; the cloth surprised most. The even stripes laid over surfaces are the weakest part of both.
+- `mechanism`: strongest when a shape is explained by something absent; weakest when it is a joinery diagram.
