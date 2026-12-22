@@ -41,3 +41,8 @@ Seen across kimono, crossing and large at halfway: evenly ruled parallel rows as
 - Weak as drawings: q03, q04, q07, q10, q11-first-come. Many need their story.
 - q08 (two images) comes from a real disaster, the Andrea Doria and the Stockholm, 1956, 51 dead. Ian must know before showing; say so on the page.
 - Finding: slow change draws bundles, sudden change draws clean cuts, on a river and on dying corner trees.
+
+## crossing (19, done)
+- Best: q08-rows-work-the-parts (stiff rows hold voids, limp ones become fill, parts tip under them; a big sheet that is mostly air), q14-end-first, q04-same-rows-three-times, q05-rows-of-unlike-nature, q07-dropped-and-run (knitting that ran; one unbroken line), q11-equal-lengths-five-places (odd, a schematic that adds up; near a biology chart), q13.
+- Weak: q12, q06-ropes-over-three-walls, q09, q02. q10 is a well-behaved rope illustration.
+- Finding: stiffness alone sorts lines into outline, emptiness and fill, if they arrive end first. It tested kimono's "work order" idea in a heap and it failed there: order needs a push or a load to make shapes.
