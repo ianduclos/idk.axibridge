@@ -6,12 +6,21 @@ import io
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE.parents[1] / ".local/matter/out"
+
+
+def small(f):
+    im = Image.open(f).convert("RGB")
+    im.thumbnail((1000, 1000), Image.LANCZOS)
+    buf = io.BytesIO()
+    im.save(buf, "WEBP", quality=78, method=4)
+    return im.width, im.height, "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
 def main(src, dst):
@@ -27,13 +36,11 @@ def main(src, dst):
             n = Path(p["f"]).name
             im.save(dst / "top" / f"{t['id']}__{n}.webp", quality=86, method=5)
             t["top"].append({**p, "f": n, "w": im.width, "h": im.height})
-        for f in sorted((d / "all").glob("*.jpg"), key=os.path.getmtime):
-            im = Image.open(f).convert("RGB")
-            im.thumbnail((1000, 1000), Image.LANCZOS)
-            buf = io.BytesIO()
-            im.save(buf, "WEBP", quality=78, method=5)
-            pack[f.stem] = "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode()
-            items.append([f.stem, im.width, im.height])
+        fs = sorted((d / "all").glob("*.jpg"), key=os.path.getmtime)
+        with ThreadPoolExecutor(6) as ex:
+            for f, (w, h, uri) in zip(fs, ex.map(small, fs)):
+                items.append([f.stem, w, h])
+                pack[f.stem] = uri
         t["all"] = items
         (dst / f"all-{t['id']}.json").write_text(json.dumps(pack))
         del t["picks"]

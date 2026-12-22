@@ -1,0 +1,29 @@
+# Aesthetic vectors: a working map
+
+Ian, 2026-12-22: "it interests me to understand the aesthetic vectors, which i
+dont really understand myself". This file is guesses about them, with evidence.
+**It describes; it does not prescribe.** Never use it as a score or a checklist:
+breeding towards a score flattened everything once (gesture bank, round 10). Update it after
+each round: what a new note supports, contradicts or adds. Keep the contradictions.
+
+| # | Vector (a pull, not a rule) | For | Against, or limits |
+|---|---|---|---|
+| V1 | **Clearly something, barely recognisable**: devices, schematics, luggage x-rays, text that isn't text | tool p2-ridge_errand, almost-2, almost-6, edge a-solids, errand p02-push-b2 | Ian on this: "a bit narrow, it's not a rule, just the vibe that caught me more from the stuff you made". The gesture studies he loved were far more abstract |
+| V2 | **The abstraction tightrope**: near-association that never settles | "i do appreciate the abstraction tightrope vibe"; edge-2 "ambiguous" | "not as a rule by any means though" |
+| V3 | **A register that shifts without explanation and still makes sense** | rope-1; Oehlen found ground (gesture round 12) | wild had many registers and was dropped: variety alone is not it |
+| V4 | **One regime whose rule you can't work out once you look closely** | tool-1, tool-4 | tool r1-seed12: "pretty, doesnt go much further than that" |
+| V5 | **Repetition with slow change** | tool p1-wheel_boxes, p2-heavy_document, tool-4 | fold's repeated offsets: "all quite cliche" |
+| V6 | **Stiff meeting organic**, ideally one becoming the other | comments on p1-slack_learn, p2-aim_sprung; almost-6's "weird organic moments" | wild: "everything is stiff" |
+| V7 | **Seductive passages against confusing ones** | rope-5: "more sexy areas to contrast with the confusing ones" | |
+| V8 | **Bareness**: raw probes over composed sheets | a-solids, wheel_boxes, heavy_document, push-b2, wild a05 | rope's finals beat its probes |
+| V9 | **A part that wants to live alone** | the square in tool-3, the bottom of push-b2, the lower right of wild-3 | |
+
+Repels so far: tasteful abstract painting; what reads as an algorithmic-art gizmo (edge-1);
+offset contours as a look (fold); lines that are too heavy for their sheet.
+
+Open questions
+- What separates rope's register changes (loved) from wild's (kitsch)? Guess: in rope one
+  continuous thing changes; in wild, unlike things are placed together.
+- What separates tool-4's repetition from fold's? Guess: tool's change has a cause you can feel
+  but not name; fold's looks like an effect.
+- The lead's blind spot so far: rewarding composition and explained mechanisms.

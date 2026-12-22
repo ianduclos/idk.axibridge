@@ -1,0 +1,3 @@
+# Thread `loose`
+
+LOOSE. No assignment. Seven other threads are on: x-ray solids, new fills, contraptions, a line changing its state of matter, not-text bodies, volume out of chaos, and an analysis of Ian's taste. Read all of round 1's notes, look at as many of its images as you like, then do the thing nobody would have briefed. One loose end you may pick up or ignore: `wild/a05-reads-itself`, a line that re-reads its own past turns and re-enacts them ("i think this is actually nice, has potential"). Before coding write ten ideas, cross out the ones any capable model would have, and begin with the one you least know how to judge. 3D, distortions of the plane, statistics with feedback and unusual uses of recorded lines are all interests of Ian's.

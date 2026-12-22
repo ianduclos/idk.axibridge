@@ -1,8 +1,14 @@
 ---
 project: idk.axibridge
-updated: 2026-12-18
-entries: 41
+updated: 2026-12-22
+entries: 42
 ---
+
+### Matter, round 2: nine helpers running, review page to build — opened 2026-12-22, owner: claude
+- done: Matter is the new visual research line (what a line can be made of), separate from the gesture bank, later its own bench. Round 1: 467 images, Ian's 79 notes, `tools/matter/results/round1-review.md`. Round 2 launched as `hc` terminals `matter-xray fill contraption liquid nottext volume loose outsider vectors` (Opus 5.6; `outsider` is Fable), started with `--outlive-parent`, so they survive the session.
+- next: `python3 tools/matter/watch.py xray fill contraption liquid nottext volume loose outsider vectors` in a Monitor. When all are DONE: look at EVERY image, write the read before Ian's notes in `tools/matter/results/round2.json` (shape: round1.json), build with `tools/matter/review.py`, create the private page and declare `db`, commit, close the helpers. Then compare with his notes and update `VECTORS.md` and `PROCESS.md`.
+- open with Ian: the review page's marks. Keep/drop is too coarse; the lead proposed Love / Push / Part (drag a box) / No, and he wants to brainstorm it. Settle this before building the round 2 page.
+- context: `tools/matter/PROCESS.md` (read first), `VECTORS.md`, `IDEAS.md`, `briefs/r2/`. Images are local only, in `.local/matter/out/`. The old folder `.local/matter/review-r1` is a superseded build and can go.
 
 ### UUNA TEK 3.0 preparation: built, hardware bring-up pending — opened 2026-11-26, updated 2026-12-11, owner: ian
 - done: on `main` through `28bc931` (pushed 27 November): G-code backend `uunatek`, bed and envelope per machine, `Project.bed` in both engines with native Plot > Document controls, 2-opt and cross-layer sorting, finer default tolerances. 11 December (`1e5962a`, not pushed): mechanical home (off by default), UUNA auto-connect, pen-height ladder, MCP jog per bed, Z heights in the native Pens list. Details: STATUS.md's 26 November and 11 December blocks.
