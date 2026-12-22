@@ -59,3 +59,10 @@ Open questions
 - V15, new: **a rule read too easily dies** ("i can read the rule too well", f-r-swap-h, still marked good). Close to V4.
 - V16, new: **implied motion or fit** in mechanical parts ("i can imagine the motion", "i like when they actually fit").
 - V12 (owned wrongness) supported by context2's dragged failures: "very weird, i like".
+
+## Round 4 (1 love, 9 good; `results/round4-review.md`)
+- V8 (bareness) sharpened by the ten keeps: few large plain shapes, one thing happening, and a drawing first. Ian's words: "so naive a master could have made it, or something else entirely".
+- V14 (strange composition, real negative space) is not enough alone: the lead's most unbalanced sheets got no reaction.
+- V17, new: **the eye being tricked**, layers and colour included ("visual psychoacoustic phenomena"; d06, c03; the ambiguous mask of gesture 4507).
+- Repels: overcooked simulation. Knowing the cause doesn't help a drawing.
+- Contradiction kept: ropes-over-three-walls is evenly ruled rows with three boxes, and marked good.
