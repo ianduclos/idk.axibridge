@@ -1,7 +1,7 @@
 """Build a round's review page: every image, unpicked seeds from each generator, the lead's comments, reactions and notes.
     python tools/matter/review.py tools/matter/results/round2.json .local/matter/review-r2
 Round JSON: {title, total, read, unpicked: folder made by unpicked.py, threads: [{id, title, lead, gens: [{mod, name, what}],
-picks: [{f, say, pick?, own?}]}], pairs: [{a, b, say}], again: ["thread/name"], maps: [[name, caption]], hero: "thread/name"}.
+picks: [{f, say, pick?, own?}]}], pairs: [{a, b, say}], hero: "thread/name"}. Optional: again: ["thread/name"], maps: [[name, caption]], skip: names to leave out of "everything".
 A name may end in * when the file name is long. (Round 1's page came from the version of this file at 778b9d7.)
 """
 import base64
@@ -60,8 +60,8 @@ def main(src, dst):
         t["top"] = [{**p, **large(f"{t['id']}/{p['f']}")} for p in t.pop("picks")]
     for p in data["pairs"]:
         p["a"], p["b"] = large(p["a"]), large(p["b"])
-    data["again"] = [large(n) for n in data["again"]]
-    data["maps"] = [{**large(f"vectors/{n}", "final"), "say": s} for n, s in data["maps"]]
+    data["again"] = [large(n) for n in data.get("again", [])]
+    data["maps"] = [{**large(f"vectors/{n}", "final"), "say": s} for n, s in data.get("maps", [])]
     un = ROOT / data.pop("unpicked")
     knobs = json.loads((un / "knobs.json").read_text())
 
@@ -75,7 +75,10 @@ def main(src, dst):
     with ThreadPoolExecutor(8) as ex:
         size = dict(ex.map(shrink, jobs.items()))
         for t in data["threads"]:
-            fs = sorted((OUT / t["id"] / "all").glob("*.jpg"), key=os.path.getmtime)
+            fs, had = [], {jobs[p["k"]].read_bytes(): jobs[p["k"]] for p in t["top"]}
+            for f in sorted((OUT / t["id"] / "all").glob("*.jpg"), key=os.path.getmtime):
+                if had.setdefault(f.read_bytes(), f) == f and f.stem not in data.get("skip", []):
+                    fs.append(f)  # the same picture saved twice is shown once
             t["all"] = [[key(t["id"], f.stem), f.stem] for f in fs]
             for g in t["gens"]:
                 gs = sorted(un.glob(f"{g['mod']}-[0-9]*.jpg"))

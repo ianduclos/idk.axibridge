@@ -68,10 +68,10 @@ dialog[open]{display:grid;grid-template-rows:minmax(0,1fr) auto}
 #sl .b,.h>.b{flex:none}#sl{display:grid;gap:6px}#sl div{display:flex;gap:6px;align-items:center}
 </style></head><body>
 <header><div class="in"><div class="t"><h1>%TITLE%</h1><p><span id="tot"></span></p>
-<p>React with one tap, and only to what you want to. Open any picture and <b>drag a box</b> on it to write about that spot. In the large view, keys 1 to 4 react and the arrows move.</p>
+<p>React with one tap, and only to what you want to. Open any picture and <b>drag a box</b> on it to write about that spot. In the large view, keys 1 to 5 react and the arrows move.</p>
 <p>My comments stay closed until you've reacted, so mine don't lead yours.</p>
 <div class="h"><button class="b" id="mine" aria-pressed="false">Show all my comments</button><button class="b" id="new" aria-pressed="false">Hide what I've opened</button></div>
-<label for="n-round"><b>The round as a whole</b></label><textarea id="n-round" data-k="round" placeholder="What to push, what to stop, what is missing"></textarea></div><img id="hero" src="%HERO%" alt="One line that falls in loops, pulls taut and packs into a heap over things that are not drawn"></div></header>
+<label for="n-round"><b>The round as a whole</b></label><textarea id="n-round" data-k="round" placeholder="What to push, what to stop, what is missing"></textarea></div><img id="hero" src="%HERO%" alt="A drawing from this round"></div></header>
 <nav aria-label="Sections"><div class="in"><div class="s" id="nv"></div><span id="st" role="status">Connecting notes…</span></div></nav>
 <main><section class="read" style="border:0"><div class="in"><details><summary>My read, written before yours. Maybe leave it for last</summary><ol id="rd"></ol></details></div></section><div id="ts"></div>
 <section id="pairs"><div class="in"><h2>Ten pairs</h2><p>Near twins that differ in about one thing. Choose the one you'd rather have made. What differs shows after you choose.</p><div id="ps"></div></div></section>
@@ -91,17 +91,17 @@ const say=p=>`${p.pick?"<b>One of my picks.</b> ":""}${p.own&&!p.pick?"<b>I put 
 const card=(p,g)=>{NAME[p.k]=p.f;if(p.say)SAY[p.k]=say(p);return `<div class="c" ${p.say?`data-say="${p.k}"`:""}>${pic(p,g)}${marks(p.k)}${p.say?`<p class="say">${say(p)}</p><button class="peek">Read my comment</button>`:""}${note(p.k,p.f)}</div>`};
 const tile=([k,f])=>{NAME[k]=f;return `<button data-all="${k}"><span><img data-pk="${k}" alt=""></span><em>${esc(f)}</em></button>`};
 const N=D.threads.flatMap(t=>t.gens).length, U=D.threads.flatMap(t=>t.gens.flatMap(g=>g.runs)).length;
-$("#tot").textContent=`${D.threads.length} ideas, ${N} generators, ${D.total} images, duds included. Also ${U} drawings from seeds nobody chose, so you can judge the generators and not my taste.`;
+$("#tot").textContent=`${D.threads.length} threads, ${N} generators, ${D.total} images, duds included. Also ${U} drawings from seeds nobody chose, so you can judge the generators and not my taste.`;
 $("#rd").innerHTML=D.read.map(x=>`<li>${x}</li>`).join("");
-$("#nv").innerHTML=[...D.threads.map(t=>[t.id,t.id[0].toUpperCase()+t.id.slice(1)]),["pairs","Pairs"],["again","Again"],["maps","Maps"]].map(([a,b])=>`<a href="#${a}">${b}</a>`).join("");
+$("#nv").innerHTML=[...D.threads.map(t=>[t.id,t.nav||t.id[0].toUpperCase()+t.id.slice(1)]),["pairs","Pairs"],...["again","maps"].filter(k=>D[k].length||$("#"+k).remove()).map(k=>[k,k[0].toUpperCase()+k.slice(1)])].map(([a,b])=>`<a href="#${a}">${b}</a>`).join("");
 $("#ts").innerHTML=D.threads.map(t=>`<section id="${t.id}"><div class="in"><h2>${esc(t.title)}</h2><p>${esc(t.lead)}</p>
 <div style="margin-top:14px;max-width:70ch">${note(t.id,"the idea "+t.id).replace("Your note","Note on this idea as a whole")}</div>
 <div class="big">${t.top.map(p=>card(p,t.id)).join("")}</div>
 ${t.gens.map(g=>`<h3>${esc(g.name)}: seeds ${g.runs[0][1].slice(5)} to ${g.runs.at(-1)[1].slice(5)}, nobody chose these</h3><p>${esc(g.what)}</p><div class="grid un">${g.runs.map(tile).join("")}</div><details><summary>What can be set (${g.knobs.length})</summary><ul class="kn">${g.knobs.map(([a,b])=>`<li><b>${esc(a.replace(/_/g," "))}</b>${b?": "+esc(b):""}</li>`).join("")}</ul></details>`).join("")}
 <h3>Everything, in the order it was made (${t.all.length})</h3><div class="grid">${t.all.map(tile).join("")}</div></div></section>`).join("");
 $("#ps").innerHTML=D.pairs.map((p,i)=>`<div class="pair" data-say="pair-${i+1}"><div class="big">${["a","b"].map(s=>{NAME[p[s].k]=p[s].f;return `<div class="c">${pic(p[s],"pair-"+i)}</div>`}).join("")}</div><div class="h" style="margin:8px 0">${marks("pair-"+(i+1),[["a","Left"],["b","Right"],["both","Both"],["neither","Neither"]])}</div><p class="say">${esc(p.say)}</p>${note("pair-"+(i+1),"pair "+(i+1))}</div>`).join("");
-$("#ag").innerHTML=D.again.map(p=>card(p,"again")).join("");
-$("#mp").innerHTML=D.maps.map(p=>{NAME[p.k]=p.f;return `<div class="c">${pic(p,"maps")}<p>${esc(p.say)}</p>${note(p.k,p.f)}</div>`}).join("");
+if(D.again.length)$("#ag").innerHTML=D.again.map(p=>card(p,"again")).join("");
+if(D.maps.length)$("#mp").innerHTML=D.maps.map(p=>{NAME[p.k]=p.f;return `<div class="c">${pic(p,"maps")}<p>${esc(p.say)}</p>${note(p.k,p.f)}</div>`}).join("");
 $("#vm").outerHTML=marks("").replace("<span ",'<span id="vm" ');
 
 const P={all:{},top:{}}, wait={};
@@ -156,7 +156,7 @@ for(const [i,c] of [["mine","mine"],["new","new"]])$("#"+i).onclick=e=>e.target.
 $("#mine").addEventListener("click",e=>e.target.textContent=document.body.classList.contains("mine")?"Hide my comments":"Show all my comments");
 $("#new").addEventListener("click",e=>e.target.textContent=document.body.classList.contains("new")?"Show what I've opened":"Hide what I've opened");
 $("#pv").onclick=()=>show(cur-1);$("#nx").onclick=()=>show(cur+1);$("#cl").onclick=()=>$("#dl").close();$("#dl").addEventListener("close",()=>{K=""});
-$("#dl").addEventListener("keydown",e=>{if(/TEXTAREA|INPUT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key==="ArrowLeft")show(cur-1);if(e.key==="ArrowRight")show(cur+1);if(/^[1-5]$/.test(e.key))react(K,R[e.key-1][0])});
+document.addEventListener("keydown",e=>{if(!$("#dl").open||/TEXTAREA|INPUT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key==="ArrowLeft")show(cur-1);if(e.key==="ArrowRight")show(cur+1);if(/^[1-5]$/.test(e.key))react(K,R[e.key-1][0])});
 const hot=window.claude?.hot;
 hot?.snapshot?.(()=>({drafts:Object.fromEntries(Object.keys(dirty).filter(k=>dirty[k]).map(k=>[k,S[k]]))}));
 hot?.ready?.(d=>{for(const [k,v] of Object.entries(d?.drafts||{})){S[k]=v;dirty[k]=1;paint(k);save(k)}});
