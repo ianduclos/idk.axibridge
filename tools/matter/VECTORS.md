@@ -96,3 +96,9 @@ Open questions
 - V20 (several regimes) weaker than expected: five on one sheet is meh (g01); one or two get good.
 - Repels: "the mathy white", "squared white spaces", single lines left in an empty area. Emptiness should be plain negative space. Also "composition a bit too chaotic".
 - Contradiction kept: strays in all colours refused (g05), strays that read as black loved (seed 8).
+
+## Round 10 (4 love, 8 good, nothing refused; `results/round10-review.md`)
+- V21 (black against a coloured ground) confirmed, seeds 1, 9, 14; but seed 12, the most loved for colour, leans on gathered lines more than on the black.
+- V22, new: **coherence**: "nice coherent composition" (9); "the regimes align to form something which kinda disintegrates at times" (4). Fewer squiggles, more shapes.
+- "Colder" notes: "bit forced" (3), "too sparse" (15), "we're repeating ourselves quite a bit" (7).
+- Everything has to be possible for a real pen.
