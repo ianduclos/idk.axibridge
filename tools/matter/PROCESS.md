@@ -32,7 +32,7 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 |---|---|---|
 | 1, 2026-12-22 | rope, fold, edge, tool, almost, errand, wild | 467 images. Tool and rope lead; the discarded solids and the contraptions were the surprise; wild and fold stopped. `results/round1-review.md` |
 | 2, 2026-12-22 | xray, fill, contraption, liquid, nottext, volume, loose, outsider (Fable, same open brief as loose), vectors | 939 images, 16 generators, 192 unpicked seeds. Page: https://claude.ai/artifact/WfJUan9B1xMKwPYF1QL3Uu. Fill leads (14 of 24 loves), xray's clean contours next; volume killed, outsider and loose stopped. `results/round2-review.md` |
-| 3, 2026-12-22 | five Opus/Fable pairs (surface, solids, mechanism, context, exceptions), then partners, themes and roles shuffled (`<theme>2`) | 2,089 different images, 15 generators, 180 unpicked seeds. Page: https://claude.ai/artifact/53MZ8GZEdzMfRJkfWLeBzu. Waiting for Ian's notes. The lead's read before his: `results/round3-lead-notes.md` |
+| 3, 2026-12-22 | five Opus/Fable pairs (surface, solids, mechanism, context, exceptions), then partners, themes and roles shuffled (`<theme>2`) | 2,089 different images, 15 generators, 180 unpicked seeds. Page: https://claude.ai/artifact/53MZ8GZEdzMfRJkfWLeBzu. 35 love, 83 good; Ian: "a bit of a fail", not exploratory. `results/round3-review.md` |
 
 ## Lessons
 - Helpers dropped things Ian loved because they looked like exercises. So: raw probes count as results.
@@ -50,3 +50,5 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **Round 3, the shuffle.** Each newcomer had to carry one piece of mechanism over and explain it. It worked where one piece gave the other a reason (surface2, solids2, context2), not where they only sat together (mechanism2). The lead's view, still to be tested on Ian's notes.
 - **Round 3, pairs polish.** Two agents agreeing talk each other out of the bare and strange. mechanism2 tuned its best probe out of the generator's reach. Keep every probe's settings reachable by the final generator.
 - **Round 3, the page.** Number and arrow keys didn't work in the large view before this round (focus was lost on opening). The same picture saved twice is now shown once. Three uploads.
+- **Round 3's main failure (Ian): agents generated instead of experimenting.** Asking every pair to end in a generator and run it on many seeds made them settle early and print siblings. From now on: an experiment is one question in code, shown in a few images, then a different question. A generator is built only after Ian has chosen the experiment.
+- **Count kinds, not images.** About 2,000 images held perhaps a few dozen kinds of drawing. A page should show each kind once, with siblings folded behind it.

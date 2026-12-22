@@ -50,3 +50,12 @@ Open questions
 - What separates tool-4's repetition from fold's? Guess: tool's change has a cause you can feel
   but not name; fold's looks like an effect.
 - The lead's blind spot so far: rewarding composition and explained mechanisms.
+
+## Round 3 (35 loves; `results/round3-review.md`)
+- V8 (bareness) holds again: 13 or so solids loves are a few contours on empty paper. Limit: law sheets of two or three lines are "huge meh". Bare needs a thing with body, not only little ink.
+- V11 (materials want a context) is now the main one, said about solids, sewn cloth and surface2.
+- V5 narrowed again: repetition *inside* a sheet still wins (surface2); repetition *between* sheets kills interest, even in good ones.
+- V14, new: **strange, unbalanced composition with real negative space**. Refused: one object in the middle, a uniform ground with a motif in it, bands of white cut across a pattern (yet f-surface_gen-s120, exactly that, is loved).
+- V15, new: **a rule read too easily dies** ("i can read the rule too well", f-r-swap-h, still marked good). Close to V4.
+- V16, new: **implied motion or fit** in mechanical parts ("i can imagine the motion", "i like when they actually fit").
+- V12 (owned wrongness) supported by context2's dragged failures: "very weird, i like".
