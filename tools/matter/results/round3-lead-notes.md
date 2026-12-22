@@ -30,3 +30,30 @@
 ## exceptions (177 seen)
 - The statute rebuilt the star drawing unseen (o-03-round-1..4). Best where the law is starved or swollen: o-06-assessed-124, 106, 112, o-01-walk-err60, o-05-side20, o-08-measure20, o-09-measure70, o-09-small-parish, o-round-012, 014, o-round-020.
 - Ordinance of refusals: o-10-large-pressed, o-10-plots-pressed, o-refusal-006, 007, 012, 014, 003, 016, 019, 020, o-13-registered-318, 303, 310, 319, o-15-hearings-60, o-15-lots-150, o-14-joint-6-b. Very bare; could be loved or called nothing.
+
+# Second half (the shuffle), written before Ian saw anything
+
+## surface2 (126 + 2 composites): the clear winner of the shuffle
+- Best: o-run-1015, o-run-1006 (mound), o-17-c, o-tall-hang-14, o-all-e, o-all-c, o-run-1009, o-run-1002, o-last-1108, o-run-1010, o-last-1106 (scales), o-last-1104, o-run-1019, o-run-1008, o-last-1110.
+- Bare probes: f-9-reach-a, f-7-badly-12rows, f-7-badly-12rows-c, f-7-fold-a (one dark crease), f-10-break-c, f-10-break-b, f-p2-k0.35-kindv, f-p1, f-p6, o-17-a, o-17-b, f-p2 (their "best failure": a black field).
+- Joins the pure surface I missed in the first half with a reason for its faults. Risks: aerial landscape; letters; near kin of context's rows.
+
+## solids2 (192, 48 inherited seeds): torn cloth and the plate that tore it
+- Best: o-run-906, o-run-918, o-run-914, o-run-903, o-run-902, o-c06-2, o-c06-4, o-c07-4, o-c07-5, o-run-904, o-run-912, f-d02-2, f-d03-5, f-d02-9, o-other-914, o-genb-805 (nearly nothing), o-genb-802.
+- Put back: lumps o-q14-2, o-q12-1, o-q13-1, o-q10-1 (bricks), o-q02-1; f-a10-5, f-a07-3, f-a07-5; frames f-b04-2, f-b06-3, f-b07-2; scraps o-b03-3, o-b02-2; o-c02-1.
+- Weak: scattered sheets, coastline or map reading, one dry line; the inherited seeds still have more body (f-inherit-7004, 7007, 7018, 7020, 7023, o-inherit-703, 707, 709).
+
+## mechanism2 (182, 24 inherited seeds): the probes beat the generator again
+- Best: o-3-open-e, o-1-bind-d, o-1-bind-b, o-1-bind-a, o-1-rods-b, o-1-rods-a, o-1-feel-d, o-1-feel-c, o-2-held-a, o-2-wound-d, o-2-wound-c, o-3-open-i, o-3-open-l, o-3-open-h, mechanism2_f_b05_wall_only, mechanism2_f_a08, mechanism2_f_a10_many_folds, mechanism2_f_a12_near, mechanism2_f_b04_strip_stops, mechanism2_f_b12_near_wall, mechanism2_f_gen-007, mechanism2_f_gen-011, mechanism2_f_shared-002, mechanism2_f_shared2-106.
+- Generator: gen-201, 206, 210, 213, 219, 222 hold; the rest are spanners and rods on empty paper.
+- The wire gave mechanism the second line weight it lacked, then the pair agreed it away.
+
+## exceptions2 (180, 72 of them inherited seeds, some twice): two real new laws
+- Release best: f-c-same-7-folds0, f-c-order-4, f-d-gen-14, f-d-gen-22, f-d-gen-23, f-d-gen-12, f-d-gen-7, f-d-gen-17, f-d-gen-11, f-c-order-2, f-c-order-7, f-b-one-4, f-c-one-4.
+- Bare: f-b-same-7-folds0, f-b-one-1, f-b-one-6, f-b-giant-31, f-a-one-1, f-a-one-6, f-a-penout-23, f-a-order-4. Two or three straight lines with one bend is near nothing but some hold.
+- Rehearsal: o-reh-4, o-reh-7, o-reh-9, o-reh-2, f-reh-14, f-reh-24, f-reh-15, f-reh-20. I prefer it to Release: one line, and trouble where nothing is drawn. Weaker seeds are doodles.
+- Weak: the crowded Release sheets (f-b-order-2, 6, appeals60) are scratchy litter; spurs as a stamp.
+
+## Unpicked seeds of the second half
+- surface2 is the most dependable generator of the whole line: 12 of 12 hold, 9204 and 9209 outstanding.
+- solids2: 9202, 9204, 9207, 9210, 9211, 9212 good; four thin. mechanism2: 9202, 9204, 9207, 9210, 9211 good; the rest spanners.
