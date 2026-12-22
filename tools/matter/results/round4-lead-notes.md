@@ -25,3 +25,19 @@ Seen across kimono, crossing and large at halfway: evenly ruled parallel rows as
 ## empty, first half (8)
 - Best: q03-stops-short, q01-doors-of-a-room, q05-where-paper-sags. Weak: q02-nine-blanks.
 - Finding: a blank is made by who owns its edge, not by its size. Small sample.
+
+## fitting, first half (11)
+- Best: q01-least-that-holds, q04-careless-cutter, q05-drawer-corrected, q05-floor-of-the-drawer (from a faulty solver, still a strong drawing). Weak: q02's rows of pairs, q03-offcuts-weave.
+- Finding: a locked crowd holds or is gone; the page just before the drop has emptiness nobody placed. The helper caught its own faulty solver and withdrew a claim.
+
+## large (20, done): strongest thread for composition, with kimono
+- Best of the second half: q14-walked-while-folded (black blades cut by folds nobody drew, void inside something heavy), q08-equal-thread (one length of thread per mend: seeds and whips), q06-mended, q11-four-hands, q12-thread-by-thread, q09-bottle, q15-offcuts-sewn.
+- Weak: q07 (string art), q13 (a tree), q10 twice (tangle). Risk: limbs and animals from the joints; q08 and q12 look a bit like graphic design with solid black.
+- Findings: emptiness holds inside a thing; repair makes the large form and the darkness; a later hand needs loose ends, not space.
+- Wanted: maps of fresco day-patches; photographs of the back of mended textiles.
+
+## free (20, done): best questions, thinnest pictures
+- Best: q14-one-bend-close-in (three edge causes, three lines, large and off balance), q11-only-nobodys-land, q02-three-owners-land, q13-only-trees-and-stakes, q12-only-what-is-owned-twice, q09.
+- Weak as drawings: q03, q04, q07, q10, q11-first-come. Many need their story.
+- q08 (two images) comes from a real disaster, the Andrea Doria and the Stockholm, 1956, 51 dead. Ian must know before showing; say so on the page.
+- Finding: slow change draws bundles, sudden change draws clean cuts, on a river and on dying corner trees.
