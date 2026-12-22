@@ -187,6 +187,15 @@ npm run typecheck                      # tsc --noEmit; a lint pass, never a comp
   Motors need the barrel-jack PSU; without it axicli "plots" silently with
   nothing moving — useful for dry runs, confusing if unexpected.
 
+## Matter (visual research, since 2026-12-22)
+
+- `tools/matter/` is its own research line and later its own bench; it is not
+  part of Gesture Studies. Read `tools/matter/PROCESS.md` before working on it.
+- **Document every round** (Ian's standing rule): how it was run and what was
+  learned in `PROCESS.md`, and what his notes say about his eye in
+  `VECTORS.md`, contradictions included. `VECTORS.md` describes his taste; it is
+  never a target, a score or a checklist for making images.
+
 ## Current handoff (August 2026)
 
 - Read `STATUS.md` (state) and `HANDOFF.md` (mid-flight work) first — the
