@@ -40,7 +40,7 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 | 8, 2026-12-22 | melting: shape and ground as one field, irregular moires; first generator of this line. The lead alone | 8 probes (`between_f.py`) and 12 consecutive seeds (`under_gen.py`), 20 images. Page: https://claude.ai/artifact/1T2ciudaQiLfV7puHK5hfn. 6 love (4 of them seeds), 5 good. `results/round8-review.md` |
 | 9, 2026-12-22 | regimes: the line itself changes kind from place to place. The lead alone | 6 probes (`between_g.py`) and 12 consecutive seeds of the second generator (`under_gen2.py`), 18 images. Page: https://claude.ai/artifact/UamEvg7LatZDme8r5Tbgvv. 1 love, 8 good, 2 no. `results/round9-review.md` |
 | 10, 2026-12-22 | a black drawing against a coloured ground, white areas fully empty. The lead alone | 16 consecutive seeds of the third generator (`under_gen3.py`), no hand-made probes. Page: https://claude.ai/artifact/WNmpGrcdZX2qPpqvGZNptG. 4 love, 8 good, nothing refused. `results/round10-review.md` |
-| 11, 2026-12-22 | five Opus helpers, each leaving in another direction: layers, shape, pen, again, elsewhere | Running. Briefs: `briefs/r11/` |
+| 11, 2026-12-22 | five Opus helpers, each leaving in another direction: layers, shape, pen, again, elsewhere | 75 images, [page](https://claude.ai/artifact/Godyokcnra9ddbxZHUjhVs). Logs `results/r11-*.md`. Waiting for Ian's notes. Lead's order: shape, pen, layers, again, elsewhere |
 
 ## Lessons
 - Helpers dropped things Ian loved because they looked like exercises. So: raw probes count as results.
@@ -78,3 +78,4 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **Regimes** (`texture`, `stray`, `land` in `between_g.py`): change the sheet before any pen reads it, so all pens share the new texture and the colour effect survives.
 - **Round 9.** The lead called it the strongest set; it got one love. More regimes on a sheet is not better. Dropping every other line leaves a comb that reads as maths; empty an area by fading line weight to nothing instead.
 - **Round 10.** Since round 7 sheets were drawn with line widths no pen can make; Ian caught it. `between.nibs()` turns them into one real nib with side-by-side passes and dashes. Check that a pen can do it before showing it.
+- **Round 11.** Five open directions with one halfway answer each gave the most varied round so far (lead's view, before Ian's notes). What seemed to help: a direction and not a destination, "what may the pen not do" as a rule, naming dead ends at halfway, and asking for pages afterwards. Limits taken from the pen (don't overfill a seam, don't cross wet ink) made some of the best passages.

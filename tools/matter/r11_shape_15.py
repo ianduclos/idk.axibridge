@@ -1,0 +1,6 @@
+from r11_shape_8 import *
+W, H = 680, 920; fr = sbox(0, 0, W, H); n, k = src[16]; L = sorted(few_lines(tangle(n, 420., 0., k), 3, 2, 4), key=area, reverse=True); z = 1180 / 420; c0 = A([225, 205])
+place = lambda g: aff.translate(aff.rotate(aff.scale(g, z, z, origin=tuple(c0)), 33, origin=tuple(c0)), 345 - c0[0], 420 - c0[1]).buffer(0)
+S = [[place(whole(x)).intersection(fr) for x in slack(l, (4, 130))] for l in L]; S = [(a, b if j or not S[0][0].contains(S[1][0].buffer(-6)) else b.difference(S[1][0])) for j, (a, b) in enumerate(S)]; print('nested', S[0][0].contains(S[1][0].buffer(-6))); hole = unary_union([a for a, b in S]); print([(round(a.area / W / H, 3), round(b.area / W / H, 3)) for a, b in S]); pt, an = 1.9, .32; out = P(straight((0, 0, W, H), pt, an), INK, .7); out = cut(out, fr.difference(hole))
+for (a, b), c in zip(S, (RED, BLUE, YELLOW)): out += cut(P(straight((0, 0, W, H), pt, an, pt / 2), c, .8), b)
+stage("q14b-loose-in-the-socket", out, (W, H), "One tangle turned into three closed lines, cropped by the paper. Black remembers how they fitted at first; the three bodies have gone slack since. White is what they lost, dark is where they pushed over their old rim. One ruling runs through all of it.")

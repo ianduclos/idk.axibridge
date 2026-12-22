@@ -1,0 +1,479 @@
+{
+ "title": "Matter round 11: five lines of flight",
+ "cards": true,
+ "side": 2400,
+ "total": 75,
+ "hero": "r11-shape/q10-the-shape-and-its-cost",
+ "read": [
+  "<b>Five helpers, five directions,</b> each starting from the sheets you loved last time. I looked at everything halfway and pushed each one towards whole pages.",
+  "<b>You asked how the line thickness was done.</b> It was a cheat: no pen can swell and fade like that. In this round every line has one pen width. Weight comes from lines side by side or going over again.",
+  "<b>What I see:</b> the best ones no longer have something hidden under a sheet. The form comes from what happened earlier in the drawing: waiting, wearing, tearing, turning, running out.",
+  "<b>My order:</b> Shape first, then Pen, then Layers. Again has strong pages that look alike. Elsewhere has the oddest idea and the thinnest second half.",
+  "<b>Your two wishes from seed 9</b> were fewer squiggles that become shapes, and extra layers. Shape answers the first directly. Layers left stacked sheets behind for pens that disagree.",
+  "<b>Every section comes twice:</b> first the pages, then the way there. If you have little time, the five page sections are enough.",
+  "<b>Not tested:</b> nothing here has been on paper."
+ ],
+ "threads": [
+  {
+   "id": "s1",
+   "dir": "r11-shape",
+   "nav": "Shape",
+   "title": "Shapes that were already in the tangle",
+   "lead": "Reconnect a tangle at every crossing and it becomes one closed line that never crosses itself. Let that line go slack, and the small squiggles go first. What is left is one odd shape that nobody drew. All of these come from your old drawings and the Gesture hands.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q10-the-shape-and-its-cost",
+     "say": "The shape in black. In colour, the paths the line took while it lost its squiggles: red where the shape gave way, blue where it filled in.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q13-only-the-cost",
+     "say": "Only those paths, very large. They tear where too many meet, because the pen may not overfill a spot.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q12c-who-holds-whom",
+     "say": "One shape balances on another. The lines follow the weight down to where it is held.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q14-loose-in-the-socket",
+     "say": "Every shape shrank a little inside its own hole. The white cracks are what is left over.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q09-what-the-comb-becomes",
+     "say": "The same shape at two moments: early in black, much later in red.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q11-erased-by-the-third",
+     "say": "Each shape only shifts the ruled lines sideways. Where three overlap, the ground is back as it was.",
+     "wide": 1
+    },
+    {
+     "f": "q15-one-nail",
+     "say": "One pen. The whole shape hangs from a single point at the top right. The thin straight line across the sheet looks like a mistake.",
+     "wide": 1
+    },
+    {
+     "f": "q08-twenty-seven",
+     "say": "27 old drawings, one shape from each. A few look like animals, by accident.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "dir": "r11-shape",
+   "nav": "Shape, the way there",
+   "title": "Shape: the way there",
+   "lead": "The first half, in order.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q01-one-line-no-crossing",
+     "say": "A whole tangle as one closed line that never crosses itself. It still reads as a tangle."
+    },
+    {
+     "f": "q02-three-verdicts",
+     "say": "Three pens cut the same tangle differently. Part of this is a mistake in the code."
+    },
+    {
+     "f": "q03-hinge",
+     "say": "Each pen cuts its shape out of the sheet and swings it round a hinge."
+    },
+    {
+     "f": "q05-what-fell-out",
+     "say": "The shapes fall out of the sheet and pile up below."
+    },
+    {
+     "f": "q06-three-make-nothing",
+     "say": "Nine or so shapes, each only a sideways step in the lines.",
+     "wide": 1
+    },
+    {
+     "f": "q07-journeys",
+     "say": "The first drawing of the paths. A pen can't draw this one: it goes over some spots up to 203 times.",
+     "wide": 1
+    },
+    {
+     "f": "q12-who-holds-whom",
+     "say": "Who holds whom, first version. Faulty: some red lines run off the paper."
+    },
+    {
+     "f": "q12b-who-holds-whom-trimmed",
+     "say": "A repair that lost the blue. The good version is in the section above."
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "dir": "r11-pen",
+   "nav": "Pen",
+   "title": "Only a plotter could make these",
+   "lead": "The route, the length of the line and the order of the pens decide the form. Nothing is hidden under the sheet.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q07-one-thread-torn",
+     "say": "One thread sews back and forth through a torn sheet and changes colour as it goes. The hole breaks up the colour far above and below it.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q13-the-air",
+     "say": "What the machine does in the air while drawing the sheet before this one. The crack and the hole become the most solid parts.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q12-two-lives",
+     "say": "Red is restless when young and calm when old. Black is the other way round.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q08-latecomer",
+     "say": "A pen that can hardly move makes frills. Black comes last and fills some of the rooms.",
+     "wide": 1
+    },
+    {
+     "f": "q03-grazers",
+     "say": "Four pens, one rule: stay beside what is there and never touch it. Each turns back after its own distance.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q02-silhouette",
+     "say": "One line, back and forth. The outline alone decides all the colour inside.",
+     "wide": 1
+    },
+    {
+     "f": "q11-sewn-rooms",
+     "say": "A pen running errands makes the walls. One thread sews the rooms and runs out in the last one.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s4",
+   "dir": "r11-pen",
+   "nav": "Pen, the way there",
+   "title": "Pen: the way there",
+   "lead": "The rest, in order.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q01-yarn",
+     "say": "One line that changes colour by distance. Two hidden shapes at the top disturb everything after them."
+    },
+    {
+     "f": "q04-round-and-round",
+     "say": "One pen circles a black drawing until it finds no place to land."
+    },
+    {
+     "f": "q05-errands",
+     "say": "739 errands between 19 places. Old tracks are preferred until the paper is soaked. Yellow is first, black is last.",
+     "wide": 1
+    },
+    {
+     "f": "q06-may-not-cross",
+     "say": "Red stops at blue, blue at yellow, yellow at red."
+    },
+    {
+     "f": "q09-moved-away",
+     "say": "Errands again. Halfway, the places on the left close and others open on the right.",
+     "wide": 1
+    },
+    {
+     "f": "q10-rooms",
+     "say": "Errands as walls, with one pen circling inside them. It didn't work."
+    }
+   ]
+  },
+  {
+   "id": "s5",
+   "dir": "r11-layers",
+   "nav": "Layers",
+   "title": "Three pens that disagree",
+   "lead": "Three pens follow the same tangle, and at each crossing each pen decides for itself which way to turn. Where they agree there is one black line. Where they don't, colour opens.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q13-shown-only-in-your-rooms",
+     "say": "Each pen's lines show only inside what the next pen takes for one room.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q09-maze-running-out",
+     "say": "A maze with small cells on the left and huge ones on the right, running out into a tangle.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q10-longer-where-they-disagree",
+     "say": "Where the pens may disagree the line grows longer, so it has to fold.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q07-agreed-then-not",
+     "say": "They agree on the left and not on the right. Two patches went off on the wrong side.",
+     "wide": 1
+    },
+    {
+     "f": "q08b-three-floor-plans-close",
+     "say": "Each pen hatches what it takes for one room. All three agreed on one giant grey room.",
+     "wide": 1
+    },
+    {
+     "f": "q11b-dissenters-in-corridors",
+     "say": "Coloured loops grow inside a maze and may cross nothing.",
+     "wide": 1
+    },
+    {
+     "f": "q06-same-tangle-other-turns",
+     "say": "The first one: a single tangle that no pen draws.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s6",
+   "dir": "r11-layers",
+   "nav": "Layers, the way there",
+   "title": "Layers: the way there",
+   "lead": "The rest, in order. The first five are still about sheets lying over each other.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q01-almost-the-same-dust",
+     "say": "The same dots three times, slightly moved."
+    },
+    {
+     "f": "q02-one-dissents",
+     "say": "Three random mazes. Where one pen dissents, a perfect net closes."
+    },
+    {
+     "f": "q03-read-through-slits",
+     "say": "A picture spread over the whole sheet and read through slits. Far too much ink for paper."
+    },
+    {
+     "f": "q03b-reader-on-the-code",
+     "say": "The same with the reader in view. Also too much ink."
+    },
+    {
+     "f": "q04-nets-that-give-way",
+     "say": "Three elastic nets pulling on each other."
+    },
+    {
+     "f": "q05-right-only-once",
+     "say": "A maze over its exact opposite. The wrong fits glow, the one true fit stays dark."
+    },
+    {
+     "f": "q08-three-floor-plans",
+     "say": "The rooms again, nearly empty."
+    },
+    {
+     "f": "q11-dissenter-kept-in",
+     "say": "Loops growing around a black drawing. They should not have crossed it, but they do."
+    },
+    {
+     "f": "q12-real-quarrels",
+     "say": "The line grows only around real disagreements."
+    }
+   ]
+  },
+  {
+   "id": "s7",
+   "dir": "r11-again",
+   "nav": "Again",
+   "title": "Worn into the sheet",
+   "lead": "A copyist copies whatever is under the eye, his own lines too, and falls into a rut. The rut wears the sheet through, the torn ends grow back, and the next one starts there.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q09-sees-only-what-grew",
+     "say": "One wound from edge to edge. The red bar is the second copyist, who could only see the long new lines.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q12-ten-times",
+     "say": "The same sheet after ten rounds.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q10-all-from-one-line",
+     "say": "No sheet at all: one line that wears itself through.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q08-pelt-torn",
+     "say": "The sheet is grown from one gesture. Its loose ends curl out into the paper. The circles are too perfect for me.",
+     "wide": 1
+    },
+    {
+     "f": "q04-four-copyists-one-rut",
+     "say": "Four copyists, four colours, and all of them end up in the same rut.",
+     "wide": 1
+    },
+    {
+     "f": "q06-loose-ends-carry-on",
+     "say": "A torn sheet where the loose ends just carry on. It comes back emptier.",
+     "wide": 1
+    },
+    {
+     "f": "q07-worn-through",
+     "say": "The first time the rut wore through.",
+     "wide": 1
+    },
+    {
+     "f": "q13-torn-by-its-turns",
+     "say": "The line tears wide where it turns and narrow where it runs straight.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s8",
+   "dir": "r11-again",
+   "nav": "Again, the way there",
+   "title": "Again: the way there",
+   "lead": "The rest, in order.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q01-worn-where-mended",
+     "say": "Cloth that wears out where it was mended."
+    },
+    {
+     "f": "q02-restored-from-itself",
+     "say": "Every part replaced by a piece from elsewhere on the sheet."
+    },
+    {
+     "f": "q03-eye-skip",
+     "say": "One copyist who sometimes comes back to the wrong line and gets trapped."
+    },
+    {
+     "f": "q05-always-to-one-side",
+     "say": "Every copy leans to the same side.",
+     "wide": 1
+    },
+    {
+     "f": "q11-drawn-tight",
+     "say": "The rut pulls a woven sheet tight before it tears."
+    }
+   ]
+  },
+  {
+   "id": "s9",
+   "dir": "r11-elsewhere",
+   "nav": "Elsewhere",
+   "title": "Lines that have to wait",
+   "lead": "It started from old railway timetables: something blocks the way and the lines have to queue. Later the rule became that a line may only be crossed when its ink is dry.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q11-a-jam-with-room",
+     "say": "A few travellers, then a rush, then the queue it leaves behind. Time follows a Gesture hand.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q12-manners",
+     "say": "Red pushes up close, black keeps its distance.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q06-two-crowds",
+     "say": "Two crowds stopped by something that isn't drawn, then let go.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q17-a-hand-that-waits-for-itself",
+     "say": "Three hands that can't cross wet ink. Black dries slowest and stammers most.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q05-time-follows-a-hand",
+     "say": "The first queue along a hand. Too much ink, and the strangest of these.",
+     "wide": 1
+    },
+    {
+     "f": "q16-three-lives-of-a-jam",
+     "say": "The same queue in three pens, each blocked at another moment.",
+     "wide": 1
+    },
+    {
+     "f": "q14-one-person-more",
+     "say": "Three pens live through the same morning. In each there is one traveller more.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s10",
+   "dir": "r11-elsewhere",
+   "nav": "Elsewhere, the way there",
+   "title": "Elsewhere: the way there",
+   "lead": "The rest, in order.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q01-thread-wound-twice",
+     "say": "A line that carries its colours along its length, wound twice."
+    },
+    {
+     "f": "q02-cutting-sheet",
+     "say": "Shapes packed so that they share as much line as possible."
+    },
+    {
+     "f": "q03-single-track",
+     "say": "One track, two directions. Blue took it and never gave it back."
+    },
+    {
+     "f": "q04-three-histories",
+     "say": "Three pens, one timetable, a different accident in each."
+    },
+    {
+     "f": "q07-only-when-dry",
+     "say": "Lines may only be crossed when dry. Whoever is shut in paces up and down."
+    },
+    {
+     "f": "q08-damp-paper",
+     "say": "The paper stays damp in one place."
+    },
+    {
+     "f": "q09-seven-after-one-hand",
+     "say": "Seven travellers follow one hand."
+    },
+    {
+     "f": "q10-ink-that-hardly-dries",
+     "say": "Six hands with ink that hardly dries."
+    },
+    {
+     "f": "q13-rooms-that-fill",
+     "say": "Rooms that were meant to fill up."
+    },
+    {
+     "f": "q15-the-wall-that-dries-late",
+     "say": "A black hand that couldn't cross itself. An accident, and it led to the stammering hands."
+    }
+   ]
+  }
+ ]
+}
