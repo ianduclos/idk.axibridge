@@ -2,6 +2,7 @@
     python tools/matter/review.py tools/matter/results/round2.json .local/matter/review-r2
 Round JSON: {title, total, read, unpicked: folder made by unpicked.py, threads: [{id, title, lead, gens: [{mod, name, what}],
 picks: [{f, say, pick?, own?}]}], pairs: [{a, b, say}], hero: "thread/name"}. Optional: again: ["thread/name"], maps: [[name, caption]], skip: names to leave out of "everything".
+With "cards": true every image is a pick, shown large under its question (pick field q, on the first image of a group); no gens, unpicked or grids needed.
 A name may end in * when the file name is long. (Round 1's page came from the version of this file at 778b9d7.)
 """
 import base64
@@ -58,16 +59,18 @@ def main(src, dst):
 
     for t in data["threads"]:
         t["top"] = [{**p, **large(f"{t['id']}/{p['f']}")} for p in t.pop("picks")]
+    data.setdefault("pairs", [])
     for p in data["pairs"]:
         p["a"], p["b"] = large(p["a"]), large(p["b"])
     data["again"] = [large(n) for n in data.get("again", [])]
     data["maps"] = [{**large(f"vectors/{n}", "final"), "say": s} for n, s in data.get("maps", [])]
-    un = ROOT / data.pop("unpicked")
-    knobs = json.loads((un / "knobs.json").read_text())
+    cards, side = data.get("cards"), 2600 if data.get("cards") else 1800
+    un = ROOT / data.pop("unpicked", "none")
+    knobs = {} if cards else json.loads((un / "knobs.json").read_text())
 
     def shrink(kv):
         im = Image.open(kv[1]).convert("RGB")
-        im.thumbnail((1800, 1800), Image.LANCZOS)
+        im.thumbnail((side, side), Image.LANCZOS)
         buf = io.BytesIO()
         im.save(buf, "WEBP", quality=84, method=5)
         return kv[0], (im.size, "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode())
@@ -79,6 +82,12 @@ def main(src, dst):
             for f in sorted((OUT / t["id"] / "all").glob("*.jpg"), key=os.path.getmtime):
                 if had.setdefault(f.read_bytes(), f) == f and f.stem not in data.get("skip", []):
                     fs.append(f)  # the same picture saved twice is shown once
+            if cards:
+                left = {f.stem for f in fs} - {x["f"] for x in t["top"]}
+                if left:
+                    raise SystemExit(f"{t['id']}: not on the page: {sorted(left)}")
+                t["all"], t["gens"] = [], []
+                continue
             t["all"] = [[key(t["id"], f.stem), f.stem] for f in fs]
             for g in t["gens"]:
                 gs = sorted(un.glob(f"{g['mod']}-[0-9]*.jpg"))
@@ -95,7 +104,7 @@ def main(src, dst):
         for x in xs:
             x["w"], x["h"] = size[x["k"]][0]
         (dst / f"top-{sec}.json").write_text(json.dumps({x["k"]: size[x["k"]][1] for x in xs}))
-    if data["total"] != sum(len(t["all"]) for t in data["threads"]):
+    if data["total"] != sum(len(t["top"] if cards else t["all"]) for t in data["threads"]):
         raise SystemExit("total does not match the images on disk")
     html = (HERE / "review.html").read_text().replace("/*DATA*/null", json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")).replace("%TITLE%", data["title"]).replace("%HERO%", size[key(*data["hero"].split("/"))][1])
     (dst / "index.html").write_text(html)
