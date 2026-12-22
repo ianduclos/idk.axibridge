@@ -46,3 +46,9 @@ Seen across kimono, crossing and large at halfway: evenly ruled parallel rows as
 - Best: q08-rows-work-the-parts (stiff rows hold voids, limp ones become fill, parts tip under them; a big sheet that is mostly air), q14-end-first, q04-same-rows-three-times, q05-rows-of-unlike-nature, q07-dropped-and-run (knitting that ran; one unbroken line), q11-equal-lengths-five-places (odd, a schematic that adds up; near a biology chart), q13.
 - Weak: q12, q06-ropes-over-three-walls, q09, q02. q10 is a well-behaved rope illustration.
 - Finding: stiffness alone sorts lines into outline, emptiness and fill, if they arrive end first. It tested kimono's "work order" idea in a heap and it failed there: order needs a push or a load to make shapes.
+
+## empty (19, done), second half
+- Best: q10-one-body-under-four (a river of bare paper through four unrelated drawings; strange, unbalanced, the void is the subject), q12-changing-hands (heavy flat masses that turn into folds where the edge changes owner), q14-some-shown (weather; clearings with and without a cause), q07-fill-as-stranger (fills stop at doors nobody drew; shape and fill made together).
+- Useful as evidence, thin as pictures: q08, q13, q15, q16, q06. Weak: q11 (eyes in wood grain), q09 (an inventory).
+- Finding: strangers hold an emptiness when they all give way to the same undrawn thing. Being ringed by ink isn't enough: q13 passes every measure and has no emptiness. Line ends give an edge to the blank, lines running along it give it to the ink, and drawing the edge weakens it. It rests on the helper's eye, and mine agrees; no measure confirms it.
+- Meets kimono from the other side: there the swept fill makes the edge, here the stopped fill does. Neither draws an outline.
