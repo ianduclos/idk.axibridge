@@ -1,0 +1,150 @@
+{
+ "title": "Matter round 8: melting",
+ "cards": true,
+ "side": 2800,
+ "total": 20,
+ "hero": "between-f/f01-melting-rope",
+ "read": [
+  "<b>From your last notes:</b> using weight to shade a picture is just hatching, clean seams look like graphic design, and the ground was too calm. You loved the messier ones.",
+  "<b>So the ground moves now.</b> A Gesture hand you never see is blurred until it's only weather, and it bends every sheet.",
+  "<b>There is a first generator.</b> It can run forever, and any sheet can be made again with one choice changed.",
+  "<b>I'd look first at</b> the melting rope, your picture further, sheets without edges, and seeds 5, 6 and 12. My picks were poor last time, so don't lean on them.",
+  "<b>What worries me:</b> the big moiré rings can look like wood grain or marbled paper, and many colour sets end up beige."
+ ],
+ "threads": [
+  {
+   "id": "s1",
+   "dir": "between-f",
+   "nav": "Melting",
+   "title": "Shape and ground as one thing",
+   "lead": "You asked for more blending, more irregularity and more surprise. Here the ground is as eventful as what is in it.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "f01-melting-rope",
+     "say": "Your rope with the bones. Sharp on the left, and by the right side it's only weather.",
+     "q": "Can the shape dissolve into the ground?",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "f04-your-picture-further",
+     "say": "Your 2024 picture, very close and on its side. Each pen reads it at a different blur.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "f08-wrong-body",
+     "say": "Pieces of four kept drawings, and every line got its own thickness. Is this nearer your weird?",
+     "wide": 1
+    },
+    {
+     "f": "f03-gathered-chimera",
+     "say": "The gathered lines, around a body made of three kept drawings.",
+     "q": "The two you loved, pushed.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "f02-muddy-rooms-bent",
+     "say": "The ground has its irregular moiré now. The rooms still have hard edges.",
+     "wide": 1
+    },
+    {
+     "f": "f05-sheets-without-edges",
+     "say": "Three overlapping sheets that thin out to nothing, so there are no squares to see.",
+     "q": "The others you wanted taken further.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "f06-vertigo-in-marks",
+     "say": "Vertigo in a sheet of marks.",
+     "wide": 1
+    },
+    {
+     "f": "f07-two-layers",
+     "say": "The breathing spiral, used as a ground like you said.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "dir": "under",
+   "nav": "Seeds 1–6",
+   "title": "The first generator",
+   "lead": "It picks a paper, a sheet, a hidden body, a set of colours and a way for the pens to react. These are the first twelve it made, in order. I didn't leave any out.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "seed-001",
+     "say": "Nearly all moiré. The hidden hand is lost.",
+     "q": "Seeds 1 to 6, in order.",
+     "wide": 1
+    },
+    {
+     "f": "seed-002",
+     "say": "Marks go pale when three pens share them.",
+     "wide": 1
+    },
+    {
+     "f": "seed-003",
+     "say": "The gathered lines, in marks.",
+     "wide": 1
+    },
+    {
+     "f": "seed-004",
+     "wide": 1
+    },
+    {
+     "f": "seed-005",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "seed-006",
+     "pick": 1,
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "dir": "under",
+   "nav": "Seeds 7–12",
+   "title": "The first generator, continued",
+   "lead": "Same generator, next six seeds.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "seed-007",
+     "q": "Seeds 7 to 12, in order.",
+     "wide": 1
+    },
+    {
+     "f": "seed-008",
+     "wide": 1
+    },
+    {
+     "f": "seed-009",
+     "wide": 1
+    },
+    {
+     "f": "seed-010",
+     "say": "The emptiest one.",
+     "wide": 1
+    },
+    {
+     "f": "seed-011",
+     "wide": 1
+    },
+    {
+     "f": "seed-012",
+     "pick": 1,
+     "wide": 1
+    }
+   ]
+  }
+ ]
+}

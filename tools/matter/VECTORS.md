@@ -78,3 +78,8 @@ Open questions
 - V18, new: **muddy colour from overlapping pens** ("love the muddy colors", d07; "the color effect is amazing", d05).
 - Wants line weight and tone to vary; wants the lines themselves pushed further.
 - Still weak in his eyes: composition when several things share a paper (d10), and generic solids (d05).
+
+## Round 7 (2 love, 2 good, 1 no; `results/round7-review.md`)
+- V19, new: **shape and ground blended**, with irregularity and surprise in the ground too (e05, e06). This settles the V14 contradiction from round 5 a little: a motif made of its ground works, a motif cut out of it does not.
+- Repels: tone done as line weight ("a normal hatch pattern"), straight visible seams ("too geometric"), clean optical design ("a bit too graphic designy").
+- "Not weird enough in my conception of weird": a smooth body is not weird. What weird means to Ian is still open.
