@@ -4,13 +4,11 @@ updated: 2026-12-22
 entries: 42
 ---
 
-### Matter, round 2: page made, waiting for Ian's notes — opened 2026-12-22, owner: ian
-- done: nine threads, 939 images, 16 generators, all looked at by the lead. Read, picks and pairs in `tools/matter/results/round2.json`; page https://claude.ai/artifact/WfJUan9B1xMKwPYF1QL3Uu (slug `f0320dd9-2e52-4fe1-b5ef-a1f703512502`, private, db `notes`). Helpers closed.
-- next: Ian reacts on the page. Then read db `notes`: ids `<thread>__<image>`, `<thread>__un-<generator>-<seed>`, `pair-1..10` (mark a/b/both/neither), `<thread>`, `round`; fields text, mark (love/something/meh/no), seen, spots (x, y, w, h as fractions, text). Compare with the lead's read first, write `results/round2-review.md`, update `VECTORS.md`, then round 3 (`IDEAS.md`: tandem pairs, then the shuffle).
-- rebuild: `unpicked.py` for fresh seeds, then `review.py tools/matter/results/round2.json <outdir>`.
-- open to Ian: pause for his notes between the two halves of round 3 or run straight through; which drawing for Exceptions.
-- Ian's steer for round 2: "things" is a vibe, not a rule; he also loves far more abstract work; helpers must experiment; he throws in suggestions now and then. Don't lead with elegant abstract painting (the lead's round 1 mistake).
-- context: `tools/matter/PROCESS.md` (read first), `VECTORS.md`, `IDEAS.md`, `briefs/r2/`. Images are local only, in `.local/matter/out/`. The old folder `.local/matter/review-r1` is a superseded build and can go.
+### Matter, round 3: proposed, waiting for Ian's go — opened 2026-12-22, owner: ian
+- done: round 2 notes read and compared, `tools/matter/results/round2-review.md`; vectors, process and page marks (now five) updated.
+- next: on Ian's go, five Opus/Fable pairs on the themes at the end of `tools/matter/IDEAS.md`, each ending in a parameterised generator; a page; Ian's notes; then the shuffle.
+- open to Ian: the go itself; whether to pause between halves (proposed: yes); a1-bored-calm for Exceptions.
+- context: `tools/matter/PROCESS.md` (read first), `VECTORS.md`, `IDEAS.md`. Images are local only, in `.local/matter/out/`. Rebuild a page: `unpicked.py`, then `review.py`.
 
 ### UUNA TEK 3.0 preparation: built, hardware bring-up pending — opened 2026-11-26, updated 2026-12-11, owner: ian
 - done: on `main` through `28bc931` (pushed 27 November): G-code backend `uunatek`, bed and envelope per machine, `Project.bed` in both engines with native Plot > Document controls, 2-opt and cross-layer sorting, finer default tolerances. 11 December (`1e5962a`, not pushed): mechanical home (off by default), UUNA auto-connect, pen-height ladder, MCP jog per bed, Z heights in the native Pens list. Details: STATUS.md's 26 November and 11 December blocks.

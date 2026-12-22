@@ -3,7 +3,7 @@
 <title>%TITLE%</title>
 <meta name="claude:search" content="Review page for a round of experimental line drawings made by code. Selected drawings per idea, runs of seeds nobody chose, pairs to choose between, and every image made. The viewer reacts with one tap, draws a box on any part of a picture and writes there; everything is saved. Paper-coloured gallery with a large view.">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#F2F0E5,#1C1B1A);--ink:light-dark(#100F0F,#CECDC3);--mut:light-dark(#575653,#9F9D96);--line:light-dark(#CECDC3,#403E3C);--field:light-dark(#FFFCF0,#100F0F);--hot:light-dark(#BC5215,#DA702C);--love:light-dark(#A02F6F,#CE5D97);--some:light-dark(#205EA6,#4385BE);--no:light-dark(#6F6E69,#878580)}
+:root{color-scheme:light dark;--bg:light-dark(#F2F0E5,#1C1B1A);--ink:light-dark(#100F0F,#CECDC3);--mut:light-dark(#575653,#9F9D96);--line:light-dark(#CECDC3,#403E3C);--field:light-dark(#FFFCF0,#100F0F);--hot:light-dark(#BC5215,#DA702C);--love:light-dark(#A02F6F,#CE5D97);--good:light-dark(#66800B,#879A39);--some:light-dark(#205EA6,#4385BE);--no:light-dark(#6F6E69,#878580)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:64px}
@@ -37,6 +37,7 @@ button,select{font:inherit;color:inherit;background:none;border:0;padding:0;curs
 .m button,.b{border:1px solid var(--line);padding:0 12px;min-height:44px;font-size:15px;background:var(--field)}
 .m [aria-pressed=true]{color:var(--field);background:var(--no);border-color:var(--no)}
 .m [data-v=love][aria-pressed=true]{background:var(--love);border-color:var(--love)}
+.m [data-v=good][aria-pressed=true]{background:var(--good);border-color:var(--good)}
 .m [data-v=something][aria-pressed=true]{background:var(--some);border-color:var(--some)}
 .say{color:var(--mut)}.say b{color:var(--hot);font-weight:600}
 [data-say]:not(.on) .say{display:none}[data-say].on .peek{display:none}
@@ -52,7 +53,7 @@ textarea{min-height:60px;resize:vertical}
 .grid img{width:100%;height:100%;object-fit:contain;display:block}
 .grid em{font-style:normal;overflow-wrap:anywhere}
 .grid [data-seen] em{color:var(--mut)}.grid [data-seen] em::before{content:"✓ "}
-.grid [data-mark=love] span{outline:4px solid var(--love)}.grid [data-mark=something] span{outline:4px solid var(--some)}.grid [data-mark=no]{opacity:.35}.grid [data-note] em::after{content:" · note";color:var(--hot)}
+.grid [data-mark=love] span{outline:4px solid var(--love)}.grid [data-mark=good] span{outline:4px solid var(--good)}.grid [data-mark=something] span{outline:4px solid var(--some)}.grid [data-mark=no]{opacity:.35}.grid [data-note] em::after{content:" · note";color:var(--hot)}
 body.new .grid [data-seen]{display:none}
 .kn{columns:2 300px;margin:0;padding:0 0 8px 18px;font-size:15px;color:var(--mut)}.kn b{color:var(--ink);font-weight:600}
 dialog{border:0;padding:0;margin:auto;width:min(1500px,98vw);height:96vh;height:96dvh;max-width:none;max-height:none;background:var(--bg);color:var(--ink)}
@@ -81,7 +82,7 @@ dialog[open]{display:grid;grid-template-rows:minmax(0,1fr) auto}
 {
 const D=/*DATA*/null, $=(s,e=document)=>e.querySelector(s), $$=(s,e=document)=>[...e.querySelectorAll(s)], q=CSS.escape;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const R=[["love","Love"],["something","Something here"],["meh","Meh"],["no","No"]];
+const R=[["love","Love"],["good","Good"],["something","Something in it, not a piece yet"],["meh","Meh"],["no","No"]];
 const marks=(k,o=R)=>`<span class="m" data-k="${k}">${o.map(([v,l])=>`<button data-v="${v}" aria-pressed="false">${l}</button>`).join("")}</span>`;
 const pic=(p,g)=>`<button class="shot" data-big="${p.k}" data-g="${g}" aria-label="Open ${esc(p.f)} large"><img data-tk="${p.k}" width="${p.w}" height="${p.h}" alt="${esc(p.f)}"></button>`;
 const note=(k,l)=>`<textarea id="n-${k}" data-k="${k}" aria-label="Note on ${esc(l)}" placeholder="Your note"></textarea>`;
@@ -155,7 +156,7 @@ for(const [i,c] of [["mine","mine"],["new","new"]])$("#"+i).onclick=e=>e.target.
 $("#mine").addEventListener("click",e=>e.target.textContent=document.body.classList.contains("mine")?"Hide my comments":"Show all my comments");
 $("#new").addEventListener("click",e=>e.target.textContent=document.body.classList.contains("new")?"Show what I've opened":"Hide what I've opened");
 $("#pv").onclick=()=>show(cur-1);$("#nx").onclick=()=>show(cur+1);$("#cl").onclick=()=>$("#dl").close();$("#dl").addEventListener("close",()=>{K=""});
-$("#dl").addEventListener("keydown",e=>{if(/TEXTAREA|INPUT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key==="ArrowLeft")show(cur-1);if(e.key==="ArrowRight")show(cur+1);if(/^[1-4]$/.test(e.key))react(K,R[e.key-1][0])});
+$("#dl").addEventListener("keydown",e=>{if(/TEXTAREA|INPUT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key==="ArrowLeft")show(cur-1);if(e.key==="ArrowRight")show(cur+1);if(/^[1-5]$/.test(e.key))react(K,R[e.key-1][0])});
 const hot=window.claude?.hot;
 hot?.snapshot?.(()=>({drafts:Object.fromEntries(Object.keys(dirty).filter(k=>dirty[k]).map(k=>[k,S[k]]))}));
 hot?.ready?.(d=>{for(const [k,v] of Object.entries(d?.drafts||{})){S[k]=v;dirty[k]=1;paint(k);save(k)}});

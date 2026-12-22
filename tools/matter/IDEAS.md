@@ -38,3 +38,12 @@ Note: this opens fills and hatching as a subject. The gesture bank's "never hatc
 - `outsider_gen.py` (round 2) has a natural open slot for Ian: its clock can spread from any line, so from one he draws.
 - **Exceptions, a fifth theme (from Ian: "exceptions is quite a spot ... a rather pataphysical endeavor", 2026-12-22).** Claude's proposal, not confirmed: Ian picks one drawing that shouldn't work but does. One helper writes the imaginary law under which it is normal; the other builds the generator from the law without seeing the drawing. The clinamen, one unexplained swerve in a strict system, is a candidate parameter anywhere.
 - Joins waiting to be tried: `fill` generators inside `xray` solids; `outsider`'s clock on `xray` or contraption objects; `volume_laid` with other threads' drawings.
+
+## Round 3 after Ian's round 2 notes (Claude's proposal, 2026-12-22, waiting for Ian's go)
+1. **Surface** (from silt and poured): more layers, disagreement that varies across the sheet, better things in the holes, implied shapes.
+2. **Unknown solids** (from xray c01, d02, e05, 9011): clean expressive contour, coherent, unnameable; an inventive fill or none.
+3. **Mechanism** (from a04-splints, xray c05 and b08): rods, joints, bindings, housings. Hard parts, no blobs, no scenes.
+4. **Context** (from h07-page, a1, drift 9007 and 9011): one material as ground, layer or slow change into another. Takes finished generators as input.
+5. **Exceptions**: a1-bored-calm, loved only because it is kitschy.
+Dropped from the earlier theme list: a line that knows itself, borrowed behaviour. The row of signs in push-b2 stays a small open request: simpler.
+Pause for Ian's notes between the halves.

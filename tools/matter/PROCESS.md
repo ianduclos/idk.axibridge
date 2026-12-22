@@ -31,7 +31,7 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 | Round | Threads | Outcome |
 |---|---|---|
 | 1, 2026-12-22 | rope, fold, edge, tool, almost, errand, wild | 467 images. Tool and rope lead; the discarded solids and the contraptions were the surprise; wild and fold stopped. `results/round1-review.md` |
-| 2, 2026-12-22 | xray, fill, contraption, liquid, nottext, volume, loose, outsider (Fable, same open brief as loose), vectors | 939 images, 16 generators, 192 unpicked seeds. Page: https://claude.ai/artifact/WfJUan9B1xMKwPYF1QL3Uu. Waiting for Ian's notes |
+| 2, 2026-12-22 | xray, fill, contraption, liquid, nottext, volume, loose, outsider (Fable, same open brief as loose), vectors | 939 images, 16 generators, 192 unpicked seeds. Page: https://claude.ai/artifact/WfJUan9B1xMKwPYF1QL3Uu. Fill leads (14 of 24 loves), xray's clean contours next; volume killed, outsider and loose stopped. `results/round2-review.md` |
 
 ## Lessons
 - Helpers dropped things Ian loved because they looked like exercises. So: raw probes count as results.
@@ -42,3 +42,6 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **Round 2, making the page.** Asking for generators changed the work: the lead could run twelve seeds nobody chose from each, and the finals flattered several generators. Those unpicked seeds are now a fixed part of the page (`unpicked.py`). The lead put 27 images back that helpers had left out of their finals.
 - **Round 2, the page.** One-tap reactions, boxes drawn on an image, opened images remembered, the lead's comments closed until Ian reacts, ten near twins, ten round 1 sheets shown again to test the surprise measure. Desktop only (Ian, 2026-12-22). Large files go up in two uploads (64 MB each at most).
 - **A shared habit to watch.** Five of nine helpers separately arrived at "the cause is hidden, the consequence is drawn". Good now, a formula if round 3 repeats it.
+- **Round 2, after the notes.** 4 of the lead's 34 picks were loved. The lead still favours finished-looking sheets: pick from the first probes first.
+- **Don't quote Ian's taste in the common brief.** One quoted line about repetition produced the same specimen grid in most threads. Give each thread its own material, and the shared brief only rules and method.
+- **Five marks from round 3**: Ian asked for a step between love and something here, because "theres something here, but its not a piece yet". Now love, good, something in it, meh, no.

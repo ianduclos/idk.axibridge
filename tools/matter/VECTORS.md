@@ -28,6 +28,19 @@ Measured on round 1 (30 keeps, one afternoon, so all guesses):
 - Not visible in the numbers: symmetry, balance, emptiness, evenness, and V1.
 - Cheapest way to prove V10 wrong: ask Ian about ten very surprising sheets he passed over.
 
+## Round 2 (24 loves; `results/round2-review.md`)
+- V10 **fails its test**: ten of the most surprising round 1 sheets shown again got two "something here" and no love. Retired as a guide.
+- V8 (bareness) is the strongest so far: 10 of 13 hand-picked loves are first probes. Against: silt and h07-page are dense and loved. Perhaps it is one decision per sheet, not little ink.
+- V5 splits: repetition as an edge-to-edge surface with something wrong in it is loved (fill, 14 loves); a chart of small figures changing by degrees is worn out ("this idea repeated on every agent lmao"). Exception: d3-retold-square, xray 9002's shapes.
+- V1 sharpened by Ian on e05: "wtf even is that ... but it's coherent and has expressive line work". Three conditions at once: unknown, coherent, line with character.
+- V6 limited: stiff becoming organic as blobby anatomy is disliked; Ian meant "more mechanical".
+- V3 questioned: of two fallen threads they chose the one that stays itself.
+- V11, new: **materials want a context**. Many notes ask for the same thing somewhere else, layered or as a ground.
+- V12, new: **wrongness that is owned**: a1-bored-calm, "kinda kitchy but i like it only cause of that". Against: genb-3, whose two tacky halves "share too much".
+- V13, new: **the implied shape** over the marks that make it (fill s107, 9008).
+
+Repels, round 2: evenly spaced contour hatching, wireframe boxes, floating tangles, concept-art organics, glitch cliches, literal scenes, hard crops (sometimes).
+
 Repels so far: tasteful abstract painting; what reads as an algorithmic-art gizmo (edge-1);
 offset contours as a look (fold); lines that are too heavy for their sheet.
 
