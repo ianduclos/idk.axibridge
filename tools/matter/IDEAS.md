@@ -36,3 +36,5 @@ Note: this opens fills and hatching as a subject. The gesture bank's "never hatc
   - They must end with a generator that neither first-half pair could have made. First-half generators stay frozen, for comparison.
   - Ian's notes on the first half could come before the shuffle, so the second half also answers them.
 - `outsider_gen.py` (round 2) has a natural open slot for Ian: its clock can spread from any line, so from one he draws.
+- **Exceptions, a fifth theme (from Ian: "exceptions is quite a spot ... a rather pataphysical endeavor", 2026-12-22).** Claude's proposal, not confirmed: Ian picks one drawing that shouldn't work but does. One helper writes the imaginary law under which it is normal; the other builds the generator from the law without seeing the drawing. The clinamen, one unexplained swerve in a strict system, is a candidate parameter anywhere.
+- Joins waiting to be tried: `fill` generators inside `xray` solids; `outsider`'s clock on `xray` or contraption objects; `volume_laid` with other threads' drawings.
