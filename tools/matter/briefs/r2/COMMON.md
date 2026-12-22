@@ -57,6 +57,12 @@ About 60 to 80 images. Stop when they stop teaching you something.
 
 ## Hand in
 
+- **The generator is the main result.** `tools/matter/<thread>_gen.py`: `generate(seed, **params) -> (strokes, size)`,
+  deterministic, offline, no model calls, no hand-placed one-off pictures. A `PARAMS` dict (default, min and max or
+  choices, one plain sentence each) with about 4 to 10 parameters that change what the picture is. Command line:
+  `--seed N --count K --set name=value`. It must keep surprising over many seeds. If you found two unlike
+  generators, hand in both.
+
 - Copy your 4 to 8 strongest images (raw probes welcome) to `.local/matter/out/<thread>/final/` as
   `<thread>-1.jpg` … in your order of preference, plus `<thread>-run.jpg` (8 to 12
   consecutive seeds of your most alive process, unpicked, on one sheet).

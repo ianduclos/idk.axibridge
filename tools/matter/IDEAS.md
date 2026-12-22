@@ -22,3 +22,10 @@ Note: this opens fills and hatching as a subject. The gesture bank's "never hatc
 - Fills 2: tone by behaviour: dark is where lines hesitate, repeat or get crowded; no pattern.
 - Fills 3: colour by optical mixing: two or three pens whose spacings beat, so a colour exists only at a distance. Moire as something placed.
 - Fills 4: a fill that belongs to the wrong shape: it obeys a boundary that isn't the drawn one.
+
+## Round 3 idea (Ian, 2026-12-22): Opus/Fable tandem pairs on about four themes. Being brainstormed, nothing decided
+
+- Pairings proposed by Claude, a different one per theme: exchange (each works on the other's sheet), maker and eye (one draws, one only looks; swap halfway), split (no contact until the middle, then steal one thing), rivals (answer the other's best image).
+- Themes proposed: inside/outside (3D, sections); surface (fills, light, colour at a distance); a line that knows itself (descriptors, feedback); borrowed behaviour (corpus mined for decisions). One slot kept open for a round 2 surprise.
+- Ian's answer: go with your gut; and the result must be generators (see PROCESS.md, "What counts as a result"). So a pair trades code and generator output, not drawings: each ends with a parameterised generator.
+- Asked Ian: a theme that isn't technical? does he want to be in a pair? one shared sheet or two that disagree?

@@ -2,6 +2,19 @@
 
 Matter asks what a drawn line could be made of. Separate from the gesture bank, and later its own bench.
 
+## What counts as a result (Ian, 2026-12-22)
+
+**Code that generates endlessly, offline, with parameters.** "im not interested in agents
+drawing. im only interested in creating code to drive endless generations offline, even
+better if parameterized." Images are evidence of what a generator can do. Agents may place
+marks themselves only if it serves that: building a corpus, or standing in for Ian at a point where
+he can step in later. No model calls while generating (the Mac's built-in viewer is local, so it is fine).
+
+Each thread hands in `tools/matter/<thread>_gen.py`: `generate(seed, **params) -> (strokes, size)`,
+deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sentence each) of about
+4 to 10 parameters that change what the picture *is*, plus a command line
+(`--seed N --count K --set name=value`).
+
 ## The loop
 1. **Briefs** (`briefs/`): one common brief, one short brief per thread. Threads share only `ink.py`.
 2. **Helpers**: Opus 5.6 through `hc`, one per thread, side by side. They sketch in loose Python,
