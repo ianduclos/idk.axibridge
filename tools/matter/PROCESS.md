@@ -46,7 +46,7 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **Round 2, after the notes.** 4 of the lead's 34 picks were loved. The lead still favours finished-looking sheets: pick from the first probes first.
 - **Don't quote Ian's taste in the common brief.** One quoted line about repetition produced the same specimen grid in most threads. Give each thread its own material, and the shared brief only rules and method.
 - **Five marks from round 3**: Ian asked for a step between love and something here, because "theres something here, but its not a piece yet". Now love, good, something in it, meh, no.
-- **Round 3, pairs.** Briefs: `briefs/r3/`. Each pair kept a `talk.md`; `watch_pairs.py` reported who finished or stalled. The first half took about an hour, the shuffle about the same.
+- **Round 3, pairs.** Briefs: `briefs/r3/`. Each pair kept a `talk.md`; `watch_pairs.py` reported who finished or stalled. Both halves together took about an hour and a half.
 - **Round 3, the shuffle.** Each newcomer had to carry one piece of mechanism over and explain it. It worked where one piece gave the other a reason (surface2, solids2, context2), not where they only sat together (mechanism2). The lead's view, still to be tested on Ian's notes.
 - **Round 3, pairs polish.** Two agents agreeing talk each other out of the bare and strange. mechanism2 tuned its best probe out of the generator's reach. Keep every probe's settings reachable by the final generator.
 - **Round 3, the page.** Number and arrow keys didn't work in the large view before this round (focus was lost on opening). The same picture saved twice is now shown once. Three uploads.
