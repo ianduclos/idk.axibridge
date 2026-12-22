@@ -17,13 +17,19 @@ each round: what a new note supports, contradicts or adds. Keep the contradictio
 | V7 | **Seductive passages against confusing ones** | rope-5: "more sexy areas to contrast with the confusing ones" | |
 | V8 | **Bareness**: raw probes over composed sheets | a-solids, wheel_boxes, heavy_document, push-b2, wild a05 | rope's finals beat its probes |
 | V9 | **A part that wants to live alone** | the square in tool-3, the bottom of push-b2, the lower right of wild-3 | |
+| V10 | **A line you can't guess from its own last few millimetres** (measured, `results/vectors.md`) | 30 keeps beat 68% of their own thread on average, same lean in all five threads with several keeps; chance about 1 in 100 | p1-wheel_boxes is very predictable and loved; lines made only to surprise are dull; noted sheets score high whether liked or not, so it may be what stops the eye, not what wins it |
+
+Measured on round 1 (30 keeps, one afternoon, so all guesses):
+- V5 sharpened: repetition seems to work when what returns has *changed* (tool-4). Near-exact return is where fold sits.
+- Not visible in the numbers: symmetry, balance, emptiness, evenness, and V1.
+- Cheapest way to prove V10 wrong: ask Ian about ten very surprising sheets he passed over.
 
 Repels so far: tasteful abstract painting; what reads as an algorithmic-art gizmo (edge-1);
 offset contours as a look (fold); lines that are too heavy for their sheet.
 
 Open questions
 - What separates rope's register changes (loved) from wild's (kitsch)? Guess: in rope one
-  continuous thing changes; in wild, unlike things are placed together.
+  continuous thing changes; in wild, unlike things are placed together. **Tested on round 1, not supported by the numbers.**
 - What separates tool-4's repetition from fold's? Guess: tool's change has a cause you can feel
   but not name; fold's looks like an effect.
 - The lead's blind spot so far: rewarding composition and explained mechanisms.
