@@ -15,7 +15,9 @@ entries: 42
 - round 10 made (third generator `under_gen3.py`, 16 seeds): https://claude.ai/artifact/WNmpGrcdZX2qPpqvGZNptG, slug `ede34231-ad96-461d-aa13-a3ffb153f721`, note keys `under3__<image>`. Page JSON: `results/round10.json`. The lead's doubts: round white holes that glow, black lines too thin or scattered. Reviewed: `results/round10-review.md` (4 love, 8 good).
 - round 11 done (2026-12-22): five helpers, 75 images, page https://claude.ai/artifact/Godyokcnra9ddbxZHUjhVs (slug 7ffc152b-6fba-4980-8fa8-8c11c82d6cea, notes in db collection `notes`, keys `r11-<helper>__<image>`). Briefs `briefs/r11/`, logs `results/r11-<name>.md`, page data `results/round11.json`. Helpers closed.
 - pens have one width: pass sheets through `between.nibs()` (rounds 7 to 10 were drawn with widths no pen can make).
-- next: read Ian's round 11 notes, compare with the lead's order (shape, pen, layers, again, elsewhere), write `results/round11-review.md`, then choose with Ian which of these becomes a generator. A bench for these effects is Ian's idea, not decided.
+- round 11 reviewed: `results/round11-review.md` (5 love; Ian asked for more slits and more errands with colour mixing).
+- round 12 made (2026-12-22): 14 images, https://claude.ai/artifact/JzymDJ2ddNbwhW9NT9U3gM (slug 91c3bbac-c0f2-4a44-bd5b-596009325c6a, note keys `r12__<image>`). Code `tools/matter/r12_lib.py`, `r12_slits.py`, `r12_errands.py`, `r12_meet.py`; run `.local/gesture/.venv/bin/python tools/matter/r12_slits.py [save] a02`.
+- next: read Ian's round 12 notes, write the review, then a generator from what gets kept. A bench for these effects is Ian's idea, not decided.
 - open to Ian: whether to download about 20 colour prints from the Met's open collection (patterned robes); later the separate Matter bench and the Rust ports.
 - context: `tools/matter/PROCESS.md` (read first), `VECTORS.md`, `IDEAS.md`. Images are local only, in `.local/matter/out/r4-*/all/`; rebuild the page with `tools/matter/review.py tools/matter/results/round4.json .local/matter/review-r4`.
 

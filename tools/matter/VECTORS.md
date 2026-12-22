@@ -102,3 +102,10 @@ Open questions
 - V22, new: **coherence**: "nice coherent composition" (9); "the regimes align to form something which kinda disintegrates at times" (4). Fewer squiggles, more shapes.
 - "Colder" notes: "bit forced" (3), "too sparse" (15), "we're repeating ourselves quite a bit" (7).
 - Everything has to be possible for a real pen.
+
+## Round 11 (5 love, 12 good, 9 something, 4 meh, 5 no; `results/round11-review.md`)
+- V23, a guess: **colour coming up from inside dense, even line work**, layers q02, q03, q08b.
+- V24, a guess: **soft borders and mixing**: "more color mixing" (pen q05), "need more diffuse boundaries" (elsewhere q01).
+- V22 (coherent shapes) is partly confirmed: "the shape and shape fills have potential" (shape q12c), "nice shape" (q09); but shape q13 meh, q14 no. Shape alone, cut and flat, is not enough; "a bit too homogenous" (q02).
+- Contradiction: q08b is loved and has hard edges.
+- The lead's eye leans to bare paper, big slabs and clever causes. Ian's marks this round did not.

@@ -1,0 +1,122 @@
+{
+ "title": "Matter round 12: slits and errands",
+ "cards": true,
+ "side": 2800,
+ "total": 14,
+ "hero": "r12/a03-two-blinds",
+ "read": [
+  "<b>I got last round wrong.</b> You loved five, and none of them was among my picks. I had told the helpers to drop two of those five.",
+  "<b>What I think you saw:</b> colour that comes up from inside a lot of even lines, with soft borders. What I liked was cut shapes on bare paper, and most of those got a meh or a no. It's only a guess.",
+  "<b>So this round is small:</b> the two you asked to explore, and three where they meet something else.",
+  "<b>Colour mixing:</b> three pens sharing every road turned to brown mud. Mixing works when two colours meet at a time.",
+  "<b>For the plotter:</b> every line has one pen width. Roughly 2 to 4 hours for the errands and 6 to 11 for the black sheets. The black needs a lot of ink, and nothing has been tried on paper."
+ ],
+ "threads": [
+  {
+   "id": "s1",
+   "dir": "r12",
+   "nav": "Slits",
+   "title": "Slits: colour coming through black",
+   "lead": "You loved the one read through slits and asked for more. That one needed about 39 hours, mostly for colour nobody would see. Now colour is laid only where a slit shows it, and its edges break into dashes.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "a01-what-shows",
+     "say": "Closest to the one you loved: even slits, three colours from the Gesture hands.",
+     "wide": 1
+    },
+    {
+     "f": "a02-opening",
+     "say": "The slits open and close by themselves.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "a03-two-blinds",
+     "say": "Two black grids that drift in and out of step. Light comes through where both are open.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "a04-rings",
+     "say": "The slits run round a point just off the top edge.",
+     "wide": 1
+    },
+    {
+     "f": "a05-standing",
+     "say": "Upright slits that lean and crowd. The darkest one.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "dir": "r12",
+   "nav": "Errands",
+   "title": "Errands: more colour mixing",
+   "lead": "The pens still prefer roads that are already there. The change: a pen can now share a road with other colours, so they mix instead of pushing each other out.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "b03-wide",
+     "say": "Wide roads. Yellow, red and blue each have their own side and meet in the middle.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "b06-rings-that-blend",
+     "say": "The loved one again, but each colour hands over slowly to the next.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "b05-own-addresses",
+     "say": "Narrower roads, the same three sides.",
+     "wide": 1
+    },
+    {
+     "f": "b01-same-roads",
+     "say": "Only yellow and blue. The green is just the two together.",
+     "wide": 1
+    },
+    {
+     "f": "b02-slow-change",
+     "say": "Yellow, then pink, then turquoise, on roads that run off the paper.",
+     "wide": 1
+    },
+    {
+     "f": "b04-round-a-body",
+     "say": "Something heavy in the middle that everybody has to go round. One road got in.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "dir": "r12",
+   "nav": "Both",
+   "title": "Where they meet",
+   "lead": "The errands together with the slits, and with the mazes you loved.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "c02-roads-open-the-slits",
+     "say": "The errands are never drawn. Where many went, the slits stand open and take their colour.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "c01-roads-in-the-dark",
+     "say": "Errands behind the slits. On the right the black gives up.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "c03-soft-dissent",
+     "say": "The three mazes from last round. The errands decide which one disagrees, and near the edges only now and then.",
+     "wide": 1
+    }
+   ]
+  }
+ ]
+}
