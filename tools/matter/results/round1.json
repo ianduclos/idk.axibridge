@@ -1,0 +1,394 @@
+{
+ "title": "Matter round 1",
+ "total": 467,
+ "read": [
+  "<b>The best sheets obey something you can't see.</b> Four threads reached this separately: cuts in the paper, a shoulder, things lying on the table, a turning disc. Several unlike lines deal with the same hidden fact, so they look intentional, and because the fact isn't drawn nobody can say what the intention is.",
+  "<b>Copying with inherited error is the second find.</b> In fold's ruled pages and tool 4, each row copies the row before, mistakes included. It gives direction down a page without anyone composing it.",
+  "<b>My order:</b> wild, rope, tool, fold, errand, edge, almost. Wild is the only one where the space itself is strange. Almost has the most interesting machinery and the least interesting pictures.",
+  "<b>A habit is already forming.</b> Rope, tool, fold and almost all begin with ruled rows, square spirals or frames and then wreck them. It works because order shows damage, but next round it would be a formula.",
+  "<b>Bodies keep turning up:</b> limbs in rope, hands and torsos in edge, a face here and there. I can't tell which side of your line they fall on, so please say where it stops being almost and becomes a picture of something.",
+  "<b>I pulled out sheets their makers passed over.</b> They are tagged “rescued”. My guess is that you'll like some of those more than the finals."
+ ],
+ "threads": [
+  {
+   "id": "wild",
+   "title": "Wild: the paper is wrong",
+   "lead": "The sheet has unseen cuts, each joined to a copy of itself elsewhere, at another size and angle. A line that meets a cut carries on from the copy as if nothing had happened. Colour means a line is seen from the back of the paper.",
+   "run": "Twelve seeds in a row, unpicked. The most consistent run of the round.",
+   "picks": [
+    {
+     "f": "wild-1",
+     "final": 1,
+     "say": "My pick of the round. A form that has lost pieces of itself, and the pieces are building a second space on the right. Closest yet to the trick in 4507.",
+     "pick": 1
+    },
+    {
+     "f": "r109-run",
+     "say": "From the unpicked run. Heavy, light, ruled and crumbling lines all in one situation. I'd put it beside wild-1.",
+     "rescued": 1,
+     "pick": 1
+    },
+    {
+     "f": "r112-run",
+     "say": "Also unpicked. The sheet keeps changing its mind about which part is the surface.",
+     "rescued": 1,
+     "pick": 1
+    },
+    {
+     "f": "wild-2",
+     "final": 1,
+     "say": "A coast and its green reverse, and one line that ignores everything.",
+     "pick": 1
+    },
+    {
+     "f": "wild-3",
+     "final": 1,
+     "say": "Beautiful parts. The left contour comes close to a face in profile.",
+     "pick": 0
+    },
+    {
+     "f": "wild-4",
+     "final": 1,
+     "say": "The phrase between the two walls returns smaller each time until it is terrain.",
+     "pick": 0
+    },
+    {
+     "f": "wild-5",
+     "final": 1,
+     "say": "The quietest. Few lines, all of them good.",
+     "pick": 0
+    },
+    {
+     "f": "wild-6",
+     "final": 1,
+     "say": "Where the idea first worked.",
+     "pick": 0
+    },
+    {
+     "f": "b03-over-the-edge",
+     "say": "An early probe: one heavy gesture on wrong paper. Bold, and nothing else here looks like it.",
+     "rescued": 1,
+     "pick": 1
+    }
+   ]
+  },
+  {
+   "id": "rope",
+   "title": "Rope: things were done to it",
+   "lead": "A physical line with stiffness, weight and memory is laid out as an orderly page. Then things happen to it: ends are pulled, objects pushed in and taken away, the paper turned underneath. Nothing is redrawn.",
+   "run": "Nine seeds in a row, unpicked. Uneven: when it is good it is very good.",
+   "picks": [
+    {
+     "f": "rope-5",
+     "final": 1,
+     "say": "My pick here. A tall page wound three times by discs you never see. It reads like a document of something.",
+     "pick": 1
+    },
+    {
+     "f": "rope-2",
+     "final": 1,
+     "say": "One line. Several separate causes, a packed seam, and a knot where the pulls met.",
+     "pick": 1
+    },
+    {
+     "f": "rope-1",
+     "final": 1,
+     "say": "The boldest sheet. It folds into something like a limb. Is that too much?",
+     "pick": 0
+    },
+    {
+     "f": "rope-3",
+     "final": 1,
+     "say": "Two ropes, and the paper turned under both. The red one gets close to a spine.",
+     "pick": 0
+    },
+    {
+     "f": "run-past-27",
+     "say": "A valley packed with line between two orderly fields. The density is earned, not applied.",
+     "rescued": 1,
+     "pick": 1
+    },
+    {
+     "f": "rope-4",
+     "final": 1,
+     "say": "A very heavy line hauled down over a fine page.",
+     "pick": 0
+    },
+    {
+     "f": "run-past-23",
+     "say": "Order wound up like cloth.",
+     "rescued": 1,
+     "pick": 1
+    },
+    {
+     "f": "rope-6",
+     "final": 1,
+     "say": "Quiet, wound once.",
+     "pick": 0
+    }
+   ]
+  },
+  {
+   "id": "tool",
+   "title": "Tool: the effort, not the result",
+   "lead": "An arm that misjudges its own length tries to draw simple things, sees what came out, and corrects. The drawing is mostly the correction. Out of reach it grows limbs; under its own shoulder it ties a knot.",
+   "run": "Twelve seeds in a row, unpicked.",
+   "picks": [
+    {
+     "f": "tool-4",
+     "final": 1,
+     "say": "My pick here. Each row copies the effort of the row above. It starts as a pattern and ends as something alive.",
+     "pick": 1
+    },
+    {
+     "f": "tool-1",
+     "final": 1,
+     "say": "A page of marks, calm where the arm can reach and desperate where it can't.",
+     "pick": 1
+    },
+    {
+     "f": "r1-seed12",
+     "say": "From the run. A plain ruled block under real strain, and very elegant.",
+     "rescued": 1,
+     "pick": 1
+    },
+    {
+     "f": "tool-5",
+     "final": 1,
+     "say": "Red is the first try, blue the fifteenth, black what the hand had to do to get blue. The most honest one.",
+     "pick": 0
+    },
+    {
+     "f": "tool-2",
+     "final": 1,
+     "say": "The spiral and the comb share a centre that nobody drew.",
+     "pick": 0
+    },
+    {
+     "f": "tool-3",
+     "final": 1,
+     "say": "A fan and a page tied by one knot.",
+     "pick": 0
+    },
+    {
+     "f": "tool-6",
+     "final": 1,
+     "say": "Strong, but it lands near an object.",
+     "pick": 0
+    },
+    {
+     "f": "r1-seed08",
+     "say": "The heavy fan has real violence. Possibly a claw.",
+     "rescued": 1,
+     "pick": 1
+    }
+   ]
+  },
+  {
+   "id": "fold",
+   "title": "Fold: copied from what still shows",
+   "lead": "The sheet is refolded between lines. The hand goes over its last line a little to one side, bridging whatever the folds hide, and the next copy is made from that one. Errors are inherited.",
+   "run": "Nine seeds in a row, unpicked.",
+   "picks": [
+    {
+     "f": "fold-1",
+     "final": 1,
+     "say": "My pick here. A ruled page that forgets itself on the way down, with a heavy margin that has its own troubles.",
+     "pick": 1
+    },
+    {
+     "f": "fold-5",
+     "final": 1,
+     "say": "The same page, tighter. It gives out halfway.",
+     "pick": 1
+    },
+    {
+     "f": "38-bold-ancestor",
+     "say": "One loud gesture and its descendants whispering behind it. The clearest contrast in the thread.",
+     "rescued": 1,
+     "pick": 1
+    },
+    {
+     "f": "fold-2",
+     "final": 1,
+     "say": "Four unlike figures mistaken for one another.",
+     "pick": 0
+    },
+    {
+     "f": "fold-3",
+     "final": 1,
+     "say": "Handsome, but the parallel lines come close to a familiar topographic look.",
+     "pick": 0
+    },
+    {
+     "f": "fold-4",
+     "final": 1,
+     "say": "A loop and a rule under the same foldings, never touching.",
+     "pick": 0
+    },
+    {
+     "f": "66-run",
+     "say": "Dense and architectural.",
+     "rescued": 1,
+     "pick": 1
+    },
+    {
+     "f": "fold-6",
+     "final": 1,
+     "say": "One ink per family, so you can see when a line follows another's track.",
+     "pick": 0
+    }
+   ]
+  },
+  {
+   "id": "errand",
+   "title": "Errand: a job, with the job removed",
+   "lead": "People walk their usual rounds while unseen things are pushed around the sheet. A line lands on whatever is lying there, so when the thing is moved later it takes its piece of line along. The gaps and turned shards all come from that.",
+   "run": "Nine seeds in a row, unpicked, from before the last improvement.",
+   "picks": [
+    {
+     "f": "errand-3",
+     "final": 1,
+     "say": "My pick here. The blue band carries the sheet, and the displaced pieces are found late.",
+     "pick": 1
+    },
+    {
+     "f": "errand-1",
+     "final": 1,
+     "say": "The richest one. The torn patch at top right was once part of something else.",
+     "pick": 1
+    },
+    {
+     "f": "run-109",
+     "say": "Too much, and I like it for that.",
+     "rescued": 1,
+     "pick": 1
+    },
+    {
+     "f": "p17-cross-3",
+     "say": "The heaviest contrast of the round.",
+     "rescued": 1,
+     "pick": 1
+    },
+    {
+     "f": "errand-2",
+     "final": 1,
+     "say": "Three people's rounds.",
+     "pick": 0
+    },
+    {
+     "f": "errand-4",
+     "final": 1,
+     "say": "One fine line and sixty small things moved under it.",
+     "pick": 0
+    },
+    {
+     "f": "errand-6",
+     "final": 1,
+     "say": "The hand alone, with its rope. Real character.",
+     "pick": 0
+    },
+    {
+     "f": "errand-5",
+     "final": 1,
+     "say": "Close to hatching. Does it bother you here?",
+     "pick": 0
+    }
+   ]
+  },
+  {
+   "id": "edge",
+   "title": "Edge: which side is solid",
+   "lead": "Each line is the boundary of something and knows which side is solid. That can swap halfway along, unmarked. Lines go behind other lines and come out at whichever edge they meet first, even the wrong one.",
+   "run": "Eight seeds in a row, unpicked. Thinner than the finals.",
+   "picks": [
+    {
+     "f": "edge-1",
+     "final": 1,
+     "say": "My pick here. Black limbs over a small blue country that shows through wherever the black turns empty.",
+     "pick": 1
+    },
+    {
+     "f": "edge-4",
+     "final": 1,
+     "say": "Big quiet volumes, and two thin lines that enter and leave as something else.",
+     "pick": 1
+    },
+    {
+     "f": "edge-2",
+     "final": 1,
+     "say": "Extreme scale: a trunk too big for the sheet and a knot of tiny things behind it.",
+     "pick": 0
+    },
+    {
+     "f": "edge-3",
+     "final": 1,
+     "say": "The nearest thing is never drawn. Lines simply break for it. Subtle, maybe too subtle.",
+     "pick": 0
+    },
+    {
+     "f": "edge-5",
+     "final": 1,
+     "say": "Tall, few lines. It leans towards a foot.",
+     "pick": 0
+    },
+    {
+     "f": "edge-6",
+     "final": 1,
+     "say": "Hard and soft holding one another.",
+     "pick": 0
+    }
+   ]
+  },
+  {
+   "id": "almost",
+   "title": "Almost: arguing with a viewer",
+   "lead": "One line is laid down. The Mac's image classifier picks a word it half-sees, and every stretch that word doesn't need is pulled straight. The next reader gets what is left and must find another word.",
+   "run": "Nine seeds in a row, unpicked, from before machine words were banned.",
+   "picks": [
+    {
+     "f": "almost-4",
+     "final": 1,
+     "say": "My pick here. One line, no lift. Leftover detail against long blunt shortcuts.",
+     "pick": 1
+    },
+    {
+     "f": "e43-wind",
+     "say": "A plain spiral after three readers have pulled at it. The simplest sheet here and maybe the strongest.",
+     "rescued": 1,
+     "pick": 1
+    },
+    {
+     "f": "almost-1",
+     "final": 1,
+     "say": "Two readers of one line. The black one is blind in the middle, the green one isn't.",
+     "pick": 0
+    },
+    {
+     "f": "almost-3",
+     "final": 1,
+     "say": "The heavy line breaks and resumes at the bottom.",
+     "pick": 0
+    },
+    {
+     "f": "almost-2",
+     "final": 1,
+     "say": "Handsome, but a contraption.",
+     "pick": 0
+    },
+    {
+     "f": "almost-5",
+     "final": 1,
+     "say": "Five readers on a ploughed page.",
+     "pick": 0
+    },
+    {
+     "f": "almost-6",
+     "final": 1,
+     "say": "Busy, and it hovers near apparatus.",
+     "pick": 0
+    }
+   ]
+  }
+ ]
+}

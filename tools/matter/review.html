@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>%TITLE%</title>
+<meta name="claude:search" content="Review page for a round of experimental line drawings made with code. Large picks for each idea with a short comment, then every image made, duds included. The viewer marks keep or drop and writes a note on any picture; notes are saved. Paper-coloured gallery, contact sheet, lightbox.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#F2F0E5,#1C1B1A);--ink:light-dark(#100F0F,#CECDC3);--mut:light-dark(#575653,#9F9D96);--line:light-dark(#CECDC3,#403E3C);--field:light-dark(#FFFCF0,#100F0F);--hot:light-dark(#BC5215,#DA702C);--ok:light-dark(#66800B,#879A39);--bad:light-dark(#AF3029,#D14D41)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;overflow-x:clip}
+.in{max-width:1400px;margin:auto;padding:0 20px}
+h1{font-size:clamp(34px,5vw,52px);line-height:1.05;margin:0;font-weight:650;letter-spacing:-.02em}
+h2{font-size:clamp(26px,3vw,34px);line-height:1.1;margin:0 0 8px;font-weight:650;letter-spacing:-.01em}
+h3{font-size:18px;margin:36px 0 10px}
+p{margin:0;max-width:70ch}
+header .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px;align-items:end;padding-block:36px}
+header img{width:100%;height:auto;display:block}
+header .t{display:grid;gap:16px}
+nav{position:sticky;top:0;z-index:5;background:var(--ink);color:var(--bg)}
+nav .in{display:flex;gap:4px;overflow-x:auto;align-items:center}
+nav a{color:inherit;text-decoration:none;padding:12px;flex:none}
+nav a:hover{text-decoration:underline}
+#st{margin-left:auto;flex:none;font-size:14px;padding:12px}
+.read ol{margin:12px 0 0;padding-left:22px;display:grid;gap:10px;max-width:78ch}
+section{padding-block:44px;border-top:1px solid var(--line)}
+.big{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:28px 20px;margin-top:24px;align-items:start}
+.c{grid-column:span 4;display:grid;gap:8px}.c.pick{grid-column:span 6}.c.run{grid-column:1/-1}
+@media(max-width:800px){.c,.c.pick{grid-column:1/-1}header .in{grid-template-columns:minmax(0,1fr)}}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+.shot{display:block;width:100%;background:#FFFCF0}.shot img{display:block;width:100%;height:auto}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.h{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.h b{font-weight:600}.h i{font-style:normal;font-size:14px;color:var(--hot)}
+.m{display:flex;gap:6px;margin-left:auto}
+.m button{border:1px solid var(--line);padding:0 12px;min-height:44px;font-size:14px;background:var(--field)}
+.m [aria-pressed=true][data-v=keep]{background:var(--ok);color:var(--field);border-color:var(--ok)}
+.m [aria-pressed=true][data-v=drop]{background:var(--bad);color:var(--field);border-color:var(--bad)}
+textarea{width:100%;font:inherit;color:var(--ink);background:var(--field);border:1px solid var(--line);padding:10px;min-height:60px;resize:vertical;display:block}
+textarea::placeholder{color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.grid button{display:grid;gap:4px;text-align:left;font-size:13px;color:var(--mut);align-content:start}
+.grid span{display:block;aspect-ratio:1;background:#FFFCF0 center/contain no-repeat;display:grid;place-items:center}
+.grid img{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;display:block}
+.grid em{font-style:normal;overflow-wrap:anywhere}
+.grid [data-mark=keep] span{outline:4px solid var(--ok)}.grid [data-mark=drop]{opacity:.35}.grid [data-note="1"] em::after{content:" · note";color:var(--hot)}
+dialog{border:0;padding:0;margin:auto;width:min(1500px,96vw);height:94vh;max-width:none;max-height:none;background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:#100F0Fcc}
+dialog[open]{display:grid;grid-template-rows:minmax(0,1fr) auto}
+#v{width:100%;height:100%;object-fit:contain;background:#FFFCF0}
+.bar{padding:12px 16px;display:grid;gap:8px}
+.bar .nav button{border:1px solid var(--line);min-height:44px;padding:0 14px;background:var(--field)}
+</style></head><body>
+<header><div class="in"><div class="t"><h1>Matter, round 1</h1><p>Seven ideas about what a drawn line could be made of. <span id="tot"></span> images, all of them here, duds included.</p><p>Mark <b>keep</b> or <b>drop</b> and write on whatever catches you. Skip the rest. Click any picture to see it large.</p>
+<label for="n-round"><b>The round as a whole</b></label><textarea id="n-round" data-k="round" placeholder="What to push, what to stop, what is missing"></textarea></div><img src="top/wild__r109-run.webp" alt="A sheet from the wild thread: a heavy black V crossed by ruled lines, a crumbling contour and orange fragments"></div></header>
+<nav aria-label="Ideas"><div class="in"><span id="nv" style="display:contents"></span><span id="st" role="status">Connecting notes…</span></div></nav>
+<main><section class="read" style="border:0"><div class="in"><h2>My read, written before yours</h2><ol id="rd"></ol></div></section><div id="ts"></div></main>
+<dialog id="dl" aria-label="Large view"><img id="v" alt=""><div class="bar"><div class="h nav"><b id="vn"></b><span class="m" id="vm"><button data-v="keep">Keep</button><button data-v="drop">Drop</button></span><button id="pv">Previous</button><button id="nx">Next</button><button id="cl">Close</button></div><textarea id="vt" aria-label="Note on this image" placeholder="Your note"></textarea></div></dialog>
+<script>
+{
+const D=/*DATA*/null, $=(s,e=document)=>e.querySelector(s), $$=(s,e=document)=>[...e.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+$("#tot").textContent=D.total;
+$("#rd").innerHTML=D.read.map(x=>`<li>${x}</li>`).join("");
+$("#nv").innerHTML=D.threads.map(t=>`<a href="#${t.id}">${t.id[0].toUpperCase()+t.id.slice(1)}</a>`).join("");
+const marks=k=>`<span class="m" data-k="${k}"><button data-v="keep" aria-pressed="false">Keep</button><button data-v="drop" aria-pressed="false">Drop</button></span>`;
+$("#ts").innerHTML=D.threads.map(t=>`<section id="${t.id}"><div class="in"><h2>${esc(t.title)}</h2><p>${esc(t.lead)}</p>
+<div style="margin-top:14px;max-width:70ch"><textarea id="n-${t.id}" data-k="${t.id}" aria-label="Note on the ${t.id} idea" placeholder="Note on this idea as a whole"></textarea></div>
+<div class="big">${t.top.map(p=>{const k=t.id+"__"+p.f;return `<div class="c${p.pick?" pick":""}${p.run?" run":""}"><button class="shot" data-big="${k}" aria-label="Open ${esc(p.f)} large"><img loading="lazy" src="top/${k}.webp" width="${p.w}" height="${p.h}" alt="${esc(p.f)}"></button><div class="h"><b>${esc(p.run?"Unpicked run":p.f)}</b>${p.rescued?"<i>rescued</i>":p.pick?"<i>my pick</i>":""}${marks(k)}</div><p>${esc(p.say)}</p><textarea id="n-${k}" data-k="${k}" aria-label="Note on ${esc(p.f)}" placeholder="Your note"></textarea></div>`}).join("")}</div>
+<h3>Everything, in the order it was made (${t.all.length})</h3><div class="grid">${t.all.map(([f])=>{const k=t.id+"__"+f;return `<button data-all="${k}"><span><img data-src="${k}" alt=""></span><em>${esc(f)}</em></button>`}).join("")}</div></div></section>`).join("");
+
+const P={};
+const load=async id=>{ if(P[id])return; P[id]=1;
+ try{const r=await fetch(`all-${id}.json`); if(!r.ok)throw 0; for(const [n,u] of Object.entries(await r.json())){const k=id+"__"+n;P[k]=u;const i=$(`[data-src="${CSS.escape(k)}"]`);if(i)i.src=u}}
+ catch(e){P[id]=0;setTimeout(()=>load(id),5000)}};
+const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){io.unobserve(e.target);load(e.target.closest("section").id)}}),{rootMargin:"1500px"});
+$$(".grid").forEach(g=>io.observe(g));
+const S={}, dirty={}, busy={}, timer={}; let col=null, cur=null, list=[];
+const st=t=>$("#st").textContent=t;
+const paint=k=>{const d=S[k]||{};
+ $$(`textarea[data-k="${CSS.escape(k)}"]`).forEach(a=>{if(document.activeElement!==a&&a.value!==(d.text||""))a.value=d.text||""});
+ $$(`.m[data-k="${CSS.escape(k)}"] button`).forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.v===d.mark)));
+ const g=$(`[data-all="${CSS.escape(k)}"]`); if(g){g.dataset.mark=d.mark||"";g.dataset.note=d.text?"1":""}};
+const save=async k=>{ if(!col||busy[k])return; busy[k]=1;
+ while(dirty[k]){dirty[k]=0;st("Saving…");
+  try{await col.doc(k).set({text:S[k].text||"",mark:S[k].mark||"",at:new Date().toISOString()});st("Notes saved")}
+  catch(e){dirty[k]=1;st("Not saved, retrying");clearTimeout(timer[k]);timer[k]=setTimeout(()=>save(k),4000);break}}
+ busy[k]=0};
+const put=(k,o,now)=>{S[k]={...S[k],...o};dirty[k]=1;paint(k);if(!col)st("Not saved: notes are not connected");clearTimeout(timer[k]);timer[k]=setTimeout(()=>save(k),now?0:700)};
+document.addEventListener("input",e=>{const k=e.target.dataset?.k;if(k)put(k,{text:e.target.value})});
+document.addEventListener("change",e=>{const k=e.target.dataset?.k;if(k&&dirty[k])save(k)});
+const show=i=>{cur=(i+list.length)%list.length;const [dir,k]=list[cur];$("#v").src=dir==="all"?(P[k]||""):`${dir}/${k}.webp`;$("#v").alt=$("#vn").textContent=k.split("__")[1];$("#vm").dataset.k=k;const a=$("#vt");a.blur();a.dataset.k=k;a.value=S[k]?.text||"";paint(k)};
+const open=(dir,k,all)=>{list=all.map(x=>[dir,x]);show(all.indexOf(k));$("#dl").showModal()};
+document.addEventListener("click",e=>{
+ const m=e.target.closest(".m button"); if(m){const k=m.parentNode.dataset.k;put(k,{mark:S[k]?.mark===m.dataset.v?"":m.dataset.v},1);return}
+ const b=e.target.closest("[data-big]"); if(b)return open("top",b.dataset.big,$$("[data-big]",b.closest("section")).map(x=>x.dataset.big));
+ const a=e.target.closest("[data-all]"); if(a)return open("all",a.dataset.all,$$("[data-all]",a.closest("section")).map(x=>x.dataset.all))});
+$("#pv").onclick=()=>show(cur-1);$("#nx").onclick=()=>show(cur+1);$("#cl").onclick=()=>$("#dl").close();
+$("#dl").addEventListener("keydown",e=>{if(e.target.tagName==="TEXTAREA")return;if(e.key==="ArrowLeft")show(cur-1);if(e.key==="ArrowRight")show(cur+1)});
+const hot=window.claude?.hot;
+hot?.snapshot?.(()=>({drafts:Object.fromEntries(Object.keys(dirty).filter(k=>dirty[k]).map(k=>[k,S[k]]))}));
+hot?.ready?.(d=>{for(const [k,v] of Object.entries(d?.drafts||{})){S[k]=v;dirty[k]=1;paint(k);save(k)}});
+(async()=>{let db=null;try{db=await window.claude?.use?.("db")}catch{}
+ if(!db){st("Notes can't be saved in this view");return}
+ col=db.collection("notes");st("Notes save as you type");
+ col.onSnapshot(s=>s.docs.forEach(d=>{if(dirty[d.id]||busy[d.id])return;S[d.id]={...d.data()};paint(d.id)}),()=>st("Notes disconnected. Reload the page"));
+ Object.keys(dirty).forEach(k=>dirty[k]&&save(k))})();
+}
+</script></body></html>
