@@ -1,0 +1,217 @@
+{
+ "title": "Matter round 5: pens that disagree",
+ "cards": true,
+ "total": 34,
+ "hero": "between/b03-rope-turned",
+ "read": [
+  "<b>The effect is stronger than its first sheet showed.</b> It doesn't need a pattern. It works on any drawing, even one with very few lines.",
+  "<b>What changed most</b> was using the Gesture hands, for the marks and for the hidden things. The sheets stop looking computed.",
+  "<b>I think the ones at the top matter most:</b> a drawing you already like, drawn by three pens that were each disturbed differently.",
+  "<b>What I'm unsure of:</b> red, blue and black everywhere. It could become a trick, or look like old 3D glasses.",
+  "<b>My five:</b> the rope turned, few and large, one line becomes the sheet, lines that end, black gives up. My picks have been wrong four rounds running, so don't let them lead you."
+ ],
+ "threads": [
+  {
+   "id": "s1",
+   "dir": "between",
+   "nav": "Drawings",
+   "title": "The sheet can be a drawing",
+   "lead": "Several pens draw the same thing, and something hidden moves some of them. You only see it where the pens stop agreeing.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "b03-rope-turned",
+     "say": "Your rope sheet from round 1. A plate turns the blue pen and a disc turns the red one.",
+     "q": "The sheet is a drawing you already kept.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "c04-a-whole-gesture-study",
+     "say": "Arch 15002 from Gesture Studies. The plate and the disc only show where a line breaks.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "b11-rows-of-a-thing",
+     "say": "The first solid, twenty times. A hand nobody drew runs through the grid.",
+     "pick": 1
+    },
+    {
+     "f": "c07-four-loops",
+     "say": "Your four loops, with one slab over them."
+    },
+    {
+     "f": "c05-a-solid-too-big",
+     "say": "The kinks where red and blue jump are a side effect of my rule."
+    },
+    {
+     "f": "c01-one-line-becomes-the-sheet",
+     "say": "This picks rope up again, with the Gesture hands. Three pens, one line each.",
+     "q": "One line, start to end, that turns into the sheet and out of it again.",
+     "pick": 1,
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "dir": "between",
+   "nav": "Hands",
+   "title": "Marks cut from the Gesture hands",
+   "lead": "Every mark here is a piece of a line by one of the Gesture Studies hands.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "b12-written",
+     "say": "A page of nothing written. Something big lay under two of the pens.",
+     "q": "The marks are cut from the Gesture hands.",
+     "pick": 1
+    },
+    {
+     "f": "b04-few-and-large",
+     "say": "Seven rows. The simplest one, and maybe the best use of the effect.",
+     "pick": 1
+    },
+    {
+     "f": "b01-sheet-with-an-edge",
+     "say": "What disturbs the sheet leaves it and becomes a line.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "b09-black-gives-up",
+     "say": "Black slowly stops coming, and the colours carry the figure alone.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "c09-a-metre",
+     "say": "A metre wide. Zoom in.",
+     "wide": 1
+    },
+    {
+     "f": "b10-wake",
+     "say": "Three things were pulled down through it."
+    },
+    {
+     "f": "c08-calm-figure",
+     "say": "Reversed: the pens agree only on the figure."
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "dir": "between",
+   "nav": "Eye",
+   "title": "Working on the eye",
+   "lead": "The pens almost agree, over and over.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "c10-lines-that-end",
+     "say": "Straight lines that stop when they like. Red rises over the hand and blue sinks.",
+     "q": "Can it work on the eye, with hands instead of geometry?",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "b05-height-in-lines",
+     "say": "The same relief on a full sheet."
+    },
+    {
+     "f": "c03-one-point-in-focus",
+     "say": "One page at three sizes. They agree at one point.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "c02-strata",
+     "say": "One long row, sixty-four times.",
+     "wide": 1
+    },
+    {
+     "f": "c06-three-copyists",
+     "say": "Nothing hidden. Each pen copies its own last row, and small slips add up."
+    },
+    {
+     "f": "b08-one-spiral"
+    },
+    {
+     "f": "a09-stretched",
+     "say": "Red is slightly wider inside the thing."
+    },
+    {
+     "f": "b07-held-in-place",
+     "say": "Red drifts everywhere, except where the hand holds it."
+    },
+    {
+     "f": "a05-whole-steps",
+     "say": "It can turn into a face. I didn't mean that."
+    },
+    {
+     "f": "a12-two-eyes",
+     "say": "Try it with red and cyan glasses if you have them. I haven't been able to test that."
+    }
+   ]
+  },
+  {
+   "id": "s4",
+   "dir": "between",
+   "nav": "First sheets",
+   "title": "Closer to the sheet you sent",
+   "lead": "The first batch, and the plainer tests.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "a02-one-hand-big",
+     "say": "One Matisse line, too large. Each side of it belongs to one pen.",
+     "q": "The sheet from your picture, with better things hidden under it.",
+     "pick": 1
+    },
+    {
+     "f": "a11-opposite-shoves-cancel",
+     "say": "Two things push the same pen in opposite ways. Where they overlap, it is back in place.",
+     "pick": 1
+    },
+    {
+     "f": "a08-where-it-was",
+     "say": "One shape at three moments."
+    },
+    {
+     "f": "a07-no-black",
+     "say": "No black pen. Red and blue make it wherever they agree.",
+     "pick": 1
+    },
+    {
+     "f": "a01-rope-under-it",
+     "say": "Too busy to read."
+    },
+    {
+     "f": "a03-only-the-quarrel",
+     "say": "Drawn only where the pens disagree. It becomes a fat worm."
+    },
+    {
+     "f": "b06-colour-is-a-position",
+     "say": "Three pens, no black. Each area's colour is only where the pens stand.",
+     "q": "Plainer tests of the effect."
+    },
+    {
+     "f": "a04-turned-a-little"
+    },
+    {
+     "f": "a06-agree-only-here",
+     "say": "Two different marks that agree inside the shape."
+    },
+    {
+     "f": "a10-the-sheet-is-a-drawing",
+     "say": "The first time the sheet was a drawing. It led to the ones at the top."
+    },
+    {
+     "f": "b02-broad-nibs",
+     "say": "The pretty one."
+    }
+   ]
+  }
+ ]
+}

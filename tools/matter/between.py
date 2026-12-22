@@ -99,8 +99,19 @@ def save(name, strokes, size, seed=None, params=None, thread="between"):
 def main(space):
     """Run every probe function named like a01_... ; arguments pick some of them."""
     for k, f in list(space.items()):
-        if len(k) > 3 and k[1:3].isdigit() and k[3] == "_" and callable(f) and (len(sys.argv) < 2 or k[:3] in sys.argv[1:]):
+        if len(k) > 3 and k[1:3].isdigit() and k[3] == "_" and getattr(f, "__module__", "") == "__main__" and (len(sys.argv) < 2 or k[:3] in sys.argv[1:]):
             if (OUT / "between/all" / f"{k.replace('_', '-')}.jpg").exists(): continue
             t = time.time()
             try: s, size = f(); save(k.replace("_", "-"), s, size, params=dict(why=f.__doc__)); print(k, len(s), round(time.time() - t, 1), "s", flush=True)
             except Exception as e: import traceback; traceback.print_exc(); print(k, "FAILED", e)
+
+def snips(name, seed=1, n=60, length=12, long=(.015, .05), tall=1.5):
+    """Pieces cut from one long line by a Gesture hand, each turned to run from (0,0) to (1,0), so that they chain into rows."""
+    p = res(hand(name, seed, length, (0, 0, 1000, 1000))[0], 1.); r = np.random.default_rng(seed); out = []
+    for _ in range(6000):
+        k = int(len(p) * r.uniform(*long)); a = r.integers(0, len(p) - k); q = p[a:a + k]; c = q[-1] - q[0]; L = np.hypot(*c)
+        if L < .28 * k: continue
+        q = (q - q[0]) @ A([[c[0], -c[1]], [c[1], c[0]]]) / L ** 2; q = q * [1, -1] if q[:, 1].max() > -q[:, 1].min() else q
+        if .35 < np.ptp(q[:, 1]) < tall and np.ptp(q[:, 0]) < 1.9: out.append(res(q, .02))
+        if len(out) == n: break
+    return out

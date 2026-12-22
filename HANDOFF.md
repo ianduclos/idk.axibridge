@@ -7,7 +7,8 @@ entries: 42
 ### Matter, after round 4: fills next — opened 2026-12-22, owner: ian
 - done: six research helpers finished (121 images); page: https://claude.ai/artifact/XnKWJWNF6f66QLuxf4oHbE. The lead's read was written before Ian's: `tools/matter/results/round4-lead-notes.md`.
 - reviewed: `results/round4-review.md`. 1 love, 9 good; the lead's ranking was wrong.
-- next: Ian wants a deep exploration of the fills, starting from the colour-between-pens effect (`fill_d.py` d06, `fill_c.py` c03). The lead also proposes picking rope up again and using the gesture hands as the shared line. Waiting for Ian's go.
+- round 5 made (pens that disagree, `tools/matter/between*.py`, 34 images): https://claude.ai/artifact/3pEkCkUcPCoZ5h6sC99dJA, slug `16cab480-ab57-4156-99b2-d075269ea193`, note keys `between__<image>`. Page JSON: `results/round5.json`.
+- next: Ian's notes on round 5, compared with the lead's comments in that JSON first; then a generator only from what they choose.
 - open to Ian: whether to download about 20 colour prints from the Met's open collection (patterned robes); later the separate Matter bench and the Rust ports.
 - context: `tools/matter/PROCESS.md` (read first), `VECTORS.md`, `IDEAS.md`. Images are local only, in `.local/matter/out/r4-*/all/`; rebuild the page with `tools/matter/review.py tools/matter/results/round4.json .local/matter/review-r4`.
 

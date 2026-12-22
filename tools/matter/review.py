@@ -2,7 +2,7 @@
     python tools/matter/review.py tools/matter/results/round2.json .local/matter/review-r2
 Round JSON: {title, total, read, unpicked: folder made by unpicked.py, threads: [{id, title, lead, gens: [{mod, name, what}],
 picks: [{f, say, pick?, own?}]}], pairs: [{a, b, say}], hero: "thread/name"}. Optional: again: ["thread/name"], maps: [[name, caption]], skip: names to leave out of "everything".
-With "cards": true every image is a pick, shown large under its question (pick field q, on the first image of a group); no gens, unpicked or grids needed.
+With "cards": true every image is a pick, shown large under its question (pick field q, on the first image of a group); no gens, unpicked or grids needed. A thread may name the folder its images are in with "dir", so one folder can fill several sections.
 A name may end in * when the file name is long. (Round 1's page came from the version of this file at 778b9d7.)
 """
 import base64
@@ -58,7 +58,7 @@ def main(src, dst):
         return {"k": k, "f": f.stem}
 
     for t in data["threads"]:
-        t["top"] = [{**p, **large(f"{t['id']}/{p['f']}")} for p in t.pop("picks")]
+        t["top"] = [{**p, **large(f"{t.get('dir', t['id'])}/{p['f']}")} for p in t.pop("picks")]
     data.setdefault("pairs", [])
     for p in data["pairs"]:
         p["a"], p["b"] = large(p["a"]), large(p["b"])
@@ -79,11 +79,11 @@ def main(src, dst):
         size = dict(ex.map(shrink, jobs.items()))
         for t in data["threads"]:
             fs, had = [], {jobs[p["k"]].read_bytes(): jobs[p["k"]] for p in t["top"]}
-            for f in sorted((OUT / t["id"] / "all").glob("*.jpg"), key=os.path.getmtime):
+            for f in sorted((OUT / t.get("dir", t["id"]) / "all").glob("*.jpg"), key=os.path.getmtime):
                 if had.setdefault(f.read_bytes(), f) == f and f.stem not in data.get("skip", []):
                     fs.append(f)  # the same picture saved twice is shown once
             if cards:
-                left = {f.stem for f in fs} - {x["f"] for x in t["top"]}
+                left = {f.stem for f in fs} - {x["f"] for u in data["threads"] if u.get("dir", u["id"]) == t.get("dir", t["id"]) for x in u["top"]}
                 if left:
                     raise SystemExit(f"{t['id']}: not on the page: {sorted(left)}")
                 t["all"], t["gens"] = [], []
