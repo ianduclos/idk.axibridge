@@ -1,0 +1,3 @@
+# Thread `wild`
+
+WILD. No assigned mechanism. Six other threads are doing: rope physics, folded paper, ambiguous contours, badly behaved tools, a machine viewer in the loop, and traces of hidden errands. Do none of those. Follow your own intuition about what a drawn line could be that nobody has tried, and about where a sense of intention comes from. Before coding, write down ten candidate ideas, cross out the seven you would expect any capable model to have, and probe the remaining ones, including the one that makes you slightly uncomfortable. Change course freely. You may end with one idea taken deep or with a single sheet that took everything. The risk: a clever concept with an ordinary picture. The picture decides.
