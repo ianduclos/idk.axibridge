@@ -1,0 +1,121 @@
+{
+ "title": "Matter round 7: weight and moiré",
+ "cards": true,
+ "side": 3400,
+ "total": 12,
+ "hero": "between-e/e05-only-the-moire-breaks",
+ "read": [
+  "<b>From your last notes:</b> eight loved, and nothing refused. This page takes each request you wrote: weight and tone, the lines themselves, moirés, muddy colour, composition, a weirder picture.",
+  "<b>I was wrong about mud.</b> I'd apologised for the muddy colours and you loved them, so there are more here.",
+  "<b>My order:</b> only the moiré breaks, lines that change partner, your picture with three pens, vertigo with weight, ridges lit.",
+  "<b>What this means for the bench:</b> a pen now has two reactions, where it moves and how thick it gets. With the sheet and the hidden thing, that covers everything on this page."
+ ],
+ "threads": [
+  {
+   "id": "s1",
+   "dir": "between-e",
+   "nav": "Weight",
+   "title": "Lines that change weight",
+   "lead": "You asked for thickness and tone that vary more. The kit can do that now, on any line.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "e01-only-the-weight",
+     "say": "One black spiral that never leaves its path. Only its thickness knows the picture.",
+     "q": "The weirder picture: your own, from 2024.",
+     "wide": 1
+    },
+    {
+     "f": "e02-your-picture-three-pens",
+     "say": "Red gets thick where it is dark, blue is pushed by a sharp copy, red by a blurred one.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "e03-ridges-lit",
+     "say": "Each colour has its own lamp. It gets close to a 3D render, and I'm not sure that's good.",
+     "q": "The dense ridges, lit.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "e07-vertigo-with-weight",
+     "say": "Red grows heavy towards one side and blue towards the other. The x-ray holds still.",
+     "q": "Vertigo, with weight.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "e12-breathing-spiral",
+     "say": "Red is thick where blue is thin. An x-ray is hidden in it, but I can't find it any more.",
+     "q": "Two pens taking turns.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "dir": "between-e",
+   "nav": "Lines",
+   "title": "What else can a line do?",
+   "lead": "Pushing the lines themselves.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "e04-gathered",
+     "say": "Red is drawn towards the hidden hand and blue away from it. The scars are where a line can't decide which side to go to.",
+     "q": "Lines pulled together.",
+     "wide": 1
+    },
+    {
+     "f": "e11-lines-that-change-partner",
+     "say": "In every face the lines slip by a different part of a step, so they end against a neighbour.",
+     "q": "Lines that change partner.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "e10-marks-that-grow",
+     "say": "No black pen. The marks go from grain to letters while the rope stays one size.",
+     "q": "Marks that grow.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "dir": "between-e",
+   "nav": "Moirés",
+   "title": "Moirés and muddy colour",
+   "lead": "Including second tries at the ones whose composition you found weak.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "e05-only-the-moire-breaks",
+     "say": "Inside the hand, red and yellow slip by half a step. The lines hardly change, but the big bands jump.",
+     "q": "Can only the moiré break?",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "e06-muddy-rooms",
+     "say": "Up close and off the paper, three colours per face. The background is too even.",
+     "q": "The filled faces, pushed.",
+     "wide": 1
+    },
+    {
+     "f": "e09-sheets-that-overlap",
+     "say": "Too large for the paper, and lying over each other. The hand is strongest where they overlap.",
+     "q": "The three sheets, composed again.",
+     "wide": 1
+    },
+    {
+     "f": "e08-knotted-body",
+     "say": "One of the hands, made fat. Less generic, but it turned into a cartoon.",
+     "q": "The depth sheet, with a less generic body.",
+     "wide": 1
+    }
+   ]
+  }
+ ]
+}

@@ -103,4 +103,4 @@ def d13_rope_below_large():
     "a01 at more than twice the size, over the rope you kept with the four bones. Marks stay small."
     W, H = 720, 540; s = rows("crook", W, H, 4, 3, x0=10, x1=W - 10, y0=14, y1=H - 8); r = Wire(old("rope/h-scale-1", (20, 20, 680, 500)))
     return pen(s, RED, .42, shove(r, 13, 2.2, 0)) + pen(s, BLUE, .42, shove(r, 9, 0, 1.7)) + pen(s, INK, .4), (W, H)
-if __name__ == "__main__": main(globals())
+if __name__ == "__main__": main(globals(), "between-d")

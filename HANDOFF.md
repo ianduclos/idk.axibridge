@@ -8,8 +8,9 @@ entries: 42
 - done: six research helpers finished (121 images); page: https://claude.ai/artifact/XnKWJWNF6f66QLuxf4oHbE. The lead's read was written before Ian's: `tools/matter/results/round4-lead-notes.md`.
 - reviewed: `results/round4-review.md`. 1 love, 9 good; the lead's ranking was wrong.
 - round 5 made (pens that disagree, `tools/matter/between*.py`, 34 images): https://claude.ai/artifact/3pEkCkUcPCoZ5h6sC99dJA, slug `16cab480-ab57-4156-99b2-d075269ea193`, note keys `between__<image>`. Page JSON: `results/round5.json`. Reviewed: `results/round5-review.md`.
-- round 6 made (`between_d.py`, 13 images): https://claude.ai/artifact/71KQY2mew93usjy9Eq4qfe, slug `30a22cc7-b75a-497e-a7e5-fae79eca7619`, note keys `between-d__<image>`. Page JSON: `results/round6.json`.
-- next: Ian's notes on round 6, compared with the lead's comments first. Ian raised a bench for these effects (sheet, hidden thing, how each pen reacts); not decided.
+- round 6 made (`between_d.py`, 13 images): https://claude.ai/artifact/71KQY2mew93usjy9Eq4qfe, slug `30a22cc7-b75a-497e-a7e5-fae79eca7619`, note keys `between-d__<image>`. Page JSON: `results/round6.json`. Reviewed: `results/round6-review.md`.
+- round 7 made (`between_e.py`, 12 images): https://claude.ai/artifact/Tq8o6qr9PetDEv5HCQHcYT, slug `d9461c1f-d35c-4887-968d-642b016b1cdc`, note keys `between-e__<image>`. Page JSON: `results/round7.json`.
+- next: Ian's notes on round 7, compared with the lead's comments first; then a parameterised generator from the loved sheets (sheet, hidden thing, how each pen moves and how thick it gets). A bench for these effects is Ian's idea, not decided.
 - open to Ian: whether to download about 20 colour prints from the Met's open collection (patterned robes); later the separate Matter bench and the Rust ports.
 - context: `tools/matter/PROCESS.md` (read first), `VECTORS.md`, `IDEAS.md`. Images are local only, in `.local/matter/out/r4-*/all/`; rebuild the page with `tools/matter/review.py tools/matter/results/round4.json .local/matter/review-r4`.
 

@@ -72,3 +72,9 @@ Open questions
 - V14 contradicted: "a uniform ground with a motif in it" was refused in round 3, yet the five loves here are mostly uniform sheets with a drawing hidden in them. Guess: it works when the motif is made of the ground, not placed on it.
 - V8 (bareness) does not carry over: bare line drawings in three pens were a no (a10, c05, c07, c10).
 - Asked for: larger canvases, "more dense, more resolution", fills that fill, depth maps and images.
+
+## Round 6 (8 love, no refusals; `results/round6-review.md`)
+- V17 (the eye being tricked) confirmed on large, dense sheets: all five in the first section loved.
+- V18, new: **muddy colour from overlapping pens** ("love the muddy colors", d07; "the color effect is amazing", d05).
+- Wants line weight and tone to vary; wants the lines themselves pushed further.
+- Still weak in his eyes: composition when several things share a paper (d10), and generic solids (d05).

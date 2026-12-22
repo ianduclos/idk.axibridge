@@ -70,7 +70,13 @@ class Wire:
 def turn(q, c, a): c0, s0 = np.cos(a), np.sin(a); v = q - c; return np.c_[v[:, 0] * c0 - v[:, 1] * s0, v[:, 0] * s0 + v[:, 1] * c0] - v
 
 def pen(sheet, colour=INK, w=.4, move=None):
+    """w: mm, or a function xy -> mm read on the unmoved sheet, for a line whose weight changes (0 or less lifts the pen)."""
     n = np.cumsum([len(p) for p in sheet])[:-1]
+    if callable(w):
+        q = np.vstack(sheet); v = np.split(w(q), n); m = np.split(q + move(q) if move else q, n); out = []
+        for p, x in zip(m, v):
+            e = np.flatnonzero(np.diff(np.r_[0, (x > .05).astype(int), 0])); out += [dict(p=p[a:b], w=float(x[a:b].mean()), v=x[a:b], c=colour) for a, b in zip(e[::2], e[1::2]) if b - a > 2]
+        return out
     if move is None: return [dict(p=p, w=w, c=colour) for p in sheet]
     q = np.vstack(sheet); return [dict(p=p, w=w, c=colour) for p in np.split(q + move(q), n)]
 
@@ -78,15 +84,20 @@ def keep(strokes, where, least=1.):
     """Cut strokes to where(xy) is true."""
     out = []
     for s in strokes:
-        m = where(s["p"]); e = np.flatnonzero(np.diff(np.r_[0, m.astype(int), 0])); out += [{**s, "p": s["p"][a:b]} for a, b in zip(e[::2], e[1::2]) if b - a > 2 and (b - a) * .35 > least]
+        m = where(s["p"]); e = np.flatnonzero(np.diff(np.r_[0, m.astype(int), 0])); out += [{**s, "p": s["p"][a:b], **({"v": s["v"][a:b]} if "v" in s else {})} for a, b in zip(e[::2], e[1::2]) if b - a > 2 and (b - a) * .35 > least]
     return out
+
+def ribbon(d, p, w, c):
+    t = np.gradient(p, axis=0); t /= np.maximum(1e-9, np.hypot(*t.T))[:, None]; n = np.c_[-t[:, 1], t[:, 0]] * (np.maximum(w, 1.) / 2)[:, None]; a, b = p + n, p - n
+    for i in range(0, len(p) - 1, 40): j = min(len(p), i + 41); d.polygon([tuple(v) for v in a[i:j]] + [tuple(v) for v in b[i:j][::-1]], fill=c)
 
 def draw(strokes, size, px=2400, ss=2, bg="#FFFCF0"):
     k = px * ss / max(size); dim = (round(size[0] * k), round(size[1] * k)); im = None
     for c in dict.fromkeys(s["c"] for s in strokes):
         l = Image.new("RGB", dim, "white"); d = ImageDraw.Draw(l)
         for s in strokes:
-            if s["c"] == c and len(s["p"]) > 1: d.line([tuple(v) for v in s["p"] * k], fill=c, width=max(1, round(s["w"] * k)), joint="curve")
+            if s["c"] == c and "v" in s: ribbon(d, s["p"] * k, s["v"] * k, c)
+            elif s["c"] == c and len(s["p"]) > 1: d.line([tuple(v) for v in s["p"] * k], fill=c, width=max(1, round(s["w"] * k)), joint="curve")
         im = l if im is None else ImageChops.multiply(im, l)
     im = ImageChops.multiply(im, Image.new("RGB", dim, bg)); return im.resize((dim[0] // ss, dim[1] // ss), Image.LANCZOS)
 
@@ -94,15 +105,15 @@ def save(name, strokes, size, seed=None, params=None, thread="between", px=None)
     o = OUT / thread / "all"; o.mkdir(parents=True, exist_ok=True); f = o / f"{name}.jpg"
     if f.exists(): raise FileExistsError(f)
     draw(strokes, size, px or (2400 if max(size) < 500 else 3600)).save(f, quality=90)
-    f.with_suffix(".json").write_text(json.dumps(dict(thread=thread, name=name, seed=seed, size=size, params=params, t=time.time(), strokes=[dict(p=np.round(s["p"], 2).tolist(), w=s["w"], c=s["c"]) for s in strokes])))
+    f.with_suffix(".json").write_text(json.dumps(dict(thread=thread, name=name, seed=seed, size=size, params=params, t=time.time(), strokes=[dict(p=np.round(s["p"], 2).tolist(), w=s["w"], c=s["c"], **({"v": np.round(s["v"], 2).tolist()} if "v" in s else {})) for s in strokes])))
 
-def main(space):
+def main(space, thread="between"):
     """Run every probe function named like a01_... ; arguments pick some of them."""
     for k, f in list(space.items()):
         if len(k) > 3 and k[1:3].isdigit() and k[3] == "_" and getattr(f, "__module__", "") == "__main__" and (len(sys.argv) < 2 or k[:3] in sys.argv[1:]):
-            if (OUT / "between/all" / f"{k.replace('_', '-')}.jpg").exists(): continue
+            if (OUT / thread / "all" / f"{k.replace('_', '-')}.jpg").exists(): continue
             t = time.time()
-            try: s, size = f(); save(k.replace("_", "-"), s, size, params=dict(why=f.__doc__)); print(k, len(s), round(time.time() - t, 1), "s", flush=True)
+            try: s, size = f(); save(k.replace("_", "-"), s, size, params=dict(why=f.__doc__), thread=thread); print(k, len(s), round(time.time() - t, 1), "s", flush=True)
             except Exception as e: import traceback; traceback.print_exc(); print(k, "FAILED", e)
 
 def snips(name, seed=1, n=60, length=12, long=(.015, .05), tall=1.5):
