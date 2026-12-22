@@ -152,3 +152,19 @@ def solid_depth(f, W, H, n=700, turn=(.5, .6), zoom=1.):
     for _ in range(70):
         u, v = x * np.cos(a) + z * np.sin(a), -x * np.sin(a) + z * np.cos(a); y2, v2 = y * np.cos(b) - v * np.sin(b), y * np.sin(b) + v * np.cos(b); z = np.minimum(z + f(u, y2, v2) * .8, 1.6)
     return np.where(z < 1.55, (1.5 - z) / 3, 0.)
+
+def nibs(strokes, nib=.3, seed=0):
+    """What a plotter can really draw. Every line gets the one width of its pen. Where a stroke asked for more, the pen goes over it again
+    side by side; where it asked for less, the line breaks into dashes, denser or sparser, until it stops."""
+    out = []; r = np.random.default_rng(seed)
+    for s in strokes:
+        p = s["p"]; v = s["v"] if "v" in s else np.full(len(p), float(s["w"]))
+        if len(p) < 3: continue
+        t = np.gradient(p, axis=0); t /= np.maximum(1e-9, np.hypot(*t.T))[:, None]; n = np.c_[-t[:, 1], t[:, 0]]; L = np.r_[0, np.cumsum(np.hypot(*np.diff(p, axis=0).T))]; k = max(1, int(np.ceil(v.max() / nib - .35))); u = (L / 7 + r.random()) % 1
+        for j in range(k):
+            on = v > nib * (j + .35) if j else (v > nib * .92) | (u < np.clip(v / nib, 0, 1) ** 1.3); on &= v > .05; side_ = 0 if k == 1 else (j - (np.clip(np.round(v / nib), 1, k) - 1) / 2); e = np.flatnonzero(np.diff(np.r_[0, on.astype(int), 0]))
+            q = p + n * np.reshape(side_ * nib * .85, (-1, 1)) if k > 1 else p; out += [dict(p=q[a:b], w=nib, c=s["c"]) for a, b in zip(e[::2], e[1::2]) if b - a > 1]
+    return out
+def ink_time(strokes, speed=40., lift=.45):
+    "Metres drawn, pen lifts, and hours, at `speed` mm/s with `lift` s for each lift. A rough guess, not a planner."
+    m = sum(np.hypot(*np.diff(s["p"], axis=0).T).sum() for s in strokes); return dict(metres=round(m / 1000, 1), lifts=len(strokes), hours=round((m / speed + lift * len(strokes)) / 3600, 1))
