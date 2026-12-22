@@ -1,0 +1,712 @@
+{
+ "title": "Matter round 2",
+ "total": 939,
+ "read": [
+  "<b>The strongest drawings show a consequence and hide its cause.</b> Things under the paper, undrawn ledges, unseen furniture, a lens. It works so well that five of nine threads found it on their own, which means it will be a formula by round 3.",
+  "<b>My order:</b> fill, nottext, contraption, xray, liquid, volume, outsider, loose, vectors.",
+  "<b>My guesses about you.</b> You'll love the bare single things: e05 in xray, handled-0702, e-haul-1. You'll like signs more than machines. You'll be cool on the turning cut, on loose's stacked depth and on thrown with its boxes.",
+  "<b>Parallel lines crept back in.</b> As grain in xray, winding in nottext, depth in loose. Often handsome, often the least interesting thing on the sheet.",
+  "<b>Creatures keep arriving.</b> Spines in nottext, beasts in outsider and volume, faces in xray. I'd like to know when that adds something for you and when it kills the drawing.",
+  "<b>As generators,</b> handled bodies, the slit camera and the fed thread kept surprising me over many seeds. Poured, machines and outsider show their hand sooner."
+ ],
+ "threads": [
+  {
+   "id": "xray",
+   "title": "X-ray: solids and a camera that won't hold still",
+   "lead": "Thirteen real things (a wrench, a bone, a plug, a drill body) and endless invented ones are built as true solids. Then they are looked at badly.",
+   "gens": [
+    {
+     "mod": "xray_gen",
+     "name": "Slit camera",
+     "what": "The things turn while the picture is taken, so every column of the paper sees a later moment."
+    },
+    {
+     "mod": "xray_cut_gen",
+     "name": "Turning cut",
+     "what": "The sheet slices through overlapping solids. Each has its own grain, and the grains combine where they share a place."
+    }
+   ],
+   "picks": [
+    {
+     "f": "genb-3",
+     "say": "Calm shells against a crust of wreckage. The contrast does the work here.",
+     "pick": 1
+    },
+    {
+     "f": "e05",
+     "say": "One bare crumpled object, older in the middle than at the rim. The closest thing to the solids you loved in round 1. My guess at your favourite of the thread.",
+     "pick": 1
+    },
+    {
+     "f": "f07",
+     "say": "Red knows what is behind. Nearly symmetrical, a bit like a beast or a car front, which I like less than the rest."
+    },
+    {
+     "f": "cutb-105",
+     "say": "Very handsome, and too close to the contour look you called cliché in fold. I predict a no."
+    },
+    {
+     "f": "f04",
+     "say": "An undrawn bone takes the skins off. Calm, odd, slightly comic."
+    },
+    {
+     "f": "fills-21",
+     "say": "Everything filled at once. Impressive, but it shows off."
+    },
+    {
+     "f": "cutb-102",
+     "say": "Sixteen neighbouring cuts that turn into near-writing. Better than the big single cuts."
+    },
+    {
+     "f": "d04",
+     "say": "Gear, box and bottle, all grain. A face appears and I can't stop seeing it."
+    },
+    {
+     "f": "d02",
+     "say": "The helper left this out. A turning thing smeared into a frieze of folded sheets. I'd put it in the top three.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "gen-2",
+     "say": "Left out too. A tractor that isn't one.",
+     "own": 1
+    },
+    {
+     "f": "b15",
+     "say": "Only the seams where two solids collide. Small near-signs, and very bare. It wants its own generator.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "fill",
+   "title": "Fill: what a fill can be",
+   "lead": "Rows of a repeated act that inherit from their neighbours, settle on things or pour over them. None of it is hatching in the usual sense.",
+   "gens": [
+    {
+     "mod": "fill_gen",
+     "name": "Inheritance",
+     "what": "Each mark takes after the one on its left and the one above. It can be drawn with a rake of pens, slide off buried things, or show only what changed."
+    },
+    {
+     "mod": "fill_silt_gen",
+     "name": "Silt",
+     "what": "Rows settle on each other and on dropped things, by a hand that is sometimes heavy and sometimes late."
+    },
+    {
+     "mod": "fill_poured_gen",
+     "name": "Poured",
+     "what": "Threads of honey fall on a moving sheet and coil where it slows down over hidden things."
+    }
+   ],
+   "picks": [
+    {
+     "f": "d02_rake_over_things",
+     "say": "tool-4 grown up: cloth with scars, and you never see what scarred it.",
+     "pick": 1
+    },
+    {
+     "f": "e06_only_changes",
+     "say": "Everything already said has been left out. My favourite idea of the round, and the silences look meant.",
+     "pick": 1
+    },
+    {
+     "f": "e04_poured",
+     "say": "The jagged cracks are a numerical error in the honey, and they are the best part.",
+     "pick": 1
+    },
+    {
+     "f": "fill_gen-s112",
+     "say": "Three enormous marks per row. Scale alone makes it a different animal."
+    },
+    {
+     "f": "fill_silt_gen-s202",
+     "say": "Two hands that disagree, one of them blue. A landscape sneaks in, which weakens it."
+    },
+    {
+     "f": "fill_gen-s107",
+     "say": "Rake, silence and burial together. Stiff, in a good way."
+    },
+    {
+     "f": "c01_rubbing_soft",
+     "say": "Barely there. You find it or you don't."
+    },
+    {
+     "f": "e08_no_outline",
+     "say": "Solids made only of fills, each shifted off its own face. The first step to fills inside the x-ray solids."
+    },
+    {
+     "f": "d05_someone_elses_edge",
+     "say": "Left out by the helper. The fill obeys a box, but not the one that is drawn. A small joke that lasts.",
+     "own": 1
+    },
+    {
+     "f": "f03_poured_big",
+     "say": "Left out. The honey seen close: plain lines, then a row of loops, then mess. Very bare.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "fill_silt_gen-s103",
+     "say": "Left out. The blanks sit beside the things they belong to, and one black stain nobody asked for.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "contraption",
+   "title": "Contraption: apparatus nobody can explain",
+   "lead": "Arms are thrown on the page and a frame grows that is strong enough to hold them. What didn't join is lashed on. Something is let go, and you see where it came to rest.",
+   "gens": [
+    {
+     "mod": "contraption_gen",
+     "name": "Machines",
+     "what": "Arms, grown frames, bags, hoses, cords and a spill."
+    },
+    {
+     "mod": "contraption_signs_gen",
+     "name": "Signs",
+     "what": "Small parts, each grown for a tiny job that shifts from one to the next. Some may let go and pile up."
+    }
+   ],
+   "picks": [
+    {
+     "f": "run-109",
+     "say": "The most convincing object of the round. It looks as if it would work."
+    },
+    {
+     "f": "run-107",
+     "say": "The frame is missing and it still holds. Much better for it.",
+     "pick": 1
+    },
+    {
+     "f": "h1-004-loose=0.5-across=8",
+     "say": "Half an alphabet has fallen down. Repetition with a reason for every change.",
+     "pick": 1
+    },
+    {
+     "f": "k1-120-shown=cased",
+     "say": "The hatched casing makes it a textbook figure. The weakest option in the generator."
+    },
+    {
+     "f": "j1-062-former=2-levers=3-flesh=load-ab*",
+     "say": "A line that piles up, plus two earlier frames. Crowded but alive."
+    },
+    {
+     "f": "signs-204",
+     "say": "Signs that drift without falling. Drier, and maybe stronger."
+    },
+    {
+     "f": "c05-rooms",
+     "say": "A room for an arm, then a room for the room. A raw probe that says one thing clearly.",
+     "pick": 1
+    },
+    {
+     "f": "c02-feed",
+     "say": "Almost a children's drawing of a factory. I like how plain it is."
+    },
+    {
+     "f": "a07-fed",
+     "say": "Left out by the helper. A big soft lump on a very small pump. Its torn mouth was an accident.",
+     "own": 1
+    },
+    {
+     "f": "a04-splints",
+     "say": "Left out. One broken stick, repaired. The emptiest drawing of the round, and I keep going back to it.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "j1-063-absent=frame-levers=8",
+     "say": "Left out. The arms alone in the air, still holding their bags.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "liquid",
+   "title": "Liquid: one line that changes substance",
+   "lead": "A thread is fed into things that are never drawn: ledges, cups, wheels. It can be syrup, wet string or wire, and it changes along its length.",
+   "gens": [
+    {
+     "mod": "liquid_gen",
+     "name": "Fed thread",
+     "what": "It falls, sets, melts, gets hauled out, and parts of it are drawn again by another hand."
+    },
+    {
+     "mod": "liquid_drift_gen",
+     "name": "Drift",
+     "what": "One small fallen bit of thread, copied across a grid while its substance changes."
+    }
+   ],
+   "picks": [
+    {
+     "f": "run1-110",
+     "say": "One line: looped, taut, stirred, packed. The register changes you liked in rope, now with a cause.",
+     "pick": 1
+    },
+    {
+     "f": "run1-103",
+     "say": "A heap, a tent and a sling with something in it. The heavy heap earns its weight."
+    },
+    {
+     "f": "run2-209",
+     "say": "A hand seems to appear. Nobody put it there."
+    },
+    {
+     "f": "e-haul-1",
+     "say": "Two strands dragged out of a soft heap. One gesture and nothing else.",
+     "pick": 1
+    },
+    {
+     "f": "run2-211",
+     "say": "One mould, nine substances. I expect you to pick out two or three of them."
+    },
+    {
+     "f": "run1-109",
+     "say": "Two heaps and what passed between them. There's a bird, unfortunately."
+    },
+    {
+     "f": "f-stirred-d-press-1-1",
+     "say": "A dry slab that ends as liquid. Exactly the stiff to liquid you asked for, in one move.",
+     "pick": 1
+    },
+    {
+     "f": "drift2-16",
+     "say": "A good idea that still looks like wallpaper."
+    },
+    {
+     "f": "b-melt",
+     "say": "Left out by the helper. A round 1 rope sheet with one part melted, held up by a line that stayed cold.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "e-turned-1",
+     "say": "Left out. The paper was turned on its side while the thread was still soft.",
+     "own": 1
+    },
+    {
+     "f": "g1-7",
+     "say": "Left out. A bug: the pen lost its nozzle and swung huge arcs. The jump in scale is worth keeping on purpose.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "nottext",
+   "title": "Not-text: small bodies, handled",
+   "lead": "The bottom row of push-b2, followed up. A body is wound with thread and then pushed around, until its dark core and loose skin no longer fit.",
+   "gens": [
+    {
+     "mod": "nottext_gen_handled",
+     "name": "Handled",
+     "what": "Rows, sets, heaps and single bodies, wound and pushed."
+    },
+    {
+     "mod": "nottext_gen",
+     "name": "Carried",
+     "what": "A body dragged along a path, put down again every few millimetres."
+    }
+   ],
+   "picks": [
+    {
+     "f": "handled-0711",
+     "say": "push-b2's row, now a whole page that leans on itself."
+    },
+    {
+     "f": "gen-0601",
+     "say": "A page in no script. Seen from afar it is completely convincing."
+    },
+    {
+     "f": "gen-0102",
+     "say": "One large passage. Elegant, and close to a spine."
+    },
+    {
+     "f": "e05-heap",
+     "say": "Later bodies cover earlier ones. Dense, and still specific.",
+     "pick": 1
+    },
+    {
+     "f": "g05-in-place",
+     "say": "One body changing without moving. It turned into an animal, and I'm not sure that helps."
+    },
+    {
+     "f": "h07-page",
+     "say": "Columns. Heavier and stranger than the horizontal pages."
+    },
+    {
+     "f": "handled-0702",
+     "say": "One alone: part bone, part chair, part tool. My pick of the thread.",
+     "pick": 1
+    },
+    {
+     "f": "c07-both",
+     "say": "The raw probe it all comes from. Five bodies, nothing extra.",
+     "pick": 1
+    },
+    {
+     "f": "b04-turned-one",
+     "say": "Left out by the helper. A solid turned until its edges wore a hole in the paper.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "e07-journey",
+     "say": "Left out. Small dense things and the walks between them.",
+     "own": 1
+    },
+    {
+     "f": "a02-one-collar",
+     "say": "Left out. Handling only, without the thread. A washer that has been worried over.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "volume",
+   "title": "Volume: bodies out of chaos",
+   "lead": "Solids exist only in a simulation. You see what they did to the lines.",
+   "gens": [
+    {
+     "mod": "volume_laid_gen",
+     "name": "Laid",
+     "what": "A flat, restless drawing falls over hidden furniture and climbs whatever it meets."
+    },
+    {
+     "mod": "volume_gen",
+     "name": "Thrown",
+     "what": "Solids are hurled or dropped. The lines are the paths of a few of their corners."
+    }
+   ],
+   "picks": [
+    {
+     "f": "laid-209",
+     "say": "Loose drawing, and suddenly towers. The clearest answer to your volume idea.",
+     "pick": 1
+    },
+    {
+     "f": "h06-queue",
+     "say": "Dropped blocks that became standing people. Nobody planned it. Charming, maybe too charming."
+    },
+    {
+     "f": "g06-projected-on-furniture",
+     "say": "Chaos over three solids. The volume comes and goes, as you asked.",
+     "pick": 1
+    },
+    {
+     "f": "g07-touched-chair",
+     "say": "A chair known only where lines touched it. Placed by hand, so it isn't a generator yet.",
+     "pick": 1
+    },
+    {
+     "f": "g04-writing-round-a-throw",
+     "say": "The other regime in the gaps looks placed there. Not the bomb you described."
+    },
+    {
+     "f": "c08-thrown-and-shadow",
+     "say": "One slab, four corners and their shadow. It is an animal at once."
+    },
+    {
+     "f": "laid-203",
+     "say": "Writing over soft lumps. Neat and a bit expected."
+    },
+    {
+     "f": "f04-case-and-wake",
+     "say": "The case seen when it hits, ribs behind it. Illustrative."
+    },
+    {
+     "f": "c04-reluctance",
+     "say": "Left out by the helper. Lines that coil where a hidden body slows them. Bed springs.",
+     "own": 1
+    },
+    {
+     "f": "h04-touched-room",
+     "say": "Left out. A table and a chair made of nothing but contact.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "laid-211",
+     "say": "Left out. Few lines, one long climb. The sparse ones are the strong ones here.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "loose",
+   "title": "Loose: no brief (Opus)",
+   "lead": "The same steps in another order. A drawing is cut into thousands of tiny steps and nothing is added, only moved: for instance a dancer's movement made from the steps of the luggage x-ray.",
+   "gens": [
+    {
+     "mod": "loose_gen",
+     "name": "Borrowed steps",
+     "what": "One line's movement, drawn with only the steps of another line."
+    }
+   ],
+   "picks": [
+    {
+     "f": "run-05",
+     "say": "Impressive, but the stacked parallel lines carry it."
+    },
+    {
+     "f": "i02-lifted-towards-eggs",
+     "say": "Parts of a machine, each coming undone at the back. The same worry about stacked lines."
+    },
+    {
+     "f": "g07-machine-uncrossed",
+     "say": "One line that never crosses itself, and a cutaway of nothing. The best thing in the thread.",
+     "pick": 1
+    },
+    {
+     "f": "f01-suitcase-learns-to-dance",
+     "say": "A suitcase learning to dance in twenty steps. You can watch the idea happen."
+    },
+    {
+     "f": "d01-capital",
+     "say": "A rope sheet with its steps partly sorted. It turned into a column capital by itself.",
+     "pick": 1
+    },
+    {
+     "f": "i03-supply-changes",
+     "say": "Machine steps give way to page steps along one line."
+    },
+    {
+     "f": "b03-out-of-step",
+     "say": "The suitcase, its up and down running later and later. Bare and clear."
+    },
+    {
+     "f": "h07-body-in-parts",
+     "say": "A body in pieces. Quiet and quite strange.",
+     "pick": 1
+    },
+    {
+     "f": "e05-hand-with-suitcase-steps-w",
+     "say": "Left out by the helper. The first time the dance became an apparatus. I prefer it to the finished ones.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "gen-0215",
+     "say": "Left out. Straight from the generator, half plumbing and half figure.",
+     "own": 1
+    },
+    {
+     "f": "i08-tray",
+     "say": "Left out. Every part laid on a tray, large to small.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "outsider",
+   "title": "Outsider: no brief (Fable)",
+   "lead": "The same open brief as loose, given to another model. A wire object moves in front of the paper, and every point of the paper sees it at its own moment.",
+   "gens": [
+    {
+     "mod": "outsider_gen",
+     "name": "Every point its own moment",
+     "what": "Beams, masts, room plans and trays of parts, exposed by a clock with hills and hollows."
+    }
+   ],
+   "picks": [
+    {
+     "f": "h09-truss-rocking-lumpy",
+     "say": "A beam that turned into a branching animal while its lattice stays readable.",
+     "pick": 1
+    },
+    {
+     "f": "h05-truss-exposed-outward-from-a-recor*",
+     "say": "One forked object. The calmest and clearest of them."
+    },
+    {
+     "f": "g08-mast-bumpy-time",
+     "say": "The first lumpy clock. Cells with a lattice inside."
+    },
+    {
+     "f": "f03-truss-tumbles",
+     "say": "Beam, arch, blades. You can almost follow it."
+    },
+    {
+     "f": "i02-plan-and-truss-one-time",
+     "say": "Clean rooms against a knotted beam, by the same clock. The contrast helps a lot.",
+     "pick": 1
+    },
+    {
+     "f": "i01-clock-generation-3",
+     "say": "The drawing used as its own clock, twice. Stiff in the middle, torn at the ends."
+    },
+    {
+     "f": "gen-0103",
+     "say": "Straight from the generator. 3D software wireframe is never far away."
+    },
+    {
+     "f": "b06-box-radar",
+     "say": "A raw probe. One crumpled box, and better than most of the beams.",
+     "pick": 1
+    },
+    {
+     "f": "c06-rows-bubbling",
+     "say": "Left out by the helper. A tangle growing a long handle while its turns are sorted.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "a03-key-through-itself",
+     "say": "Left out. A shape used as a map and fed to itself. It looks like a sign for something.",
+     "own": 1
+    },
+    {
+     "f": "g06-plan-spins-up",
+     "say": "Left out. The rooms alone, without the beam. The seductive one.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "vectors",
+   "title": "Vectors: a line that remembers",
+   "lead": "This thread measured round 1, and then made a line that is told again and again to a listener with a memory. What the listener could guess is skipped, and surprises are told bigger.",
+   "gens": [
+    {
+     "mod": "vectors_gen",
+     "name": "Retold",
+     "what": "One line invents its habits and is retold as rows, as a page, scattered, or on top of itself."
+    }
+   ],
+   "picks": [
+    {
+     "f": "run2-202",
+     "say": "Loops and spikes that come apart on the way down."
+    },
+    {
+     "f": "run2-210",
+     "say": "A staircase sign becomes a box over one page. heavy_document's cousin.",
+     "pick": 1
+    },
+    {
+     "f": "g-rows-lean-45",
+     "say": "Rows narrowing into a seam. The Unknown Pleasures cover is too near."
+    },
+    {
+     "f": "run2-211",
+     "say": "One contraption told several times. The best of the scattered ones.",
+     "pick": 1
+    },
+    {
+     "f": "run2-203",
+     "say": "Long arms with a box at each end. Sparse and odd."
+    },
+    {
+     "f": "run-112",
+     "say": "Calm ground breaking into pleats."
+    },
+    {
+     "f": "c2-cut-inherit",
+     "say": "tool-4 with its predictable parts removed. Rougher, and I'm not sure it's better."
+    },
+    {
+     "f": "run2-212",
+     "say": "Rows interrupted by one loud telling."
+    },
+    {
+     "f": "c1-cut-rope",
+     "say": "Left out by the helper. A rope sheet you liked, with everything predictable cut short. Stiffer and stranger.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "c3-cut-fuss-instead",
+     "say": "Left out. The opposite: the same kind of sheet with its fuss removed.",
+     "own": 1
+    },
+    {
+     "f": "a1-bored-calm",
+     "say": "Left out. A garland of stars nobody asked for.",
+     "own": 1
+    }
+   ]
+  }
+ ],
+ "pairs": [
+  {
+   "a": "fill/d02_rake_over_things",
+   "b": "fill/c02_rake_two_ways",
+   "say": "Same rake. The first is laid over hidden things, the second over nothing."
+  },
+  {
+   "a": "nottext/handled-0702",
+   "b": "nottext/handled-0701",
+   "say": "One body, handled a lot or a little: how much loose skin it keeps."
+  },
+  {
+   "a": "xray/d04",
+   "b": "xray/f05",
+   "say": "Heaps of solids, filled with grain or left bare."
+  },
+  {
+   "a": "volume/laid-211",
+   "b": "volume/laid-205",
+   "say": "The same generator with little drawing or with much."
+  },
+  {
+   "a": "liquid/e-haul-1",
+   "b": "liquid/f-overshoot-e-haul-1",
+   "say": "The same fallen thread, as it fell and as retraced by a springy hand."
+  },
+  {
+   "a": "liquid/run1-107",
+   "b": "liquid/run1-112",
+   "say": "One line with many changes of register, or one that stays itself."
+  },
+  {
+   "a": "outsider/h05-truss-exposed-outward-from-a-recor*",
+   "b": "outsider/h05b-the-recorded-line-and-the-truss*",
+   "say": "The object alone, or with the line that caused its shape."
+  },
+  {
+   "a": "loose/f09-dance-with-suitcase-3",
+   "b": "loose/g07-machine-uncrossed",
+   "say": "The same drawing with its crossings, or uncrossed."
+  },
+  {
+   "a": "loose/h05-second-machine-lifted-apart",
+   "b": "loose/i02-lifted-towards-eggs",
+   "say": "The same parts, flat or with depth behind them."
+  },
+  {
+   "a": "fill/fill_poured_gen-s110",
+   "b": "fill/fill_poured_gen-s106",
+   "say": "Honey behaving, or honey breaking into cracks."
+  }
+ ],
+ "again": [
+  "rope/h-noose-2",
+  "tool/s1-two_columns",
+  "wild/h72-comes-back",
+  "edge/h-alone-14",
+  "almost/run-206",
+  "edge/h-alone-15",
+  "fold/39-rows-from-memory",
+  "errand/p01-rod-3",
+  "tool/p4-page",
+  "wild/e48-doors"
+ ],
+ "maps": [
+  [
+   "vectors-1",
+   "Pen weight against self-surprise. Start here."
+  ],
+  [
+   "vectors-2",
+   "What comes back, and how changed it is."
+  ],
+  [
+   "vectors-5",
+   "Twelve sheets with the surprise drawn in red."
+  ]
+ ],
+ "unpicked": ".local/matter/unpicked-r2",
+ "hero": "liquid/run1-110"
+}

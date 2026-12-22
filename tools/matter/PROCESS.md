@@ -31,7 +31,7 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 | Round | Threads | Outcome |
 |---|---|---|
 | 1, 2026-12-22 | rope, fold, edge, tool, almost, errand, wild | 467 images. Tool and rope lead; the discarded solids and the contraptions were the surprise; wild and fold stopped. `results/round1-review.md` |
-| 2, 2026-12-22 | xray, fill, contraption, liquid, nottext, volume, loose, outsider (Fable, same open brief as loose), vectors | running |
+| 2, 2026-12-22 | xray, fill, contraption, liquid, nottext, volume, loose, outsider (Fable, same open brief as loose), vectors | 939 images, 16 generators, 192 unpicked seeds. Page: https://claude.ai/artifact/WfJUan9B1xMKwPYF1QL3Uu. Waiting for Ian's notes |
 
 ## Lessons
 - Helpers dropped things Ian loved because they looked like exercises. So: raw probes count as results.
@@ -39,3 +39,6 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - Show everything. About half of what Ian kept in round 1 was not in anyone's finals.
 - The page: pack contact sheets into one JSON per thread, not hundreds of files.
 - Keep/drop is too coarse (Ian). New marks are being discussed with him.
+- **Round 2, making the page.** Asking for generators changed the work: the lead could run twelve seeds nobody chose from each, and the finals flattered several generators. Those unpicked seeds are now a fixed part of the page (`unpicked.py`). The lead put 27 images back that helpers had left out of their finals.
+- **Round 2, the page.** One-tap reactions, boxes drawn on an image, opened images remembered, the lead's comments closed until Ian reacts, ten near twins, ten round 1 sheets shown again to test the surprise measure. Desktop only (Ian, 2026-12-22). Large files go up in two uploads (64 MB each at most).
+- **A shared habit to watch.** Five of nine helpers separately arrived at "the cause is hidden, the consequence is drawn". Good now, a formula if round 3 repeats it.
