@@ -1,0 +1,130 @@
+{
+ "title": "Matter round 6: under the sheet",
+ "cards": true,
+ "side": 3400,
+ "total": 13,
+ "hero": "between-d/d01-dense-ridges",
+ "read": [
+  "<b>What your last notes told me:</b> the five you loved are all a plain, dense sheet with a strong drawing hidden under it. The loose line drawings in three colours were mostly a no. I had it backwards.",
+  "<b>So here</b> the sheets are plain and large, and what's underneath is mostly something you already kept.",
+  "<b>My order:</b> dense ridges, vertigo, depth in three pens, spiral from outside, three sheets one hand.",
+  "<b>On your bench idea:</b> yes, I think this is one. Three choices make every sheet here: a sheet, something hidden, and how each pen reacts to it. The app already has depth maps and images. I'd wait for your marks here before deciding its controls."
+ ],
+ "threads": [
+  {
+   "id": "s1",
+   "dir": "between-d",
+   "nav": "Larger",
+   "title": "Larger and denser",
+   "lead": "Your notes on the last page, taken literally: bigger paper, more lines, and drawings you kept hidden underneath. Press Z to see the lines.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "d01-dense-ridges",
+     "say": "Your rope sheet as ridges, four lines high. The colour is only on the slopes.",
+     "q": "More dense, more resolution.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "d02-spiral-from-outside",
+     "say": "The centre is far off the paper. The x-ray you called \"wtf even is that\" is under it, with a hand passing behind.",
+     "q": "The spiral without its centre.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "d03-no-black-large",
+     "say": "No black pen, over the rack of parts. It may read too easily as an outline drawing.",
+     "q": "The two you loved, on large paper.",
+     "wide": 1
+    },
+    {
+     "f": "d13-rope-below-large",
+     "say": "The marks stay small, so the rope turns into something like a relief.",
+     "wide": 1
+    },
+    {
+     "f": "d12-vertigo",
+     "say": "The three sizes agree at a point off the paper. A drawing from round 3 holds part of it still.",
+     "q": "The one that gave you slight vertigo, with straight lines.",
+     "pick": 1,
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "dir": "between-d",
+   "nav": "Pictures",
+   "title": "Depth and pictures underneath",
+   "lead": "What if the hidden thing is a picture and not a line?",
+   "gens": [],
+   "picks": [
+    {
+     "f": "d05-depth-in-three-pens",
+     "say": "Red knows how near it is, and blue and yellow know how it leans. No pen knows the outline.",
+     "q": "A depth map, shared between three pens.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "d04-blurred-pixels",
+     "say": "Three pens read the same drawing at three amounts of blur.",
+     "q": "The pixels, with the plates blurred away.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "d06-a-print-underneath",
+     "say": "Barely there. I think it needs a simpler picture or a stronger push.",
+     "q": "A Hokusai print.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "dir": "between-d",
+   "nav": "Fills",
+   "title": "Fills that fill something",
+   "lead": "You said we hadn't tried this yet.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "d08-loops-that-hold",
+     "say": "The hand is drawn, four rooms are filled, and another hand passes under the fill.",
+     "q": "Which rooms does a line close, and what if a few of them hold a sheet?",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "d07-filled-faces",
+     "say": "The outline isn't drawn. The colours are getting muddy.",
+     "q": "Each face of a solid gets its own sheet.",
+     "wide": 1
+    },
+    {
+     "f": "d09-fill-that-leaves",
+     "say": "From round 3's sewn cloths. The empty shape and its loose fill still match.",
+     "q": "Some of the fill has slid out of its shape.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "d10-three-sheets-one-hand",
+     "say": "The hand is a line between the sheets and a disturbance inside them.",
+     "q": "Three sheets on a large bare paper.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "d11-arch-with-weather",
+     "say": "Its rooms are filled, and something large turns under half of it.",
+     "q": "The arch study, a bit more weird.",
+     "wide": 1
+    }
+   ]
+  }
+ ]
+}

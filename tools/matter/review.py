@@ -64,7 +64,7 @@ def main(src, dst):
         p["a"], p["b"] = large(p["a"]), large(p["b"])
     data["again"] = [large(n) for n in data.get("again", [])]
     data["maps"] = [{**large(f"vectors/{n}", "final"), "say": s} for n, s in data.get("maps", [])]
-    cards, side = data.get("cards"), 2600 if data.get("cards") else 1800
+    cards, side = data.get("cards"), data.get("side", 2600) if data.get("cards") else 1800
     un = ROOT / data.pop("unpicked", "none")
     knobs = {} if cards else json.loads((un / "knobs.json").read_text())
 

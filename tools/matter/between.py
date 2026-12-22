@@ -90,10 +90,10 @@ def draw(strokes, size, px=2400, ss=2, bg="#FFFCF0"):
         im = l if im is None else ImageChops.multiply(im, l)
     im = ImageChops.multiply(im, Image.new("RGB", dim, bg)); return im.resize((dim[0] // ss, dim[1] // ss), Image.LANCZOS)
 
-def save(name, strokes, size, seed=None, params=None, thread="between"):
+def save(name, strokes, size, seed=None, params=None, thread="between", px=None):
     o = OUT / thread / "all"; o.mkdir(parents=True, exist_ok=True); f = o / f"{name}.jpg"
     if f.exists(): raise FileExistsError(f)
-    draw(strokes, size).save(f, quality=90)
+    draw(strokes, size, px or (2400 if max(size) < 500 else 3600)).save(f, quality=90)
     f.with_suffix(".json").write_text(json.dumps(dict(thread=thread, name=name, seed=seed, size=size, params=params, t=time.time(), strokes=[dict(p=np.round(s["p"], 2).tolist(), w=s["w"], c=s["c"]) for s in strokes])))
 
 def main(space):
@@ -115,3 +115,29 @@ def snips(name, seed=1, n=60, length=12, long=(.015, .05), tall=1.5):
         if .35 < np.ptp(q[:, 1]) < tall and np.ptp(q[:, 0]) < 1.9: out.append(res(q, .02))
         if len(out) == n: break
     return out
+
+from scipy import ndimage as nd
+class Grid:
+    """Any picture laid over the sheet: an array sampled in mm. at(xy) reads it, slope(xy) reads its gradient per mm."""
+    def __init__(s, a, W, H, blur=0.):
+        s.k = A([a.shape[1] / W, a.shape[0] / H]); s.a = nd.gaussian_filter(a.astype(float), blur * s.k[0]) if blur else a.astype(float); s.g = np.gradient(s.a)
+    def _r(s, a, q, o=1): return nd.map_coordinates(a, [q[:, 1] * s.k[1] - .5, q[:, 0] * s.k[0] - .5], order=o, mode="nearest")
+    def at(s, q, o=1): return s._r(s.a, q, o)
+    def slope(s, q): return np.c_[s._r(s.g[1], q) * s.k[0], s._r(s.g[0], q) * s.k[1]]
+
+def faces(strokes, W, H, gap=3., step=.5, least=60.):
+    """The areas a line drawing closes, small gaps bridged. Returns a Grid of labels (0 = outside) and how many there are."""
+    im = Image.new("L", (int(W / step), int(H / step)), 0); d = ImageDraw.Draw(im)
+    for p in strokes: d.line([tuple(v) for v in p / step], fill=255, width=2)
+    d0 = nd.distance_transform_edt(np.array(im) == 0) * step; lab, n = nd.label(d0 > gap / 2); i = nd.distance_transform_edt(lab == 0, return_distances=False, return_indices=True); full = lab[tuple(i)]
+    edge = set(np.unique(np.r_[full[0], full[-1], full[:, 0], full[:, -1]])); size = nd.sum(full > 0, full, range(n + 1)) * step * step; new = np.zeros(n + 1, int); c = 0
+    for j in range(1, n + 1):
+        if j not in edge and size[j] > least: c += 1; new[j] = c
+    return Grid(new[full], W, H), c
+
+def solid_depth(f, W, H, n=700, turn=(.5, .6), zoom=1.):
+    """Depth picture (1 near, 0 nothing) of a distance function f(x, y, z), seen along z. Rays march through a box of side 2."""
+    m = max(W, H); x, y = np.meshgrid((np.arange(int(n * W / m)) + .5) / n * 2 - W / m, (np.arange(int(n * H / m)) + .5) / n * 2 - H / m); x, y = x / zoom, y / zoom; z = np.full(x.shape, -1.5); a, b = turn
+    for _ in range(70):
+        u, v = x * np.cos(a) + z * np.sin(a), -x * np.sin(a) + z * np.cos(a); y2, v2 = y * np.cos(b) - v * np.sin(b), y * np.sin(b) + v * np.cos(b); z = np.minimum(z + f(u, y2, v2) * .8, 1.6)
+    return np.where(z < 1.55, (1.5 - z) / 3, 0.)

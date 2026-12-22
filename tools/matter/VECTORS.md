@@ -66,3 +66,9 @@ Open questions
 - V17, new: **the eye being tricked**, layers and colour included ("visual psychoacoustic phenomena"; d06, c03; the ambiguous mask of gesture 4507).
 - Repels: overcooked simulation. Knowing the cause doesn't help a drawing.
 - Contradiction kept: ropes-over-three-walls is evenly ruled rows with three boxes, and marked good.
+
+## Round 5 (5 love, 13 good; `results/round5-review.md`)
+- V17 (the eye being tricked) is now the strongest line: a07 "amazing this is proper piece", b08 "this is so good", c03 "slight vertigo".
+- V14 contradicted: "a uniform ground with a motif in it" was refused in round 3, yet the five loves here are mostly uniform sheets with a drawing hidden in them. Guess: it works when the motif is made of the ground, not placed on it.
+- V8 (bareness) does not carry over: bare line drawings in three pens were a no (a10, c05, c07, c10).
+- Asked for: larger canvases, "more dense, more resolution", fills that fill, depth maps and images.
