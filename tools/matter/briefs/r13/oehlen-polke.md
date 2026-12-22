@@ -1,0 +1,8 @@
+# oehlen-polke
+You joined a little later, at Ian's request, with a different task: **deep research on Albert Oehlen and Sigmar Polke, and how their general, abstract principles could work here.** Then studies.
+**First, research, properly.** Interviews and their own words, catalogue essays, conservators and studio accounts, critics who disagree. Among other things: for Oehlen, rules set in order to be spoiled, the computer paintings and what was done to them by hand, collage and advertisement grounds, the tree paintings, grey paintings, finger paintings,
+bad taste and bad technique on purpose, layers that ignore each other; for Polke, the raster dots enlarged and misprinted, printing errors as source, patterned fabrics as ground, transparent supports, images seen through images, unstable chemistry, photocopies dragged while copying, irony and alchemy.
+Where the two agree, and where they contradict each other. Say what is documented, what is somebody's reading, and what is your guess.
+**Then principles.** Write down ten to fourteen that are general enough to survive without their look: about error, taste, ground, layer, source, rule and sabotage. For each: the evidence, how a machine with one point and fixed pens could do it, and what would be lost.
+**Then studies.** Each takes one principle, or sets one of Oehlen's against one of Polke's, also on material that has nothing to do with them. **Not pastiche:** no imitation of a particular work, no quoted motifs. If a sheet could be taken for one of theirs, it has failed.
+Earlier work on Oehlen is in `docs/IDEAS-oehlen-pass.md`, `docs/IDEAS-generators.md` and `docs/research/gesture-corpus/`. Read it, then go past it.

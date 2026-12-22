@@ -36,7 +36,7 @@ Film frames (experimental film from public archives) may arrive later in `.local
 - Create only: `tools/matter/r13_<you>_*.py`, `tools/matter/results/r13-<you>.md`, `.local/matter/out/r13-<you>/`. Edit no other file, delete no saved image.
 - Save with `between.save("n01-short-name", strokes, size, params=dict(why="one plain sentence"), thread="r13-<you>", px=5000)`. Quick looks go in `.local/matter/out/r13-<you>/work/`.
 - No readable text or letters in any script. No faces or bodies on purpose, and nothing sexual or degrading. If a source shows a recognisable person, use its movement, light or structure, not their likeness.
-- At most two cores and a minute or two a run; leave nothing running. No git writes, no other agents, no plotting, no live app.
+- At most two cores and a minute or two a run; leave nothing running. No git writes, no other agents (except `web-fetch`, to read a web page), no plotting, no live app.
 
 ## The log: `tools/matter/results/r13-<you>.md`
 Short and plain, kept as you go: what you read (links), what you built and how you checked it, what you expected, what happened, what it made you ask.
