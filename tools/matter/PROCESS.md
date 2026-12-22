@@ -41,7 +41,7 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 | 9, 2026-12-22 | regimes: the line itself changes kind from place to place. The lead alone | 6 probes (`between_g.py`) and 12 consecutive seeds of the second generator (`under_gen2.py`), 18 images. Page: https://claude.ai/artifact/UamEvg7LatZDme8r5Tbgvv. 1 love, 8 good, 2 no. `results/round9-review.md` |
 | 10, 2026-12-22 | a black drawing against a coloured ground, white areas fully empty. The lead alone | 16 consecutive seeds of the third generator (`under_gen3.py`), no hand-made probes. Page: https://claude.ai/artifact/WNmpGrcdZX2qPpqvGZNptG. 4 love, 8 good, nothing refused. `results/round10-review.md` |
 | 11, 2026-12-22 | five Opus helpers, each leaving in another direction: layers, shape, pen, again, elsewhere | 75 images, [page](https://claude.ai/artifact/Godyokcnra9ddbxZHUjhVs). Logs `results/r11-*.md`. 5 love, 12 good; `results/round11-review.md`. Lead's order: shape, pen, layers, again, elsewhere |
-| 12, 2026-12-22 | the lead alone, on Ian's two requests: slits (colour through black) and errands (pens sharing roads), and where they meet | 14 images, [page](https://claude.ai/artifact/JzymDJ2ddNbwhW9NT9U3gM). Code `r12_*.py`. Waiting for Ian's notes |
+| 12, 2026-12-22 | the lead alone, on Ian's two requests: slits (colour through black) and errands (pens sharing roads), and where they meet | 14 images, [page](https://claude.ai/artifact/JzymDJ2ddNbwhW9NT9U3gM). Code `r12_*.py`. 1 love (c02), 4 good; `results/round12-review.md` |
 
 ## Lessons
 - Helpers dropped things Ian loved because they looked like exercises. So: raw probes count as results.
