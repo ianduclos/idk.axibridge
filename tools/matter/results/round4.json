@@ -1,0 +1,535 @@
+{
+ "title": "Matter round 4",
+ "cards": true,
+ "total": 100,
+ "hero": "r4-kimono/q06-raked-and-left-for-the-night",
+ "read": [
+  "pending"
+ ],
+ "threads": [
+  {
+   "id": "r4-kimono",
+   "nav": "Shape and fill",
+   "title": "When do a shape and its fill disagree, and still belong together?",
+   "lead": "It began with Hokusai's robes and ended in a mown field. The answer it found: a fill dragged far enough becomes the outline of the place it left.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q06-raked-and-left-for-the-night",
+     "say": "The black rims are the hay that used to fill the white inside them. My favourite of the round.",
+     "q": "Four people mow a meadow and are called off. Then others rake it, and leave it for the night.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q06-meadow-called-off",
+     "say": "Before the raking. Reads as ropes.",
+     "wide": 1
+    },
+    {
+     "f": "q05-four-weavers-no-plan",
+     "say": "One of them works in white yarn, so the biggest shape on the sheet was made by someone you can't see.",
+     "q": "Several weavers share a loom, each with their own reach. Nobody plans a shape.",
+     "pick": 1
+    },
+    {
+     "f": "q08-new-yarn-now-and-then",
+     "say": "They run out, unpick each other and reuse the bent yarn. One kink becomes a long fold. It can look like a relief map.",
+     "pick": 1
+    },
+    {
+     "f": "q08-unpicked-and-used-again",
+     "say": "With no new yarn the cloth stops growing. Most of the sheet is empty for a reason.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q11-one-line-pushed-aside",
+     "say": "One unbroken line. It looks like an outline with hatching, and it was made the other way round.",
+     "q": "What happens to a fill when something is pushed through it?"
+    },
+    {
+     "f": "q11-the-edge-must-hold-what-it-swept",
+     "say": "Now the edge has to carry what it pushed."
+    },
+    {
+     "f": "q12-new-rows-lie-on-old-edges",
+     "say": "New rows lie on old edges and are pushed again. I can't say which came first.",
+     "pick": 1
+    },
+    {
+     "f": "q12-fill-becomes-edge-becomes-fill",
+     "say": "Too much like flat design."
+    },
+    {
+     "f": "q13-five-times-swept-and-laid-on-the-rest",
+     "say": "A few scraps decide everything that comes after.",
+     "q": "Sweep nearly everything away, lay new rows on what is left, five times.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q03-planned-to-touch-whole",
+     "say": "The seams open white or overlap black, depending on who was sewn first.",
+     "q": "Shapes are planned to touch, but sewing each one drags the cloth.",
+     "pick": 1
+    },
+    {
+     "f": "q03-planned-to-touch-no-outline"
+    },
+    {
+     "f": "q03-each-outline-sewn-after-its-fill",
+     "say": "You can see where the sewing began."
+    },
+    {
+     "f": "q02-one-thread-loom-half-a-millimetre-narrow",
+     "say": "Half a millimetre is enough to split it into two ghosts.",
+     "q": "A picture is dyed on one long thread, then woven on a loom that is slightly wrong.",
+     "pick": 1
+    },
+    {
+     "f": "q02-straight-bars-waisted-cloth",
+     "say": "The dye was three straight bars. The curves were never drawn."
+    },
+    {
+     "f": "q02-same-thread-tapering-cloth"
+    },
+    {
+     "f": "q07-one-yarn-third-use",
+     "say": "The bumps are the edges of the first cloth.",
+     "q": "One yarn is woven, unpicked and woven again. Does it remember?",
+     "wide": 1
+    },
+    {
+     "f": "q01-folded-print-back-showing",
+     "q": "A cloth is printed, folded, and only the print is drawn."
+    },
+    {
+     "f": "q01-folded-print-no-edge",
+     "say": "One patch is all that stayed face up. I like it for that."
+    },
+    {
+     "f": "q04-darn-without-its-holes",
+     "q": "Tests that didn't hold."
+    },
+    {
+     "f": "q09-stops-in-a-circle",
+     "say": "Restless and even everywhere."
+    },
+    {
+     "f": "q10-first-and-last-by-one-rule",
+     "say": "Wood grain."
+    }
+   ]
+  },
+  {
+   "id": "r4-large",
+   "nav": "Large",
+   "title": "What holds a very big sheet together?",
+   "lead": "Most of these are about a metre wide, with the pen at its real size. Zoom in to see the line. The answer it found: something done to the whole paper, never a shape placed on it.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q03-one-hand-opened",
+     "say": "Nothing was enlarged, only the distances are new. The emptiness is inside one thing, and that is why it holds.",
+     "q": "A metre of paper is pleated to hand size, drawn on once, then opened.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q03-pleats-opened",
+     "say": "The same, with less luck."
+    },
+    {
+     "f": "q03-folded-to-fit",
+     "say": "Ordinary folds. Most of the drawing landed on the back."
+    },
+    {
+     "f": "q06-mended",
+     "say": "The wrong guesses are the best lines on it.",
+     "q": "Someone finds that sheet and joins the cut lines, guessing which belong together.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q08-equal-thread",
+     "say": "Short gaps swell into seeds, long ones stretch into whips. No outline, no fill. A little close to graphic design.",
+     "q": "What if every repair gets the same length of thread?",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q04-ten-surveys",
+     "say": "The repairs become the strongest shapes. It never falls apart.",
+     "q": "Ten people survey one thing and agree less and less. A clerk joins their lines anyway.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q13-walk-to-the-pot",
+     "say": "A tree. Everyone can read it, which is the problem.",
+     "q": "Every 40 mm the pen has to walk back to the ink pot. What does the walking draw?"
+    },
+    {
+     "f": "q14-walked-while-folded",
+     "say": "The same walks, made while the paper was folded. The tree is gone and heavy black blades are cut where nobody drew an edge.",
+     "pick": 1
+    },
+    {
+     "f": "q12-thread-by-thread",
+     "say": "Legs, which nobody meant. The breaks look like the most deliberate part.",
+     "q": "A sheet full of black repairs is cut in strips, the strips slip, and each thread is joined again."
+    },
+    {
+     "f": "q09-bottle",
+     "say": "The same thing six times, losing ink. You follow the five black marks long after the drawing is gone.",
+     "q": "A wet sheet is rolled over by a tapered bottle, six times.",
+     "wide": 1
+    },
+    {
+     "f": "q11-four-hands",
+     "say": "It should be a mirror image and it isn't. The second hand took a blot for a real thing.",
+     "q": "Four hands, one after the other, each believing what the last one left.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q15-offcuts-sewn",
+     "say": "The try at a sheet no single rule explains. Does it read as one thing to you?",
+     "q": "Four offcuts made under four different rules are sewn together by someone who doesn't look.",
+     "wide": 1
+    },
+    {
+     "f": "q02-equal-days",
+     "say": "The strongest shape is the bare middle, left by four days that stopped for different reasons.",
+     "q": "Each day gets the same length of line, leans on the day before, and stops.",
+     "pick": 1
+    },
+    {
+     "f": "q02-season-over",
+     "say": "From far away it turns into grey cut paper."
+    },
+    {
+     "f": "q07-pulled-tight",
+     "say": "String art.",
+     "q": "Tests that didn't hold."
+    },
+    {
+     "f": "q05-loft-floor",
+     "say": "One object in the middle."
+    },
+    {
+     "f": "q01-drum-eight-sessions",
+     "say": "An even tangle."
+    },
+    {
+     "f": "q01-drum-staccato"
+    },
+    {
+     "f": "q10-pulled-thread",
+     "say": "Handling needs loose ends. A tangle has none."
+    },
+    {
+     "f": "q10-pulled-home"
+    }
+   ]
+  },
+  {
+   "id": "r4-empty",
+   "nav": "Emptiness",
+   "title": "What makes an empty place feel like a place?",
+   "lead": "It measured blanks in Matisse, Ingres and Hokusai, and in our own sheets, then tried to make them. The answer it found: separate things hold an emptiness when they all give way to the same thing, and that thing need not be drawn.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q10-one-body-under-four",
+     "say": "A river of bare paper across a metre. My favourite here.",
+     "q": "Four drawings that share nothing all stop at one body nobody drew.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q12-changing-hands",
+     "say": "Where that changes, the flat mass folds. Nobody drew a fold.",
+     "q": "Along one edge, the lines first follow it, then are cut off by it.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q13-least-ink",
+     "say": "By the measurements this works. To my eye the emptiness is gone.",
+     "q": "What is the least ink that can hold a page empty?"
+    },
+    {
+     "f": "q14-some-shown",
+     "say": "The same twigs prop up sagging paper, and only some of them are drawn. Now it holds.",
+     "pick": 1
+    },
+    {
+     "f": "q15-somewhere-full",
+     "say": "One full place added. It became a thing, by accident a bit of a fish head."
+    },
+    {
+     "f": "q07-fill-as-stranger",
+     "say": "The fills stop at openings that aren't drawn. Shape and fill come from the same decision.",
+     "q": "Can a fill help to hold an empty place?",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q03-stops-short",
+     "say": "The blanks kept their exact sizes, and the object turned into air.",
+     "q": "Every line stops a little short of the line it meets.",
+     "pick": 1
+    },
+    {
+     "f": "q01-doors-of-a-room",
+     "say": "None of his ink is here, only the blanks and the openings between them.",
+     "q": "What is left of a Matisse interior if only its empty places are drawn?",
+     "pick": 1
+    },
+    {
+     "f": "q01-doors-of-our-own",
+     "say": "The same, for one of our round 3 sheets."
+    },
+    {
+     "f": "q05-where-paper-sags",
+     "say": "Inside out. The drawing that held the paper up is the white part.",
+     "q": "Paper sags where nothing holds it up, and picks up ink there.",
+     "pick": 1
+    },
+    {
+     "f": "q05-unseen-props",
+     "say": "Dots, a line and an angle, none of them drawn, each holding a blank open."
+    },
+    {
+     "f": "q08-how-few-hold",
+     "say": "It never disappeared. The one stretch that was drawn is the weakest.",
+     "q": "How few lines can stop at an edge before it disappears?"
+    },
+    {
+     "f": "q09-every-owner",
+     "say": "An inventory.",
+     "q": "Tests that didn't hold, or are only evidence."
+    },
+    {
+     "f": "q11-pack",
+     "say": "Knots in wood, or eyes."
+    },
+    {
+     "f": "q02-pushed-aside",
+     "say": "Threads bent by big bodies you can't see."
+    },
+    {
+     "f": "q02-nine-blanks",
+     "say": "More line, less emptiness."
+    },
+    {
+     "f": "q04-water-fails",
+     "say": "A printing fault that repeats for ever."
+    },
+    {
+     "f": "q06-where-they-were-going",
+     "say": "Every cut line of the pleated sheet, carried on along its bend."
+    },
+    {
+     "f": "q16-largest-blanks",
+     "say": "The largest blank of 66 of our sheets on the left, and of 33 scans on the right."
+    }
+   ]
+  },
+  {
+   "id": "r4-crossing",
+   "nav": "Crossing over",
+   "title": "What happens to a line when it enters another place?",
+   "lead": "Rows of line meet parts, walls, water and gravity. The answer it found: what the line holds on to decides what it turns into.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q08-rows-work-the-parts",
+     "say": "Stiff rows spring open and hold the voids. Limp ones fold up and become the fill.",
+     "q": "Rows fall onto parts that can tip. Some are stiff, some limp, some already broken.",
+     "pick": 1
+    },
+    {
+     "f": "q14-end-first",
+     "say": "How they arrive. Outline, emptiness and fill in one act, at the foot of a big empty sheet.",
+     "q": "Is it who comes first, or how they arrive?",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q12-same-rows-other-order",
+     "say": "Order alone gives two dull mounds.",
+     "wide": 1
+    },
+    {
+     "f": "q04-same-rows-three-times",
+     "say": "They choke to black, then hang like cloth long after. Part of it is a fault in the maths, and I asked to keep it.",
+     "q": "Rows squeeze past two parts and keep their area.",
+     "pick": 1
+    },
+    {
+     "f": "q05-rows-of-unlike-nature",
+     "say": "The same place, but no two rows behave alike.",
+     "pick": 1
+    },
+    {
+     "f": "q04-rows-with-a-breaking-strength",
+     "say": "These can snap. The hole is bigger than the thing that made it."
+    },
+    {
+     "f": "q07-dropped-and-run",
+     "say": "A single unbroken line. Where it fails, the cloth gets bigger.",
+     "q": "One line, knitted, with a few stitches dropped.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q11-equal-lengths-five-places",
+     "say": "A diagram of nothing, and it adds up. Perhaps too close to a biology chart.",
+     "q": "Sixteen lines of equal length pass through five unlike places, and are counted at the end.",
+     "wide": 1
+    },
+    {
+     "f": "q13-each-met-a-smaller-part",
+     "say": "The part is nearly gone, and still stands in the rows.",
+     "q": "The part wears away while the rows are still coming."
+    },
+    {
+     "f": "q03-wire-through-stones",
+     "say": "The black is where the wire has been.",
+     "q": "A wire cuts through stones.",
+     "pick": 1
+    },
+    {
+     "f": "q03-sawn-out-of-place-put-back"
+    },
+    {
+     "f": "q06-never-twice-the-same",
+     "q": "Ropes wear grooves into three walls."
+    },
+    {
+     "f": "q06-ropes-over-three-walls",
+     "say": "Too regular. It scratches a comb."
+    },
+    {
+     "f": "q10-laid-up-and-let-out",
+     "say": "A good picture of a rope.",
+     "q": "Tests that didn't hold, or came out too well behaved."
+    },
+    {
+     "f": "q09-torn-turned-and-laid-elsewhere"
+    },
+    {
+     "f": "q01-same-moment"
+    },
+    {
+     "f": "q01-clock-through-a-place"
+    },
+    {
+     "f": "q02-only-those-who-came-in"
+    },
+    {
+     "f": "q02-where-two-counts-agree",
+     "say": "Op art."
+    }
+   ]
+  },
+  {
+   "id": "r4-free",
+   "nav": "Free",
+   "title": "How does an honest line around what is mine leave land that is nobody's?",
+   "lead": "This one had to find its own question. It uses the measurements of 33 land deeds from Virginia, 1789 to 1794, taken from published abstracts. Better questions than pictures, I think, but look at the first few.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "q14-one-bend-close-in",
+     "say": "Close in. Broken line: set by words. Curve: left by water. Straight bars: cut by law.",
+     "q": "The lands meet a real river. It moves for 29 years, and border law decides who keeps what.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "q06-the-same-lands-29-years-later",
+     "say": "The stripes are a record of how the ground was gained."
+    },
+    {
+     "f": "q05-lands-taken-to-a-real-river",
+     "say": "Before the river moved."
+    },
+    {
+     "f": "q11-only-nobodys-land",
+     "say": "Every edge belongs to someone. No shape does.",
+     "q": "Twenty owners measure honestly. What did nobody claim, and what did two people claim?",
+     "pick": 1
+    },
+    {
+     "f": "q12-only-what-is-owned-twice",
+     "say": "What two people own at once.",
+     "pick": 1
+    },
+    {
+     "f": "q11-first-come"
+    },
+    {
+     "f": "q12-everyone-insists-on-the-acres"
+    },
+    {
+     "f": "q02-three-owners-land",
+     "say": "Only three of the 170 owners. Almost nothing, and it holds.",
+     "q": "Parallel plots along the river, 29 years on.",
+     "pick": 1
+    },
+    {
+     "f": "q02-long-lots-after-29-years"
+    },
+    {
+     "f": "q01-the-border-after-29-years"
+    },
+    {
+     "f": "q01-border-and-river"
+    },
+    {
+     "f": "q13-only-trees-and-stakes",
+     "say": "Only the corners. I can nearly read the land from them.",
+     "q": "The same directions are walked again every ten years for 210 years, while the corner trees die.",
+     "pick": 1
+    },
+    {
+     "f": "q09-the-same-words-every-ten-years",
+     "say": "It creeps while a tree stands and leaps when one dies."
+    },
+    {
+     "f": "q08-only-what-was-sworn",
+     "say": "Made from the published evidence. The empty lower half is where it happened, and nobody spoke of it.",
+     "q": "Two ships, and where each was sworn to be. This is a real disaster: the Andrea Doria and the Stockholm, 25 July 1956. 51 people died.",
+     "wide": 1
+    },
+    {
+     "f": "q08-two-bridges-one-night",
+     "wide": 1
+    },
+    {
+     "f": "q03-the-whole-deed-book-one-walk",
+     "say": "All the deeds as one walk.",
+     "q": "Smaller tests."
+    },
+    {
+     "f": "q03-west-for-east",
+     "say": "One wrong word in a deed."
+    },
+    {
+     "f": "q04-openings-closed-by-others"
+    },
+    {
+     "f": "q07-quantity-outranks-the-words"
+    },
+    {
+     "f": "q10-two-ships-from-the-same-words",
+     "say": "Two rulers of different length, one set of instructions."
+    }
+   ]
+  }
+ ]
+}

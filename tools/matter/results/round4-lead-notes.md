@@ -52,3 +52,15 @@ Seen across kimono, crossing and large at halfway: evenly ruled parallel rows as
 - Useful as evidence, thin as pictures: q08, q13, q15, q16, q06. Weak: q11 (eyes in wood grain), q09 (an inventory).
 - Finding: strangers hold an emptiness when they all give way to the same undrawn thing. Being ringed by ink isn't enough: q13 passes every measure and has no emptiness. Line ends give an edge to the blank, lines running along it give it to the ink, and drawing the edge weakens it. It rests on the helper's eye, and mine agrees; no measure confirms it.
 - Meets kimono from the other side: there the swept fill makes the edge, here the stopped fill does. Neither draws an outline.
+
+## fitting (21, done), second half: the strongest run of the round
+- Best: q14-the-plough (a push without a pusher; torn white edges, one side quiet and one side wrecked), q12-ruled-deck (rows laid first, then wrecked; weather, large, unbalanced), q08-list (scrapes do the drawing), q11-what-noticed (heavy, one gesture, big void with a cause), q06-what-each-one-carries (fill belongs to the joint, not to the shape), q07-shored-by-crumbs, q09-draught, q13-only-the-cracks.
+- Weak: q10 (evidence), q05-drawer (faulty solver, near twin of the corrected one), q02, q03-offcuts-weave.
+- Findings: trouble travels in branches, not areas; a fill put down before the event says more than one put into shapes after it. One to four pages behind each claim.
+- With kimono this is the round's answer to "shapes and fills that don't feel forced": lay the fill first, let something happen to it, and the shape is what the event leaves. Empty adds: let the fill stop where an undrawn thing is.
+- Risk: evenly ruled rows are again the starting material in q12 and q14, as in much of the round. It works there because they are wrecked.
+
+## The round in one read, before Ian's
+- My order: fitting, kimono, large, empty, crossing, free.
+- My ten: fitting q14, q12, q11, q08; kimono q06-raked; large q14, q06; empty q10, q12; crossing q08.
+- What worked: questions first, a halfway stop, three images at most per question. Several helpers refuted their own claims.
