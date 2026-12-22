@@ -1,0 +1,127 @@
+{
+ "title": "Matter round 10: black against the ground",
+ "cards": true,
+ "side": 2800,
+ "total": 16,
+ "hero": "under3/seed-005",
+ "read": [
+  "<b>From your last notes:</b> one love, for the black drawing against the ground. The combed white gaps were a no, and you boxed them to show me. I'd called that set the strongest so far, and I was wrong.",
+  "<b>So here:</b> white areas are completely empty and fade at the edges, there are never more than two textures on a sheet, and the black is a separate drawing over a coloured ground.",
+  "<b>Sixteen seeds in order,</b> nothing left out, no handmade sheets this time.",
+  "<b>I'd look first at</b> seeds 1, 5, 7 and 14.",
+  "<b>What bothers me:</b> some white holes are too round and glow, and some black drawings are too thin or too scattered."
+ ],
+ "threads": [
+  {
+   "id": "s1",
+   "dir": "under3",
+   "nav": "Seeds 1–6",
+   "title": "A black drawing against the ground",
+   "lead": "You loved the black drawing in seed 8. Here it has its own pen. Either some lines of the sheet leave it and turn into a drawing, or the hidden body comes out into the open.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "seed-001",
+     "say": "The black is the hidden body itself, coming out where the ground empties.",
+     "q": "Seeds 1 to 6, in order.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "seed-002",
+     "wide": 1
+    },
+    {
+     "f": "seed-003",
+     "say": "Black too thin here, I think.",
+     "wide": 1
+    },
+    {
+     "f": "seed-004",
+     "say": "Your rope, half hidden and half drawn.",
+     "wide": 1
+    },
+    {
+     "f": "seed-005",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "seed-006",
+     "say": "The emptiest one with a drawing in it.",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "dir": "under3",
+   "nav": "Seeds 7–11",
+   "title": "The third generator, continued",
+   "lead": "Same generator, next five seeds.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "seed-007",
+     "q": "Seeds 7 to 11, in order.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "seed-008",
+     "say": "No black at all, for comparison.",
+     "wide": 1
+    },
+    {
+     "f": "seed-009",
+     "wide": 1
+    },
+    {
+     "f": "seed-010",
+     "say": "The white holes glow like lamps. I don't like that.",
+     "wide": 1
+    },
+    {
+     "f": "seed-011",
+     "wide": 1
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "dir": "under3",
+   "nav": "Seeds 12–16",
+   "title": "The third generator, continued",
+   "lead": "Same generator, last five seeds.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "seed-012",
+     "say": "No textures, only gathering.",
+     "q": "Seeds 12 to 16, in order.",
+     "wide": 1
+    },
+    {
+     "f": "seed-013",
+     "wide": 1
+    },
+    {
+     "f": "seed-014",
+     "say": "An insect, with part of an old mechanism in black.",
+     "pick": 1,
+     "wide": 1
+    },
+    {
+     "f": "seed-015",
+     "say": "Lamps again.",
+     "wide": 1
+    },
+    {
+     "f": "seed-016",
+     "say": "Another insect.",
+     "wide": 1
+    }
+   ]
+  }
+ ]
+}

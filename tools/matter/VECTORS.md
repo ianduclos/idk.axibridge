@@ -90,3 +90,9 @@ Open questions
 - A hint about weird: "more machinic or insect-like"; "very weird and intricate finish" (gathered lines round a chimera).
 - Repels: "too 3d", "bit generic" (evenly ringed moire), "lines too homogenous in finish".
 - White space is welcome when the sheet melts into it (seed 5). For rooms, wants a subtler composition, "more raoul de keyser".
+
+## Round 9 (1 love, 8 good, 2 no; `results/round9-review.md`)
+- V21, new: **a black drawing against a coloured ground** ("the black drawing part is amazng against the bg", seed 8).
+- V20 (several regimes) weaker than expected: five on one sheet is meh (g01); one or two get good.
+- Repels: "the mathy white", "squared white spaces", single lines left in an empty area. Emptiness should be plain negative space. Also "composition a bit too chaotic".
+- Contradiction kept: strays in all colours refused (g05), strays that read as black loved (seed 8).

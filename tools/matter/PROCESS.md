@@ -38,7 +38,8 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 | 6, 2026-12-22 | under the sheet: plain dense sheets on large paper, kept drawings, a depth map and a print hidden beneath, and fills used as fills. The lead alone | 13 images, no generators. Probes `between_d.py`, images in `out/between-d`. Page: https://claude.ai/artifact/71KQY2mew93usjy9Eq4qfe. 8 love, no refusals. `results/round6-review.md` |
 | 7, 2026-12-22 | weight and moire: each request in the round 6 notes taken up. The lead alone | 12 images, no generators. Probes `between_e.py`, images in `out/between-e`. Page: https://claude.ai/artifact/Tq8o6qr9PetDEv5HCQHcYT. 2 love, 2 good, 1 no. `results/round7-review.md` |
 | 8, 2026-12-22 | melting: shape and ground as one field, irregular moires; first generator of this line. The lead alone | 8 probes (`between_f.py`) and 12 consecutive seeds (`under_gen.py`), 20 images. Page: https://claude.ai/artifact/1T2ciudaQiLfV7puHK5hfn. 6 love (4 of them seeds), 5 good. `results/round8-review.md` |
-| 9, 2026-12-22 | regimes: the line itself changes kind from place to place. The lead alone | 6 probes (`between_g.py`) and 12 consecutive seeds of the second generator (`under_gen2.py`), 18 images. Page: https://claude.ai/artifact/UamEvg7LatZDme8r5Tbgvv. Waiting for Ian's notes |
+| 9, 2026-12-22 | regimes: the line itself changes kind from place to place. The lead alone | 6 probes (`between_g.py`) and 12 consecutive seeds of the second generator (`under_gen2.py`), 18 images. Page: https://claude.ai/artifact/UamEvg7LatZDme8r5Tbgvv. 1 love, 8 good, 2 no. `results/round9-review.md` |
+| 10, 2026-12-22 | a black drawing against a coloured ground, white areas fully empty. The lead alone | 16 consecutive seeds of the third generator (`under_gen3.py`), no hand-made probes. Page: https://claude.ai/artifact/WNmpGrcdZX2qPpqvGZNptG. Waiting for Ian's notes |
 
 ## Lessons
 - Helpers dropped things Ian loved because they looked like exercises. So: raw probes count as results.
@@ -74,3 +75,4 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **Upload limits**: 32 MB a file and 64 MB a call; send the rest in a second call.
 - **Round 8.** First generator in Matter with loved seeds. It worked because it was built from things already loved, and shown as consecutive seeds with nothing left out.
 - **Regimes** (`texture`, `stray`, `land` in `between_g.py`): change the sheet before any pen reads it, so all pens share the new texture and the colour effect survives.
+- **Round 9.** The lead called it the strongest set; it got one love. More regimes on a sheet is not better. Dropping every other line leaves a comb that reads as maths; empty an area by fading line weight to nothing instead.
