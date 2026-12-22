@@ -60,7 +60,7 @@ body.new .grid [data-seen]{display:none}
 dialog{border:0;padding:0;margin:auto;width:min(1500px,98vw);height:96vh;height:96dvh;max-width:none;max-height:none;background:var(--bg);color:var(--ink)}
 dialog::backdrop{background:#100F0Fcc}
 dialog[open]{display:grid;grid-template-rows:minmax(0,1fr) auto}
-#fr{display:grid;place-items:center;overflow:hidden;background:#FFFCF0}#fr.z{overflow:auto;place-items:start}
+#fr{display:grid;place-items:center;overflow:hidden;background:#FFFCF0}#fr.z{overflow:auto;place-items:safe center}
 #w{position:relative;touch-action:none;cursor:crosshair;user-select:none}
 #v{width:100%;height:100%;display:block;pointer-events:none}
 .sp{position:absolute;border:2px solid #BC5215;pointer-events:none}.sp i{position:absolute;left:-2px;top:-2px;background:#BC5215;color:#FFFCF0;font:600 13px/20px system-ui;min-width:20px;text-align:center}
@@ -69,7 +69,7 @@ dialog[open]{display:grid;grid-template-rows:minmax(0,1fr) auto}
 #sl .b,.h>.b{flex:none}#sl{display:grid;gap:6px}#sl div{display:flex;gap:6px;align-items:center}
 </style></head><body>
 <header><div class="in"><div class="t"><h1>%TITLE%</h1><p><span id="tot"></span></p>
-<p>React with one tap, and only to what you want to. Open any picture and <b>drag a box</b> on it to write about that spot. In the large view, keys 1 to 5 react, the arrows move and Z zooms in where the pointer is.</p>
+<p>React with one tap, and only to what you want to. Open any picture and <b>drag a box</b> on it to write about that spot. In the large view, keys 1 to 5 react, the arrows move and Z zooms in where the pointer is. Pinch, or + and −, goes all the way into the lines; scroll to move around.</p>
 <p>My comments stay closed until you've reacted, so mine don't lead yours.</p>
 <div class="h"><button class="b" id="mine" aria-pressed="false">Show all my comments</button><button class="b" id="new" aria-pressed="false">Hide what I've opened</button></div>
 <label for="n-round"><b>The round as a whole</b></label><textarea id="n-round" data-k="round" placeholder="What to push, what to stop, what is missing"></textarea></div><img id="hero" src="%HERO%" alt="A drawing from this round"></div></header>
@@ -78,7 +78,7 @@ dialog[open]{display:grid;grid-template-rows:minmax(0,1fr) auto}
 <section id="pairs"><div class="in"><h2>Ten pairs</h2><p>Near twins that differ in about one thing. Choose the one you'd rather have made. What differs shows after you choose.</p><div id="ps"></div></div></section>
 <section id="again"><div class="in"><h2>Ten from round 1, again</h2><p>You left these unmarked last time. Do any of them look different now?</p><div class="big" id="ag"></div><details><summary>Why these ten. Better after you've looked</summary><p>In round 1 the drawings you kept had lines that are hard to guess from their last few millimetres. These ten score high on the same measure, and you passed them over. If they still say nothing to you, the measure isn't seeing what you see.</p></details></div></section>
 <section id="maps"><div class="in"><h2>Round 1 as maps</h2><p>Your keeps have a coloured frame. They describe your choices in round 1. Nobody should aim at them.</p><div class="big" id="mp"></div></div></section></main>
-<dialog id="dl" aria-label="Large view"><div id="fr"><div id="w"><img id="v" alt=""><div id="bx"></div></div></div><div class="bar"><div class="h"><b id="vn"></b><span id="vm"></span><button class="b" id="zm" aria-pressed="false">Zoom</button><button class="b" id="pv">Previous</button><button class="b" id="nx">Next</button><button class="b" id="cl">Close</button></div><div id="vs"></div><div id="sl"></div><textarea id="vt" aria-label="Note on this image" placeholder="Note on the whole image. Drag on the picture for one spot"></textarea></div></dialog>
+<dialog id="dl" aria-label="Large view"><div id="fr"><div id="w"><img id="v" alt=""><div id="bx"></div></div></div><div class="bar"><div class="h"><b id="vn"></b><span id="vm"></span><span id="zs" role="status" class="say"></span><button class="b" id="zo" aria-label="Zoom out">−</button><button class="b" id="zm" aria-pressed="false">Zoom</button><button class="b" id="zi" aria-label="Zoom in">+</button><button class="b" id="pv">Previous</button><button class="b" id="nx">Next</button><button class="b" id="cl">Close</button></div><div id="vs"></div><div id="sl"></div><textarea id="vt" aria-label="Note on this image" placeholder="Note on the whole image. Drag on the picture for one spot"></textarea></div></dialog>
 <script>
 {
 const D=/*DATA*/null, $=(s,e=document)=>e.querySelector(s), $$=(s,e=document)=>[...e.querySelectorAll(s)], q=CSS.escape;
@@ -127,8 +127,18 @@ const save=async k=>{if(!col||busy[k])return;busy[k]=1;
 const put=(k,o,now)=>{S[k]={...S[k],...o};dirty[k]=1;paint(k);if(!col)st("Not saved yet: notes aren't connected");clearTimeout(timer[k]);timer[k]=setTimeout(()=>save(k),now?0:700)};
 const react=(k,v)=>put(k,{mark:S[k]?.mark===v?"":v},1);
 
-const fit=()=>{const i=$("#v"),f=$("#fr");if(!i.naturalWidth)return;const s=f.classList.contains("z")?Math.max(1,1.6*f.clientWidth/i.naturalWidth):Math.min(f.clientWidth/i.naturalWidth,f.clientHeight/i.naturalHeight);$("#w").style.cssText=`width:${i.naturalWidth*s}px;height:${i.naturalHeight*s}px`};
-$("#v").onload=fit;let M=[.5,.5];$("#w").addEventListener("pointermove",e=>{const r=$("#w").getBoundingClientRect();M=[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]});const zoom=o=>{const f=$("#fr"),z=f.classList.toggle("z",o);$("#zm").setAttribute("aria-pressed",String(z));fit();if(z){f.scrollLeft=M[0]*f.scrollWidth-f.clientWidth/2;f.scrollTop=M[1]*f.scrollHeight-f.clientHeight/2}};$("#zm").onclick=()=>zoom();const ro=new ResizeObserver(fit);ro.observe($("#fr"));
+let Z=1,ZM=6,M=[.5,.5];const F=$("#fr");
+const fit=()=>{const i=$("#v");if(!i.naturalWidth)return;const s=Math.min(F.clientWidth/i.naturalWidth,F.clientHeight/i.naturalHeight)*Z;$("#w").style.cssText=`width:${i.naturalWidth*s}px;height:${i.naturalHeight*s}px`};
+const FULL={};const detail=k=>{if(!D.deep||FULL[k]===2)return;const go=()=>{if(K===k&&Z>1)$("#v").src=`full/${k}.webp`};if(FULL[k]===1)return go();FULL[k]=2;$("#zs").textContent="Loading detail…";const i=new Image();i.onload=()=>{FULL[k]=1;if(K===k)$("#zs").textContent="";go()};i.onerror=()=>{FULL[k]=0;if(K===k)$("#zs").textContent="Detail didn't load"};i.src=`full/${k}.webp`};
+// zoom to factor n (1 = whole sheet), keeping the point under the pointer where it is
+const zoomTo=(n,e)=>{const r=$("#w").getBoundingClientRect(),f=F.getBoundingClientRect(),px=e?e.clientX:f.left+f.width/2,py=e?e.clientY:f.top+f.height/2,u=(px-r.left)/r.width,v=(py-r.top)/r.height;
+ const im=$("#v");Z=Math.max(1,Math.min(D.deep?16:ZM,n));if(Z<1.03)Z=1;F.classList.toggle("z",Z>1);$("#zm").setAttribute("aria-pressed",String(Z>1));fit();
+ if(Z>1){const q=$("#w").getBoundingClientRect();F.scrollLeft+=q.left+u*q.width-px;F.scrollTop+=q.top+v*q.height-py;detail(K)}};
+const zoom=o=>{const on=o??Z===1;if(!on)return zoomTo(1);const r=$("#w").getBoundingClientRect();zoomTo(4,{clientX:r.left+M[0]*r.width,clientY:r.top+M[1]*r.height})};
+$("#v").onload=fit;$("#w").addEventListener("pointermove",e=>{const r=$("#w").getBoundingClientRect();M=[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height]});
+// pinch (ctrlKey) always zooms; a plain wheel zooms from the whole sheet, and pans once inside
+F.addEventListener("wheel",e=>{if(!e.ctrlKey&&!e.metaKey&&Z>1)return;e.preventDefault();zoomTo(Z*Math.exp(-e.deltaY*(e.ctrlKey?.012:.004)),e)},{passive:false});
+$("#zm").onclick=()=>zoom();$("#zi").onclick=()=>zoomTo(Z*1.6);$("#zo").onclick=()=>zoomTo(Z/1.6);const ro=new ResizeObserver(fit);ro.observe(F);
 const box=(s,n)=>`<div class="sp" style="left:${s.x*100}%;top:${s.y*100}%;width:${s.w*100}%;height:${s.h*100}%"><i>${n}</i></div>`;
 const boxes=()=>{const a=S[K]?.spots||[];$("#bx").innerHTML=a.map((s,i)=>box(s,i+1)).join("");
  const l=$("#sl");while(l.children.length>a.length)l.lastChild.remove();
@@ -138,10 +148,10 @@ const rect=(a,b)=>({x:Math.min(a[0],b[0]),y:Math.min(a[1],b[1]),w:Math.abs(a[0]-
 w.addEventListener("pointerdown",e=>{dr=at(e);w.setPointerCapture(e.pointerId);e.preventDefault()});
 w.addEventListener("pointermove",e=>{if(!dr)return;boxes();$("#bx").insertAdjacentHTML("beforeend",box(rect(dr,at(e)),"+"))});
 w.addEventListener("pointercancel",()=>{dr=null;boxes()});
-w.addEventListener("pointerup",e=>{if(!dr)return;const s=rect(dr,at(e));dr=null;if(s.w<.015&&s.h<.015)return boxes();
+w.addEventListener("pointerup",e=>{if(!dr)return;const s=rect(dr,at(e));dr=null;const wr=w.getBoundingClientRect();if(s.w*wr.width<14&&s.h*wr.height<14)return boxes();
  const a=[...(S[K]?.spots||[]),{...s,text:""}];put(K,{spots:a});$(`#sp-${a.length-1}`).focus()});
 
-const show=async i=>{zoom(false);document.activeElement?.blur?.();cur=(i+list.length)%list.length;const [d,k,sec]=list[cur];K=k;
+const show=async i=>{zoom(false);$("#zs").textContent="";document.activeElement?.blur?.();cur=(i+list.length)%list.length;const [d,k,sec]=list[cur];K=k;
  $("#vn").textContent=NAME[k];$("#v").alt=NAME[k];$("#vm").dataset.k=k;$("#sl").innerHTML="";const a=$("#vt");a.dataset.k=k;a.value=S[k]?.text||"";
  if(S[k]?.seen)paint(k);else put(k,{seen:1});
  if(!P[d][k])await load(d,sec);if(K===k)$("#v").src=P[d][k]};
@@ -158,7 +168,7 @@ for(const [i,c] of [["mine","mine"],["new","new"]])$("#"+i).onclick=e=>e.target.
 $("#mine").addEventListener("click",e=>e.target.textContent=document.body.classList.contains("mine")?"Hide my comments":"Show all my comments");
 $("#new").addEventListener("click",e=>e.target.textContent=document.body.classList.contains("new")?"Show what I've opened":"Hide what I've opened");
 $("#pv").onclick=()=>show(cur-1);$("#nx").onclick=()=>show(cur+1);$("#cl").onclick=()=>$("#dl").close();$("#dl").addEventListener("close",()=>{K=""});
-document.addEventListener("keydown",e=>{if(!$("#dl").open||/TEXTAREA|INPUT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key==="ArrowLeft")show(cur-1);if(e.key==="ArrowRight")show(cur+1);if(e.key==="z"||e.key==="Z")zoom();if(/^[1-5]$/.test(e.key))react(K,R[e.key-1][0])});
+document.addEventListener("keydown",e=>{if(!$("#dl").open||/TEXTAREA|INPUT/.test(e.target.tagName)||e.metaKey||e.ctrlKey||e.altKey)return;if(e.key==="ArrowLeft")show(cur-1);if(e.key==="ArrowRight")show(cur+1);if(e.key==="z"||e.key==="Z")zoom();if(e.key==="+"||e.key==="=")zoomTo(Z*1.6);if(e.key==="-")zoomTo(Z/1.6);if(/^[1-5]$/.test(e.key))react(K,R[e.key-1][0])});
 const hot=window.claude?.hot;
 hot?.snapshot?.(()=>({drafts:Object.fromEntries(Object.keys(dirty).filter(k=>dirty[k]).map(k=>[k,S[k]]))}));
 hot?.ready?.(d=>{for(const [k,v] of Object.entries(d?.drafts||{})){S[k]=v;dirty[k]=1;paint(k);save(k)}});

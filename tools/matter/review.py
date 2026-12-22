@@ -2,6 +2,7 @@
     python tools/matter/review.py tools/matter/results/round2.json .local/matter/review-r2
 Round JSON: {title, total, read, unpicked: folder made by unpicked.py, threads: [{id, title, lead, gens: [{mod, name, what}],
 picks: [{f, say, pick?, own?}]}], pairs: [{a, b, say}], hero: "thread/name"}. Optional: again: ["thread/name"], maps: [[name, caption]], skip: names to leave out of "everything".
+"deep": true also writes every image at full size to full/ (WebP), loaded only when Ian zooms in; use a smaller "side" with it.
 With "cards": true every image is a pick, shown large under its question (pick field q, on the first image of a group); no gens, unpicked or grids needed. A thread may name the folder its images are in with "dir", so one folder can fill several sections.
 A name may end in * when the file name is long. (Round 1's page came from the version of this file at 778b9d7.)
 """
@@ -68,8 +69,14 @@ def main(src, dst):
     un = ROOT / data.pop("unpicked", "none")
     knobs = {} if cards else json.loads((un / "knobs.json").read_text())
 
+    if data.get("deep"):
+        (dst / "full").mkdir(exist_ok=True)
+
     def shrink(kv):
         im = Image.open(kv[1]).convert("RGB")
+        full = dst / "full" / f"{kv[0]}.webp"
+        if data.get("deep") and not (full.exists() and full.stat().st_mtime > kv[1].stat().st_mtime):
+            im.save(full, "WEBP", quality=62, method=4)
         im.thumbnail((side, side), Image.LANCZOS)
         buf = io.BytesIO()
         im.save(buf, "WEBP", quality=84, method=5)
