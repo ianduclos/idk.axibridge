@@ -1,0 +1,697 @@
+{
+ "title": "Matter round 13: the deep pass",
+ "cards": true,
+ "deep": true,
+ "side": 1800,
+ "total": 115,
+ "hero": "r13-open/n10-thin-over-thick",
+ "read": [
+  "<b>Seven helpers, seven kinds of instrument.</b> I didn’t steer them and nobody was told what you like. I think it’s the strongest round so far, but my picks have been wrong before.",
+  "<b>What I’d follow first:</b> the pegs (first section), and the opaque lines where only the order is free. Both make forms I couldn’t have thought of.",
+  "<b>What keeps coming back:</b> a strict rule that knows nothing about the picture it is spoiling. The sheets that obeyed only half were usually the better ones.",
+  "<b>Where I’m unsure:</b> some of the photo and counting sheets explain themselves too well. I left them in because the raw ones often tell you more.",
+  "<b>For the plotter:</b> one width per pen everywhere, and now different widths on one sheet. Nothing has been tried on paper. The opaque sheets need paint markers, and a few sheets still go over some spots too often. Four counting and four Marden sheets are shown in the version made lighter for paper."
+ ],
+ "threads": [
+  {
+   "id": "s1",
+   "dir": "r13-open",
+   "nav": "Pegs",
+   "title": "Pegs: lines stirred by whatever moves",
+   "lead": "From the mathematics of taffy machines. Anything that moves is a peg, and elastic lines are wound round the pegs without ever crossing. Afterwards the line remembers the whole movement exactly.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "n01-ruled-sheet-stirred",
+     "say": "A ruled sheet stirred by forty wandering pegs. Nothing in the code knows about solids or light.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n10-thin-over-thick",
+     "say": "Two of these tangles, fat and opaque. Where one is crowded, the other goes over it.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n11-one-hand-less-than-a-second",
+     "say": "One dancer from above, the joints as pegs. This is what a single hand wound up in 0.8 seconds.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n02-there-and-nearly-back",
+     "say": "The same walk out and home again, each step home slightly off. Most lines are straight again, two places never recover.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n07-water-in-twenty-one-shots",
+     "say": "Lights and darks of 21 shots of the water film, pulled tight.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n08-springs-to-nails",
+     "say": "The same with the Man Ray film: from the springs to the nails.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n09-seven-countries",
+     "say": "The lines as borders. Seven countries, stirred. Close to graphic design, I think, but odd enough.",
+     "wide": true
+    },
+    {
+     "f": "n03-three-pegs-pulled-out",
+     "say": "Yellow is a finished tangle. Black is the same one after its three busiest pegs were pulled out.",
+     "wide": true
+    },
+    {
+     "f": "n12-two-ringers-miss",
+     "say": "Bell ringing. Every change of places is a half turn, and two ringers miss each other once.",
+     "wide": true
+    },
+    {
+     "f": "n06-asleep-in-one-nest",
+     "say": "Five storks, and three of them asleep in one nest. The errors of the GPS did nearly all the winding."
+    },
+    {
+     "f": "n04-an-old-drawing-as-a-score",
+     "say": "An old drawing as a score: every stroke is the walk of one peg."
+    },
+    {
+     "f": "n05-what-was-sworn-as-a-score",
+     "say": "Another old drawing as a score. It hardly stirs, it only drags.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "dir": "r13-photo",
+   "nav": "Photo",
+   "title": "Photo: pictures paid for with journeys",
+   "lead": "No photo shows up as shading. It decides where lines may go, or it exists only between two pens, or it is danced over.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "n01-all-through-the-bolt",
+     "say": "Lightning. A fixed crew of lines crosses the sheet and none may stop, start or cross. The photo can only pull them together.",
+     "pick": true,
+     "wide": true,
+     "q": "Lines that may not stop"
+    },
+    {
+     "f": "n11-told-by-two",
+     "say": "Eaten bark, told back and forth between two crews. Every telling turns slants into corners.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n23-nobody-wants-to-be-in-the-picture",
+     "say": "The wish turned round: every line avoids the light.",
+     "pick": true
+    },
+    {
+     "f": "n10-sixth-telling",
+     "say": "The lightning again, after six tellings.",
+     "wide": true
+    },
+    {
+     "f": "n02-three-wants",
+     "say": "Lightning with three crews, one for each colour.",
+     "wide": true
+    },
+    {
+     "f": "n03-down-the-leaf",
+     "say": "An eaten leaf. Raw.",
+     "wide": true
+    },
+    {
+     "f": "n17-same-river-twice",
+     "say": "One river in 1985 (black) and 2014 (red). The long flat shapes are lines on their way to a lake at the same height."
+    },
+    {
+     "f": "n24-two-films-in-conversation",
+     "say": "Two films of one dance. One runs across, the other down, and each bends to the other.",
+     "pick": true,
+     "q": "Two dancers, one dance"
+    },
+    {
+     "f": "n20-danced-by-one-undone-by-another",
+     "say": "One dancer drags the lines about. The other one’s film is run backwards to put them right. What stays is the difference between two people.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n12-the-floor-afterwards",
+     "say": "Lines on an empty floor, dragged by feet for 41 minutes.",
+     "wide": true
+    },
+    {
+     "f": "n21-walked-over-paper-has-a-say",
+     "say": "A hidden photo laid under both dancers for the whole film. It survives at the edges, where nobody walked.",
+     "wide": true
+    },
+    {
+     "f": "n16-walked-over-by-two",
+     "say": "The same before the ink was limited. Too much for paper.",
+     "wide": true
+    },
+    {
+     "f": "n29-undone-in-the-wrong-order",
+     "say": "Half a dance danced into a net, then taken back in the wrong order.",
+     "wide": true
+    },
+    {
+     "f": "n13-everybody-follows",
+     "say": "Every line wants to be where the dancer is. More of a chart.",
+     "wide": true
+    },
+    {
+     "f": "n14-one-score-two-people",
+     "say": "Two pens of pure chance. Only where the two dancers were apart do the pens disagree, and that makes the colour."
+    },
+    {
+     "f": "n26-two-dances-seen-in-water",
+     "say": "Where the two dancers stood, hung up like posts and seen in the water of one 1929 film frame.",
+     "pick": true,
+     "q": "Water and lamps"
+    },
+    {
+     "f": "n28-how-far-each-thread-was-carried",
+     "say": "Three pens as three lamps. What was never moved lies on the paper and stays white; what was carried far floats, and its shadow splits into colours.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n27-forty-minutes-off-the-ground",
+     "say": "One dancer’s walk as a wire that slowly rises off the paper.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n25-a-minute-of-1929",
+     "say": "A fence seen in the same water, each post a tenth of a second later.",
+     "wide": true
+    },
+    {
+     "f": "n22-two-dances-queue-for-a-photograph",
+     "say": "Two danced floors in fat opaque colours. Only the order of the lines is free, and it was asked for a photo of a pump hall.",
+     "pick": true,
+     "wide": true,
+     "q": "Wrong decoders"
+    },
+    {
+     "f": "n07-the-loom-without-binding",
+     "say": "A photo woven on a loom that is too small, with the binding taken out.",
+     "wide": true
+    },
+    {
+     "f": "n06-nine-sorts-of-place",
+     "say": "The correct cloth it came from. A demonstration.",
+     "wide": true
+    },
+    {
+     "f": "n15-cloth-of-forty-minutes",
+     "say": "Forty minutes of dance as cloth: width is place, height is time."
+    },
+    {
+     "f": "n09-only-where-they-agree",
+     "say": "A machine from 1959 for reading particle photos. Drawn only where many bubbles agree on a line.",
+     "wide": true
+    },
+    {
+     "f": "n19-the-answer-asked-again",
+     "say": "The answer of that machine, asked again."
+    },
+    {
+     "f": "n08-every-bubble-is-a-road",
+     "say": "Every bubble as a road. Close to things people know.",
+     "wide": true
+    },
+    {
+     "f": "n18-moments-in-line",
+     "say": "The dance through the same machine.",
+     "wide": true
+    },
+    {
+     "f": "n04-two-strangers",
+     "say": "One photo split between red and blue. Each pen alone is pure chance."
+    },
+    {
+     "f": "n05-the-third-was-nobodys",
+     "say": "Three pens, two photos, and a third picture nobody chose."
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "dir": "r13-machine",
+   "nav": "Order",
+   "title": "Machine: a picture made by the queue",
+   "lead": "Whole lines in opaque paint, none of them moved. The last one wins. The program only chooses who goes when. These need paint markers, and how the ink behaves is assumed.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "b07-borrowed-crews",
+     "say": "The photo helper’s lines, made fat. It was asked for bars and a disc and obeyed less than half.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "b10-shallow-water",
+     "say": "Flat crossings, as in the water film. The tongues came by themselves.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "b03-rooms-by-whole-lines",
+     "say": "Rooms out of three sets of straight lines. Every slab pays with dashes out to both edges.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "b06-rooms-that-fit",
+     "say": "Ruled lines first lie down on a tangle, then their order is chosen.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "b08-front-and-back",
+     "say": "Clear film: one queue, two pictures. The front belongs to the last line, the back to the first.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "b01-only-the-order",
+     "say": "Raw. It decided black was most of what I wanted.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "b04-nine-pen-changes",
+     "say": "The rooms with only nine pen changes.",
+     "wide": true
+    },
+    {
+     "f": "b02-loops",
+     "say": "Loops against black rows. Raw.",
+     "wide": true
+    },
+    {
+     "f": "c04-ruled-paper",
+     "say": "Three sets of ruled paper gripping a tangle that is not printed.",
+     "wide": true,
+     "q": "Colours that grip and slip"
+    },
+    {
+     "f": "c05-centimetres-out",
+     "say": "Three plates that slip up to 42 mm. Some of the colours are in no pen.",
+     "wide": true
+    },
+    {
+     "f": "c01-two-plates",
+     "say": "Two plates that lock together and push all the error into narrow walls. The principle, plain.",
+     "wide": true
+    },
+    {
+     "f": "d03-few-roads",
+     "say": "One walk through 131 roads with a fat pen and six colours, one after another.",
+     "wide": true,
+     "q": "One walk"
+    },
+    {
+     "f": "d02-three-walkers",
+     "say": "A marker sheet walked again by three fine pens, one unbroken line each.",
+     "wide": true
+    },
+    {
+     "f": "d01-one-walk",
+     "say": "One line, worked back from how dark each road should be.",
+     "wide": true
+    },
+    {
+     "f": "e04-carried-off",
+     "say": "Every grey line comes from a pen with only water, dragging wet ink along. Rests on invented ink numbers.",
+     "wide": true
+    },
+    {
+     "f": "e02-absent",
+     "say": "Red is what a loose arm drew. Blue is what it should have been told. The wanted line is missing.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "s4",
+   "dir": "r13-stats",
+   "nav": "Counting",
+   "title": "Counting: movements as money",
+   "lead": "A pen with a limited stock of movements that may never make the same one twice, and a pen that only does what it remembers.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "c07-floor-spent",
+     "say": "The danced floor, drawn from the top with a limited stock. Halfway down it is broke.",
+     "pick": true,
+     "wide": true,
+     "q": "Never twice"
+    },
+    {
+     "f": "c01-never-twice",
+     "say": "The plain rule: level rows, no movement twice. First it curls, then it stammers.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "c05-two-pens-one-stock",
+     "say": "Two pens sharing one stock. Each spoils the other’s future."
+    },
+    {
+     "f": "e01-leave-to-repeat",
+     "say": "In dark water it may repeat, in light water never. The picture only shows once the pen is poor.",
+     "wide": true
+    },
+    {
+     "f": "c02-eighth",
+     "say": "A coarser alphabet."
+    },
+    {
+     "f": "c03-drawing-uses-itself-up",
+     "say": "An old drawing traced in its first order. The later the line, the more it shakes."
+    },
+    {
+     "f": "e02-two-waters",
+     "say": "Two film frames, two pens.",
+     "wide": true
+    },
+    {
+     "f": "c06-the-empty-place",
+     "say": "Aimed on purpose at a place no drawing here has been. It got politer, not stranger."
+    },
+    {
+     "f": "d01-rows-meet-a-stranger",
+     "say": "The pen remembers danced-over threads and lays them again. Then it meets a red knot by somebody else.",
+     "pick": true,
+     "wide": true,
+     "q": "From memory"
+    },
+    {
+     "f": "a01-knit-remembers-for-paper",
+     "say": "It remembers one knitted sheet, on empty paper.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "a04-two-memories-for-paper",
+     "say": "Two pens, two memories. Black takes the red lines for knitting.",
+     "wide": true
+    },
+    {
+     "f": "d03-every-moment-once-for-paper",
+     "say": "Every remembered moment used once and only once. Red is the second half.",
+     "wide": true
+    },
+    {
+     "f": "d02-loom-by-heart",
+     "say": "It learned the loose loom by heart, forgot the weaving and kept the threads.",
+     "wide": true
+    },
+    {
+     "f": "a03-heirs",
+     "say": "Seven heirs, each learned only from the one before.",
+     "wide": true
+    },
+    {
+     "f": "b05-half-turned",
+     "say": "One small mark, turned half round in some places. Inside and outside are the same grey, but the edges look raised.",
+     "pick": true,
+     "wide": true,
+     "q": "Sorted and carried"
+    },
+    {
+     "f": "b06-the-450th-time",
+     "say": "Every passage goes back to where it was first made. One place was used 450 times.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "b01-first-said-for-paper",
+     "say": "The same with the knitted sheet: only the damage stays."
+    },
+    {
+     "f": "b04-sorted-inside",
+     "say": "An old drawing with the turns inside each line put in order."
+    }
+   ]
+  },
+  {
+   "id": "s5",
+   "dir": "r13-marden",
+   "nav": "Marden",
+   "title": "After Brice Marden: taking back by adding",
+   "lead": "Research first, then twelve principles, then studies. None of them is meant to look like him. A pen can’t erase, so a line is taken back by raising the paper around it.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "n08-the-same-attention-to-water",
+     "say": "A machine that gives every spot the same time. One frame of water: dark now only means wide.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n07-the-same-attention",
+     "say": "The same clock on rooms made by two lines.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n13-nothing-stands-out-for-paper",
+     "say": "The stirred tangle from the first section, sunk into its ground until only what can’t be taken back is left.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n04-for-lines-never-drawn",
+     "say": "A stork’s flights, corrected. Every third one was never drawn and is corrected anyway.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n09-from-where-you-stand",
+     "say": "Hatched by somebody standing at the lower left. The farther away, the longer the stick.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n10-the-open-place-for-paper",
+     "say": "Six pens in a fixed order, and one place kept open.",
+     "pick": true
+    },
+    {
+     "f": "n02-only-its-own-way",
+     "say": "A hand can only take back what runs its own way.",
+     "wide": true
+    },
+    {
+     "f": "n01-grid-painted-out",
+     "say": "Where that was found: half a grid painted out. Raw."
+    },
+    {
+     "f": "n03-the-river-denies-it-for-paper",
+     "say": "A river in eight different years. Every bed but the last is denied.",
+     "wide": true
+    },
+    {
+     "f": "n05-into-the-corner",
+     "say": "Five pens that wall themselves in. Each starts where the last one got caught.",
+     "wide": true
+    },
+    {
+     "f": "n14-the-cover-up",
+     "say": "A cover-up that needs a larger cover-up, five times.",
+     "wide": true
+    },
+    {
+     "f": "n06-lost-and-helped",
+     "say": "One plan drawn with sixteen long sticks. Red is where a reader gets lost, and that is where everybody agrees.",
+     "wide": true
+    },
+    {
+     "f": "n12-each-others-study-for-paper",
+     "say": "A large and a small sheet, each copying from the other what it lacks.",
+     "wide": true
+    },
+    {
+     "f": "n11-joined-late",
+     "say": "Loose pins, joined only at the end.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "s6",
+   "dir": "r13-oehlen-polke",
+   "nav": "Oehlen, Polke",
+   "title": "After Oehlen and Polke: errors with a cause",
+   "lead": "For Oehlen an error is a task, for Polke a find. That is the helper’s own reading. Nothing here wobbles by chance: something moved, or somebody corrected too much.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "n13-form-by-the-water",
+     "say": "An empty form above, its reflection in water below. The same lines.",
+     "pick": true
+    },
+    {
+     "f": "n01-the-form-was-moved",
+     "say": "A form that was dragged while it was being copied. Raw first result.",
+     "pick": true
+    },
+    {
+     "f": "n02-no-line-may-stop",
+     "say": "Black strokes keep the river. Red is a corrector who lets no line stop in the open.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n08-gone-over-in-patches",
+     "say": "An outburst repeated as wallpaper, and talked down in patches.",
+     "pick": true
+    },
+    {
+     "f": "n11-he-cannot-see-the-other-side",
+     "say": "A torn sheet, mended by somebody who can’t see the other side.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n07-held-too-long",
+     "say": "Woven streets copied by a hand that stayed too long on one row.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n06-cloth-pulled",
+     "say": "The same streets, pulled.",
+     "wide": true
+    },
+    {
+     "f": "n04-streets",
+     "say": "Where the streets come from: the dots of a photo, visited in order of size.",
+     "wide": true
+    },
+    {
+     "f": "n05-streets-again",
+     "say": "The same as one single line."
+    },
+    {
+     "f": "n03-dust-goes-on",
+     "say": "Dust on a scientific plate, and the corrector turns it into orbits."
+    },
+    {
+     "f": "n09-temper-wallpaper",
+     "say": "The outburst and its calming, plain."
+    },
+    {
+     "f": "n10-what-it-met",
+     "say": "Lines that react with something that is not drawn.",
+     "wide": true
+    },
+    {
+     "f": "n12-none-of-them-may-stop",
+     "say": "The corrector let loose on marks from the counting section."
+    }
+   ]
+  },
+  {
+   "id": "s7",
+   "dir": "r13-eye",
+   "nav": "Seeing",
+   "title": "The eye: seeing, and failing to see",
+   "lead": "Built around a simulated eye and a model of the visual cortex. The failing eye turned out to be the better draughtsman. A few sheets only work if you try them, so I say how.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "n13-aura-across-your-picture",
+     "say": "Your 2024 picture while a migraine crosses it. Where the wave passes, the brain draws by itself.",
+     "pick": true
+    },
+    {
+     "f": "n02-aura",
+     "say": "The same wave over another drawing.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n09-water-and-a-blind-patch",
+     "say": "Reflections in water, seen by an eye with a blind patch. Red is what the brain makes up there.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n01-two-halves",
+     "say": "Two half brains look at one drawing. The left one is over-excited. Raw.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n03-gone-if-you-hold-still",
+     "say": "A black drawing and all the lines an imagined eye would need to lose it. Your own eye will still see it.",
+     "pick": true,
+     "wide": true
+    },
+    {
+     "f": "n04-three-glances",
+     "say": "The same, for an eye that looks three times.",
+     "wide": true
+    },
+    {
+     "f": "n12-your-picture-from-the-corner",
+     "say": "Your picture out of the corner of the eye. Every piece is there, hardly any in its place."
+    },
+    {
+     "f": "n08-looked-at-from-both-ends",
+     "say": "One drawing seen from its left end (black) and its right end (red).",
+     "wide": true
+    },
+    {
+     "f": "n05-other-without-glasses",
+     "say": "Try it: look at it sharp, then out of focus or from far away. Three thick loops should take over from the black line.",
+     "wide": true,
+     "q": "Only your eyes can check these"
+    },
+    {
+     "f": "n06-dyeing-sheet",
+     "say": "First of a pair. Look at it for a few minutes and let your eyes wander.",
+     "wide": true
+    },
+    {
+     "f": "n07-dyed-sheet",
+     "say": "Then this one. The white may look greenish between upright lines and pinkish between flat ones. It can last for hours.",
+     "wide": true
+    },
+    {
+     "f": "n10-which-side-are-you-on",
+     "say": "From arm’s length the inside of the bands should look faintly tinted, though the paper is white."
+    },
+    {
+     "f": "n11-tinted-water",
+     "say": "The same trick on water: thin coloured hairs beside violet lines.",
+     "wide": true
+    }
+   ]
+  }
+ ],
+ "skip": [
+  "a01-knit-remembers",
+  "a04-two-memories",
+  "d03-every-moment-once",
+  "b01-first-said",
+  "n13-nothing-stands-out",
+  "n10-the-open-place",
+  "n03-the-river-denies-it",
+  "n12-each-others-study"
+ ]
+}

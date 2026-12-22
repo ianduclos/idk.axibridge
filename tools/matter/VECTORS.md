@@ -109,3 +109,10 @@ Open questions
 - V22 (coherent shapes) is partly confirmed: "the shape and shape fills have potential" (shape q12c), "nice shape" (q09); but shape q13 meh, q14 no. Shape alone, cut and flat, is not enough; "a bit too homogenous" (q02).
 - Contradiction: q08b is loved and has hard edges.
 - The lead's eye leans to bare paper, big slabs and clever causes. Ian's marks this round did not.
+
+## Round 12 (1 love, 4 good, 2 something, 3 meh; `results/round12-review.md`)
+- V23 (colour from inside dense lines) and V24 (soft borders) hold together in the one love, c02: slits that open where the hidden roads run ("This is really amazing").
+- Against V24 alone: the errands by themselves got good (b06), something (b01, b03) or nothing.
+- Repels: a network spread over the whole sheet ("i dont like it so spread, looks decorative").
+- Wants "more thickness variation, register variation": several pens of different width on one sheet.
+- c01, made of the same two parts as c02, is meh. The parts don't explain it.

@@ -71,12 +71,12 @@ def main(src, dst):
 
     if data.get("deep"):
         (dst / "full").mkdir(exist_ok=True)
+        data["deep"] = {k: i for i, k in enumerate(jobs, 1)}
 
     def shrink(kv):
         im = Image.open(kv[1]).convert("RGB")
-        full = dst / "full" / f"{kv[0]}.webp"
-        if data.get("deep") and not (full.exists() and full.stat().st_mtime > kv[1].stat().st_mtime):
-            im.save(full, "WEBP", quality=62, method=4)
+        if data.get("deep"):
+            im.save(dst / "full" / f"{data['deep'][kv[0]]}.webp", "WEBP", quality=62, method=4)
         im.thumbnail((side, side), Image.LANCZOS)
         buf = io.BytesIO()
         im.save(buf, "WEBP", quality=84, method=5)

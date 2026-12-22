@@ -129,7 +129,7 @@ const react=(k,v)=>put(k,{mark:S[k]?.mark===v?"":v},1);
 
 let Z=1,ZM=6,M=[.5,.5];const F=$("#fr");
 const fit=()=>{const i=$("#v");if(!i.naturalWidth)return;const s=Math.min(F.clientWidth/i.naturalWidth,F.clientHeight/i.naturalHeight)*Z;$("#w").style.cssText=`width:${i.naturalWidth*s}px;height:${i.naturalHeight*s}px`};
-const FULL={};const detail=k=>{if(!D.deep||FULL[k]===2)return;const go=()=>{if(K===k&&Z>1)$("#v").src=`full/${k}.webp`};if(FULL[k]===1)return go();FULL[k]=2;$("#zs").textContent="Loading detail…";const i=new Image();i.onload=()=>{FULL[k]=1;if(K===k)$("#zs").textContent="";go()};i.onerror=()=>{FULL[k]=0;if(K===k)$("#zs").textContent="Detail didn't load"};i.src=`full/${k}.webp`};
+const FULL={};const detail=k=>{if(!D.deep||FULL[k]===2)return;const go=()=>{if(K===k&&Z>1)$("#v").src=`full/${D.deep[k]}.webp`};if(FULL[k]===1)return go();FULL[k]=2;$("#zs").textContent="Loading detail…";const i=new Image();i.onload=()=>{FULL[k]=1;if(K===k)$("#zs").textContent="";go()};i.onerror=()=>{FULL[k]=0;if(K===k)$("#zs").textContent="Detail didn't load"};i.src=`full/${D.deep[k]}.webp`};
 // zoom to factor n (1 = whole sheet), keeping the point under the pointer where it is
 const zoomTo=(n,e)=>{const r=$("#w").getBoundingClientRect(),f=F.getBoundingClientRect(),px=e?e.clientX:f.left+f.width/2,py=e?e.clientY:f.top+f.height/2,u=(px-r.left)/r.width,v=(py-r.top)/r.height;
  const im=$("#v");Z=Math.max(1,Math.min(D.deep?16:ZM,n));if(Z<1.03)Z=1;F.classList.toggle("z",Z>1);$("#zm").setAttribute("aria-pressed",String(Z>1));fit();

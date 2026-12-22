@@ -42,6 +42,7 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 | 10, 2026-12-22 | a black drawing against a coloured ground, white areas fully empty. The lead alone | 16 consecutive seeds of the third generator (`under_gen3.py`), no hand-made probes. Page: https://claude.ai/artifact/WNmpGrcdZX2qPpqvGZNptG. 4 love, 8 good, nothing refused. `results/round10-review.md` |
 | 11, 2026-12-22 | five Opus helpers, each leaving in another direction: layers, shape, pen, again, elsewhere | 75 images, [page](https://claude.ai/artifact/Godyokcnra9ddbxZHUjhVs). Logs `results/r11-*.md`. 5 love, 12 good; `results/round11-review.md`. Lead's order: shape, pen, layers, again, elsewhere |
 | 12, 2026-12-22 | the lead alone, on Ian's two requests: slits (colour through black) and errands (pens sharing roads), and where they meet | 14 images, [page](https://claude.ai/artifact/JzymDJ2ddNbwhW9NT9U3gM). Code `r12_*.py`. 1 love (c02), 4 good; `results/round12-review.md` |
+| 13, 2026-12-22 | the deep pass: seven Opus helpers build instruments, five by field (eye, photo, stats, machine, open), two on artists (Marden; Oehlen and Polke). No steering halfway; they could see and steal from each other. 83 film frames as an extra source | 123 images, 115 shown (8 are heavier twins of the paper versions), [page](https://claude.ai/artifact/NxdMs7UzJKUVmno2oz4bXu). Briefs `briefs/r13/`, logs `results/r13-*.md`, the lead's read `results/round13-lead-read.md`. Waiting for Ian's notes |
 
 ## Lessons
 - Helpers dropped things Ian loved because they looked like exercises. So: raw probes count as results.
@@ -82,3 +83,10 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **Round 11.** Five open directions with one halfway answer each gave the most varied round so far (lead's view, before Ian's notes). What seemed to help: a direction and not a destination, "what may the pen not do" as a rule, naming dead ends at halfway, and asking for pages afterwards. Limits taken from the pen (don't overfill a seam, don't cross wet ink) made some of the best passages.
 - **Round 11, after the notes.** None of the lead's 19 picks was loved, and three of the five loves had been dismissed at halfway. Don't close a thread before Ian has seen it; at halfway push outward, don't prune.
 - **Round 12.** Draw colour only where a slit shows it (39 h became 6 to 11). Three pens on the same roads make brown; let two meet at a time.
+
+## Learned in round 13 (before Ian's notes)
+- An instrument with a check (a number, a known case) and then misuse gave more unlike images than questions did in rounds 4 and 11.
+- Seeing each other's work paid off: machine made photo's lines opaque, open stirred two tangles through machine's queue, marden sank open's tangle, stats learned photo's threads.
+- Fields kept overlap low without narrowing anybody; "open" went furthest.
+- The page now has deep zoom (`"deep": true` in the round JSON): full-size WebP files, loaded only on zoom. One artifact version holds at most 256 MiB in all; round 13 needed files 79 to 115 re-saved by hand at quality 38 to fit. For more than about 110 dense images lower the quality in `review.py` first.
+- Film frames are pulled straight from the online copy with ffmpeg seeking; no film is stored. Two helpers asked for consecutive frames of one H2O shot; Ian has agreed only to single frames so far.
