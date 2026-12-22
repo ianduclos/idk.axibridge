@@ -4,11 +4,11 @@ updated: 2026-12-22
 entries: 42
 ---
 
-### Matter, round 3: proposed, waiting for Ian's go — opened 2026-12-22, owner: ian
-- done: round 2 notes read and compared, `tools/matter/results/round2-review.md`; vectors, process and page marks (now five) updated.
-- next: on Ian's go, five Opus/Fable pairs on the themes at the end of `tools/matter/IDEAS.md`, each ending in a parameterised generator; a page; Ian's notes; then the shuffle.
-- open to Ian: the go itself; whether to pause between halves (proposed: yes); a1-bored-calm for Exceptions.
-- context: `tools/matter/PROCESS.md` (read first), `VECTORS.md`, `IDEAS.md`. Images are local only, in `.local/matter/out/`. Rebuild a page: `unpicked.py`, then `review.py`.
+### Matter, round 3: page made, waiting for Ian's notes — opened 2026-12-22, owner: ian
+- done: both halves (five Opus/Fable pairs, then the shuffle), 15 generators, page https://claude.ai/artifact/53MZ8GZEdzMfRJkfWLeBzu (artifact slug `20b8b57e-7fce-4af8-b882-3e98c563dd9e`, notes in its database, collection `notes`). All ten helpers finished.
+- next: when Ian has marked it, read the notes, compare first with `tools/matter/results/round3-lead-notes.md` and `round3.json`, write `round3-review.md`, update `VECTORS.md`, then propose round 4.
+- open to Ian: which generators move on; later the separate Matter bench and the Rust ports.
+- context: `tools/matter/PROCESS.md` (read first), `VECTORS.md`, `results/*.md`. Images are local only, in `.local/matter/out/`. Rebuild a page: `unpicked.py`, then `review.py`.
 
 ### UUNA TEK 3.0 preparation: built, hardware bring-up pending — opened 2026-11-26, updated 2026-12-11, owner: ian
 - done: on `main` through `28bc931` (pushed 27 November): G-code backend `uunatek`, bed and envelope per machine, `Project.bed` in both engines with native Plot > Document controls, 2-opt and cross-layer sorting, finer default tolerances. 11 December (`1e5962a`, not pushed): mechanical home (off by default), UUNA auto-connect, pen-height ladder, MCP jog per bed, Z heights in the native Pens list. Details: STATUS.md's 26 November and 11 December blocks.

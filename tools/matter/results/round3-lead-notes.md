@@ -57,3 +57,8 @@
 ## Unpicked seeds of the second half
 - surface2 is the most dependable generator of the whole line: 12 of 12 hold, 9204 and 9209 outstanding.
 - solids2: 9202, 9204, 9207, 9210, 9211, 9212 good; four thin. mechanism2: 9202, 9204, 9207, 9210, 9211 good; the rest spanners.
+
+## context2 (174, 48 inherited seeds): a real join, and a new stamp
+- Best: o-run-s310 (nothing fell, only cloth), o-10-seven-falls, o-run-s313, o-run-s309, f-d11-14, f-g2-s106, o-09-two-dragged-across, o-03-ruled-refused-by-thrown, o-15-s208-falls_0-late_2, o-08-poured-ploughed; unpicked 9208, 9209, 9210.
+- Put back: o-01-ruled-clings-to-wire, o-03-silt-refused-by-carried, o-02-telling-played-on-wire, f-d05-4, o-10-fill-dragged.
+- The empty windows with straight threads across are what you see first, in nearly every seed: cells or cobwebs. Coarse finishes beat fine stitches. Single dragged tracks are sausages. Four blank sheets are bugs.

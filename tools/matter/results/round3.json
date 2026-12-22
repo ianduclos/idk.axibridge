@@ -1,0 +1,792 @@
+{
+ "title": "Matter round 3",
+ "total": 2089,
+ "hero": "surface2/o-run-1015",
+ "read": [
+  "<b>The shuffle helped most where the first half was too neat.</b> Surface gained the most: its second generator is the most dependable one we have, twelve good sheets out of twelve unchosen seeds.",
+  "<b>My order:</b> surface 2, solids, context, exceptions 2, solids 2, exceptions, context 2, surface, mechanism, mechanism 2.",
+  "<b>The strongest single line</b> is the cloth in solids, once it runs off the paper and there's no object left.",
+  "<b>The same mistake a third time.</b> Pairs find something bare and strange in the first ten sheets, then talk each other into something richer. The pair in mechanism 2 even tuned its best sheet out of reach. I put many early probes back.",
+  "<b>My guesses about you.</b> You'll love f-9-reach-a, o-d04_crowd, the undrawn plate, and the wire round missing bars. You'll be cool on the red and black folded sheets, the articulated arms and the quoted tangles.",
+  "<b>Where I'm unsure.</b> The refusals and the poorest Release sheets: three straight lines. They could be the best thing here or nothing.",
+  "<b>Did mixing pay?</b> Two mechanisms joined well in surface 2, solids 2 and context 2, where one gives the other a reason. In mechanism 2 they mostly cancel out."
+ ],
+ "threads": [
+  {
+   "id": "surface",
+   "nav": "Surface",
+   "title": "Surface: written on folded paper",
+   "lead": "Opus and Fable, first half. They began with rows of marks and ended on a sheet that is folded flat, written on, opened, folded another way and written on again. White is wherever the paper was hidden every time. Red landed on the back.",
+   "gens": [
+    {
+     "mod": "surface_gen",
+     "name": "Folded",
+     "what": "Fold, write, open, repeat, until the asked amount of white is left."
+    }
+   ],
+   "picks": [
+    {
+     "f": "o-d04_crowd",
+     "say": "Rows that bunch until they make seams. No idea on top of it, and it needs none. My favourite of the thread.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "f-i06_faulted_one",
+     "say": "The sheet was cut and slid, and I can't find the cut. It only feels wrong.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "o-b10_unpicked",
+     "say": "A neat grid comes undone into hair.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "o-a07_too_long",
+     "say": "Each row has more line than room for it.",
+     "own": 1
+    },
+    {
+     "f": "o-b06_parted",
+     "say": "One of the first probes. The marks step aside for something that isn't there.",
+     "own": 1
+    },
+    {
+     "f": "f-e14_pulled",
+     "say": "Pulled out of place while it was being written.",
+     "own": 1
+    },
+    {
+     "f": "f-surface_gen-s210",
+     "say": "The best of the finished folded kind. The white has an edge nobody drew."
+    },
+    {
+     "f": "f-surface_gen-s224",
+     "say": "Denser. This is where it starts to look like camouflage or cut paper, which is my doubt about the whole generator.",
+     "own": 1
+    },
+    {
+     "f": "f-surface_tied_gen-s416",
+     "say": "From a generator they dropped. As a machine it was weak, as single sheets it is stranger than the folded one.",
+     "own": 1
+    },
+    {
+     "f": "f-surface_tied_gen-s421",
+     "say": "Same dropped generator, nearly nothing left.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "surface2",
+   "nav": "Surface 2",
+   "title": "Surface, shuffled: written on a crumpled sheet",
+   "lead": "New pair, second half. One mark is copied from edge to edge. Each copy takes its path from the row above and its handwriting from whoever lay nearest while the sheet was crumpled. Lost ground becomes one long bare reach.",
+   "gens": [
+    {
+     "mod": "surface2_gen",
+     "name": "Crumpled",
+     "what": "A mark, its misreadings, and the places the hand had to jump."
+    }
+   ],
+   "picks": [
+    {
+     "f": "o-run-1015",
+     "say": "Several peoples of marks with bare lines running between them like water. I think this is the best sheet the shuffle made.",
+     "pick": 1
+    },
+    {
+     "f": "o-run-1006",
+     "say": "A mound of bare lines pushes up through the zigzags.",
+     "pick": 1
+    },
+    {
+     "f": "o-17-c",
+     "say": "The rows run out of room and turn."
+    },
+    {
+     "f": "o-tall-hang-14",
+     "say": "The same turn, harder. Everything is dragged into one corner.",
+     "own": 1
+    },
+    {
+     "f": "o-last-1106",
+     "say": "Scales. Another animal from the same code.",
+     "own": 1
+    },
+    {
+     "f": "o-last-1104",
+     "say": "Three calm rows, then it can't hold.",
+     "own": 1
+    },
+    {
+     "f": "f-9-reach-a",
+     "say": "Bare early probe: the reach and the landing, nothing else. My guess at your favourite.",
+     "pick": 1
+    },
+    {
+     "f": "f-7-badly-12rows-c",
+     "say": "Twelve rows, a few marks facing the wrong way. You find them or you don't."
+    },
+    {
+     "f": "f-7-fold-a",
+     "say": "A plain page with one crease where the marks pile up. Almost dumb, and I like it.",
+     "own": 1
+    },
+    {
+     "f": "f-10-break-b",
+     "say": "The marks give up and become lines.",
+     "own": 1
+    },
+    {
+     "f": "f-p2",
+     "say": "Their failure: a loop that couldn't stop. A black field that arrives from the right.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "solids",
+   "nav": "Solids",
+   "title": "Solids: clearly something, never nameable",
+   "lead": "First half. One generator sews stiff cloth together in the wrong places and lets it settle on nails or a floor. The other pushes flat outlines through each other until they are thick plates.",
+   "gens": [
+    {
+     "mod": "solids_gen",
+     "name": "Plates",
+     "what": "Thick plates standing through one another, whole or worn."
+    },
+    {
+     "mod": "solids_sewn_gen",
+     "name": "Sewn cloth",
+     "what": "Edges sewn wrongly, then gravity."
+    }
+   ],
+   "picks": [
+    {
+     "f": "o-sewnb-223",
+     "say": "Cloth running off the paper. With no outside edge left there is nothing to name. My favourite line of the first half.",
+     "pick": 1
+    },
+    {
+     "f": "f-sewnd-521",
+     "say": "The same move, calmer.",
+     "pick": 1
+    },
+    {
+     "f": "f-sewnd-504",
+     "say": "Dropped on a floor. It has weight.",
+     "own": 1
+    },
+    {
+     "f": "f-s06-6",
+     "say": "Nearly nothing: one piece lying there.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "o-sewnb-201",
+     "say": "Full sheet, still readable as stuff.",
+     "own": 1
+    },
+    {
+     "f": "o-p16-21",
+     "say": "Plates. A thing with a purpose you can't guess."
+    },
+    {
+     "f": "f-gc-202",
+     "say": "Plates again, more severe.",
+     "own": 1
+    },
+    {
+     "f": "o-gd-416",
+     "say": "A plate sheet with almost nothing on it.",
+     "own": 1
+    },
+    {
+     "f": "f-gc-204",
+     "say": "The contour stutters. A little more of this and it becomes a map of islands."
+    },
+    {
+     "f": "o-02-2",
+     "say": "An early bare one.",
+     "own": 1
+    },
+    {
+     "f": "o-07-7",
+     "say": "Early too, and clumsier in a good way.",
+     "own": 1
+    },
+    {
+     "f": "o-p01-1",
+     "say": "A complete picture they left behind.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "solids2",
+   "nav": "Solids 2",
+   "title": "Solids, shuffled: what went through the cloth",
+   "lead": "New pair, second half. Cloth hangs on nails, plates pass through it and tear out the room they need. Sometimes the plate is drawn, sometimes you only know it from the tear.",
+   "gens": [
+    {
+     "mod": "solids2_gen",
+     "name": "Torn through",
+     "what": "Hung cloths, plates, and what the nails still hold."
+    }
+   ],
+   "picks": [
+    {
+     "f": "o-run-906",
+     "say": "One bent plate, never drawn, known in two places.",
+     "pick": 1
+    },
+    {
+     "f": "o-run-918",
+     "say": "No plate left at all, only its passage through three cloths."
+    },
+    {
+     "f": "o-run-914",
+     "say": "The tear and the outline of the missing plate are one line.",
+     "pick": 1
+    },
+    {
+     "f": "o-run-903",
+     "say": "Two plates drawn so close they stop being objects."
+    },
+    {
+     "f": "o-c06-2",
+     "say": "The first plate standing in its own tear."
+    },
+    {
+     "f": "o-genb-805",
+     "say": "A curve, a step, a gap. Hardly there.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "o-b03-3",
+     "say": "Scraps, each on its own nail."
+    },
+    {
+     "f": "o-q14-2",
+     "say": "A heavy lump they moved away from. More body than anything that came later.",
+     "own": 1
+    },
+    {
+     "f": "o-q10-1",
+     "say": "Their best failure: a face filled itself with tiny bricks and nobody followed it. I would.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "f-a10-5",
+     "say": "A ruled line that had to go round something.",
+     "own": 1
+    },
+    {
+     "f": "f-b04-2",
+     "say": "An experiment with frames, dropped. It reads like a detail of a much larger thing.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "mechanism",
+   "nav": "Mechanism",
+   "title": "Mechanism: every opening is what a part needed",
+   "lead": "First half. In one generator parts move, and whatever they pass through is cut away. In the other a piece of stock is cut by joints, taken apart, worn, and put back wrong.",
+   "gens": [
+    {
+     "mod": "mechanism_gen",
+     "name": "Clearance",
+     "what": "A plate, a motion, and the room the motion left."
+    },
+    {
+     "mod": "mechanism_parted_gen",
+     "name": "Parted",
+     "what": "One stock, its joints, and a bad reassembly."
+    }
+   ],
+   "picks": [
+    {
+     "f": "f-17-room-only",
+     "say": "The moving part is gone and only its room is left.",
+     "pick": 1
+    },
+    {
+     "f": "f-h6-rooms-091",
+     "say": "The same thought with more going on."
+    },
+    {
+     "f": "run-601",
+     "say": "A fan of cuts. Every blade is one place where the part stopped.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "o-a01-bar-parted",
+     "say": "The very first probe: a bar, parted.",
+     "pick": 1
+    },
+    {
+     "f": "o-a05-centres",
+     "say": "Only the centre lines. A machine with the machine left out.",
+     "own": 1
+    },
+    {
+     "f": "o-a02-play",
+     "say": "Every position the looseness allows, all at once.",
+     "own": 1
+    },
+    {
+     "f": "o-c09-long-splice",
+     "say": "A splice far too long for its bar."
+    },
+    {
+     "f": "o-c04-all-repair",
+     "say": "Repair over repair, until no original is left.",
+     "own": 1
+    },
+    {
+     "f": "o-d06b-frames-in-frames",
+     "say": "Frames that nearly fit.",
+     "own": 1
+    },
+    {
+     "f": "o-g05-last-one",
+     "say": "One small leftover piece on an empty sheet.",
+     "own": 1
+    },
+    {
+     "f": "f-33-chain",
+     "say": "The weak side: an articulated arm. It reads as a lamp.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "mechanism2",
+   "nav": "Mechanism 2",
+   "title": "Mechanism, shuffled: arms at work in a folded sheet",
+   "lead": "New pair, second half. Arms hand a motion on to each other inside a folded sheet, each fold catching a different moment, and the sheet is opened. An arm shows as itself, as the wire round it, or as the wall that kept clear of it.",
+   "gens": [
+    {
+     "mod": "mechanism2_gen",
+     "name": "Opened",
+     "what": "A chain of arms, their handed-on ends, and the unfolding."
+    }
+   ],
+   "picks": [
+    {
+     "f": "o-3-open-e",
+     "say": "Wire as a pleated spine between two needles. They then tuned the generator so it can't make this any more. I think that was a mistake.",
+     "pick": 1
+    },
+    {
+     "f": "o-1-bind-d",
+     "say": "Wire still tight round bars that were taken away.",
+     "pick": 1
+    },
+    {
+     "f": "o-1-bind-a",
+     "say": "The same, with almost none left.",
+     "own": 1
+    },
+    {
+     "f": "o-1-rods-b",
+     "say": "Rods stacked, each cut by the one before. The step travels down the sheet.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "o-1-feel-c",
+     "say": "Four rods pushed in until they touched something. You never see what.",
+     "own": 1
+    },
+    {
+     "f": "o-2-held-a",
+     "say": "More rods, some lashed."
+    },
+    {
+     "f": "o-2-wound-d",
+     "say": "A wound thing taken apart into bands.",
+     "own": 1
+    },
+    {
+     "f": "mechanism2_f_b05_wall_only",
+     "say": "A wall built for something, shoved to the edge of the paper."
+    },
+    {
+     "f": "mechanism2_f_a12_near",
+     "say": "A folded sheet seen from too close.",
+     "own": 1
+    },
+    {
+     "f": "mechanism2_f_gen-011",
+     "say": "Walls only, from a draft they dropped.",
+     "own": 1
+    },
+    {
+     "f": "mechanism2_gen-219",
+     "say": "The finished generator on a good day."
+    }
+   ]
+  },
+  {
+   "id": "context",
+   "nav": "Context",
+   "title": "Context: a hidden thing changes the drawing over it",
+   "lead": "First half, two rivals. In one, rows are copied from the row above and go wrong over something that is never drawn. In the other, a hidden body is said in pieces of a different drawing.",
+   "gens": [
+    {
+     "mod": "context_gen",
+     "name": "Rows that go wrong",
+     "what": "The mistake is what the next row copies."
+    },
+    {
+     "mod": "context_quote_gen",
+     "name": "Quoted",
+     "what": "An undrawn body, spelled with somebody else's strokes."
+    }
+   ],
+   "picks": [
+    {
+     "f": "o-23a",
+     "say": "The rows meet something and keep the memory of it.",
+     "pick": 1
+    },
+    {
+     "f": "o-30a",
+     "say": "The same, quieter, with one black patch that has its own business.",
+     "pick": 1
+    },
+    {
+     "f": "b-run-s302",
+     "say": "A grid of near-letters that forgets how to be one.",
+     "own": 1
+    },
+    {
+     "f": "b-final-s516",
+     "say": "Large and calm, broken like slipped paper.",
+     "own": 1
+    },
+    {
+     "f": "o-07-columns-of-a-page",
+     "say": "Columns of a page fanned out like ribs.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "o-04-one-yarn:-what-the",
+     "say": "One yarn, and the yarn becomes the thing lying on it.",
+     "own": 1
+    },
+    {
+     "f": "o-01-cheapest-journeys-over-a",
+     "say": "The very first probe. Lines choosing the cheapest way across a page."
+    },
+    {
+     "f": "f-r-wander-a",
+     "say": "One line whose handwriting changes as it goes.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "f-r-swap-e",
+     "say": "A loose line hits a knot. They dropped it.",
+     "own": 1
+    },
+    {
+     "f": "f-q-comb-c",
+     "say": "Something combed into being."
+    },
+    {
+     "f": "b-quote-s417",
+     "say": "The second generator's own favourite. To me it is the hairy tangle you refused last time."
+    },
+    {
+     "f": "o-24e",
+     "say": "Good, and too close to the pulsar record sleeve.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "context2",
+   "nav": "Context 2",
+   "title": "Context, shuffled: things fall on a drawing",
+   "lead": "New pair, second half, again as rivals. Things that are never drawn fall on a finish. What they hit is pushed aside and heaped, and lines that must cross go straight over the gap. Then the whole sheet turns out to be cloth and falls on its own ink.",
+   "gens": [
+    {
+     "mod": "context2_gen",
+     "name": "Falls",
+     "what": "A finish, what fell on it, and the cloth it was printed on."
+    }
+   ],
+   "picks": [
+    {
+     "f": "o-run-s310",
+     "say": "Nothing fell here at all. Only patches and cloth, and the best thing the generator made.",
+     "pick": 1
+    },
+    {
+     "f": "o-10-seven-falls",
+     "say": "Seven things came down one after another. You can read the order."
+    },
+    {
+     "f": "o-run-s313",
+     "say": "Coarse and torn. The coarse ones beat the fine stitches.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "f-d11-14",
+     "say": "One corner was pulled. One black pleat, and everything far away leans."
+    },
+    {
+     "f": "o-09-two-dragged-across",
+     "say": "The second track ploughs through the banks of the first. A single track is a sausage, two are an argument."
+    },
+    {
+     "f": "o-03-ruled-refused-by-thrown",
+     "say": "Ruled lines kept inside a shape, pulled tight where it says no. An early one they left behind.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "o-08-poured-ploughed",
+     "say": "Loose rows and one hard absence.",
+     "own": 1
+    },
+    {
+     "f": "o-15-s208-falls_0-late_2",
+     "say": "They found this finish too slack for the idea. I like it for that.",
+     "own": 1
+    },
+    {
+     "f": "o-01-ruled-clings-to-wire",
+     "say": "The first probe: ruled lines that stick to something.",
+     "own": 1
+    },
+    {
+     "f": "o-10-fill-dragged",
+     "say": "The failure: thread jammed and multiplied to seven kilometres.",
+     "own": 1
+    },
+    {
+     "f": "o-14-falls-28",
+     "say": "What I'd stop. The windows show up in nearly every seed, and soon they are cells or cobwebs.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "exceptions",
+   "nav": "Exceptions",
+   "title": "Exceptions: a law, and a builder who obeys it",
+   "lead": "First half. One helper wrote laws from old drawings of yours it liked, the other built them to the letter without seeing the source.",
+   "gens": [
+    {
+     "mod": "exceptions_gen",
+     "name": "Statute of the Round",
+     "what": "A walk round the sheet, a levy of small figures, one clean arc home."
+    },
+    {
+     "mod": "exceptions_refusal_gen",
+     "name": "Ordinance of Refusals",
+     "what": "One zigzag refused by rectangles you mostly don't see."
+    }
+   ],
+   "picks": [
+    {
+     "f": "o-03-round-2",
+     "say": "The law alone rebuilt the star drawing from round 1 for someone who had never seen it. Remarkable, and a cousin."
+    },
+    {
+     "f": "o-06-assessed-124",
+     "say": "The law with almost nothing to work on. Better than when it is obeyed in full.",
+     "pick": 1
+    },
+    {
+     "f": "o-01-walk-err60",
+     "say": "Only the walk.",
+     "own": 1
+    },
+    {
+     "f": "o-09-small-parish",
+     "say": "The same law on a sheet far too small for it.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "o-09-measure70",
+     "say": "The same law with one measure absurdly large.",
+     "own": 1
+    },
+    {
+     "f": "o-10-large-pressed",
+     "say": "The second law at its barest. A corner that was refused.",
+     "pick": 1
+    },
+    {
+     "f": "o-10-plots-pressed",
+     "say": "Six refusals of the same line."
+    },
+    {
+     "f": "o-refusal-006",
+     "say": "One line, one hesitation.",
+     "own": 1
+    },
+    {
+     "f": "o-refusal-016",
+     "say": "Refusals starting to argue with each other.",
+     "own": 1
+    },
+    {
+     "f": "o-15-hearings-60",
+     "say": "The refused line repeated until it is a solid.",
+     "own": 1
+    },
+    {
+     "f": "o-15-lots-150",
+     "say": "A hundred and fifty tiny cases.",
+     "own": 1
+    }
+   ]
+  },
+  {
+   "id": "exceptions2",
+   "nav": "Exceptions 2",
+   "title": "Exceptions, shuffled: Release and Rehearsal",
+   "lead": "New pair, second half, two new laws. In Release every line carries a body you never see and turns when that body would touch ink. In Rehearsal a phrase is performed out of sight, then a point tries to repeat it and may not enter what the first pass covered.",
+   "gens": [
+    {
+     "mod": "exceptions2_gen",
+     "name": "Act of Release",
+     "what": "Lines with invisible bodies, going back when stuck."
+    },
+    {
+     "mod": "exceptions2_rehearsal_gen",
+     "name": "Act of Rehearsal",
+     "what": "One line repeating a phrase against a drawing nobody is shown."
+    }
+   ],
+   "picks": [
+    {
+     "f": "f-c-same-7-folds0",
+     "say": "A bowl growing smaller bowls.",
+     "pick": 1
+    },
+    {
+     "f": "f-d-gen-14",
+     "say": "A hook and a sail, neither one.",
+     "own": 1
+    },
+    {
+     "f": "f-d-gen-22",
+     "say": "Two small knots of rooms inside a large, empty one.",
+     "own": 1
+    },
+    {
+     "f": "f-c-order-4",
+     "say": "The full version. Rich, and near the point where it becomes litter."
+    },
+    {
+     "f": "f-b-same-7-folds0",
+     "say": "The bowl alone, before the law got clever. They dropped it.",
+     "pick": 1,
+     "own": 1
+    },
+    {
+     "f": "f-c-one-4",
+     "say": "They dropped it because it is a bird's head. It is. Still a beautiful coil.",
+     "own": 1
+    },
+    {
+     "f": "o-reh-4",
+     "say": "One line that hardly touches the page and stays tense.",
+     "pick": 1
+    },
+    {
+     "f": "o-reh-9",
+     "say": "Long strokes going to pieces on nothing.",
+     "pick": 1
+    },
+    {
+     "f": "o-reh-7",
+     "say": "Scrabbling inside boxes nobody drew."
+    },
+    {
+     "f": "f-reh-24",
+     "say": "The phrase twice clean, then wrecked."
+    },
+    {
+     "f": "f-a-order-4",
+     "say": "The law at its poorest: three or four sticks.",
+     "own": 1
+    }
+   ]
+  }
+ ],
+ "pairs": [
+  {
+   "a": "surface/o-d04_crowd",
+   "b": "surface/f-surface_gen-s210",
+   "say": "The first idea, and what they turned it into."
+  },
+  {
+   "a": "surface2/f-9-reach-a",
+   "b": "surface2/o-run-1015",
+   "say": "One effect alone, or everything the generator knows."
+  },
+  {
+   "a": "surface2/o-tall-hang-14",
+   "b": "surface2/o-tall-none-14",
+   "say": "The same sheet. In the first the marks hang below their line, in the second they stand on it."
+  },
+  {
+   "a": "solids2/o-run-906",
+   "b": "solids2/o-pair-906-drawn",
+   "say": "The plate left out, or drawn."
+  },
+  {
+   "a": "solids2/o-run-914",
+   "b": "solids2/o-pair-914-drawn",
+   "say": "Again: left out, or drawn."
+  },
+  {
+   "a": "solids/f-sewnd-521",
+   "b": "solids/f-sewnd-504",
+   "say": "Cloth running off the paper, or lying whole on the floor."
+  },
+  {
+   "a": "mechanism2/o-3-open-e",
+   "b": "mechanism2/mechanism2_gen-219",
+   "say": "Before they agreed on the rules, and after."
+  },
+  {
+   "a": "context/o-23a",
+   "b": "context/b-quote-s417",
+   "say": "The two rivals."
+  },
+  {
+   "a": "exceptions/o-06-assessed-124",
+   "b": "exceptions/o-round-020",
+   "say": "The law starved, or fully obeyed."
+  },
+  {
+   "a": "exceptions2/f-b-same-7-folds0",
+   "b": "exceptions2/f-c-same-7-folds0",
+   "say": "The same seed before and after the amendment."
+  }
+ ],
+ "skip": [
+  "o-last-run",
+  "o-old-and-new"
+ ],
+ "unpicked": ".local/matter/unpicked-r3-all"
+}
