@@ -4,13 +4,14 @@ updated: 2026-12-23
 entries: 42
 ---
 
-### Matter: round 17 made, Ian's notes pending — opened 2026-12-22, updated 2026-12-23, owner: ian
+### Matter: round 17 reviewed, round 18 running — opened 2026-12-22, updated 2026-12-23, owner: ian
 - done: 13 rounds reviewed with Ian, then a synthesis of all 1,129 notes and an honest pen preview (`tools/matter/real_pen.py`). Synthesis page: https://claude.ai/artifact/D7zJBAzgko89CVhcKkwAEZ, reviewed in `tools/matter/results/synthesis-review.md`. Pages of every round are linked in `PROCESS.md`; all notes are in `results/all-notes.json`.
 - round 14: 69 new sheets and 20 refused ones redrawn with real pens. Page: https://claude.ai/artifact/MbKWMNNBDs6podNsNKte8V (slug `a6c17755-08c7-4271-bdaa-bebf022ad81e`, collection `notes`). The lead's read: `tools/matter/results/round14-lead-read.md`.
 - round 15: 28 sheets from six borrowed algorithms. Page: https://claude.ai/artifact/NYTkniegAuUbVuUEYVGvfX (slug `ae747502-41d5-4b34-ba61-8d66156fee66`, collection `notes`). The lead's read: `tools/matter/results/round15-lead-read.md`.
 - round 15 reviewed (`tools/matter/results/round15-review.md`): 0 love, 19 no; asked for the fine-row finish crossed with the logic of Gesture Studies. Four trials: https://claude.ai/artifact/AVP9WY9mWrV8rMxKsVDo1F (slug `4cd8b8ce-287b-49e6-9dae-bf07596fc966`, collection `notes`), code `tools/matter/r16_cross.py`.
 - round 16 trials reviewed (`results/round16-review.md`). Round 17, "more sexy", steered live by Ian: 67 sheets, 13 chosen. Page: https://claude.ai/artifact/UrEvLbs1qW4b9KhvmosuqU (slug `e186c44e-5438-4331-87a0-faa785eca3bb`, collection `notes`). The lead's read: `tools/matter/results/round17-lead-read.md`.
-- next: Ian marks round 17. Then `results/round17-review.md`, `VECTORS.md`, `results/all-notes.json`. Six helpers (`hc` terminals `matter-r17-*`) are idle and hold their context; `hc kill` and `hc rm` them when the round is closed. Ideas set aside and open questions: `briefs/r15/PLAN.md`, `briefs/r14/PLAN.md`.
+- round 17 reviewed: 4 love, 2 good of 13 (`results/round17-review.md`). Round 18, compositions of 3 to 5 shapes with four pens: briefs `briefs/r18/`, helpers `matter-r17-cover`, `-skin`, `-swell`, `-free` go on in their old terminals, thread names `r18-*`.
+- next: watch `.local/matter/out/r18-*/DONE`, show Ian the plain layouts early, then the page. Ideas set aside and open questions: `briefs/r15/PLAN.md`, `briefs/r14/PLAN.md`.
 - blockers: none. All ink figures are assumed, nothing has been plotted. Notes on the synthesis page are not in `all-notes.json` (that file holds the rounds only).
 - context: `tools/matter/PROCESS.md` (read first), `SYNTHESIS.md`, `REMAKES.md` (its ranking is overtaken by Ian's answers), `VECTORS.md`, `results/catalogue.json`. Images are local only, in `.local/matter/out/`. A separate Matter bench and the Rust ports are later and undecided.
 

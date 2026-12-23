@@ -145,3 +145,10 @@ Open questions
 - V30, a guess: **contours that swell and taper, also when they are only a gap**: "i dont like those thick lines when they dont modulate their thickness".
 - V27 (regular against deliberate) supported: the calm stripes where they meet the gesture are "super nice", the glitch after them "lukewarm".
 - V29 supported: with a gesture inside, the fine rows are alive again (a01, a03).
+
+## Round 17 (4 love, 2 good, 3 something, 2 meh, 2 no of 13; `results/round17-review.md`)
+- V31, a guess: **a surface with its own history, cut by an outline that ignores it** (cover t02, t03, t04).
+- V32, a guess: **contours that come from an accident or a force**: straight runs, tightening arcs, sudden corners, one ragged stretch. Drawn S-curves and taped geometry: "not sexy at all".
+- V24 (soft borders, mixing) supported inside shapes; without a shape both blending sheets are no.
+- V9 and the lead's "one form alone is worn out" are open: the loves are mostly one or two forms, and Ian now asks for 3 to 5.
+- Repels: threads hanging outside the shape; ruled fills; copies of his references.
