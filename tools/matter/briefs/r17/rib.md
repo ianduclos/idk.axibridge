@@ -1,0 +1,4 @@
+# rib: something soft on something stiff
+**Your pull:** a ribbed, strict ground of parallel strokes, and something soft that was dragged across it and caught. The ribs stay; the softness lives in where each stroke begins, ends, changes pen or is laid twice.
+**Some ways in:** round-ended tongues of unequal length; colour that passes from pen to pen along one row and never at the same place in the next; a sheet that is dark at one side and nearly bare at the other for a reason you can feel; a smear that takes some ink of what it crossed with it; ribs of 2 to 5 mm beside ribs of 0.3; `r12__c02-roads-open-the-slits` (`.local/matter/out/r12/all/`), which Ian called "really amazing", for its colour coming up from inside dense lines.
+**Watch for:** a halftoned photo, even gradients, glitch, equaliser bars. The soft thing needs a gesture with a direction, a beginning and an end.

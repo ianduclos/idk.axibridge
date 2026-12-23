@@ -1,0 +1,4 @@
+# skin: the outside that stops
+**Your pull:** one thing in two states: closed and covered here, open there, with what is inside showing. Skin against mechanism, fur against plate, a smooth part against the joints that would move it. Unnameable: never an animal, a face, a doll or a robot.
+**Some ways in:** the seam itself, where one kind of drawing stops and another takes over along a single contour; line work that lies like hair or like cloth, against stiff plates, rods and tubes; a cut that shows several thicknesses; one tube that goes in and does not come out; a very plain closed part, large, and a small crowded opening. Earlier loved things to look at: `xray`, `contraption`, `mechanism`, `solids` in `.local/matter/out/` (each has `all/`).
+**Watch for:** steampunk, technical illustration, science-fiction, concept art, cute. Coherent, expressive, and nobody can say what it is.
