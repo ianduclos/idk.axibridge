@@ -1,19 +1,27 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-12-18
+updated: 2026-12-23
 machine: mac+pi
-summary: The native Rust app covers most of the web app and passes a 42-step scripted check; the UUNA TEK 3.0 is prepared down to a bring-up kit (G-code backend, bed per machine and project, mechanical home, auto-connect, pen-height ladder, Z heights per pen in both apps) but has only met a fake serial port, and Ian has hand-tested only an early native build.
+summary: Matter, the visual research line, has 13 rounds reviewed and an honest pen preview, with round 14 agreed but not started; the native Rust app and the UUNA TEK 3.0 preparation are unchanged and wait for Ian's hand test and for the machine.
 next:
+  - Matter — run round 14 as written in tools/matter/briefs/r14/PLAN.md (agreed with Ian, not started)
   - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, rebuilt 2026-12-11 with the Pens list Z columns); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
   - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
   - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
-  - Ian — check Plot > Document in the native app by hand (bed presets, Optimisation section); list in native/app/RESULTS-docbed.md
   - When the UUNA TEK 3.0 arrives (about late January 2027) — the 11-step bring-up in docs/UUNATEK.md (step 4 now uses the pen-height ladder), before any real plot
 handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**22 to 23 December, Matter** (`tools/matter/`, on `main`, not pushed; no app code touched, app tests not run):
+
+- Thirteen rounds of drawing research with Ian, each with a private review page; index in `tools/matter/PROCESS.md`.
+- Synthesis: `SYNTHESIS.md`, `REMAKES.md`, `results/catalogue.json`. The old renderer flattered; `real_pen.py` replaces it for
+  anything shown to Ian, at A2. Its ink figures are assumptions, nothing has been plotted.
+- Ian prefers the uncorrected real-pen look to the remakes (`results/synthesis-review.md`).
+- Still open from before, moved out of `next`: Ian's hand check of Plot > Document (`native/app/RESULTS-docbed.md`).
 
 **11 December, UUNA TEK bring-up kit** (on `main`, `4992d77`..`1e5962a`, not pushed):
 

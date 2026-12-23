@@ -1,26 +1,14 @@
 ---
 project: idk.axibridge
-updated: 2026-12-22
+updated: 2026-12-23
 entries: 42
 ---
 
-### Matter, after round 4: fills next — opened 2026-12-22, owner: ian
-- done: six research helpers finished (121 images); page: https://claude.ai/artifact/XnKWJWNF6f66QLuxf4oHbE. The lead's read was written before Ian's: `tools/matter/results/round4-lead-notes.md`.
-- reviewed: `results/round4-review.md`. 1 love, 9 good; the lead's ranking was wrong.
-- round 5 made (pens that disagree, `tools/matter/between*.py`, 34 images): https://claude.ai/artifact/3pEkCkUcPCoZ5h6sC99dJA, slug `16cab480-ab57-4156-99b2-d075269ea193`, note keys `between__<image>`. Page JSON: `results/round5.json`. Reviewed: `results/round5-review.md`.
-- round 6 made (`between_d.py`, 13 images): https://claude.ai/artifact/71KQY2mew93usjy9Eq4qfe, slug `30a22cc7-b75a-497e-a7e5-fae79eca7619`, note keys `between-d__<image>`. Page JSON: `results/round6.json`. Reviewed: `results/round6-review.md`.
-- round 7 made (`between_e.py`, 12 images): https://claude.ai/artifact/Tq8o6qr9PetDEv5HCQHcYT, slug `d9461c1f-d35c-4887-968d-642b016b1cdc`, note keys `between-e__<image>`. Page JSON: `results/round7.json`. Reviewed: `results/round7-review.md`.
-- round 8 made (`between_f.py`, and the first generator `under_gen.py`, 20 images): https://claude.ai/artifact/1T2ciudaQiLfV7puHK5hfn, slug `03a25577-ad74-42ad-8d43-e55db67534a9`, note keys `between-f__<image>` and `under__<image>`. Page JSON: `results/round8.json`. Reviewed: `results/round8-review.md`.
-- round 9 made (`between_g.py`, second generator `under_gen2.py`, 18 images): https://claude.ai/artifact/UamEvg7LatZDme8r5Tbgvv, slug `df5d8d5a-1836-4583-9ef2-2e5bcba328e3`, note keys `between-g__<image>` and `under2__<image>`. Page JSON: `results/round9.json`. Reviewed: `results/round9-review.md`.
-- round 10 made (third generator `under_gen3.py`, 16 seeds): https://claude.ai/artifact/WNmpGrcdZX2qPpqvGZNptG, slug `ede34231-ad96-461d-aa13-a3ffb153f721`, note keys `under3__<image>`. Page JSON: `results/round10.json`. The lead's doubts: round white holes that glow, black lines too thin or scattered. Reviewed: `results/round10-review.md` (4 love, 8 good).
-- round 11 done (2026-12-22): five helpers, 75 images, page https://claude.ai/artifact/Godyokcnra9ddbxZHUjhVs (slug 7ffc152b-6fba-4980-8fa8-8c11c82d6cea, notes in db collection `notes`, keys `r11-<helper>__<image>`). Briefs `briefs/r11/`, logs `results/r11-<name>.md`, page data `results/round11.json`. Helpers closed.
-- pens have one width: pass sheets through `between.nibs()` (rounds 7 to 10 were drawn with widths no pen can make).
-- round 11 reviewed: `results/round11-review.md` (5 love; Ian asked for more slits and more errands with colour mixing).
-- round 12 made (2026-12-22): 14 images, https://claude.ai/artifact/JzymDJ2ddNbwhW9NT9U3gM (slug 91c3bbac-c0f2-4a44-bd5b-596009325c6a, note keys `r12__<image>`). Code `tools/matter/r12_lib.py`, `r12_slits.py`, `r12_errands.py`, `r12_meet.py`; run `.local/gesture/.venv/bin/python tools/matter/r12_slits.py [save] a02`.
-- round 12 reviewed (`results/round12-review.md`). Round 13 made (2026-12-22), the deep pass: 115 images shown, https://claude.ai/artifact/NxdMs7UzJKUVmno2oz4bXu (slug b1d43a08-15dc-4ee6-b7d7-0598236895d0, note keys `r13-<helper>__<image>`, helpers open, photo, machine, stats, marden, oehlen-polke, eye). Reviewed 2026-12-23: `results/round13-review.md`. Before round 14: a Fable agent (hc `matter-synthesis`, asked for by Ian) goes through every note and image; brief `tools/matter/briefs/synthesis/BRIEF.md`; outputs `tools/matter/SYNTHESIS.md`, `REMAKES.md`, `real_pen.py`, `results/catalogue.json`. Finished 2026-12-23; page https://claude.ai/artifact/D7zJBAzgko89CVhcKkwAEZ (slug 62276fc0-9f1a-4b46-ad9b-38ea7fea0576). Waiting for Ian's order of priorities; then remakes and round 14, shown only through `real_pen.py`. Film frames in `.local/matter/film/` (README there).
-- next: read Ian's round 12 notes, write the review, then a generator from what gets kept. A bench for these effects is Ian's idea, not decided.
-- open to Ian: whether to download about 20 colour prints from the Met's open collection (patterned robes); later the separate Matter bench and the Rust ports.
-- context: `tools/matter/PROCESS.md` (read first), `VECTORS.md`, `IDEAS.md`. Images are local only, in `.local/matter/out/r4-*/all/`; rebuild the page with `tools/matter/review.py tools/matter/results/round4.json .local/matter/review-r4`.
+### Matter: round 14 agreed, not started — opened 2026-12-22, updated 2026-12-23, owner: claude
+- done: 13 rounds reviewed with Ian, then a synthesis of all 1,129 notes and an honest pen preview (`tools/matter/real_pen.py`). Synthesis page: https://claude.ai/artifact/D7zJBAzgko89CVhcKkwAEZ, reviewed in `tools/matter/results/synthesis-review.md`. Pages of every round are linked in `PROCESS.md`; all notes are in `results/all-notes.json`.
+- next: build the shared save step, then run round 14 as written in `tools/matter/briefs/r14/PLAN.md`. Ian said go; wrapped up before starting.
+- blockers: none. All ink figures are assumed, nothing has been plotted. Notes on the synthesis page are not in `all-notes.json` (that file stops at round 13).
+- context: `tools/matter/PROCESS.md` (read first), `SYNTHESIS.md`, `REMAKES.md` (its ranking is overtaken by Ian's answers), `VECTORS.md`, `results/catalogue.json`. Images are local only, in `.local/matter/out/`. A separate Matter bench and the Rust ports are later and undecided.
 
 ### UUNA TEK 3.0 preparation: built, hardware bring-up pending — opened 2026-11-26, updated 2026-12-11, owner: ian
 - done: on `main` through `28bc931` (pushed 27 November): G-code backend `uunatek`, bed and envelope per machine, `Project.bed` in both engines with native Plot > Document controls, 2-opt and cross-layer sorting, finer default tolerances. 11 December (`1e5962a`, not pushed): mechanical home (off by default), UUNA auto-connect, pen-height ladder, MCP jog per bed, Z heights in the native Pens list. Details: STATUS.md's 26 November and 11 December blocks.
