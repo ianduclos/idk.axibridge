@@ -4,7 +4,7 @@ updated: 2026-12-23
 entries: 42
 ---
 
-### Matter: round 22 made, Ian's word pending — opened 2026-12-22, updated 2026-12-23, owner: ian
+### Matter: round 22 answered, finishes on Ian's own shapes — opened 2026-12-22, updated 2026-12-23, owner: ian
 - done: 13 rounds reviewed with Ian, then a synthesis of all 1,129 notes and an honest pen preview (`tools/matter/real_pen.py`). Synthesis page: https://claude.ai/artifact/D7zJBAzgko89CVhcKkwAEZ, reviewed in `tools/matter/results/synthesis-review.md`. Pages of every round are linked in `PROCESS.md`; all notes are in `results/all-notes.json`.
 - round 14: 69 new sheets and 20 refused ones redrawn with real pens. Page: https://claude.ai/artifact/MbKWMNNBDs6podNsNKte8V (slug `a6c17755-08c7-4271-bdaa-bebf022ad81e`, collection `notes`). The lead's read: `tools/matter/results/round14-lead-read.md`.
 - round 15: 28 sheets from six borrowed algorithms. Page: https://claude.ai/artifact/NYTkniegAuUbVuUEYVGvfX (slug `ae747502-41d5-4b34-ba61-8d66156fee66`, collection `notes`). The lead's read: `tools/matter/results/round15-lead-read.md`.
@@ -21,7 +21,8 @@ entries: 42
 - round 21 made, nine sheets in `.local/matter/out/r21-{cover,skin}/all` (skin: use d03b and d05b), Ian's numbering and the lead's read in `results/round21-lead-read.md`; opened raw.
 - Ian's words on round 21: `results/round21-review.md` (seven of nine go on). Round 22 pushes the waxed family, the thin shape and the mould (`briefs/r22/`, output `.local/matter/out/r22-*`).
 - round 22 made, twelve sheets in `.local/matter/out/r22-{cover,skin}/all`, numbered by file (1 to 6, 11 to 16), lead's read `results/round22-lead-read.md`; opened raw.
-- next: Ian picks. The waxed family finds its divisions by itself (96 tried, 5 kept), so it is now a second candidate for the bench trial. After that a trial for a Matter bench, agreed with Ian: vary the numbers of `r18_cover_15.py` (one beam), show a plate; a bench only if most hold up. Ideas set aside and open questions: `briefs/r15/PLAN.md`, `briefs/r14/PLAN.md`.
+- Ian on round 22: thin shapes are the favourites, and he wants these finishes on his own shapes. Trial worked: `results/round22-review.md`, `tools/matter/r22_lead_own.py`.
+- next: his shapes (SVG or from an AxiBridge project) through the finish, then a bench for it, this one before the others. The waxed family finds its divisions by itself (96 tried, 5 kept), so it is now a second candidate for the bench trial. After that a trial for a Matter bench, agreed with Ian: vary the numbers of `r18_cover_15.py` (one beam), show a plate; a bench only if most hold up. Ideas set aside and open questions: `briefs/r15/PLAN.md`, `briefs/r14/PLAN.md`.
 - blockers: none. All ink figures are assumed, nothing has been plotted. Notes on the synthesis page are not in `all-notes.json` (that file holds the rounds only).
 - context: `tools/matter/PROCESS.md` (read first), `SYNTHESIS.md`, `REMAKES.md` (its ranking is overtaken by Ian's answers), `VECTORS.md`, `results/catalogue.json`. Images are local only, in `.local/matter/out/`. A separate Matter bench and the Rust ports are later and undecided.
 
