@@ -1,5 +1,5 @@
 # Round 17: the lead's read, written before Ian's notes
-60 sheets saved, 20 of them by the helpers after the turn. 13 are on the page. Seen: every sheet whole on contact sheets, with crops of the turned ones.
+67 sheets saved, 20 of them by the helpers after the turn. 13 are on the page. Seen: every sheet whole on contact sheets, with crops of the turned ones.
 
 **How it went.** Ian: "more sexy". The first stretch gave smooth S-curves filled with ruled rows ("shapes are not too sexy, also no interesting texture or blending at all"). The lead's taped cut-outs were worse ("even less than before"). Ian pointed at the first drift studies; the lead stamped those lines ("i told you not to copy"). With the intent instead of the lines, each helper found shapes in what its material does. On limb t02: "vaguely yes, way better than we had". Then: "dont pass", "let them cook".
 
