@@ -1,0 +1,171 @@
+{
+ "title": "Matter: what we have, with real pens",
+ "cards": true,
+ "deep": true,
+ "side": 1800,
+ "total": 25,
+ "hero": "syn-remakes/c02",
+ "read": [
+  "<b>A Fable agent read all 1,129 of your notes</b> and measured 265 sheets as real pens would draw them at A2. I checked its quotes and corrected some facts. Ink spread and drying are still assumptions: nothing has been tested on paper.",
+  "<b>Seven kinds of sheet, in the order the agent would follow.</b> 1. Pens that disagree over a hidden drawing. 2. One line that changes as it goes, and pens sharing roads. 3. Bare things in contour: solids, x-rays, cloth. 4. Surfaces of one repeated mark. 5. Colour through black slits. 6. Melting fields. 7. Tone from crowded or broken lines. The order is its guess, so move things around.",
+  "<b>What holds:</b> 2, 3 and most of 4 and 1. <b>What was a trick of my renderer:</b> all 11 melting sheets and both slit sheets.",
+  "<b>Never answered, from your notes:</b> A. The bare things filled with layered fills. B. Something drawn on top that responds to what is under it. C. A surface whose lines break and rejoin in other regimes. D. Another regime growing into the empty spaces. E. Thickness and tone that vary more, with real pens. F. More colour mixing on the shared roads. G. The cover-up with a wholly unrelated thing on top.",
+  "<b>Mistakes not to repeat:</b> trusting my own picture when you doubted it three times; following one success and forgetting the rest; drawing small and plotting big."
+ ],
+ "threads": [
+  {
+   "id": "syn-remakes",
+   "nav": "Remakes",
+   "title": "First remakes",
+   "lead": "Four sheets you loved that no pen could draw. Each shows the picture you judged, what a real pen would leave, and the tests. These are proofs, not finished sheets.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "c02",
+     "say": "You said “This is really amazing”. Real ink stacks the three colours and the light goes out. Remade, each colour gets its own lane in the slit. About 3 hours instead of 8. The colours come out paler and more orange. The version as it stands is dark, but I like it too: about 8 hours, and its slits may bleed shut.",
+     "wide": true
+    },
+    {
+     "f": "seed-005",
+     "say": "The line swelled, and no pen does that. Middle: what the plotter would really leave. The remakes keep the drawing and the wavy bands, but the soft fade at the edge becomes a hard edge.",
+     "wide": true
+    },
+    {
+     "f": "f01",
+     "say": "“good shit. lets keep pushing the direction is great”. The remakes grow flat patches with an outline, which weren't in the picture. Flaw, or something to use?",
+     "wide": true
+    },
+    {
+     "f": "seed-009",
+     "say": "The one you called a nice coherent composition. It survives best of the melting ones. The version with more pens needs 12 of them.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "syn-pens",
+   "nav": "Real pens",
+   "title": "What a real pen does",
+   "lead": "Left: the picture you judged. Right: the honest preview at A2. Whole sheets above, a close-up below.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "r11-layers-q03-read-through-slits",
+     "say": "“super nice. lets explore this more”. Colour everywhere and black on top: about 27 hours, and mostly a black sheet.",
+     "wide": true
+    },
+    {
+     "f": "r13-open-n12-two-ringers-miss",
+     "say": "Your opacity question. There is no opacity in the file, but the picture lied: the finest gaps between black lines close, so the soft greys turn into steps.",
+     "wide": true
+    },
+    {
+     "f": "r13-oehlen-polke-n10-what-it-met",
+     "say": "Your square edges. Two thirds of the marks become round dots.",
+     "wide": true
+    },
+    {
+     "f": "r13-photo-n04-two-strangers",
+     "say": "The pattern close-up you asked for. Darker, and with a soft felt tip almost a quarter more of the sheet closes up.",
+     "wide": true
+    },
+    {
+     "f": "r13-photo-n01-all-through-the-bolt",
+     "say": "“super super nice stuff”. Holds with a truly fine pen. The darkest parts go solid.",
+     "wide": true
+    },
+    {
+     "f": "between-d-d12-vertigo",
+     "say": "Holds with a fineliner, much darker. With a soft felt tip a third more of it goes solid.",
+     "wide": true
+    },
+    {
+     "f": "r11-pen-q05-errands",
+     "say": "Holds. The hubs get far too much ink, up to 161 passes, so lines there have to stop short.",
+     "wide": true
+    },
+    {
+     "f": "r13-marden-n03-the-river-denies-it-for-paper",
+     "say": "“is this even possible with the plotter?” The look survives, darker. About 6 hours, because it is made of 38,000 short strokes.",
+     "wide": true
+    },
+    {
+     "f": "r13-machine-d03-few-roads",
+     "say": "“tis looks finished”. Holds as it is, with six thick pens and about 20 minutes.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "syn-dropped",
+   "nav": "Dropped",
+   "title": "Loved, then dropped",
+   "lead": "From rounds 1 to 3. You said yes, and no later round took them up. All of them hold with real pens and are shown that way here, at A2.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "xray-d02",
+     "say": "“this is bomb we need to develop this more”",
+     "wide": true
+    },
+    {
+     "f": "xray-c01",
+     "say": "“this is some good shit, push it more”",
+     "wide": true
+    },
+    {
+     "f": "edge-a-solids-3",
+     "say": "“this is amazing. lets work more with these sort of concrete shapes”",
+     "wide": true
+    },
+    {
+     "f": "edge-a-solids-6b",
+     "say": "“these type of things, then some crazy layered fills would go so hard”. Never done.",
+     "wide": true
+    },
+    {
+     "f": "solids-o-p11-24",
+     "say": "You wanted a 2D algorithm that responds to it, drawn on top. Never done.",
+     "wide": true
+    },
+    {
+     "f": "fill-e04_poured",
+     "say": "“very very nice lets push this even more”",
+     "wide": true
+    },
+    {
+     "f": "fill-fill_silt_gen-s208",
+     "say": "“amazing”",
+     "wide": true
+    },
+    {
+     "f": "surface2-o-run-1011",
+     "say": "You wanted lines broken and rejoined with unrelated regimes, “some of that machinic stuff”. Never done.",
+     "wide": true
+    },
+    {
+     "f": "rope-final-g-wound-1",
+     "say": "“nice direction. we need a bit more volcabulary, regime change”",
+     "wide": true
+    },
+    {
+     "f": "tool-p1-wheel_boxes",
+     "say": "“repetition and subtle change is very powerful”",
+     "wide": true
+    },
+    {
+     "f": "almost-h83-spikes",
+     "say": "“more of this please, but go further, push it”",
+     "wide": true
+    },
+    {
+     "f": "fold-34-copy-of-frame",
+     "say": "“this one goes beyond the kitchy thing. i like it a lot”",
+     "wide": true
+    }
+   ]
+  }
+ ],
+ "open": "What it found",
+ "sub": "Thirteen rounds seen through ordinary pens at A2: four remake tests, nine comparisons, and twelve loved sheets that got left behind."
+}

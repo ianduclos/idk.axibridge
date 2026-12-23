@@ -3,6 +3,7 @@
 Round JSON: {title, total, read, unpicked: folder made by unpicked.py, threads: [{id, title, lead, gens: [{mod, name, what}],
 picks: [{f, say, pick?, own?}]}], pairs: [{a, b, say}], hero: "thread/name"}. Optional: again: ["thread/name"], maps: [[name, caption]], skip: names to leave out of "everything".
 "deep": true also writes every image at full size to full/ (WebP), loaded only when Ian zooms in; use a smaller "side" with it.
+"open": "heading" shows the read and the captions at once, for a page that reports instead of asking for a blind look ("sub" is its first line).
 With "cards": true every image is a pick, shown large under its question (pick field q, on the first image of a group); no gens, unpicked or grids needed. A thread may name the folder its images are in with "dir", so one folder can fill several sections.
 A name may end in * when the file name is long. (Round 1's page came from the version of this file at 778b9d7.)
 """

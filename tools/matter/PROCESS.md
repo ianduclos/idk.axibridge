@@ -96,3 +96,9 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - Assume transparent ink, light to dark. No opaque paint unless Ian asks.
 - Lines that run to the paper's edge only because the construction needs them have to go. Ian wants sheets "really good straight out of the box".
 - `between.draw` flatters: square stroke ends, no darkening of a colour over itself, no ink spread, so gaps too fine for a pen read as opacity. Ian saw it; the lead first denied it. No new round is shown without an honest pen preview at A2.
+
+## The synthesis (2026-12-23, asked for by Ian)
+- One Fable agent read all 1,129 notes and measured 265 sheets through an honest pen at A2: `SYNTHESIS.md`, `REMAKES.md`, `results/catalogue.json`, `results/synthesis-log.md`. Page: https://claude.ai/artifact/D7zJBAzgko89CVhcKkwAEZ (slug 62276fc0-9f1a-4b46-ad9b-38ea7fea0576, note keys `syn-remakes__`, `syn-pens__`, `syn-dropped__`).
+- **`real_pen.py` is the renderer for anything shown to Ian from now on.** `between.draw` only for sketching.
+- Read `SYNTHESIS.md` sections 3, 4 and 6 before planning a round: loves that were dropped, requests nobody answered, mistakes.
+- After each round: run `collect_notes.py` so the notes stay in one file.
