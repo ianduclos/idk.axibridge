@@ -170,3 +170,8 @@ Open questions
 - V35 corrected: a sheet of soft bulging curves (rolled) was refused for its shapes; he points back to the gesture studies. Bulges belong in a contour that also does other things.
 - Finishes: strokes along the form and dabs win over ruled long strokes, plain wide pen and wandering loops.
 - One gap: a thin, defined, geometric shape carried healed; without it the finish alone "doesnt tell me aything".
+
+## Round 21 (nine raw sheets, words only; `results/round21-review.md`)
+- V34 is the strongest thing since round 17: all five sheets of areas that share their edges are "really getting somewhere" ("amazing", "very good work").
+- The thin shape with a finish growing in from its edge, and mould in dabs, go on too.
+- Visible strokes are fine when they fill clear coloured areas; in grey lamplight with ruled marks the sheets were meh.
