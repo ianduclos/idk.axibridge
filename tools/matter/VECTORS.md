@@ -139,3 +139,9 @@ Open questions
 - V18 (colour from overlapping pens, in fine lines) supported: owed a02.
 - V27 (deliberate distortion against regular parts) not met by opening paths: "regressed here". Straight bands in a wound body are not what was meant.
 - V28 (filled to the edges) supported once: flat a01, again a smooth satin body.
+
+## Round 16 trials (2 good, 2 meh; `results/round16-review.md`)
+- V7 (seductive passages) is now the aim, in Ian's words: "making everything more sexy".
+- V30, a guess: **contours that swell and taper, also when they are only a gap**: "i dont like those thick lines when they dont modulate their thickness".
+- V27 (regular against deliberate) supported: the calm stripes where they meet the gesture are "super nice", the glitch after them "lukewarm".
+- V29 supported: with a gesture inside, the fine rows are alive again (a01, a03).
