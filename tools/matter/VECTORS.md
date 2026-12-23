@@ -152,3 +152,10 @@ Open questions
 - V24 (soft borders, mixing) supported inside shapes; without a shape both blending sheets are no.
 - V9 and the lead's "one form alone is worn out" are open: the loves are mostly one or two forms, and Ian now asks for 3 to 5.
 - Repels: threads hanging outside the shape; ruled fills; copies of his references.
+
+## Round 18 (7 love, 9 good, 6 something, 3 meh, 5 no of 30; `results/round18-review.md`)
+- V31 supported: a surface with its own history inside a clear outline (skin a01, a02, a12; cover a08).
+- V33, a guess: **organic, nearly photographic finish against a defined shape** ("moldy look", "more realistic", "more photographic than geometric").
+- V34, a guess: **several shapes that fill the sheet and share their edges** can be loved too (skin a03 "the most interesting one shape-wise", cover a12 "finished piece vibes"), against the reading that he wants much empty paper.
+- Repels: line structures that stay visible as lines (string, clamp, stripes, loops): 4 of the 5 no's.
+- Contradiction kept: the crack net in skin a03 is a line structure and he likes it "a lot", yet the sheet is "perhaps even better" without it.

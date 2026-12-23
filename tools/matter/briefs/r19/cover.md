@@ -1,0 +1,4 @@
+# cover
+1. **`b01`, from a08 one drop through the stack:** "my fav yet not sure why. love the moldy look". Go after the mould: how it spreads, stops, rings, dries, and what it does at an edge. Keep it pale and quiet. Don't explain it to death; he doesn't know why he likes it either, so write down what you think carries it.
+2. **`b02`, from a16 healed:** "quite interesting finish for the shape in the middle. id remove the bg and explore these sort of organic finishes with defined shapes, but perhaps sexier shapes". So: no background strokes, that kind of finish (growing in from the edge, colour changing with depth), and new, better outlines: taut arcs, sudden corners, a pinch, big against tiny.
+3. **`b03`, from a12 one beam:** "finished piece vibes". Another sheet with that completeness, from another cause than a beam. The whole sheet filled, few inks, light as bare paper.
