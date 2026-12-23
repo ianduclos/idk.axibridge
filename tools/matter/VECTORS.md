@@ -116,3 +116,11 @@ Open questions
 - Repels: a network spread over the whole sheet ("i dont like it so spread, looks decorative").
 - Wants "more thickness variation, register variation": several pens of different width on one sheet.
 - c01, made of the same two parts as c02, is meh. The parts don't explain it.
+
+## Round 13 (11 love, 12 good, 10 something, 11 meh, 50 no; `results/round13-review.md`)
+- V25, a guess: **the line stays a line**: one plain rule for the mark, a simple body or texture from afar (oehlen-polke n10, machine d03, c05, marden n03, n14, photo n04, n05, eye n10).
+- Contradiction: photo n01, a worked-over surface, "super super nice stuff".
+- V26, a guess: **rough beats slick**: "the brut feel helps with that being not so cringe hi tech tech art" (eye n03); "cliche computer art wow its melting" (oehlen-polke n07).
+- Patterns wanted as fills or regimes, not as whole sheets: photo n06, stats d01, marden n10's colour texture.
+- Small black gestures filling a place: oehlen-polke n12.
+- Repels: chaos all over (photo n23), leftover lines to the edges (open n02, n07), loose tangles that Gesture Studies did better (machine e02).
