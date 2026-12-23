@@ -44,6 +44,7 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 | 12, 2026-12-22 | the lead alone, on Ian's two requests: slits (colour through black) and errands (pens sharing roads), and where they meet | 14 images, [page](https://claude.ai/artifact/JzymDJ2ddNbwhW9NT9U3gM). Code `r12_*.py`. 1 love (c02), 4 good; `results/round12-review.md` |
 | 13, 2026-12-22 | the deep pass: seven Opus helpers build instruments, five by field (eye, photo, stats, machine, open), two on artists (Marden; Oehlen and Polke). No steering halfway; they could see and steal from each other. 83 film frames as an extra source | 123 images, 115 shown (8 are heavier twins of the paper versions), [page](https://claude.ai/artifact/NxdMs7UzJKUVmno2oz4bXu). Briefs `briefs/r13/`, logs `results/r13-*.md`, the lead's read `results/round13-lead-read.md`. 11 love, 12 good, 50 no; `results/round13-review.md` |
 | 14, 2026-12-23 | real pens from the start: four Opus helpers, each on one request of Ian's (built: n12 larger and cropped; mixing: colour from stacked ink; fields: melting without swelling lines; solids: things with layered fills), no steering; the lead looked again at refused sheets through real pens | 69 new sheets and 20 old pairs, [page](https://claude.ai/artifact/MbKWMNNBDs6podNsNKte8V) (slug a6c17755-08c7-4271-bdaa-bebf022ad81e, note keys `r14-<helper>__<image>`, `r14-second__<image>`). Briefs `briefs/r14/`, logs `results/r14-*.md`, the lead's read `results/round14-lead-read.md`. 4 love, 12 good, 22 no (14 of them mixing); `results/round14-review.md` |
+| 15, 2026-12-23 | six probes with algorithms borrowed from other fields (Tutte flattening, false loop closure, error diffusion, lossy compression, line labelling, seam carving); three Opus helpers, two probes each, no steering | 28 sheets, [page](https://claude.ai/artifact/NYTkniegAuUbVuUEYVGvfX) (slug ae747502-41d5-4b34-ba61-8d66156fee66, note keys `r15-<group>__<image>`, groups seams, flat, pieces, owed, false, solids). Briefs `briefs/r15/`, logs `results/r15-*.md`, the lead's read `results/round15-lead-read.md`. Ian's notes pending |
 
 ## Lessons
 - Helpers dropped things Ian loved because they looked like exercises. So: raw probes count as results.
@@ -112,3 +113,8 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **After the notes.** Mixing was refused almost whole. Its brief said "not versions of c02" and asked for colour, so the helper left the fine lines the colour lived in. When Ian likes one quality of a sheet, keep what carries it.
 - The lead noted "poster-like" and picked four mixing sheets anyway. When the lead names a known refusal, believe it.
 - `results/all-notes.json` now holds round 14; the second look got no marks.
+
+## Round 15 (before Ian's notes)
+- A brief per algorithm: what it does in its own field, why here (Ian's words), where to bend it, what to watch for. "Push it once until it fails" gave usable sheets.
+- The best results came from running an algorithm against its purpose (seam carving that inserts, flattening where one part refuses).
+- Page groups are by probe, not by helper, so a group's name differs from its image folder (`dir` in `round15.json`).

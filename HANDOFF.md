@@ -4,10 +4,11 @@ updated: 2026-12-23
 entries: 42
 ---
 
-### Matter: round 14 reviewed, round 15 to agree — opened 2026-12-22, updated 2026-12-23, owner: ian
+### Matter: round 15 made, Ian's notes pending — opened 2026-12-22, updated 2026-12-23, owner: ian
 - done: 13 rounds reviewed with Ian, then a synthesis of all 1,129 notes and an honest pen preview (`tools/matter/real_pen.py`). Synthesis page: https://claude.ai/artifact/D7zJBAzgko89CVhcKkwAEZ, reviewed in `tools/matter/results/synthesis-review.md`. Pages of every round are linked in `PROCESS.md`; all notes are in `results/all-notes.json`.
 - round 14: 69 new sheets and 20 refused ones redrawn with real pens. Page: https://claude.ai/artifact/MbKWMNNBDs6podNsNKte8V (slug `a6c17755-08c7-4271-bdaa-bebf022ad81e`, collection `notes`). The lead's read: `tools/matter/results/round14-lead-read.md`.
-- next: agree round 15 with Ian from `tools/matter/results/round14-review.md`, then brief it. Open questions for Ian: `briefs/r14/PLAN.md`, last section.
+- round 15: 28 sheets from six borrowed algorithms. Page: https://claude.ai/artifact/NYTkniegAuUbVuUEYVGvfX (slug `ae747502-41d5-4b34-ba61-8d66156fee66`, collection `notes`). The lead's read: `tools/matter/results/round15-lead-read.md`.
+- next: Ian marks the page. Then write `results/round15-review.md`, update `VECTORS.md` and `results/all-notes.json`, and combine the two probes he likes most on one sheet. Ideas set aside and open questions: `briefs/r15/PLAN.md`, `briefs/r14/PLAN.md`.
 - blockers: none. All ink figures are assumed, nothing has been plotted. Notes on the synthesis page are not in `all-notes.json` (that file holds the rounds only).
 - context: `tools/matter/PROCESS.md` (read first), `SYNTHESIS.md`, `REMAKES.md` (its ranking is overtaken by Ian's answers), `VECTORS.md`, `results/catalogue.json`. Images are local only, in `.local/matter/out/`. A separate Matter bench and the Rust ports are later and undecided.
 
