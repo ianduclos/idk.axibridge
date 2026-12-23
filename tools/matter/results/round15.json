@@ -1,0 +1,225 @@
+{
+ "title": "Matter round 15: borrowed algorithms",
+ "cards": true,
+ "deep": true,
+ "side": 1800,
+ "total": 28,
+ "hero": "r15-misread/b04-a-point-becomes-a-room",
+ "read": [
+  "<b>Twenty-eight sheets from six borrowed algorithms.</b> Three helpers took two each, and I didn’t steer them. In every group one sheet pushes its algorithm until it breaks down.",
+  "<b>Judge them as drawings.</b> If the best thing about a sheet is how it was made, it has failed. Every sheet is A2 with pens you can buy, one width per pen. How ink stacks is still assumed: nothing has been on paper.",
+  "<b>Where I’d go first:</b> Opened paths. It gives what you asked for on the four rings: a deliberate distortion against parts that stay regular.",
+  "<b>What worries me:</b> many sheets start from last round’s wound bodies, so part of their strength is borrowed. The misread solids promised the most and delivered the least.",
+  "<b>After your notes</b> I’ll combine the two you like most on one sheet."
+ ],
+ "threads": [
+  {
+   "id": "r15-seams",
+   "dir": "r15-misread",
+   "nav": "Opened paths",
+   "title": "A path pulled open",
+   "lead": "From photo resizing: find the path that matters least and remove it. Here it mostly runs backwards. The path that matters most is opened, and every line crossing it becomes straight.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "b01-the-dearest-path-pulled-long",
+     "say": "Your wound body, opened along one path. Nothing else in it was touched.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "b02-the-same-path-again-and-again",
+     "say": "The one-line body, opened until the method fails. The failure is the calm middle.",
+     "wide": true
+    },
+    {
+     "f": "b03-kept-and-thrown-away",
+     "say": "On the left what was kept, on the right the bands that were removed, pulled straight.",
+     "wide": true
+    },
+    {
+     "f": "b04-a-point-becomes-a-room",
+     "say": "Opened both ways. The empty room is where the two paths crossed: a single point, blown up.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "b05-the-corner-pulled-long",
+     "say": "One of the misread solids further down, opened the same way. Loops become straight lines, then loops again.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r15-flat",
+   "dir": "r15-press",
+   "nav": "Laid flat",
+   "title": "Laid flat, to the edges",
+   "lead": "From 3D modelling: pin the rim of a surface to a rectangle and let the inside settle. This one starts from your note about going until the edges and flattening it somehow.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "a01-one-line-laid-flat",
+     "say": "The one-line body you loved, pinned to all four sides. Still one line, one pen lift.",
+     "wide": true
+    },
+    {
+     "f": "a02-the-body-refuses",
+     "say": "One line again. The body refuses to be flattened, so its own loose rows have to make the frame. Risky for the paper along the dark curve.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a03-the-body-refuses-in-colour",
+     "say": "The same with three pens. Livelier, maybe less strange.",
+     "wide": true
+    },
+    {
+     "f": "a04-one-patch-pushes",
+     "say": "Calm ruled rows, and one small red patch that pushes its neighbours away. The crease runs much further than the patch.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a05-two-patches-push",
+     "say": "Two patches, pushed until the method breaks down.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r15-pieces",
+   "dir": "r15-debt",
+   "nav": "Too few pieces",
+   "title": "Rebuilt from too few pieces",
+   "lead": "From file compression: say “the same as that earlier piece” instead of storing a new one. With too few pieces, the wrong one ends up in the right place.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "b01-only-the-exceptions-were-replaced",
+     "say": "Ordinary stretches of line stay whole. Everything unusual is replaced by the most ordinary piece, and turns to hay.",
+     "wide": true
+    },
+    {
+     "f": "b02-nothing-is-at-home",
+     "say": "Every patch comes from somewhere else in the same drawing.",
+     "wide": true
+    },
+    {
+     "f": "b03-the-fifth-copy",
+     "say": "A copy of a copy, five times over. Rubble collects in the seams.",
+     "wide": true
+    },
+    {
+     "f": "b04-told-with-what-had-arrived",
+     "say": "Left of the line the drawing is whole. Right of it, only pieces from the left may be used.",
+     "wide": true
+    },
+    {
+     "f": "b05-the-same-inside-the-cloth",
+     "say": "The same rule on a full sheet. Over six hours of drawing, on heavy paper.",
+     "wide": true,
+     "pick": true
+    }
+   ]
+  },
+  {
+   "id": "r15-owed",
+   "dir": "r15-debt",
+   "nav": "Ink owed",
+   "title": "Ink that is owed",
+   "lead": "From printing: every dot that isn’t printed is a debt to its neighbours. Here the pen owes ink wherever it wasn’t allowed to land, and pays later on the same row. No picture is hidden behind these.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "a01-what-was-refused-is-paid-later",
+     "say": "Two places where the pen may not land. The missing ink comes back as solid bands, and the dashes behind stay shifted for good.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a02-three-pens-owe-one-colour",
+     "say": "Yellow, red and blue owe one even brown together and never manage it. The colour mixes inside fine rows.",
+     "wide": true
+    },
+    {
+     "f": "a03-with-interest",
+     "say": "The debt grows while it waits. Some rows can never catch up, and at some point they stop.",
+     "wide": true
+    },
+    {
+     "f": "a04-paid-in-one-fall",
+     "say": "Rows run straight and owe, then spend everything in one drop.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r15-false",
+   "dir": "r15-press",
+   "nav": "False certainty",
+   "title": "Sure it has been here before",
+   "lead": "From robot mapping: a robot wrongly recognises a place and bends its whole map to agree. Here the map is a set of calm rows drawn as one walk.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "b01-the-same-place-twice",
+     "say": "One false belief. Most rows only tilt; a few swing right across. First result, unchanged.",
+     "wide": true
+    },
+    {
+     "f": "b02-the-rows-remember-their-neighbours",
+     "say": "The rows hold on to each other, so only a few threads are dragged out. One line, one pen lift.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "b03-five-beliefs-that-contradict",
+     "say": "Four places, all believed to be the same one. The block breaks into plates.",
+     "wide": true
+    },
+    {
+     "f": "b04-before-and-after",
+     "say": "Blue is the walk as it was. Black is what the walker believes afterwards.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r15-solids",
+   "dir": "r15-misread",
+   "nav": "Misread solids",
+   "title": "Solids that aren’t there",
+   "lead": "From early computer vision: a program that has to read every line drawing as a solid. We gave it drawings that can’t be one, and filled what it believed.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "a01-where-it-cannot-decide",
+     "say": "The black knots are the places where the drawing contradicts itself.",
+     "wide": true
+    },
+    {
+     "f": "a02-three-believers",
+     "say": "One striping, three pens, and each pen believes another reading. They only disagree on the faces.",
+     "wide": true
+    },
+    {
+     "f": "a03-a-scribble-taken-seriously",
+     "say": "Twenty-five strokes read as ninety-four faces. Pushed until it fails.",
+     "wide": true
+    },
+    {
+     "f": "a04-twelve-strokes-folded",
+     "say": "A zigzag that was never meant as a solid. It reads folded sheets, quite sure of itself.",
+     "wide": true
+    },
+    {
+     "f": "a05-it-comes-out-it-goes-in",
+     "say": "One corner, two readings: in black it comes towards you, in red it goes in.",
+     "wide": true,
+     "pick": true
+    }
+   ]
+  }
+ ]
+}
