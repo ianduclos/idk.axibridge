@@ -124,3 +124,12 @@ Open questions
 - Patterns wanted as fills or regimes, not as whole sheets: photo n06, stats d01, marden n10's colour texture.
 - Small black gestures filling a place: oehlen-polke n12.
 - Repels: chaos all over (photo n23), leftover lines to the edges (open n02, n07), loose tangles that Gesture Studies did better (machine e02).
+
+## Round 14 (4 love, 12 good, 15 something, 14 meh, 22 no; `results/round14-review.md`)
+- V25 (the line stays a line) supported: fields a01 and a08 and built a02 are one strict rule for one kind of line, the figure only felt.
+- V27, a guess: **deliberate distortion against regular parts**: "i want the distortions a bit more deliberate and contrasting with more regular parts" (built a03).
+- V28, a guess: **the sheet filled and flattened to its edges** (built a01, a06). Against V14 (real negative space): the two crops with much empty paper were refused.
+- V18 (muddy colour from overlapping pens) limited: it lives in fine lines (fields a06, a08). As flat shapes: "pen plotter art cliches decorative and boring".
+- Contradiction: built a02 and a15 look like smooth 3D bodies, refused in rounds 7 and 8, and are loved and good.
+- Repels: "memphis pastiche" (bright shapes with black contours), "bit too clean".
+- Asked for: "stranger displacements", "more elements", "more weirdness". What weird means is still open.
