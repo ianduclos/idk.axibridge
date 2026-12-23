@@ -1,0 +1,213 @@
+{
+ "title": "Matter round 18: thirty events",
+ "cards": true,
+ "deep": true,
+ "side": 1600,
+ "total": 30,
+ "hero": "r18-page-light/cover-a12-one-beam",
+ "read": [
+  "<b>Thirty sheets from the open hour, all of them.</b> I usually choose, but my choices have rarely been yours. The blade sheet you already liked isn’t repeated here.",
+  "<b>Every sheet starts from an event</b> that makes the outline, the surface and the arrangement at once. That is what the blade sheet had. Four pens at most, four to seven shapes on nearly all.",
+  "<b>Where I’d go first:</b> one beam, silt, sunk, pulled while it was scanned.",
+  "<b>What worries me:</b> a few are close to known things. The clamped pages and the blade stripes lean to graphic design, the cloths to tartan. And some outlines come back in several of the cover sheets.",
+  "<b>On paper:</b> much lighter than round 17. Between half an hour and seven hours each."
+ ],
+ "threads": [
+  {
+   "id": "r18-page-light",
+   "nav": "Light, water, time",
+   "title": "What light, water or time left behind",
+   "lead": "The things themselves are mostly gone. You see what happened around them.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "cover-a05-silt",
+     "say": "Things lay in running water and were taken away. Only the silt in their shelter is drawn: hard edge upstream, torn edge downstream.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "cover-a11-sunk",
+     "say": "Four plates lie tilted under water. The depth takes the red first, then the ochre, then the blue, then the edge.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "cover-a12-one-beam",
+     "say": "Six plates heaped in the dark, and one beam that jumps at every step in height. Two inks.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "skin-a13-falling",
+     "say": "One body falling and turning, exposed four times, longer each time.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "cover-a10-three-lamps",
+     "say": "Two plates stood in front of three lamps. Each shadow is one ink, sharp at the foot and softer further away.",
+     "wide": true
+    },
+    {
+     "f": "cover-a13-one-thing-all-day",
+     "say": "One thing, moved four times during a long exposure while the light changed colour.",
+     "wide": true
+    },
+    {
+     "f": "skin-a04-what-stood-in-the-stream",
+     "say": "Silt again, but as long combed lines. Three pens, under an hour to draw.",
+     "wide": true
+    },
+    {
+     "f": "cover-a02-what-the-sun-did-not-get",
+     "say": "Cloth that faded round whatever was lying on it.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r18-page-cut",
+   "nav": "Cut, torn, rubbed",
+   "title": "Cut, torn, burnt, rubbed out",
+   "lead": "Closest to the sheet you liked. One event makes all the outlines.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "skin-a01-cut-while-it-was-stretched",
+     "say": "A painted pelt, nailed down and then cut. Every piece springs back to its own nails.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "skin-a11-torn-off",
+     "say": "Layers of printed paper, all torn in one direction. Only the edges facing the tear show the white core.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "skin-a12-rubbed-out",
+     "say": "The shapes are what was taken away. One dark mass, erased along templates. Two inks.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "cover-a14-sawn",
+     "say": "One lump with folded layers, sawn into slices. Every shape is another height in the same solid.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "cover-a18-down-through",
+     "say": "Five sheets in a pile, each with another hole. You look down through all of them.",
+     "wide": true
+    },
+    {
+     "f": "skin-a05-the-same-tear-in-every-layer",
+     "say": "Loose cloths seen through each other. One thing went through all of them, then they slid apart.",
+     "wide": true
+    },
+    {
+     "f": "skin-a02-what-the-fire-left",
+     "say": "Nothing pushed or pulled, only eaten. This is what the fire hadn’t reached.",
+     "wide": true
+    },
+    {
+     "f": "cover-a03-folded-by-somebody-careless",
+     "say": "One painted sheet, folded a few times. The scrape turns at every crease.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r18-page-pressed",
+   "nav": "Printed, pulled, pressed",
+   "title": "Printed, scanned, clamped",
+   "lead": "A tool did this, and somebody moved it at the wrong moment.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "cover-a17-pulled-while-it-was-scanned",
+     "say": "An original pulled by hand during the scan, once for every ink. Flat shapes turn into volumes.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "cover-a06-the-paper-shrank",
+     "say": "Six shapes in four printings, and the paper shrank in between. The dark is only where all four agree.",
+     "wide": true
+    },
+    {
+     "f": "skin-a10-clamped",
+     "say": "Stacks of pages under one bar that isn’t drawn. All the waists lie on one line.",
+     "wide": true
+    },
+    {
+     "f": "skin-a06-one-blade-set-down-six-times",
+     "say": "One loaded blade, set down six times. Close to a seventies stripe.",
+     "wide": true
+    },
+    {
+     "f": "skin-a09-covered-in-a-hurry",
+     "say": "Three exact shapes, struck out by three fat zigzags in one stroke each.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r18-page-grown",
+   "nav": "Grown, soaked, wound",
+   "title": "Grown, soaked, wound",
+   "lead": "Slower events. The most uneven group.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "cover-a09-until-they-met",
+     "say": "Crystals grow in from the rim and stop where they meet. The dark bands are slow moments.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "cover-a16-healed",
+     "say": "A broken sheet drifted apart and healed. The pieces are nearly bare, the colour is in the seams.",
+     "wide": true
+    },
+    {
+     "f": "skin-a08-stroked-the-other-way",
+     "say": "One velvet surface. A shape is only a place that was stroked in another direction.",
+     "wide": true
+    },
+    {
+     "f": "cover-a08-one-drop-through-the-stack",
+     "say": "One drop soaked through five papers, then the stack was pulled apart. The palest one.",
+     "wide": true
+    },
+    {
+     "f": "cover-a04-heat-through-the-points",
+     "say": "Steel plates that only touch at points, and a torch on one joint. The colour is the heat.",
+     "wide": true
+    },
+    {
+     "f": "skin-a03-waxed-and-bent-once",
+     "say": "Dye baths with wax in between, then one bend that cracks everything.",
+     "wide": true
+    },
+    {
+     "f": "skin-a07-pushed-to-one-side",
+     "say": "Bodies slid until they jammed. Loops crowd where the push ended.",
+     "wide": true
+    },
+    {
+     "f": "cover-a07-bandaged",
+     "say": "Hidden things wound with thread. Close to string art.",
+     "wide": true
+    },
+    {
+     "f": "cover-a15-finding-their-level",
+     "say": "Five pouches with the same three liquids, all settling to one side.",
+     "wide": true
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+from r18_swell_body import *
+PENS = [dict(c="#CFCB6A", w=1.5, off=.6, len=2.2, bend=.006, size=1.25), dict(c="#E08A8A", w=1., off=0., len=1.8, bend=.012), dict(c="#3F7FA6", w=1., off=-.5, len=1.8, bend=.012), dict(c="#1F3D3A", w=.5, off=.3, len=1.2, bend=.03, size=.8, crack=1, stop=.05, start=.4, lmin=3.5)]
+N = (325, 232); AT = [(40, 380), (60, 150), (190, 130), (190, 280), (325, 232), (440, 220), (590, 150), (515, 350)]; am = lambda *v: [(x, y, q) for (x, y), q in zip(AT, v)]
+spec = dict(soft=dict(kind="touch", ang=through(N, [(40, 380, .5), (120, 120, -.4), (325, 232, 0), (560, 160, .15)]), mm=shrink(N, [(40, 370, 56), (90, 130, 30), (200, 200, 34), (590, 150, 38), (515, 350, 8)]), amt=[am(.95, .2, .35, .75, .3, .35, .95, .55), am(.35, .95, .95, .25, .5, .1, .08, 1.15), am(.05, .12, .3, .85, .8, 1., .3, .05), am(.04, .2, .12, .25, .6, .4, .03, .25)], push=(("spike", (1, 2), 16), ("anvil", (1,), 22)), edge=[(325, 232, 1), (100, 70, 14), (190, 370, 1.2), (590, 240, 1.2), (560, 130, 1), (240, 150, 1.5)]),
+            spike=dict(kind="drag", ang=[(320, 60, 1.5), (260, 60, 1.05), (390, 60, 2.05), (328, 200, 1.55)], mm=20, amt=[.12, [(320, 20, .95), (328, 200, .3)], [(320, 20, .05), (330, 120, .3), (328, 205, .6)], [(320, 20, .05), (328, 190, .55)]], streak=.75, grain=80, hug=3, tight=.5, edge=[(320, 20, 10), (328, 200, .8), (300, 120, 1)]),
+            anvil=dict(kind="drag", ang=[(330, 260, -.4), (330, 400, -.32), (240, 400, -.6), (440, 400, -.1)], mm=20, amt=[[(320, 250, .1), (320, 400, .5)], .06, [(320, 250, .55), (320, 330, .3), (320, 410, .1)], [(320, 245, .95), (320, 290, .5), (320, 400, .12)]], streak=.95, grain=60, fine=1.3, hug=3, tight=.5, edge=[(330, 245, .8), (330, 410, 16)]),
+            crumb=dict(kind="mat", ang=.3, amt=[.45, 1.1, 0, .9], stiff=1., edge=.8))
+if __name__ == "__main__":
+    body("neck", PENS, spec, seed=3, cap=1.75, turn=180, boxes=[(238, 168), (46, 12), (420, 260)],
+         save=sys.argv[1] if len(sys.argv) > 1 else None, why='A spike and an anvil almost meet. A large mass has to go between them; it comes out as another mixture of the same four pens, as a blade that puts its point on a crumb.')
