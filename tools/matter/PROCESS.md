@@ -95,4 +95,4 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - The widest round gave the most loves since round 4, and the most refusals. Width works; the lead's picks don't predict (1 love in 44).
 - Assume transparent ink, light to dark. No opaque paint unless Ian asks.
 - Lines that run to the paper's edge only because the construction needs them have to go. Ian wants sheets "really good straight out of the box".
-- Say on the page how a sheet is made (pens, widths, hours): Ian twice suspected cheating where there was none.
+- `between.draw` flatters: square stroke ends, no darkening of a colour over itself, no ink spread, so gaps too fine for a pen read as opacity. Ian saw it; the lead first denied it. No new round is shown without an honest pen preview at A2.

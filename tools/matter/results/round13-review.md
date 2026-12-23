@@ -16,8 +16,6 @@
 - Contradiction: photo n01 is exactly a worked-over surface, and loved.
 - Several notes ask for parts to be joined: fills (photo n04, n05, n06, stats d01), figures (marden n14, machine d01), an unrelated thing on top.
 
-## Technical answers
-- marden n03 is plottable: three fixed widths, no opacity; 38,201 pen lifts, about 6.5 h, 760 x 540 mm (over A2, so scale down or use A1).
-- open n12: no opacity. Four pens of 0.7 mm; the drift is line spacing. Checked: the drawing holds only pure pen colours and their overlaps.
-- photo n21: the lines are already broken where ink would pile up. Red has no blue under it on 74 % of the red area at the centre; elsewhere the overlap is drawn dark, as transparent ink would be.
+## Technical answers: withdrawn
+The lead told Ian that marden n03, open n12 and photo n21 were plottable as shown. Ian, 2026-12-23: "a lot of the later stuff you have made is impossible on the plotter. square pen edges. opacity drifts etc". Ian is right about the pictures: the renderer ends strokes square, never darkens a colour over itself and never spreads ink, so hairline gaps read as smooth greys. Coordinates and pen widths alone don't prove a sheet. Verdicts now come from the synthesis (`briefs/synthesis/BRIEF.md`), through an honest pen preview.
 - From now on: transparent ink, light to dark. Opaque paint only if Ian asks.
