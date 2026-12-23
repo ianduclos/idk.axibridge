@@ -164,3 +164,9 @@ Open questions
 - V35, his words: "soft corners, bezier type curbs bulbing". Next to V32's straight runs and hard corners, not instead of them. Contradiction to watch: smooth S-curves were refused in round 17.
 - V33 narrowed: the photographic finish is "quite nice", but not at any price in hours; the quieter mould and the clean-edged wax were better than their more realistic versions.
 - Repels: wobbly edges, cracks ("actually leave them out").
+
+## Round 20 (ten sheets, words only; `results/round20-review.md`)
+- V34 supported: areas that share all edges (waxed without cracks): "yeah better now. gimme more compositions of this style".
+- V35 corrected: a sheet of soft bulging curves (rolled) was refused for its shapes; he points back to the gesture studies. Bulges belong in a contour that also does other things.
+- Finishes: strokes along the form and dabs win over ruled long strokes, plain wide pen and wandering loops.
+- One gap: a thin, defined, geometric shape carried healed; without it the finish alone "doesnt tell me aything".
