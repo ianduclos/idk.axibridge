@@ -43,6 +43,7 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 | 11, 2026-12-22 | five Opus helpers, each leaving in another direction: layers, shape, pen, again, elsewhere | 75 images, [page](https://claude.ai/artifact/Godyokcnra9ddbxZHUjhVs). Logs `results/r11-*.md`. 5 love, 12 good; `results/round11-review.md`. Lead's order: shape, pen, layers, again, elsewhere |
 | 12, 2026-12-22 | the lead alone, on Ian's two requests: slits (colour through black) and errands (pens sharing roads), and where they meet | 14 images, [page](https://claude.ai/artifact/JzymDJ2ddNbwhW9NT9U3gM). Code `r12_*.py`. 1 love (c02), 4 good; `results/round12-review.md` |
 | 13, 2026-12-22 | the deep pass: seven Opus helpers build instruments, five by field (eye, photo, stats, machine, open), two on artists (Marden; Oehlen and Polke). No steering halfway; they could see and steal from each other. 83 film frames as an extra source | 123 images, 115 shown (8 are heavier twins of the paper versions), [page](https://claude.ai/artifact/NxdMs7UzJKUVmno2oz4bXu). Briefs `briefs/r13/`, logs `results/r13-*.md`, the lead's read `results/round13-lead-read.md`. 11 love, 12 good, 50 no; `results/round13-review.md` |
+| 14, 2026-12-23 | real pens from the start: four Opus helpers, each on one request of Ian's (built: n12 larger and cropped; mixing: colour from stacked ink; fields: melting without swelling lines; solids: things with layered fills), no steering; the lead looked again at refused sheets through real pens | 69 new sheets and 20 old pairs, [page](https://claude.ai/artifact/MbKWMNNBDs6podNsNKte8V) (slug a6c17755-08c7-4271-bdaa-bebf022ad81e, note keys `r14-<helper>__<image>`, `r14-second__<image>`). Briefs `briefs/r14/`, logs `results/r14-*.md`, the lead's read `results/round14-lead-read.md`. Ian's notes pending |
 
 ## Lessons
 - Helpers dropped things Ian loved because they looked like exercises. So: raw probes count as results.
@@ -102,3 +103,9 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **`real_pen.py` is the renderer for anything shown to Ian from now on.** `between.draw` only for sketching.
 - Read `SYNTHESIS.md` sections 3, 4 and 6 before planning a round: loves that were dropped, requests nobody answered, mistakes.
 - After each round: run `collect_notes.py` so the notes stay in one file.
+
+## Round 14 (before Ian's notes)
+- **`r14_lib.py` is the only way to look and save**: A2, pens one can buy, one width per pen, at most 8 pens, nothing within 8 mm of the paper's edge, drawn only by `real_pen`. Reuse it for the next round. None of the 69 sheets has a swelling line.
+- Helpers got Ian's words only for their own request. It gave more unlike sheets than round 13 (lead's view).
+- The four took 20 to 30 minutes side by side. Watching `DONE` files with `watch.py` (`hc run --no-notify`) keeps their messages out of Ian's input.
+- Drawing the 168 refused sheets again: most only get darker. A tone measure misses what dashes do, so sheets with swelling lines were taken by hand.

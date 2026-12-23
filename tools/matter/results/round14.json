@@ -1,0 +1,526 @@
+{
+ "title": "Matter round 14: real pens from the start",
+ "cards": true,
+ "deep": true,
+ "side": 1800,
+ "total": 89,
+ "hero": "r14-solids/a17-where-the-edge-is-missing",
+ "read": [
+  "<b>Sixty-nine new sheets, plus twenty old ones to look at again.</b> Four helpers each took one thing you asked for. I didn’t steer them.",
+  "<b>Every new sheet is A2 with pens you can buy.</b> Each pen has one width and no line swells. What you see is the honest preview, though how the ink spreads and stacks is still assumed: nothing has been on paper.",
+  "<b>Where I’d go first:</b> the solids. Things and fills finally meet, in seventeen different ways. After that, the wound body seen from inside or cropped at a corner.",
+  "<b>What worries me:</b> some sheets are clean and bright in a poster way, mostly in Mixing. And nearly every melting field still hides a body and draws its effect, which could become a formula.",
+  "<b>Second look:</b> most of your refused sheets only get darker with real pens. A few really change, and those are marked as my picks."
+ ],
+ "threads": [
+  {
+   "id": "r14-built",
+   "nav": "Built up",
+   "title": "The wound body, built up",
+   "lead": "You asked for smoother curves, no stray lines, more of it, and going past the paper. The first sheet is your n12 again with only the first two done. The rest is what “more” can mean.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "a01-two-ringers-again",
+     "say": "Your n12 again: real curves, loose ends gone. It turned softer, more like cloth, and its outline changed.",
+     "wide": true
+    },
+    {
+     "f": "a02-one-line",
+     "say": "One closed line, 240 metres, one pen lift. All the grey comes from how tightly it lies.",
+     "wide": true
+    },
+    {
+     "f": "a03-four-rings",
+     "say": "Fourteen pegs and four colours. The lines never cross, but where they are squeezed the inks run into each other.",
+     "wide": true
+    },
+    {
+     "f": "a04-corner-of-a-larger-one",
+     "say": "A body of a metre and a half, and only its corner on the paper. For me the crop works best here and in a06.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a05-only-the-wing",
+     "say": "The same large body, mostly empty paper. Calm, maybe too close to graphic design.",
+     "wide": true
+    },
+    {
+     "f": "a06-inside-where-it-is-tightest",
+     "say": "The same body from inside. The heaviest sheet: up to 7 passes in places and over five hours of drawing.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a07-yellow-and-blue-on-one-spot",
+     "say": "Two bodies on the same spot. Both stay readable through each other.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a08-sixty-rows",
+     "say": "A much longer history. The line fell apart into three, and the red became a skeleton. Rounding in the computer decided where it runs.",
+     "wide": true
+    },
+    {
+     "f": "a09-field-of-neighbours",
+     "say": "Many pegs, each busy only with its neighbours. Two heavy bodies, thin connections.",
+     "wide": true
+    },
+    {
+     "f": "a10-bodies-round-bodies",
+     "say": "Small finished bodies are the pegs of a larger grey one.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a11-only-where-it-is-pressed",
+     "say": "One body, drawn only where its lines press on each other.",
+     "wide": true
+    },
+    {
+     "f": "a12-and-the-rest",
+     "say": "The other half of the previous sheet. Could hang beside it, or go on top.",
+     "wide": true
+    },
+    {
+     "f": "a13-three-ages",
+     "say": "One movement caught at three ages, on top of each other.",
+     "wide": true
+    },
+    {
+     "f": "a14-a-few-folds-in-marker",
+     "say": "Markers of 2 and 3 mm. At this size one crease fills the sheet. Half an hour.",
+     "wide": true
+    },
+    {
+     "f": "a15-one-peg-far-too-big",
+     "say": "One peg is 22 cm wide. The thin pair of lines running left belongs to the body, but it is close to what you called stray.",
+     "wide": true
+    },
+    {
+     "f": "a16-sixteen-bells-standing",
+     "say": "A short history, standing. The quietest one.",
+     "wide": true
+    },
+    {
+     "f": "a17-snapped",
+     "say": "Lines break where they are pressed too hard and roll up. My least favourite: the curls feel decorative.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r14-fields",
+   "nav": "Melting fields",
+   "title": "Melting fields made for real pens",
+   "lead": "No line changes width anywhere. The fades are made of breaks, second passes and gaps that close, and this time they are on purpose.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "a01-only-the-breaks-move",
+     "say": "Perfectly straight rows. The rope is only in where the pens lift.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a02-relay",
+     "say": "Three pens share one line and hand it over. The drawing is the mistakes in the handover.",
+     "wide": true
+    },
+    {
+     "f": "a03-pens-that-refuse",
+     "say": "A pen may not land where there is ink already. Nobody designed these dashes.",
+     "wide": true
+    },
+    {
+     "f": "a04-one-scale-of-breaks",
+     "say": "One pen: dots, dashes, whole line, then the line laid twice.",
+     "wide": true
+    },
+    {
+     "f": "a05-out-of-time",
+     "say": "The same ink everywhere. Inside the figure each row keeps its own time.",
+     "wide": true
+    },
+    {
+     "f": "a06-three-clocks",
+     "say": "Three pens on exactly the same rows, beating at different speeds.",
+     "wide": true
+    },
+    {
+     "f": "a07-a-field-for-every-step",
+     "say": "Each step of a hidden hill has its own tilted field. The closest to painting.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a08-every-row-its-own-moment",
+     "say": "Like the three clocks, but every row starts at a random moment. Noise up close, clouds of colour from afar.",
+     "wide": true
+    },
+    {
+     "f": "a09-losing-count",
+     "say": "The beat is too fast for the rows, and rings appear that no rule asks for. Close to the even moire you found generic.",
+     "wide": true
+    },
+    {
+     "f": "a10-bars",
+     "say": "The same idea in 3 mm markers. It stops melting.",
+     "wide": true
+    },
+    {
+     "f": "a11-only-the-meetings",
+     "say": "Drawn only where two fields would meet. It looks a lot like a contour map.",
+     "wide": true
+    },
+    {
+     "f": "a12-the-delay",
+     "say": "A small body slows the pen, and the row never catches up.",
+     "wide": true
+    },
+    {
+     "f": "a13-inherited-breaks",
+     "say": "Every row inherits its breaks from the row above. They wander and join like water.",
+     "wide": true
+    },
+    {
+     "f": "a14-seams",
+     "say": "Rows that just touch. Pressed together they make a dark seam, pulled apart a hair of paper.",
+     "wide": true
+    },
+    {
+     "f": "a15-three-habits",
+     "say": "The melting rope again. Yellow never lifts, red works in long shifts, blue breaks only on red.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a16-taps",
+     "say": "No lines, only taps of the pen. Rather grey from afar.",
+     "wide": true
+    },
+    {
+     "f": "a17-sheets-without-edges",
+     "say": "Three fields that end in dots and fold into cords. Up to 14 passes in the cords, so risky for the paper.",
+     "wide": true
+    },
+    {
+     "f": "a18-fraying",
+     "say": "Every row laid four times. Where the four part, the line becomes cloth.",
+     "wide": true
+    },
+    {
+     "f": "a19-doubling",
+     "say": "One more line in every gap, five times over, until the ink closes.",
+     "wide": true,
+     "pick": true
+    }
+   ]
+  },
+  {
+   "id": "r14-mixing",
+   "nav": "Mixing",
+   "title": "Colour from stacked ink",
+   "lead": "You liked the mixing most in c02. Here the stacks make the colour, by many different routes. Most sheets have no black pen.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "a01-the-paper-has-had-enough",
+     "say": "Three wide combs. A pen lifts wherever the paper has had enough ink, and that broke the blue into dashes. Can be read as a mask, which wasn’t meant.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a02-three-tracks",
+     "say": "Each pen chooses one of three tracks. Together they are dark and leave paper, apart they fill it.",
+     "wide": true
+    },
+    {
+     "f": "a03-windows-by-refusing",
+     "say": "Three strong inks cover everything, and each one refuses one path.",
+     "wide": true
+    },
+    {
+     "f": "a04-forgetting-the-line",
+     "say": "Four pens walk the same line and slowly forget it. Four strokes, a quarter of an hour.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a05-cloth-of-sixteen",
+     "say": "All sixteen mixtures of four inks, every neighbour one ink apart.",
+     "wide": true
+    },
+    {
+     "f": "a06-where-dots-agree",
+     "say": "The same random dots four times, slightly turned. A known trick.",
+     "wide": true
+    },
+    {
+     "f": "a07-until-the-paper-is-full",
+     "say": "Eight pale pens and 300 strokes, until each spot has had three passes.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a08-one-body-remembered-four-times",
+     "say": "Four memories of one outline. Colour only where they disagree.",
+     "wide": true
+    },
+    {
+     "f": "a09-two-pens-in-terraces",
+     "say": "Only two pens, up to three passes of each.",
+     "wide": true
+    },
+    {
+     "f": "a10-each-ink-runs-out",
+     "say": "Every strand ends where it likes, so the brown comes apart into its inks.",
+     "wide": true
+    },
+    {
+     "f": "a11-dark-with-hand-overs",
+     "say": "Nearly all dark without a black pen. It flashes where one ink hands over to the next. The closest to c02, I think.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a12-black-keeps-off",
+     "say": "Black may only go on bare paper. Close to a poster.",
+     "wide": true
+    },
+    {
+     "f": "a13-cloth-of-one-pen",
+     "say": "One yellow pen gets several colours by crossing itself. Feels like a drawing toy.",
+     "wide": true
+    },
+    {
+     "f": "a14-one-brown-two-recipes",
+     "say": "The left and right brown are made of different inks. The seam shows only as a row of stitches.",
+     "wide": true
+    },
+    {
+     "f": "a15-every-dash-tosses-four-coins",
+     "say": "Every dash decides by chance which inks it gets.",
+     "wide": true
+    },
+    {
+     "f": "a16-three-sheaves-open",
+     "say": "Thin pens, packed at one end and open at the other.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r14-solids",
+   "nav": "Solids and fills",
+   "title": "Solids with crazy layered fills",
+   "lead": "You asked for this in round 1 and nobody did it. The bare things from then, with several fills on each.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "a01-three-ideas-of-a-face",
+     "say": "Three fills on a face, each with its own idea of where the face ends.",
+     "wide": true
+    },
+    {
+     "f": "a02-front-and-back-at-once",
+     "say": "No contour. The faces behind are filled as well.",
+     "wide": true
+    },
+    {
+     "f": "a03-they-grew-fur",
+     "say": "The fill is poured, and a face only slows it down. The solid is lost and something else appears.",
+     "wide": true
+    },
+    {
+     "f": "a04-out-of-one-block",
+     "say": "Cut from one block with rings inside. No contour is needed.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a05-tanks",
+     "say": "Every face is a tank, and each pen has another idea of which way is down.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a06-laundry",
+     "say": "Printed flat, then sewn and hung. The blue still thinks the cloth is flat.",
+     "wide": true
+    },
+    {
+     "f": "a07-crowd",
+     "say": "Many small things with a few marks each. Some are a bit cute.",
+     "wide": true
+    },
+    {
+     "f": "a08-three-lines",
+     "say": "Three lines fill everything and hang from thing to thing. Three pen lifts in all.",
+     "wide": true
+    },
+    {
+     "f": "a09-full-of-the-neighbours",
+     "say": "Each thing is filled with small versions of its neighbours.",
+     "wide": true
+    },
+    {
+     "f": "a10-windows-and-screens",
+     "say": "Red follows each face, blue runs straight through behind all of them.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "a11-the-fill-came-off",
+     "say": "The fill didn’t hold.",
+     "wide": true
+    },
+    {
+     "f": "a12-half-in-the-field",
+     "say": "The fill lies on the paper, and the things stand half in it.",
+     "wide": true
+    },
+    {
+     "f": "a13-toppling",
+     "say": "One stair falling over, six moments, a pen for each.",
+     "wide": true
+    },
+    {
+     "f": "a14-stretched-between",
+     "say": "The things stay bare and the fill is stretched between them. Partly string art, and the riskiest here for the paper.",
+     "wide": true
+    },
+    {
+     "f": "a15-two-companies",
+     "say": "The contours of three things, the fills of three others.",
+     "wide": true
+    },
+    {
+     "f": "a16-plaid",
+     "say": "Only 5 mm markers. Close to a textile.",
+     "wide": true
+    },
+    {
+     "f": "a17-where-the-edge-is-missing",
+     "say": "Your solid from round 1, with the same gaps in its contour. Ink is let in and leaks out through the gaps.",
+     "wide": true,
+     "pick": true
+    }
+   ]
+  },
+  {
+   "id": "r14-second",
+   "nav": "Second look",
+   "title": "Refused, with real pens",
+   "lead": "You judged these on my old, flattering pictures. Left is what you saw, right is what real pens would leave; whole sheet above, close-up below. The question is only whether the right one changes your mind. Leave the rest unmarked.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "r13-photo--n22-two-dances-queue-for-a-photograph",
+     "say": "It was opaque paint. As transparent ink it is another drawing.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "under--seed-001",
+     "say": "You called it a bit generic. The even rings now break into dashes and patches.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "between-e--e11-lines-that-change-partner",
+     "say": "The soft stripes turn into hard bands and loose dashes.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "under2--seed-005",
+     "say": "Patches appear that weren’t in the picture.",
+     "wide": true
+    },
+    {
+     "f": "under2--seed-004",
+     "say": "The faded parts turn to dashes, and the knots get darker.",
+     "wide": true
+    },
+    {
+     "f": "between-e--e01-only-the-weight",
+     "say": "You saw a normal hatch pattern. The thin lines now break up.",
+     "wide": true
+    },
+    {
+     "f": "between-e--e03-ridges-lit",
+     "say": "The smooth ground gets stripes and gaps.",
+     "wide": true
+    },
+    {
+     "f": "between-g--g01-regimes-in-one-rope",
+     "say": "Darker, with a hard patch lower left.",
+     "wide": true
+    },
+    {
+     "f": "between-g--g05-off-script",
+     "say": "Redder and more contrast.",
+     "wide": true
+    },
+    {
+     "f": "r13-marden--n07-the-same-attention",
+     "say": "The greys close to solid black.",
+     "wide": true
+    },
+    {
+     "f": "r13-marden--n08-the-same-attention-to-water",
+     "say": "The same here.",
+     "wide": true
+    },
+    {
+     "f": "r13-marden--n13-nothing-stands-out-for-paper",
+     "say": "Loses the fine lines that were its point.",
+     "wide": true
+    },
+    {
+     "f": "r13-marden--n10-the-open-place-for-paper",
+     "say": "You liked the colour texture. A little darker, otherwise the same.",
+     "wide": true
+    },
+    {
+     "f": "r11-pen--q07-one-thread-torn",
+     "say": "The black part closes completely, so the colours stand out.",
+     "wide": true
+    },
+    {
+     "f": "r11-shape--q14-loose-in-the-socket",
+     "say": "Stronger colours, the same drawing.",
+     "wide": true
+    },
+    {
+     "f": "r13-machine--e04-carried-off",
+     "say": "It needed opaque pale paint. Without it the tangle nearly disappears.",
+     "wide": true
+    },
+    {
+     "f": "r12--c01-roads-in-the-dark",
+     "say": "Darker, and the blue gains depth where it crosses itself.",
+     "wide": true
+    },
+    {
+     "f": "between-f--f02-muddy-rooms-bent",
+     "say": "More contrast. It needs 21 pens, so it isn’t practical as it is.",
+     "wide": true
+    },
+    {
+     "f": "between-d--d06-a-print-underneath",
+     "say": "Darker and flatter.",
+     "wide": true
+    },
+    {
+     "f": "r13-photo--n17-same-river-twice",
+     "say": "The dark parts close up.",
+     "wide": true
+    }
+   ]
+  }
+ ]
+}

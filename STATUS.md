@@ -3,9 +3,9 @@ project: idk.axibridge
 state: active
 updated: 2026-12-23
 machine: mac+pi
-summary: Matter, the visual research line, has 13 rounds reviewed and an honest pen preview, with round 14 agreed but not started; the native Rust app and the UUNA TEK 3.0 preparation are unchanged and wait for Ian's hand test and for the machine.
+summary: Matter, the visual research line, has 13 rounds reviewed and round 14 made (69 sheets with real pens, on a page waiting for Ian's notes); the native Rust app and the UUNA TEK 3.0 preparation are unchanged and wait for Ian's hand test and for the machine.
 next:
-  - Matter — run round 14 as written in tools/matter/briefs/r14/PLAN.md (agreed with Ian, not started)
+  - Matter — Ian marks round 14 on its page (link in HANDOFF.md); then the review of his notes
   - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, rebuilt 2026-12-11 with the Pens list Z columns); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
   - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
   - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
