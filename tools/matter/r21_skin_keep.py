@@ -1,0 +1,5 @@
+"Save the five kept sheets: r21_skin_keep.py d1 d2 ..."
+import r21_skin_bath as B, sys
+import r18_lib as L8
+N = dict(d1=("d01-one-round-against-the-slope", "Seven areas on a standing sheet: a dark slab and a violet one meet along one long slope, a round plain area leans on it, and one small dark block sits where nothing asked for it."), d2=("d02-under-the-dark", "Two thirds of the cloth were never waxed: four baths of dabs lie under a long straight edge; above it one yellow, two reds and bare paper."), d3=("d03-most-of-it-bare", "More than half of the cloth was waxed before the first bath and stayed paper; everything else hangs from the top edge."), d4=("d04-plain-with-a-hanging-dark", "Most of the cloth took one bath only; a dark arc hangs into it and a bare piece is wedged between."), d5=("d05-a-lobe-cut-straight", "A lobe cut off by one long straight run; the never waxed part lay in folds, dye is thin where it was lifted, and the marks follow the fold."))
+for n in sys.argv[1:]: S, z, b = getattr(B, n)(); L8.save(N[n][0], S, N[n][1], "r21-skin", z, dict(made_by=f"r21_skin_bath.py {n}"))
