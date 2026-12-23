@@ -15,3 +15,10 @@ Answers all four requests directly. a01 is the original with real curves and no 
 - a05-only-the-wing and a14-a-few-folds-in-marker: calm, plain, near graphic design.
 - a02, a15: the greys look like a smooth 3D body, which has been refused before. a15 keeps a pair of thin lines running left, close to what Ian called stray.
 - a17-snapped: the curls are a decorative rule, my least favourite. a11 and a12 are two halves; alone, a12 is thin.
+
+## mixing (16 sheets)
+Colour is richer than anything before it in Matter, but as a set it is flatter and more graphic than c02: many sheets are clear colour shapes on paper.
+- Strongest to my eye: a11-dark-with-hand-overs (closest to what c02 did, dark that flashes, no black pen), a07-until-the-paper-is-full (painterly, eight pale inks), a15-every-dash-tosses-four-coins, a10-each-ink-runs-out, a04-forgetting-the-line (four strokes, a quarter of an hour).
+- a01-the-paper-has-had-enough: the pen lifting where the paper is full is a rule worth keeping for other work. It can be read as a mask.
+- a03, a05, a09, a12: strong mixing, but close to poster or mid-century print. a12 most of all.
+- Weakest: a13-cloth-of-one-pen (a ribbon from a drawing toy), a06-where-dots-agree (a known dot moire).
