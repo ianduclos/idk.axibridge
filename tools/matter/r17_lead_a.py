@@ -24,5 +24,5 @@ def either():
     return outside(rows(box, 1.15, .7, K), body(p, swell(p, .35, 11, "bend"))) + inside(rows(box, 1.15, .7, R, 0., .575), body(q, swell(q, .3, 7, "run", ends=80)))
 if __name__ == "__main__":
     if not sys.argv[1:]:
-        for n, f in (("a01-in-front-of-the-white-behind-the-black", either), ("a02-where-black-and-grey-change-places", leave)): L.save(n, f(), " ".join(f.__doc__.split()), "r17-lead")
+        for n, f in (x for x in (("a01-in-front-of-the-white-behind-the-black", either), ("a02-where-black-and-grey-change-places", leave)) if not (L.OUT / "r17-lead/all" / (x[0] + ".jpg")).exists()): L.save(n, f(), " ".join(f.__doc__.split()), "r17-lead")
     for n in sys.argv[1:]: print(show(n, globals()[n](), "r17-lead", boxes=[(190, 110, 110, 75), (330, 220, 110, 75)]))
