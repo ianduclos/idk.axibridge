@@ -1,0 +1,45 @@
+{
+ "title": "Matter round 16 trials: rows that know a gesture",
+ "cards": true,
+ "deep": true,
+ "side": 1800,
+ "total": 4,
+ "hero": "r16-cross/a04-three-rows-leave-and-come-back",
+ "read": [
+  "<b>Four trials, made after your note:</b> the finish of the fine rows, crossed with how the gesture studies think. No helpers and no borrowed algorithm on show.",
+  "<b>The rule I kept:</b> a gesture is never laid on top of the rows. The rows have to know about it: refuse it, make room for it, or become it.",
+  "<b>What I’m unsure of:</b> the first and third may be too busy, and the rectangle of rows is still a default in three of them.",
+  "<b>What I’d like to know:</b> which of the four relations is worth a round, if any."
+ ],
+ "threads": [
+  {
+   "id": "r16-cross",
+   "nav": "Four crosses",
+   "title": "Rows that know a gesture",
+   "lead": "Each sheet has another relation between the rows and the hand. All A2 with pens you can buy, one width per pen.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "a01-each-pen-refuses-its-own-gesture",
+     "say": "Three pens owe one colour together, as in the sheet you marked good. Each refuses to touch its own gesture, so the other two pay there with the wrong ink.",
+     "wide": true
+    },
+    {
+     "f": "a02-a-line-goes-into-the-field",
+     "say": "Outside, the line is ink. Inside, only the pen lifts know it. Every row has the same length to spend, so the rows it stopped most often run furthest right.",
+     "wide": true
+    },
+    {
+     "f": "a03-a-hole-for-two-pens-a-floor-for-the-third",
+     "say": "What one gesture closes is a hole for yellow and red, and a floor for blue. A second line is ink outside the hole and bare paper inside it.",
+     "wide": true
+    },
+    {
+     "f": "a04-three-rows-leave-and-come-back",
+     "say": "Three rows leave their place, travel as a hand and come back as other rows. One pen for everything, and the field lifts to let them pass.",
+     "wide": true
+    }
+   ]
+  }
+ ]
+}
