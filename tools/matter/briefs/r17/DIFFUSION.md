@@ -15,3 +15,6 @@ With pens of one width it has to be made. Some sorts, to start you off, not a me
 It should have a direction, a source and a place where it stops. An even gradient, an airbrush, a halftone or a soft glow round everything is the dull version. Tension comes from soft against cut.
 Say in the ledger which sort you use, so that you don't all use the same.
 This does not ask you to throw away what is working: hard contours may stay where they do something.
+
+## And, a little later: "it can be super subtle btw"
+Diffusion may be something you only notice on the second look: an edge that is a millimetre less sure of itself on one side, a black that is one pass lighter towards the bottom, a second colour that has got into the first by a few rows. It doesn't have to be the event of the sheet. Quiet softness on a strong form is worth more than a spectacle.
