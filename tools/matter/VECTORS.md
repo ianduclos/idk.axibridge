@@ -133,3 +133,9 @@ Open questions
 - Contradiction: built a02 and a15 look like smooth 3D bodies, refused in rounds 7 and 8, and are loved and good.
 - Repels: "memphis pastiche" (bright shapes with black contours), "bit too clean".
 - Asked for: "stranger displacements", "more elements", "more weirdness". What weird means is still open.
+
+## Round 15 (0 love, 2 good, 2 something, 4 meh, 19 no; `results/round15-review.md`)
+- V29, a guess: **a finish needs a gesture in it.** Fine rows are loved when a drawing is hidden in their breaks, "way more boring" over plain shapes. Asked for: the finish crossed with the "general logic/intent" of Gesture Studies, "not a direct transposition".
+- V18 (colour from overlapping pens, in fine lines) supported: owed a02.
+- V27 (deliberate distortion against regular parts) not met by opening paths: "regressed here". Straight bands in a wound body are not what was meant.
+- V28 (filled to the edges) supported once: flat a01, again a smooth satin body.
