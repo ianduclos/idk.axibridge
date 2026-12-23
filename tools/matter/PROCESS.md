@@ -130,3 +130,8 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - A shared ledger stops repeats of a question, but one new word from Ian (diffusion) still sent five helpers to the same answer.
 - When Ian is live, pass on only what he says to pass on.
 - **After the notes.** Ian: "came out good cause the compositions are good and use a proven method". Next: compositions of 3 to 5 such shapes, four pens at most (`r18_lib.py` refuses more), no new technique.
+
+## Round 18 (2026-12-23): compositions, four pens
+- **How it ran.** Ian asked for compositions of 3 to 5 shapes (then 4 to 7) with at most four pens. First flat layouts, by four helpers and then by the lead: three plates, three misses. Then back to the method of the loved sheets: `cover` and `skin` made one sheet each, `cover`'s went to Ian raw ("i like it a lot"), and both explored for an hour. 30 sheets on the page; `results/round18-lead-read.md`. Ian's notes pending.
+- **Learned.** Flat layouts judged apart from their surface led nowhere: 'not really sexy', 'busy and random', 'not really there'. What worked was one event that makes outline, surface and arrangement together.
+- **Learned.** One raw sheet shown early was worth more than plates of options.
