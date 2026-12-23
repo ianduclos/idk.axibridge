@@ -4,7 +4,7 @@ updated: 2026-12-23
 entries: 42
 ---
 
-### Matter: round 18 reviewed, round 19 running — opened 2026-12-22, updated 2026-12-23, owner: ian
+### Matter: round 19 made, Ian's word pending — opened 2026-12-22, updated 2026-12-23, owner: ian
 - done: 13 rounds reviewed with Ian, then a synthesis of all 1,129 notes and an honest pen preview (`tools/matter/real_pen.py`). Synthesis page: https://claude.ai/artifact/D7zJBAzgko89CVhcKkwAEZ, reviewed in `tools/matter/results/synthesis-review.md`. Pages of every round are linked in `PROCESS.md`; all notes are in `results/all-notes.json`.
 - round 14: 69 new sheets and 20 refused ones redrawn with real pens. Page: https://claude.ai/artifact/MbKWMNNBDs6podNsNKte8V (slug `a6c17755-08c7-4271-bdaa-bebf022ad81e`, collection `notes`). The lead's read: `tools/matter/results/round14-lead-read.md`.
 - round 15: 28 sheets from six borrowed algorithms. Page: https://claude.ai/artifact/NYTkniegAuUbVuUEYVGvfX (slug `ae747502-41d5-4b34-ba61-8d66156fee66`, collection `notes`). The lead's read: `tools/matter/results/round15-lead-read.md`.
@@ -14,7 +14,8 @@ entries: 42
 - round 18 so far: three plates of flat layouts missed; back to the method of the loved sheets. `r18-cover` a01 the blade caught: "i like it a lot". `cover` and `skin` explore for an hour (`briefs/r18/HOUR.md`).
 - round 18 page: https://claude.ai/artifact/LFebNGX4tCn9wtVUMw6VZh (slug `9be936ec-0611-411d-bc4a-f07819d801c0`), 30 sheets; notes with `db_list`, collection `notes`. Lead's read: `results/round18-lead-read.md`. Helpers `matter-r17-cover` and `matter-r17-skin` are idle and keep their context.
 - round 18 reviewed: 7 love, 9 good of 30 (`results/round18-review.md`). Round 19: seven raw sheets on directions Ian named (`briefs/r19/`), by the same two helpers, output `.local/matter/out/r19-*`.
-- next: show Ian the raw sheets, he picks what goes on. Ideas set aside and open questions: `briefs/r15/PLAN.md`, `briefs/r14/PLAN.md`.
+- round 19 made, seven sheets in `.local/matter/out/r19-{cover,skin}/all`, lead's read `results/round19-lead-read.md`; opened for Ian raw, no page.
+- next: Ian picks what goes on. After that a trial for a Matter bench, agreed with Ian: vary the numbers of `r18_cover_15.py` (one beam), show a plate; a bench only if most hold up. Ideas set aside and open questions: `briefs/r15/PLAN.md`, `briefs/r14/PLAN.md`.
 - blockers: none. All ink figures are assumed, nothing has been plotted. Notes on the synthesis page are not in `all-notes.json` (that file holds the rounds only).
 - context: `tools/matter/PROCESS.md` (read first), `SYNTHESIS.md`, `REMAKES.md` (its ranking is overtaken by Ian's answers), `VECTORS.md`, `results/catalogue.json`. Images are local only, in `.local/matter/out/`. A separate Matter bench and the Rust ports are later and undecided.
 
