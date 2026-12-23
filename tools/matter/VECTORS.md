@@ -159,3 +159,8 @@ Open questions
 - V34, a guess: **several shapes that fill the sheet and share their edges** can be loved too (skin a03 "the most interesting one shape-wise", cover a12 "finished piece vibes"), against the reading that he wants much empty paper.
 - Repels: line structures that stay visible as lines (string, clamp, stripes, loops): 4 of the 5 no's.
 - Contradiction kept: the crack net in skin a03 is a line structure and he likes it "a lot", yet the sheet is "perhaps even better" without it.
+
+## Round 19 (seven raw sheets, words only; `results/round19-review.md`)
+- V35, his words: "soft corners, bezier type curbs bulbing". Next to V32's straight runs and hard corners, not instead of them. Contradiction to watch: smooth S-curves were refused in round 17.
+- V33 narrowed: the photographic finish is "quite nice", but not at any price in hours; the quieter mould and the clean-edged wax were better than their more realistic versions.
+- Repels: wobbly edges, cracks ("actually leave them out").
