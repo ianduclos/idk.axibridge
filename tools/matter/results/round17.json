@@ -1,0 +1,123 @@
+{
+ "title": "Matter round 17: skin, pull, crack",
+ "cards": true,
+ "deep": true,
+ "side": 1800,
+ "total": 13,
+ "hero": "r17-page-two-things/rib-t03-what-the-drum-took",
+ "read": [
+  "<b>Thirteen sheets out of sixty.</b> All of them are from after you said there was no texture, no blending and no sexy shapes. Nothing from before that is here.",
+  "<b>None of them uses the gesture lines.</b> Each helper looked for its own shapes in what its material does when it’s pulled, ground, cracked or folded.",
+  "<b>What worries me:</b> a lot of fur, a lot of rust and near-black, and mostly one form alone on the paper.",
+  "<b>What helps me most:</b> which contour has it and which doesn’t. Drag a box on the exact spot if only a part works.",
+  "<b>On paper:</b> these are heavy. Some spots get far more ink than paper is likely to take, so they’d need thinning before a plot."
+ ],
+ "threads": [
+  {
+   "id": "r17-page-pulled",
+   "nav": "Pulled",
+   "title": "Pulled until it holds",
+   "lead": "Nobody drew these contours. Something is pinned, stretched or squeezed, and that decides the outline, the direction of the marks and where the colour goes dark.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "limb-t02-pegged-out",
+     "say": "A hide pegged out by someone impatient. Taut sides, a slack belly, and hair pulled together at every peg.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "skin-t03-worn-through-where-it-is-pulled",
+     "say": "Fur where the hide is slack, bare weave where it’s stretched, and threads that snap and hang straight down.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "skin-t01-stands-on-a-needle",
+     "say": "Combed smooth along the calm side, crushed to felt where it’s gathered. It stands on a single point.",
+     "wide": true
+    },
+    {
+     "f": "swell-t04-forced-through-a-neck",
+     "say": "One mass squeezed through a neck a centimetre wide. It comes out as another mixture.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "swell-t03-four-skins-on-the-same-pins",
+     "say": "Four pens, each a skin of its own on the same pins, one tighter than the next.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r17-page-two-things",
+   "nav": "Two things",
+   "title": "Two things that touch",
+   "lead": "Here something happens between two forms, not inside one.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "rib-t03-what-the-drum-took",
+     "say": "A huge drum has ground a block. It took the block’s colour with it and wears it off again as it turns.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "free-t02-two-that-grip",
+     "say": "Crystals grow inward from the edge of each shape. Where the edge is missing they run out into the paper.",
+     "wide": true,
+     "pick": true
+    },
+    {
+     "f": "cover-t04-two-skins-and-the-one-between",
+     "say": "Two unlike skins, seen from very near. The subject is the third one, where they lie on each other.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r17-page-broken",
+   "nav": "Broken",
+   "title": "Cracked, broken, folded",
+   "lead": "The shape is what an accident left.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "cover-t02-a-skin-that-let-go",
+     "say": "Paint that dried too fast. The cracks make the shapes, and the colours don’t care where a flake ends.",
+     "wide": true
+    },
+    {
+     "f": "cover-t03-the-scrape-was-there-before-the-break",
+     "say": "Painted and scraped first, broken afterwards. The scrape runs on across the gap.",
+     "wide": true
+    },
+    {
+     "f": "free-t03-through-the-folds",
+     "say": "Folded blind and scrubbed through all its layers, then opened. You may see a mitten.",
+     "wide": true
+    }
+   ]
+  },
+  {
+   "id": "r17-page-surfaces",
+   "nav": "Surfaces",
+   "title": "Only surface",
+   "lead": "No shape at all. These two are here for the blending.",
+   "gens": [],
+   "picks": [
+    {
+     "f": "swell-t02-the-one-that-stays-away",
+     "say": "Four light pens everywhere, and each stays away from one place. The dirt clears into the colour of the other three.",
+     "wide": true
+    },
+    {
+     "f": "limb-t01-slipped-pelt",
+     "say": "Two parts of a matted surface slip past each other, with one sudden corner.",
+     "wide": true
+    }
+   ]
+  }
+ ]
+}

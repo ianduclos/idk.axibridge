@@ -1,0 +1,12 @@
+from r17_free_grow import *
+T = "r17-free"; rng = np.random.default_rng(4); G = Ground(); full = shapely.box(12, 12, 582, 408); o = dict(rng=rng, fan=.06, tv=5)
+A1 = np.vstack([arc((44, 330), (318, 40), 78), arc((318, 40), (352, 150), 4)]); B1 = np.vstack([arc((560, 96), (536, 318), 14), arc((536, 318), (214, 392), 30), arc((214, 392), (196, 352), 0)])
+crack = np.vstack([arc((212, 300), (300, 246), -9), arc((300, 246), (322, 262), 0), arc((322, 262), (452, 168), 16)])
+slit = shapely.Polygon([(96, 150), (108, 138), (262, 226)]); beam = shapely.Polygon([(470, 270), (590, 236), (590, 246)])
+only(G, full.difference(slit).difference(beam)); fa, fb, fc = far(A1), far(B1), far(crack)
+y = G.grow(np.vstack([edge(crack, .9, 1, **o), edge(crack, .9, -1, **o)]), sep=lambda q: .55 + fc(q) * .012, wav=.02, br=.3, spread=.14, life=34, seed=1); print("ochre", len(y), metres(y))
+ia = shapely.Polygon(np.vstack([A1, [(330, 300), (200, 408), (60, 408)]])).buffer(0); ib = shapely.Polygon(np.vstack([B1, [(150, 300), (330, 120), (440, 60)]])).buffer(0)
+only(G, ia.difference(slit).difference(beam)); p = G.grow(edge(A1, .7, 1, **o), sep=lambda q: .42 + (fa(q) / 100) ** 1.5 * .7, wav=.014, br=lambda q: .5 / (1 + fa(q) / 60), spread=.12, life=lambda q: 260 / (1 + (fa(q) / 90) ** 3), through=.997, seed=2); print("petrol", len(p), metres(p))
+only(G, ib.difference(slit).difference(beam)); r = G.grow(edge(B1, .7, 1, **o), sep=lambda q: .42 + (fb(q) / 100) ** 1.5 * .7, wav=.014, br=lambda q: .5 / (1 + fb(q) / 60), spread=.12, life=lambda q: 260 / (1 + (fb(q) / 100) ** 3), through=.99, seed=3); print("ox", len(r), metres(r))
+S = ink(y, .4, "#DDA73C") + split(p, .3, .5, "#1F4E5F", 40) + split(r, .3, .5, "#8A2230", 40)
+print(show("g4", S, T, boxes=[(270, 200, 60, 45), (110, 110, 60, 45), (440, 280, 60, 45)]))

@@ -1,0 +1,12 @@
+from r17_free_grow import *
+T = "r17-free"; rng = np.random.default_rng(2); G = Ground()
+a1 = arc((62, 338), (398, 58), 74); a2 = arc((398, 58), (432, 206), -10); a3 = arc((432, 206), (300, 236), -26); a4 = arc((300, 236), (222, 372), 12); a5 = arc((222, 372), (62, 338), 18)
+PA = shape(a1, a2, a3, a4, a5)
+b1 = arc((306, 241), (437, 210), 26); b2 = arc((437, 210), (566, 262), 22); b3 = arc((566, 262), (452, 398), 0); b4 = arc((452, 398), (230, 374), 14); b5 = arc((230, 374), (306, 241), -12); PB = shape(b1, b2, b3, b4, b5)
+c1 = arc((406, 54), (572, 118), -14); c2 = arc((572, 118), (442, 200), 8); c3 = arc((442, 200), (406, 54), 10); PC_ = shape(c1, c2, c3)
+o = dict(rng=rng, fan=.04, tv=4)
+only(G, unary_union([PC_, PA, PB]).buffer(1.5)); y = G.grow(edge(np.vstack([c1[::-1]]), 1.4, -1, **o), sep=.8, wav=.02, br=.22, spread=.13, life=150, seed=1); print("ochre", len(y), metres(y))
+only(G, PA); p = G.grow(np.vstack([edge(a1, 1.2, 1, **o)]), sep=.7, wav=.012, br=.22, spread=.12, life=500, through=.996, seed=2); print("petrol", len(p), metres(p))
+only(G, unary_union([PB, PA]).buffer(1.6)); r = G.grow(edge(b3, 1.2, 1, **o), sep=.7, wav=.012, br=.24, spread=.12, life=500, through=.985, seed=3); print("ox", len(r), metres(r))
+S = ink(y, .4, "#DDA73C") + ink(p, .3, "#1F4E5F") + ink(r, .3, "#8A2230")
+print(show("g3", S, T, boxes=[(330, 190, 60, 45), (150, 200, 60, 45), (420, 90, 60, 45)]))
