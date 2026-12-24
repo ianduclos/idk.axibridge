@@ -14,8 +14,8 @@ const LONG: [(f64, f64); INKS] = [(5.0, 24.0), (4.0, 18.0), (3.0, 15.0), (2.5, 1
 const REACH: [f64; INKS] = [2.0, 1.5, 1.4, 1.1];
 /// Places tried per mm2 (Python tried 0.4, 0.6, 0.7 and 1.2 million on an A2 sheet).
 const TRIES: [f64; INKS] = [1.60, 2.41, 2.81, 4.81];
-/// How much the speed wanders along the edge, beside the faster side's pull (Python's `uneven` / `lean`).
-const WANDER: f64 = 0.65;
+/// Between a mark's own edge and the outline, mm: what simplifying and rounding a mark can move it.
+const CLEAR: f64 = 0.035;
 /// Most places tried for one ink, whatever the area and the pens.
 const MOST_TRIES: f64 = 8.0e6;
 /// Most cells of the fine grid: a very large bed is computed on larger cells.
@@ -105,11 +105,11 @@ pub fn skin(outlines: &[Vec<Pt>], bed: (f64, f64), p: &Params) -> Option<Skin> {
     let toward = p.angle.to_radians();
     let mut edge = shore(&rings, 0.5, 4.0);
     // The noise's mean along these outlines is taken off it, so that the seed never decides how deep the colour goes.
-    let on_bed = |s: &&Shore| s.p.0 > wide.0 && s.p.0 < wide.2 && s.p.1 > wide.1 && s.p.1 < wide.3;
+    let on_bed = |s: &&Shore| s.p.0 > tight.0 && s.p.0 < tight.2 && s.p.1 > tight.1 && s.p.1 < tight.3;
     let (sum, n) = edge.iter().flatten().filter(on_bed).fold((0.0, 0usize), |(a, n), s| (a + f64::from(slow.at(s.p.0, s.p.1)), n + 1));
     let level = sum / n.max(1) as f64;
     edge.par_iter_mut().flatten().for_each(|s| {
-        let v = p.lean * ((s.out.1.atan2(s.out.0) - toward).cos() + WANDER * (f64::from(slow.at(s.p.0, s.p.1)) - level));
+        let v = p.lean * ((s.out.1.atan2(s.out.0) - toward).cos() + p.wander * (f64::from(slow.at(s.p.0, s.p.1)) - level));
         s.speed = v.clamp(-1.2, 1.2).exp();
     });
 
@@ -119,7 +119,9 @@ pub fn skin(outlines: &[Vec<Pt>], bed: (f64, f64), p: &Params) -> Option<Skin> {
     let one: Vec<f32> = on.iter().map(|o| f32::from(u8::from(*o))).collect();
     let flat: Vec<Shore> = edge.concat();
     let (arr, from) = arrival(&g, &flat);
-    let arr: Vec<f32> = arr.iter().zip(&on).map(|(a, o)| if *o && a.is_finite() { *a } else { 0.0 }).collect();
+    // It starts half a millimetre inside the outline, as Python's did (its distances were counted between cells).
+    const START: f64 = 0.5;
+    let arr: Vec<f32> = (0..g.len()).map(|at| if on[at] && arr[at].is_finite() { (arr[at] - (START / flat[from[at] as usize].speed) as f32).max(0.0) } else { 0.0 }).collect();
     let (mut s2, mut c2) = (vec![0f32; g.len()], vec![0f32; g.len()]);
     for j in 0..g.n {
         for i in 0..g.w {
@@ -220,7 +222,7 @@ pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params, draft
     let inks: Vec<Vec<Vec<Pt>>> = (0..INKS)
         .into_par_iter()
         .map(|k| {
-            let clear = (0.52 * w[k] + 0.1) as f32;
+            let clear = (0.5 * w[k] + CLEAR) as f32;
             let pull = |f: fn(&Cell, usize) -> f32| -> Vec<f32> { rows.iter().flatten().map(|c| f(c, k)).collect() };
             let mut tone = Tone { want: pull(|c, k| c.0[k]), c: pull(|c, k| c.1[k]), s: pull(|c, k| c.2[k]) };
             for (v, d) in tone.want.iter_mut().zip(&dist) {
@@ -259,7 +261,7 @@ fn walk(g: &Grid, tone: &Tone, dist: &[f32], w: f64, n: usize, (lo, hi): (f64, f
     let mut out: Vec<Vec<Pt>> = Vec::new();
     let mut side: [Vec<(Pt, usize)>; 2] = Default::default();
     // The pen's own half: no point of a mark comes closer to the outline than this.
-    let clear = (0.5 * w + 0.03) as f32;
+    let clear = (0.5 * w + CLEAR) as f32;
     let (gw, gn) = (g.w as f64, g.n as f64);
     for t in 0..n {
         let mut dice = Dice::new(seed, t as u64);

@@ -377,9 +377,10 @@ impl Noise {
             .into_par_iter()
             .map(|k| {
                 let size = mm / 2.1f64.powi(k);
-                // The research code measured the spread on the sheet it drew. Over a sheet not much larger than the noise
-                // that spread is small, so its widest noises came out stronger than 1: the same here.
-                let wide = 1.0 + (size / 130.0).powi(2).min(1.0);
+                // The research code brought the spread over one A2 sheet to 1; a noise nearly as wide as the sheet varies
+                // less than that over a drawing, so its widest ones are a little stronger here too (measured inside the
+                // shapes: parity/finishes.py fields).
+                let wide = 1.0 + 0.35 * (size / 130.0).powi(2).min(1.0);
                 (Octave::new(area, size, seed + i64::from(k)), (0.6f64.powi(k) / norm * wide) as f32)
             })
             .collect();
