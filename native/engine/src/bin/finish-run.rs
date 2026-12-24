@@ -1,11 +1,14 @@
 //! `finish-run [--times N] [--fields] < CASE.json > MARKS.json`: draws one finish, for `parity/finishes.py` and timing.
 //!
 //! CASE is `{"outlines": [[[x, y], ...], ...], "bed": [w, h], "margin"?: mm, "params": {"preset"?, ...}}`; the answer is
-//! `{"inks": [{"color", "width", "strokes"}] x 4, "ms": {"total"}}` (the best of N runs).
+//! `{"inks": [{"color", "width", "strokes"}, ...], "ms": {"total"}}` (the best of N runs). A case may bring noise of its own,
+//! `"noise": {"file": little-endian float32, "names", "w", "n", "h", "firsts"}` (`field::Given`).
 
-use axibridge_engine::finish::{run, Params};
+use axibridge_engine::finish::field::{Given, Grid};
+use axibridge_engine::finish::{run_given, Params};
 use serde_json::{json, Value};
 use std::io::Read as _;
+use std::sync::Arc;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,11 +31,19 @@ fn main() {
         println!("{}", json!(rows));
         return;
     }
+    let given = Arc::new(case.get("noise").map_or_else(Given::default, |v| {
+        let bytes = std::fs::read(v["file"].as_str().expect("noise.file")).expect("the noise file");
+        let data: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        let names: Vec<String> = list(&v["names"]).iter().filter_map(|n| n.as_str().map(String::from)).collect();
+        let g = Grid { x0: 0.0, y0: 0.0, h: num(&v["h"]), w: num(&v["w"]) as usize, n: num(&v["n"]) as usize };
+        assert_eq!(data.len(), names.len() * g.len(), "the noise file's size");
+        Given { names, g: Some(g), data, firsts: list(&v["firsts"]).iter().map(|q| (num(&q[0]), num(&q[1]), num(&q[2]))).collect() }
+    }));
     let mut best = f64::INFINITY;
     let mut drawn = None;
     for _ in 0..times.max(1) {
         let t = std::time::Instant::now();
-        drawn = Some(run(&outlines, bed, case["margin"].as_f64().unwrap_or(0.0), &recipe.to_json()).unwrap_or_else(|e| {
+        drawn = Some(run_given(&outlines, bed, case["margin"].as_f64().unwrap_or(0.0), &recipe.to_json(), &given).unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(1)
         }));

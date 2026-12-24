@@ -3,6 +3,7 @@
 
 use crate::geom::Pt;
 use rayon::prelude::*;
+use std::sync::Arc;
 
 /// Cells of `h` mm; cell (i, j) has its centre at `x0 + (i + .5) h`, `y0 + (j + .5) h`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -365,9 +366,38 @@ impl Octave {
     }
 }
 
+/// Fields handed in from outside instead of the engine's own noise: `parity/finishes2.py` draws with Python's, to tell
+/// a difference of the port from a difference of the dice. They cover the research sheet and repeat beyond it.
+#[derive(Default)]
+pub struct Given {
+    pub names: Vec<String>,
+    pub g: Option<Grid>,
+    pub data: Vec<f32>,
+    /// The first small spots of a mould, `(x, y, start in mm)`.
+    pub firsts: Vec<(f64, f64, f64)>,
+}
+
+impl Given {
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+    /// The field `name` in place of `own`, when it was handed in.
+    pub fn or(self: &Arc<Given>, name: &str, own: impl FnOnce() -> Noise) -> Noise {
+        match self.names.iter().position(|n| n == name) {
+            Some(k) => Noise { octaves: Vec::new(), scale: (1.0, 1.0), gain: 1.0, shift: 0.0, given: Some((self.clone(), k)) },
+            None => own(),
+        }
+    }
+}
+
 /// Noise in several sizes, each 2.1 times finer and 0.6 as strong as the one before (`Mat.fract`), spread 1.
 pub struct Noise {
     octaves: Vec<(Octave, f32)>,
+    /// What a place is multiplied by before the lattice is read (1 but for grain, longer one way than the other).
+    scale: (f64, f64),
+    gain: f32,
+    shift: f32,
+    given: Option<(Arc<Given>, usize)>,
 }
 
 impl Noise {
@@ -384,11 +414,37 @@ impl Noise {
                 (Octave::new(area, size, seed + i64::from(k)), (0.6f64.powi(k) / norm * wide) as f32)
             })
             .collect();
-        Noise { octaves }
+        Noise { octaves, scale: (1.0, 1.0), gain: 1.0, shift: 0.0, given: None }
+    }
+    /// Noise of one size along the first axis and another along the second: the grain of a blade, lanes, ripples.
+    pub fn grain(area: (f64, f64, f64, f64), (along, across): (f64, f64), seed: i64) -> Noise {
+        let a = (area.0 / along, area.1 / across, area.2 / along, area.3 / across);
+        Noise { octaves: vec![(Octave::new(a, 1.0, seed), 1.0)], scale: (1.0 / along, 1.0 / across), gain: 1.0, shift: 0.0, given: None }
+    }
+    /// Shifted and stretched so that over `places` its mean is `mean` and its spread 1. A handed-in field stays as it is.
+    pub fn level(mut self, places: impl Iterator<Item = Pt>, mean: f64) -> Noise {
+        if self.given.is_none() {
+            let v: Vec<f64> = places.map(|q| f64::from(self.at(q.0, q.1))).collect();
+            let n = v.len().max(1) as f64;
+            let m = v.iter().sum::<f64>() / n;
+            let s = (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / n).sqrt();
+            self.gain = (1.0 / s.max(0.2)) as f32;
+            self.shift = (mean - m / s.max(0.2)) as f32;
+        }
+        self
     }
     #[inline]
     pub fn at(&self, x: f64, y: f64) -> f32 {
-        self.octaves.iter().map(|(o, a)| a * o.g.sample(&o.f, x, y)).sum()
+        let (x, y) = (x * self.scale.0, y * self.scale.1);
+        self.octaves.iter().map(|(o, a)| a * o.g.sample(&o.f, x, y)).sum::<f32>() * self.gain + self.shift
+    }
+    /// The value at `q` in the noise's own coordinates; a handed-in field is read at `p`, its place on the sheet.
+    #[inline]
+    pub fn on(&self, p: Pt, q: Pt) -> f32 {
+        let Some((given, k)) = &self.given else { return self.at(q.0, q.1) };
+        let Some(g) = &given.g else { return 0.0 };
+        let (w, n) = (g.w as f64 * g.h, g.n as f64 * g.h);
+        g.sample(&given.data[k * g.len()..(k + 1) * g.len()], (p.0 - g.x0).rem_euclid(w) + g.x0, (p.1 - g.y0).rem_euclid(n) + g.y0)
     }
 }
 
