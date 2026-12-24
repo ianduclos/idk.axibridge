@@ -293,7 +293,10 @@ fn damp(plate: &Plate, gr: &Ground, spots: &[Spot], p: &Params, given: &Arc<Give
     // On a small shape the paper is nearly the same all over, and stays so.
     let sd = (v / n - m * m).max(0.0).sqrt().max(if given.is_empty() { 0.3 } else { 1e-6 });
     damp.iter_mut().for_each(|d| *d = ((f64::from(*d) - m) / sd) as f32);
-    let dry: Vec<f32> = (0..g.len()).map(|at| (gr.mid(at), damp[at])).map(|(q, w)| sig((w + 0.25 * drying.on(q, q) + 0.7) / 0.1)).collect();
+    // A stain starts where it was wet: around a spot the paper is damp whatever it is elsewhere, so a spot put on dry paper
+    // takes too. (Python's spots could land in the dry and stay dots.)
+    let wetted = |q: Pt| if given.is_empty() { spots.iter().map(|s| (-((q.0 - s.at.0).powi(2) + (q.1 - s.at.1).powi(2)) / (0.35 * stop).powi(2)).exp()).fold(0.0, f64::max) as f32 * 2.4 } else { 0.0 };
+    let dry: Vec<f32> = (0..g.len()).map(|at| (gr.mid(at), damp[at])).map(|(q, w)| sig((w + wetted(q) + 0.25 * drying.on(q, q) + 0.7) / 0.1)).collect();
     let even = ragged.min(1.0);
     let slow: Vec<f32> = (0..g.len())
         .map(|at| {
@@ -493,4 +496,53 @@ fn drop(plate: &Plate, gr: &Ground, spots: &[Spot], p: &Params, given: &Arc<Give
     });
     let hand = |long, width| Hand { long, turn: 0.16, tries: 1.05, width, off: 0.3, reach: None };
     (cells, vec![hand((16.0, 90.0), 1.5), hand((9.0, 60.0), 1.0), hand((5.0, 34.0), 0.5)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(x: f64, y: f64, s: f64) -> Vec<Pt> {
+        vec![(x, y), (x + s, y), (x + s, y + s), (x, y + s), (x, y)]
+    }
+
+    #[test]
+    fn a_stain_gets_over_a_gap_only_when_it_may() {
+        let rings: Vec<Vec<Pt>> = [square(10.0, 10.0, 40.0), square(56.0, 10.0, 40.0)].iter().map(|r| r[..4].to_vec()).collect();
+        let edge = super::super::field::shore(&rings, 0.5, 4.0);
+        let right = |crossing: f64| {
+            let gr = Ground::new(&rings, &edge, (10.0, 10.0, 96.0, 50.0), crossing);
+            let (t, _) = grow(&gr, &[(gr.cell((30.0, 30.0)), 0.0)], &vec![1.0; gr.g.len()]);
+            assert!((t[gr.cell((45.0, 30.0))] - 15.0).abs() < 1.5);
+            (t[gr.cell((70.0, 30.0))], gr.at((30.0, 30.0)) == gr.at((70.0, 30.0)))
+        };
+        assert_eq!(right(0.0), (f32::INFINITY, false));
+        assert_eq!(right(4.0), (f32::INFINITY, false), "a gap of 6 mm is wider than 4");
+        let (t, one) = right(8.0);
+        assert!(one && (t - 40.0).abs() < 3.0, "{t}");
+    }
+
+    #[test]
+    fn spots_start_inside_and_go_back_inside() {
+        let rings = [square(20.0, 20.0, 60.0), square(35.0, 35.0, 30.0), square(150.0, 20.0, 12.0)];
+        let ok = |s: &Spot| settle(&[*s], &rings)[0] == *s;
+        for seed in 0..30 {
+            let spots = places(&rings, (300.0, 218.0), seed);
+            assert_eq!((spots.len(), spots[0].lag), (2, 0.0));
+            assert!(spots.iter().all(ok), "{spots:?}");
+        }
+        let away = |x: f64, y: f64| settle(&[Spot { at: (x, y), lag: 0.3, turn: 1.0 }], &rings)[0];
+        for (x, y) in [(0.0, 0.0), (50.0, 50.0), (140.0, 25.0), (400.0, 300.0), (20.0, 19.0)] {
+            let s = away(x, y);
+            assert!(ok(&s) && s.lag == 0.3, "{x}, {y} -> {s:?}");
+        }
+        assert!(away(140.0, 25.0).at.0 > 150.0, "the nearest shape");
+        assert!(places(&[], (300.0, 218.0), 1).is_empty());
+    }
+
+    #[test]
+    fn a_wide_shape_keeps_some_clean_paper_at_first() {
+        assert!((30.0..60.0).contains(&fitting(&[square(20.0, 20.0, 80.0)], (300.0, 218.0), 96.0)));
+        assert_eq!(fitting(&[square(0.0, 0.0, 400.0)], (594.0, 420.0), 96.0), 96.0);
+    }
 }

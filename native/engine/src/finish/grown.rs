@@ -207,7 +207,7 @@ pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params) -> Dr
                 }
             }
             let tries = (TRIES[k] * t.len() as f64 * h * h * (PRESET_WIDTHS[k] / w[k]).clamp(0.5, 12.0) / size).min(MOST_TRIES);
-            let marks = walk(&t, &tone, &dist, w[k], tries as usize, (LONG[k].0 * size, LONG[k].1 * size), TURN, 0.6 * size.clamp(0.4, 1.0), (REACH[k] * size).max(0.6 * w[k]), p.seed as u64 * 8 + k as u64);
+            let marks = walk(&t, &tone, &dist, w[k], CLEAR, tries as usize, (LONG[k].0 * size, LONG[k].1 * size), TURN, 0.6 * size.clamp(0.4, 1.0), (REACH[k] * size).max(0.6 * w[k]), p.seed as u64 * 8 + k as u64);
             let e = margin + w[k] / 2.0;
             marks.iter().flat_map(|m| crop(&simplify(m, 0.03), (e, e, bed.0 - e, bed.1 - e))).collect()
         })

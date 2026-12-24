@@ -329,10 +329,10 @@ impl Pelt {
             corners.iter().fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |b, q| (b.0.min(q.0), b.1.min(q.1), b.2.max(q.0), b.3.max(q.1)))
         };
         let (((low, mid), (fine, lane)), ((border, nap), (ways, (first, second)))) = rayon::join(
-            || rayon::join(|| (s.patches("low", 150.0, 0, 3, -0.67), s.patches("mid", 36.0, 4, 4, 0.0)), || (s.fine("fine", 5.0, 8, 3), s.given.or("lane", || Noise::grain(lanes, (70.0, 9.0), s.seed + 12)))),
+            || rayon::join(|| (s.patches("low", 150.0, 0, 3, -0.5), s.patches("mid", 36.0, 4, 4, 0.0)), || (s.fine("fine", 5.0, 8, 3), s.given.or("lane", || Noise::grain(lanes, (70.0, 9.0), s.seed + 12)))),
             || {
                 rayon::join(
-                    || (s.patches("border", 120.0, 16, 3, 1.06), s.patches("nap", 95.0, 20, 1, -1.23)),
+                    || (s.patches("border", 120.0, 16, 3, 0.7), s.patches("nap", 95.0, 20, 1, -1.23)),
                     || {
                         rayon::join(
                             || [("way1", 24.0, 24), ("way2", 30.0, 25), ("way3", 18.0, 26)].map(|(n, mm, k)| s.patches(n, mm, k, 1, 0.0)),
@@ -475,4 +475,56 @@ pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params, given
     });
     let hands: Vec<Hand> = hands.iter().map(|(long, turn, width)| Hand { long: *long, turn: *turn, tries: 1.05, width: *width, off: 0.1 + 0.02 * width, reach: None }).collect();
     plate.draw(&cells, &p.inks, &hands, p.mark, bed, margin, p.seed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same place of the surface has the same paint whatever part of it is being looked at, so another shape on the
+    /// sheet, or one that moved, changes nothing under the others.
+    #[test]
+    fn the_surface_is_a_function_of_the_place() {
+        let given = Arc::default();
+        let of = |area| Sheet { area, k: 0.6, seed: 64, given: &given };
+        let (small, large) = ((-60.0, 80.0, 330.0, 420.0), (-600.0, -300.0, 900.0, 800.0));
+        let pairs: [[Box<dyn Surface>; 2]; 2] = [[small, large].map(|a| Box::new(Scraped::new(&of(a), 1.0)) as Box<dyn Surface>), [small, large].map(|a| Box::new(Pelt::new(&of(a), 1.0)) as Box<dyn Surface>)];
+        for [a, b] in &pairs {
+            for k in 0..200 {
+                let z = (220.0 + f64::from(k % 20) * 5.0, 100.0 + f64::from(k / 20) * 20.0);
+                let (p, q) = (a.at(z), b.at(z));
+                for i in 0..4 {
+                    assert!((p.t[i] - q.t[i]).abs() < 2e-3, "{z:?}: {:?} {:?}", p.t, q.t);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sliding_moves_it_and_turning_turns_it_about_the_same_point() {
+        let mut p = super::super::preset("scraped").unwrap().params();
+        (p.slide, p.turn, p.patches) = ((100.0, 80.0), 90.0, 0.5);
+        let lie = Lie::new(&p);
+        assert_eq!(lie.under((100.0, 80.0)), MIDDLE);
+        // Ten millimetres down the paper is twenty along the surface, which lies a quarter turn round.
+        let q = lie.under((100.0, 90.0));
+        assert!((q.0 - MIDDLE.0 - 20.0).abs() < 1e-9 && (q.1 - MIDDLE.1).abs() < 1e-9, "{q:?}");
+    }
+
+    #[test]
+    fn no_scrape_takes_nothing_and_fraying_only_takes_away() {
+        let square = vec![(20.0, 20.0), (120.0, 20.0), (120.0, 120.0), (20.0, 120.0)];
+        let metres = |v: serde_json::Value| -> f64 {
+            let d = super::super::run(std::slice::from_ref(&square), (300.0, 218.0), 0.0, &v).unwrap();
+            d.inks.iter().flatten().flat_map(|m| m.windows(2)).map(|s| (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1)).sum()
+        };
+        let r = |fray: f64| serde_json::json!({"preset": "pelt", "mark": 0.6, "patches": 0.4, "slide": [70, 70], "fray": fray});
+        let (clean, half, all) = (metres(r(0.0)), metres(r(0.5)), metres(r(1.0)));
+        assert!(clean > 1.03 * half && half > 1.03 * all, "{clean} {half} {all}");
+        let sheet = Sheet { area: (-60.0, 80.0, 330.0, 420.0), k: 1.0, seed: 64, given: &Arc::default() };
+        let (none, full) = (Pelt::new(&sheet, 0.0), Pelt::new(&sheet, 1.0));
+        let z = (110.0, 236.0);
+        assert_eq!(none.at(z).t, none.painted(z).t);
+        assert!(full.at(z).t[1] < none.at(z).t[1]);
+    }
 }

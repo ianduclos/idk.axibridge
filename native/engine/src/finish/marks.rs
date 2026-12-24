@@ -12,6 +12,8 @@ pub const MOST_TRIES: f64 = 8.0e6;
 /// Most marks one ink lays: hours of plotting, and what keeps a hair-fine pen on a whole A2 sheet from filling the
 /// memory (without it the bounds allow 2.5 million marks). Reached, the ink stays as thin as it got, evenly.
 pub const MOST_MARKS: usize = 60_000;
+/// Between two points of the outline, mm.
+const STEP: f64 = 0.5;
 /// Most cells of the fine grid: a very large bed is computed on larger cells.
 pub const MOST_CELLS: f64 = 3.0e6;
 
@@ -59,6 +61,33 @@ pub struct Plate {
     pub face: Vec<(f32, f32)>,
 }
 
+/// The outline's points with its own corners among them. [`shore`] puts its points between the corners, and a line from
+/// one to the next cuts a corner off: marks measured from that would lap over it by a tenth of a millimetre.
+fn cornered(rings: &[Vec<Pt>], edge: &[Vec<Shore>]) -> Vec<Vec<Shore>> {
+    rings
+        .iter()
+        .zip(edge)
+        .map(|(r, points)| {
+            let mut out = Vec::with_capacity(points.len() + r.len());
+            let mut points = points.iter();
+            for k in 0..r.len() {
+                let (a, b) = (r[k], r[(k + 1) % r.len()]);
+                let len = (b.0 - a.0).hypot(b.1 - a.1);
+                // As `shore` counts them.
+                if len < 1e-9 {
+                    continue;
+                }
+                let mut here = points.by_ref().take((len / STEP).ceil() as usize).peekable();
+                if let Some(first) = here.peek() {
+                    out.push(Shore { p: a, ..**first });
+                }
+                out.extend(here.copied());
+            }
+            out
+        })
+        .collect()
+}
+
 /// Per ink of one cell: how much it lays, and twice the direction of its marks (cosine, sine).
 pub type Cell = ([f32; 4], [f32; 4], [f32; 4]);
 
@@ -72,9 +101,9 @@ impl Plate {
         }
         let area = (tight.2 - tight.0) * (tight.3 - tight.1);
         let g = Grid::over(tight, (0.5 * size.clamp(0.4, 1.0)).max((area / MOST_CELLS).sqrt()));
-        let edge = shore(&rings, 0.5, 4.0);
+        let edge = shore(&rings, STEP, 4.0);
         let on = inside(&g, &rings);
-        let (dist, face) = near(&g, &on, &edge, (0.9 * widest + 0.6).max(3.5) + 2.0 * g.h);
+        let (dist, face) = near(&g, &on, &cornered(&rings, &edge), (0.9 * widest + 0.6).max(3.5) + 2.0 * g.h);
         Some(Plate { rings, edge, tight, g, on, dist, face })
     }
 
@@ -102,7 +131,9 @@ impl Plate {
             .enumerate()
             .map(|(k, (ink, hand))| {
                 let w = ink.width;
-                let off = (0.5 * w + hand.off.max(CLEAR)) as f32;
+                // Between its cells the distance reads a little too large around a corner.
+                let near = CLEAR + (self.g.h * self.g.h / (4.0 * w)).min(0.12);
+                let off = (0.5 * w + hand.off.max(near)) as f32;
                 let tone = Tone {
                     want: cells.iter().zip(&self.dist).map(|(c, d)| if *d <= off { 0.0 } else { c.0[k] }).collect(),
                     c: cells.iter().map(|c| c.1[k]).collect(),
@@ -113,8 +144,8 @@ impl Plate {
                 let long = (hand.long.0 * size, hand.long.1 * size);
                 let seed = seed as u64 * 8 + k as u64;
                 let marks = match hand.reach {
-                    Some(r) => walk(&self.g, &tone, &self.dist, w, tries, long, hand.turn, 0.6 * small, (r * size).max(0.6 * w), seed),
-                    None => lay(&self.g, &tone, &self.dist, w, tries, long, hand.turn, 0.45 * small, seed),
+                    Some(r) => walk(&self.g, &tone, &self.dist, w, near, tries, long, hand.turn, 0.6 * small, (r * size).max(0.6 * w), seed),
+                    None => lay(&self.g, &tone, &self.dist, w, near, tries, long, hand.turn, 0.45 * small, seed),
                 };
                 let e = margin + w / 2.0;
                 marks.iter().flat_map(|m| crop(&simplify(m, 0.03), (e, e, bed.0 - e, bed.1 - e))).collect()
@@ -152,7 +183,7 @@ pub fn mix(a: f32, b: f32, k: f32) -> f32 {
 /// their own, and lie as close as the tone asks, over one another where it asks for more than one layer. A mark's ink is
 /// counted just under it, so a light tone is a patch with gaps, not marks spread evenly ([`walk`] does that).
 #[allow(clippy::too_many_arguments)]
-pub fn lay(g: &Grid, tone: &Tone, dist: &[f32], w: f64, n: usize, (lo, hi): (f64, f64), turn: f64, ds: f64, seed: u64) -> Vec<Vec<Pt>> {
+pub fn lay(g: &Grid, tone: &Tone, dist: &[f32], w: f64, off: f64, n: usize, (lo, hi): (f64, f64), turn: f64, ds: f64, seed: u64) -> Vec<Vec<Pt>> {
     const MISSING: f32 = 0.3;
     let h = g.h;
     let r = ((w / 2.0 + 0.25) / h).ceil().max(1.0) as i64;
@@ -166,7 +197,7 @@ pub fn lay(g: &Grid, tone: &Tone, dist: &[f32], w: f64, n: usize, (lo, hi): (f64
     kernel.iter_mut().for_each(|v| *v *= k);
     // The wandering is counted in steps of 0.45 mm; smaller steps wander less each.
     let step = (ds / 0.45).sqrt();
-    let clear = (0.5 * w + CLEAR) as f32;
+    let clear = (0.5 * w + off) as f32;
     let (gw, gn) = (g.w as f64, g.n as f64);
     let mut laid = vec![0f32; g.len()];
     let mut out: Vec<Vec<Pt>> = Vec::new();
@@ -243,9 +274,9 @@ fn ink(g: &Grid, laid: &mut [f32], at: usize, r: i64, kernel: &[f32]) {
 
 /// Lays marks where their ink is still missing: a mark follows the direction both ways from a place thrown at random,
 /// and ends where enough is laid already. Its ink is counted over a wide surrounding, so a light tone means marks far
-/// apart, not a patch of full ones.
+/// apart, not a patch of full ones. Its own edge stays `off` mm inside the outline.
 #[allow(clippy::too_many_arguments)]
-pub fn walk(g: &Grid, tone: &Tone, dist: &[f32], w: f64, n: usize, (lo, hi): (f64, f64), turn: f64, ds: f64, reach: f64, seed: u64) -> Vec<Vec<Pt>> {
+pub fn walk(g: &Grid, tone: &Tone, dist: &[f32], w: f64, off: f64, n: usize, (lo, hi): (f64, f64), turn: f64, ds: f64, reach: f64, seed: u64) -> Vec<Vec<Pt>> {
     let h = g.h;
     let r = (reach / h).ceil() as i64;
     let mut kernel: Vec<f32> = Vec::new();
@@ -261,7 +292,7 @@ pub fn walk(g: &Grid, tone: &Tone, dist: &[f32], w: f64, n: usize, (lo, hi): (f6
     let mut out: Vec<Vec<Pt>> = Vec::new();
     let mut side: [Vec<(Pt, usize)>; 2] = Default::default();
     // The pen's own half: no point of a mark comes closer to the outline than this.
-    let clear = (0.5 * w + CLEAR) as f32;
+    let clear = (0.5 * w + off) as f32;
     let (gw, gn) = (g.w as f64, g.n as f64);
     for t in 0..n {
         if out.len() >= MOST_MARKS {

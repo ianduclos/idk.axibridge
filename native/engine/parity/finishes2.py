@@ -138,8 +138,8 @@ def stats(S, ink, m, k=4):
         q = [s for s in S if s["c"] == c]; im = Image.new("1", (SIZE[0] * k, SIZE[1] * k)); d = ImageDraw.Draw(im)
         for s in q: d.line([tuple(p) for p in s["p"] * k], fill=1, width=max(1, round(s["w"] * k)))
         hit = np.asarray(im) & m; allm |= hit; L = np.array([np.hypot(*np.diff(s["p"], axis=0).T).sum() for s in q]) if q else np.zeros(1)
-        out.append(dict(cover=round(100 * hit.sum() / m.sum(), 1), metres=round(L.sum() / 1000, 2), marks=len(q), length=[round(float(v), 1) for v in np.percentile(L, (10, 50, 90))]))
-    return out, round(100 * allm.sum() / m.sum(), 1)
+        out.append(dict(cover=round(float(100 * hit.sum() / m.sum()), 1), metres=round(L.sum() / 1000, 2), marks=len(q), length=[round(float(v), 1) for v in np.percentile(L, (10, 50, 90))]))
+    return out, round(float(100 * allm.sum() / m.sum()), 1)
 
 
 def compare(a):
@@ -167,14 +167,20 @@ def compare(a):
 
 
 def seeds(a):
+    import r14_lib as L14
     f = OUT / "seeds.json"; table = json.loads(f.read_text()) if f.exists() else {}
     for n in names(a):
         fill, key = n.split("-"); A, ink, taken, noise, _ = load(n); del noise; g, rings = shapes(key); par, _ = base(fill, key, taken); par.update(json.loads(a.extra)); m = mask(g); own = stats(A, ink, m)[0]; T = []
-        for i in range(a.seeds): T.append([q["cover"] for q in stats(rust(n, rings, ink, {**par, "seed": 100 * i + 5}, times=1)[0], ink, m)[0]])
+        w = 460; pics = [L14.paint(A, SIZE, 2)]
+        for i in range(a.first, a.first + a.seeds):
+            B = rust(n, rings, ink, {**par, "seed": i}, times=1)[0]; T.append([q["cover"] for q in stats(B, ink, m)[0]]); pics.append(L14.paint(B, SIZE, 2)); print("  seed", i, T[-1], flush=True)
+        sheet = Image.new("RGB", (4 * w, ((len(pics) + 3) // 4) * 345), "#888580"); d = ImageDraw.Draw(sheet)
+        for i, im in enumerate(pics): sheet.paste(im.resize((w - 6, 320), Image.LANCZOS), (i % 4 * w, i // 4 * 345 + 20)); d.text((i % 4 * w + 6, i // 4 * 345 + 5), "Python" if not i else f"seed {a.first + i - 1}  {T[i - 1]}", fill="white")
+        sheet.save(OUT / f"seeds-{n}.jpg", quality=88)
         table[n] = dict(python=[q["cover"] for q in own], rust=T); print(f"{n}: Python {[q['cover'] for q in own]}, Rust over {a.seeds} seeds {np.mean(T, 0).round(1).tolist()} +- {np.std(T, 0).round(1).tolist()}", flush=True)
     f.write_text(json.dumps(table, indent=1))
 
 
 if __name__ == "__main__":
-    p = argparse.ArgumentParser(); p.add_argument("what", choices=("ref", "compare", "seeds")); p.add_argument("--only"); p.add_argument("--one", action="store_true"); p.add_argument("--seeds", type=int, default=8); p.add_argument("--extra", default="{}", help="Rust params over the preset, JSON"); p.add_argument("--quiet", action="store_true"); a = p.parse_args()
+    p = argparse.ArgumentParser(); p.add_argument("what", choices=("ref", "compare", "seeds")); p.add_argument("--only"); p.add_argument("--one", action="store_true"); p.add_argument("--seeds", type=int, default=11); p.add_argument("--first", type=int, default=1); p.add_argument("--extra", default="{}", help="Rust params over the preset, JSON"); p.add_argument("--quiet", action="store_true"); a = p.parse_args()
     dict(ref=ref, compare=compare, seeds=seeds)[a.what](a)

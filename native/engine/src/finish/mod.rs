@@ -217,14 +217,14 @@ const MOULD: [Preset; 2] = [
         id: "damp",
         name: "Damp",
         finish: Finish::Mould,
-        v: &[("spread", 96.0), ("rings", 1.0), ("ragged", 1.0), ("seed", 23.0)],
+        v: &[("spread", 96.0), ("rings", 1.0), ("ragged", 1.0), ("seed", 8.0)],
         inks: &[("#E2DDC6", 3.0, "Ground"), ("#B9B1CF", 2.0, "Front"), ("#86A595", 1.5, "Growth"), ("#4B6A72", 0.7, "Rings")],
     },
     Preset {
         id: "drop",
         name: "One drop",
         finish: Finish::Mould,
-        v: &[("spread", 112.0), ("rings", 1.0), ("ragged", 1.0), ("seed", 3.0)],
+        v: &[("spread", 112.0), ("rings", 1.0), ("ragged", 1.0), ("seed", 5.0)],
         inks: &[("#DDD8BE", 1.5, "Ground"), ("#A9A0C6", 1.0, "Halo"), ("#41716F", 0.5, "Core")],
     },
 ];
@@ -234,7 +234,7 @@ const WORN: [Preset; 2] = [
         id: "scraped",
         name: "Scraped",
         finish: Finish::Worn,
-        v: &[("scrape", 1.0), ("patches", 1.0), ("seed", 4.0)],
+        v: &[("scrape", 1.0), ("patches", 1.0), ("seed", 9.0)],
         inks: &[("#DDC79A", 1.5, "Ground"), ("#6D8A9B", 1.0, "Second"), ("#B9623C", 0.7, "Third"), ("#6E3A58", 0.7, "Top")],
     },
     Preset {
@@ -451,16 +451,20 @@ mod tests {
         vec![(x, y), (x + s, y), (x + s, y + s), (x, y + s), (x, y)]
     }
 
-    fn width(i: usize) -> f64 {
-        PRESET_WIDTHS[i]
-    }
-
     #[test]
     fn a_recipe_reads_back_and_stays_inside_its_bounds() {
-        for p in &PRESETS {
-            let q = p.params();
+        for p in all() {
+            let mut q = p.params();
+            if q.finish == Finish::Mould {
+                q.spots = Some(vec![Spot { at: (12.5, 40.0), lag: 0.25, turn: -1.5 }]);
+            }
             assert_eq!(Params::from_json(&q.to_json()), q);
         }
+        // A recipe kept before there was a second finish, and a preset that is not the finish's own.
+        assert_eq!(Params::from_json(&json!({"preset": "e13", "depth": 9})).finish, Finish::Grown);
+        assert_eq!(Params::from_json(&json!({"finish": "worn", "preset": "damp"})).preset, "scraped");
+        let far = Params::from_json(&json!({"preset": "damp", "spread": 1e12, "rings": -1, "spots": [[1e99, 5, 7, 99], ["x", 1], [3]]}));
+        assert_eq!((far.spread, far.rings, far.spots), (250.0, 0.0, Some(vec![Spot { at: (FAR, 5.0), lag: LAG_TOP, turn: std::f64::consts::PI }])));
         let wild = Params::from_json(&json!({"depth": 1e9, "lean": -4, "mark": 0, "seed": -3, "bands": "x", "angle": 1e300,
             "inks": [{"color": "red", "width": 900}, {"color": "#abcdef", "width": -1}]}));
         for d in &DIALS {
@@ -477,14 +481,18 @@ mod tests {
         // A square with a hole, hanging over the bed's corner.
         let rings = [square(230.0, 150.0, 100.0), square(250.0, 170.0, 20.0)];
         let bed = (300.0, 218.0);
-        for p in &PRESETS {
-            let d = run(&rings, bed, 0.0, &p.params().to_json()).unwrap();
+        for p in all() {
+            let mut q = p.params();
+            (q.slide, q.fray, q.crossing) = ((265.0, 185.0), if p.id == "pelt" { 0.6 } else { 0.0 }, 5.0);
+            let d = run(&rings, bed, 0.0, &q.to_json()).unwrap();
+            assert_eq!(d.inks.len(), p.inks.len());
             for (i, marks) in d.inks.iter().enumerate() {
                 assert!(!marks.is_empty(), "{} ink {i} drew nothing", p.id);
-                let r = width(i) / 2.0 - 0.05;
+                let r = p.inks[i].1 / 2.0 - 0.05;
                 for &(x, y) in marks.iter().flatten() {
                     assert!(x >= 230.0 + r && y >= 150.0 + r && x <= bed.0 - r && y <= bed.1 - r, "{} ink {i}: {x}, {y}", p.id);
-                    assert!(!(x > 250.0 - r && x < 270.0 + r && y > 170.0 - r && y < 190.0 + r), "{} ink {i} in the hole: {x}, {y}", p.id);
+                    let off = (x - x.clamp(250.0, 270.0)).hypot(y - y.clamp(170.0, 190.0));
+                    assert!(off >= r, "{} ink {i} in the hole: {x}, {y}", p.id);
                 }
             }
         }
@@ -493,27 +501,32 @@ mod tests {
     #[test]
     fn the_finest_pens_on_a_whole_sheet_stop_at_the_most_marks() {
         let ink = json!({"color": "#000000", "width": 0.05});
-        let d = run(&[square(1.0, 1.0, 415.0)], (594.0, 420.0), 0.0, &json!({"preset": "e12", "mark": 0.2, "inks": [ink, ink, ink, ink]})).unwrap();
-        let marks = d.inks.iter().map(Vec::len).max().unwrap();
-        assert!(marks >= marks::MOST_MARKS && marks < marks::MOST_MARKS + 1000, "{marks}");
+        for id in ["e12", "damp", "pelt"] {
+            let d = run(&[square(1.0, 1.0, 415.0)], (594.0, 420.0), 0.0, &json!({"preset": id, "mark": 0.2, "inks": [ink, ink, ink, ink]})).unwrap();
+            let most = d.inks.iter().map(Vec::len).max().unwrap();
+            assert!((marks::MOST_MARKS..marks::MOST_MARKS + 1000).contains(&most), "{id}: {most}");
+        }
     }
 
     #[test]
     fn the_same_recipe_draws_the_same_and_another_seed_does_not() {
         let rings = [square(20.0, 20.0, 60.0)];
-        let p = PRESETS[1].params();
-        let draw = |p: &Params| run(&rings, (300.0, 218.0), 0.0, &p.to_json()).unwrap();
-        let a = draw(&p);
-        assert_eq!(a, draw(&p));
-        assert_ne!(a, draw(&Params { seed: 16, ..p }));
+        for p in [&PRESETS[1], &MOULD[0], &MOULD[1], &WORN[0], &WORN[1]].map(Preset::params) {
+            let draw = |p: &Params| run(&rings, (300.0, 218.0), 0.0, &p.to_json()).unwrap();
+            let a = draw(&p);
+            assert_eq!(a, draw(&p));
+            assert_ne!(a, draw(&Params { seed: 16, ..p }));
+        }
     }
 
     #[test]
     fn nothing_and_slivers_draw_nothing_without_a_fuss() {
-        let r = PRESETS[0].params().to_json();
-        for rings in [vec![], vec![vec![(1.0, 1.0)]], vec![square(10.0, 10.0, 0.2)], vec![square(900.0, 900.0, 50.0)], vec![square(f64::NAN, 0.0, 5.0)]] {
-            let d = run(&rings, (300.0, 218.0), 0.0, &r).unwrap();
-            assert!(d.inks.iter().all(Vec::is_empty));
+        for p in all() {
+            let r = p.params().to_json();
+            for rings in [vec![], vec![vec![(1.0, 1.0)]], vec![square(10.0, 10.0, 0.2)], vec![square(900.0, 900.0, 50.0)], vec![square(f64::NAN, 0.0, 5.0)]] {
+                let d = run(&rings, (300.0, 218.0), 0.0, &r).unwrap();
+                assert!(d.inks.len() == p.inks.len() && d.inks.iter().all(Vec::is_empty));
+            }
         }
         assert!(run(&[], (300.0, 218.0), 0.0, &json!({"finish": "moss"})).is_err());
     }
