@@ -5,8 +5,8 @@ updated: 2026-12-24
 machine: mac+pi
 summary: The native app has a Finishes bench that puts Matter's grown-in surface on Ian's own closed shapes, merged and waiting for his hand test; Matter has 22 rounds reviewed; the UUNA TEK 3.0 preparation waits for the machine.
 next:
-  - Ian — try Layer > Finishes on his own closed shapes (native/app/RESULTS-finishes.md, last section)
-  - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, rebuilt 2026-12-24 with the Finishes bench); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
+  - Ian — answer the Matter hits page (which loved sheets become a bench next; link in HANDOFF.md)
+  - Ian — try the rebuilt native app by hand, Layer > Finishes on his own closed shapes first (native/app/dist/AxiBridge Native.app; native/app/RESULTS-finishes.md last section, other areas in native/app/RESULTS-*.md and native/engine/RESULTS-*.md)
   - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
   - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
   - When the UUNA TEK 3.0 arrives (about late January 2027) — the 11-step bring-up in docs/UUNATEK.md (step 4 now uses the pen-height ladder), before any real plot
