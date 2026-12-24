@@ -198,6 +198,10 @@ pub enum AppCmd {
     /// parameter (`territory`, `gesture_studies`), else Territory.
     #[command(label = "Open in Bench", default = "Cmd+B")]
     OpenBench,
+    /// Document mode: a surface of Matter's on the selected layers' closed shapes, or the kept finish the selection is
+    /// in, in its bench (`bench_finishes.rs`).
+    #[command(label = "Finishes…")]
+    Finishes,
     /// Dissolves the selected groups (the web app's Cmd+Shift+G).
     #[command(label = "Ungroup", default = "Cmd+Shift+G")]
     Ungroup,
@@ -845,6 +849,7 @@ impl ShellApp for App {
                         None => scene.open_bench(kind),
                     }
                 }
+                Some(AppCmd::Finishes) => scene.open_finishes(),
                 Some(AppCmd::ToolSelect) => scene.set_tool(pen::Tool::Select),
                 Some(AppCmd::ToolPen) => scene.set_tool(pen::Tool::Pen),
                 Some(AppCmd::ToolDraw) => scene.set_tool(pen::Tool::Draw),
@@ -1247,7 +1252,7 @@ fn native_layout(ctx: &egui::Context, recent: &[(String, Value)]) -> craft::menu
         Node::from(item)
     };
     let edit = [EditCommands::Undo, EditCommands::Redo].map(|command| item(command.into()));
-    let layer = [AppCmd::NewLayer, AppCmd::Duplicate, AppCmd::DeleteLayer, AppCmd::Rename, AppCmd::OpenBench].map(|command| item(command.into()));
+    let layer = [AppCmd::NewLayer, AppCmd::Duplicate, AppCmd::DeleteLayer, AppCmd::Rename, AppCmd::OpenBench, AppCmd::Finishes].map(|command| item(command.into()));
     let library = [AppCmd::ModuleLibrary, AppCmd::Gallery, AppCmd::SaveToGallery].map(|command| item(command.into()));
     let group = [AppCmd::Group, AppCmd::Ungroup].map(|command| item(command.into()));
     let animate = [AppCmd::Animate, AppCmd::AddKeyframe, AppCmd::Unanimate, AppCmd::Interpolate, AppCmd::Explode, AppCmd::Animation].map(|command| item(command.into()));

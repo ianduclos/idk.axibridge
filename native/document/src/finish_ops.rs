@@ -255,6 +255,9 @@ impl Document {
         for ink in &params.inks {
             pens.push(self.finish_pen(&mut p, ink)?);
         }
+        if let Some(id) = recipe.get("preset") {
+            full["preset"] = id.clone();
+        }
         full["sources"] = json!(sources);
         full["outlines"] = outlines_json(&outlines);
         let gid = match replace {

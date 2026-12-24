@@ -126,7 +126,7 @@ pub fn locked(param: Param, places: Option<u32>, tip: Option<Label>) -> Param {
 }
 
 /// The lock at a row's start: an icon that shows the accent plate while locked.
-fn lock_toggle(ui: &mut Ui, key: &str, name: &Label, lock: &str, fields: &mut DialogFields) {
+pub fn lock_toggle(ui: &mut Ui, key: &str, name: &Label, lock: &str, fields: &mut DialogFields) {
     let was = fields.bool(lock).unwrap_or(false);
     let mut on = was;
     let shown = ToggleButton::new(Label::from(format!("Lock {}", name.as_str())), Bind::bound(&mut on))

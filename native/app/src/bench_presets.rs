@@ -20,7 +20,7 @@ impl Bench {
         match self.kind {
             Kind::Generic => Some(self.module.as_str()).filter(|m| !m.is_empty()),
             Kind::Gesture => Some("gesture_studies"),
-            Kind::Territory | Kind::Synthesis => None,
+            Kind::Territory | Kind::Synthesis | Kind::Finishes => None,
         }
     }
 
