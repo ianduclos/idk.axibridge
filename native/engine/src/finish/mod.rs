@@ -43,7 +43,7 @@ pub const DIALS: [Dial; 7] = [
     Dial { key: "bands", label: "Bands", lo: 0.2, hi: 0.85, places: 2, note: "Where the outer inks hand over to the inner ones: 0.2 near the edge, 0.85 near the middle" },
     Dial { key: "rim", label: "Edge ink", lo: 0.03, hi: 0.4, places: 2, note: "How far in the edge's ink reaches, as a share of the depth" },
     Dial { key: "angle", label: "Faster side", lo: 0.0, hi: 360.0, places: 0, note: "The side the colour comes in from fastest" },
-    Dial { key: "lean", label: "How much", lo: 0.0, hi: 1.2, places: 2, note: "How much faster that side is; 0 is even all round" },
+    Dial { key: "lean", label: "How much", lo: 0.0, hi: 1.2, places: 2, note: "How much faster that side is, and how much the speed wanders along the edge; 0 is even all round" },
     Dial { key: "uneven", label: "Unevenness", lo: 0.0, hi: 2.0, places: 2, note: "How irregular the front is; 0 follows the outline" },
     Dial { key: "mark", label: "Mark size", lo: 0.2, hi: 1.5, places: 2, note: "1 is as on an A2 sheet; smaller for small shapes" },
 ];
@@ -60,6 +60,9 @@ pub struct Params {
     pub lean: f64,
     pub uneven: f64,
     pub mark: f64,
+    /// How open the middle is where a shape is too narrow for the full depth: below 1 the skins from both sides close
+    /// over it, above 1 a bare line is left. Not a control: it comes with the preset (see [`PRESETS`]).
+    pub open: f64,
     pub seed: i64,
     pub inks: [Ink; INKS],
 }
@@ -68,16 +71,23 @@ pub struct Params {
 pub struct Preset {
     pub id: &'static str,
     pub name: &'static str,
-    /// depth, bands, rim, angle, lean, uneven, seed
-    v: [f64; 7],
+    /// depth, bands, rim, angle, lean, uneven, open, seed
+    v: [f64; 8],
     inks: [&'static str; INKS],
 }
 
+/// The settings of round 22, as Python really drew them. Its widest noises were measured on a sheet hardly larger than
+/// themselves, so every seed gave them a large constant besides their pattern: e11's asked for 58 mm and a faster side,
+/// but the constant slowed the skin to its limit everywhere, and what Ian saw and liked goes some 28 mm in, evenly from
+/// all sides. Here noise has no constant (another seed is another pattern, not another depth) and the presets carry what
+/// it did: in the depth, in `open`, and in e11's `lean` of 0 (`parity/finishes.py offsets` measures it).
 pub const PRESETS: [Preset; 3] = [
-    Preset { id: "e11", name: "Slow bend", v: [58.0, 0.46, 0.13, 0.0, 0.75, 1.0, 8.0], inks: ["#DCD8D2", "#B3AED6", "#CF8A2E", "#1C3640"] },
-    Preset { id: "e12", name: "Slipped", v: [30.0, 0.5, 0.16, 270.0, 0.75, 0.75, 15.0], inks: ["#DAD8CE", "#9DB9DB", "#B95F30", "#26282E"] },
-    Preset { id: "e13", name: "Stops short", v: [40.0, 0.5, 0.16, 0.0, 0.6, 1.15, 23.0], inks: ["#DCD9CC", "#D3B553", "#A8466A", "#25305C"] },
+    Preset { id: "e11", name: "Slow bend", v: [28.0, 0.46, 0.13, 0.0, 0.0, 1.0, 0.82, 8.0], inks: ["#DCD8D2", "#B3AED6", "#CF8A2E", "#1C3640"] },
+    Preset { id: "e12", name: "Slipped", v: [67.0, 0.5, 0.16, 270.0, 0.75, 0.6, 0.81, 15.0], inks: ["#DAD8CE", "#9DB9DB", "#B95F30", "#26282E"] },
+    Preset { id: "e13", name: "Stops short", v: [23.0, 0.5, 0.16, 0.0, 0.6, 1.0, 1.1, 23.0], inks: ["#DCD9CC", "#D3B553", "#A8466A", "#25305C"] },
 ];
+/// The bounds of [`Params::open`].
+pub const OPEN: (f64, f64) = (0.7, 1.3);
 /// The widths every preset starts with, innermost first.
 pub const PRESET_WIDTHS: [f64; INKS] = [1.5, 1.0, 1.0, 0.7];
 
@@ -87,9 +97,9 @@ pub fn preset(id: &str) -> Option<&'static Preset> {
 
 impl Preset {
     pub fn params(&self) -> Params {
-        let [depth, bands, rim, angle, lean, uneven, seed] = self.v;
+        let [depth, bands, rim, angle, lean, uneven, open, seed] = self.v;
         let ink = |i: usize| Ink { color: self.inks[i].into(), width: PRESET_WIDTHS[i], pen_id: None };
-        Params { depth, bands, rim, angle, lean, uneven, mark: 1.0, seed: seed as i64, inks: [ink(0), ink(1), ink(2), ink(3)] }
+        Params { depth, bands, rim, angle, lean, uneven, mark: 1.0, open, seed: seed as i64, inks: [ink(0), ink(1), ink(2), ink(3)] }
     }
 }
 
@@ -141,6 +151,9 @@ impl Params {
                 p.set(d.key, x);
             }
         }
+        if let Some(x) = v.get("open").and_then(Value::as_f64).filter(|x| x.is_finite()) {
+            p.open = x.clamp(OPEN.0, OPEN.1);
+        }
         if let Some(s) = v.get("seed").and_then(Value::as_f64).filter(|s| s.is_finite()) {
             p.seed = (s.round() as i64).clamp(0, SEED_TOP);
         }
@@ -160,7 +173,7 @@ impl Params {
     pub fn to_json(&self) -> Value {
         let inks: Vec<Value> = self.inks.iter().map(|i| json!({"color": i.color, "width": i.width, "pen_id": i.pen_id})).collect();
         json!({"finish": "grown", "depth": self.depth, "bands": self.bands, "rim": self.rim, "angle": self.angle, "lean": self.lean,
-               "uneven": self.uneven, "mark": self.mark, "seed": self.seed, "inks": inks})
+               "uneven": self.uneven, "mark": self.mark, "open": self.open, "seed": self.seed, "inks": inks})
     }
 }
 

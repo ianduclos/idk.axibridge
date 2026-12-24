@@ -14,6 +14,8 @@ const LONG: [(f64, f64); INKS] = [(5.0, 24.0), (4.0, 18.0), (3.0, 15.0), (2.5, 1
 const REACH: [f64; INKS] = [2.0, 1.5, 1.4, 1.1];
 /// Places tried per mm2 (Python tried 0.4, 0.6, 0.7 and 1.2 million on an A2 sheet).
 const TRIES: [f64; INKS] = [1.60, 2.41, 2.81, 4.81];
+/// How much the speed wanders along the edge, beside the faster side's pull (Python's `uneven` / `lean`).
+const WANDER: f64 = 0.65;
 /// Most places tried for one ink, whatever the area and the pens.
 const MOST_TRIES: f64 = 8.0e6;
 /// Most cells of the fine grid: a very large bed is computed on larger cells.
@@ -45,8 +47,10 @@ pub struct Skin {
     big: Noise,
     mid: Noise,
     fine: Noise,
+    level: f32,
     deep: f32,
     calm: f32,
+    open: f32,
 }
 
 /// The skin at one place: when it arrives (mm at the usual speed), how far it gets around here, how deep the colour
@@ -65,11 +69,11 @@ pub struct Here {
 impl Skin {
     #[inline]
     pub fn at(&self, x: f64, y: f64) -> Here {
-        let (big, mid, fine) = (self.big.at(x, y), self.mid.at(x, y), self.fine.at(x, y));
+        let (big, mid, fine) = (self.big.at(x, y) - self.level, self.mid.at(x, y), self.fine.at(x, y));
         let half = self.half.0.sample(&self.half.1, x, y);
         let arrive = self.g.sample(&self.arrive, x, y);
-        let full = half.clamp(4.0, (self.deep * (1.0 + 0.16 * big)).max(4.0));
-        let f = arrive / full * (-self.calm * (0.10 * big + 0.10 * mid + 0.05 * fine)).exp();
+        let full = half.clamp(4.0, (self.deep * self.open * (1.0 + 0.13 * big)).max(4.0));
+        let f = self.open * arrive / full * (-self.calm * (0.10 * big + 0.10 * mid + 0.05 * fine)).exp();
         Here { arrive, half, full, f, big, mid, fine }
     }
 }
@@ -98,11 +102,14 @@ pub fn skin(outlines: &[Vec<Pt>], bed: (f64, f64), p: &Params) -> Option<Skin> {
     // ---- the outline: normals, and the speed the skin comes in with.
     let far = (wide.0 - 2.0, wide.1 - 2.0, wide.2 + 2.0, wide.3 + 2.0);
     let slow = Noise::new(far, 150.0, p.seed + 40, 2);
-    let (uneven, calm) = (0.42 * p.uneven, p.uneven);
     let toward = p.angle.to_radians();
     let mut edge = shore(&rings, 0.5, 4.0);
+    // The noise's mean along these outlines is taken off it, so that the seed never decides how deep the colour goes.
+    let on_bed = |s: &&Shore| s.p.0 > wide.0 && s.p.0 < wide.2 && s.p.1 > wide.1 && s.p.1 < wide.3;
+    let (sum, n) = edge.iter().flatten().filter(on_bed).fold((0.0, 0usize), |(a, n), s| (a + f64::from(slow.at(s.p.0, s.p.1)), n + 1));
+    let level = sum / n.max(1) as f64;
     edge.par_iter_mut().flatten().for_each(|s| {
-        let v = p.lean * (s.out.1.atan2(s.out.0) - toward).cos() + uneven * f64::from(slow.at(s.p.0, s.p.1));
+        let v = p.lean * ((s.out.1.atan2(s.out.0) - toward).cos() + WANDER * (f64::from(slow.at(s.p.0, s.p.1)) - level));
         s.speed = v.clamp(-1.2, 1.2).exp();
     });
 
@@ -148,7 +155,9 @@ pub fn skin(outlines: &[Vec<Pt>], bed: (f64, f64), p: &Params) -> Option<Skin> {
     );
 
     let (big, (mid, fine)) = rayon::join(|| Noise::new(tight, 120.0, p.seed, 2), || rayon::join(|| Noise::new(tight, 26.0, p.seed + 2, 3), || Noise::new(tight, 6.0, p.seed + 5, 3)));
-    Some(Skin { rings, edge, tight, g, arrive: soft, half, c2, s2, big, mid, fine, deep: p.depth as f32, calm: calm as f32 })
+    // `big` too is counted from its mean over these shapes.
+    let (sum, n) = (0..g.len()).filter(|at| on[*at]).map(|at| g.at(at % g.w, at / g.w)).filter(|q| q.0 > tight.0 && q.0 < tight.2 && q.1 > tight.1 && q.1 < tight.3).fold((0f64, 0usize), |(a, n), q| (a + f64::from(big.at(q.0, q.1)), n + 1));
+    Some(Skin { level: (sum / n.max(1) as f64) as f32, open: p.open as f32, rings, edge, tight, g, arrive: soft, half, c2, s2, big, mid, fine, deep: p.depth as f32, calm: p.uneven as f32 })
 }
 
 pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params, draft: bool) -> Drawn {

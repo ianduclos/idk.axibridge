@@ -115,10 +115,10 @@ NAMES = ("arrive", "half", "full", "f", "big", "mid", "fine")
 INK_DEFAULTS = dict(deep=34., uneven=.35, calm=1., lean=.45, fast=0., at=(.5, .36, .16))
 
 
-def python_fields(R, size, P, kw):
+def python_fields(R, size, P, kw, Mat=None):
     """grown()'s own fields: its source, cut right after f."""
     import inspect
-    src = inspect.getsource(R.grown); head, _ = src.split("; b = lambda c, w", 1); space = dict(vars(R))
+    src = inspect.getsource(R.grown); head, _ = src.split("; b = lambda c, w", 1); space = dict(vars(R)); space.update(Mat=Mat or R.Mat)
     exec(head + "\n    return on, dict(arrive=arr, half=half, full=full, f=f, big=big, mid=mid, fine=fine)\n", space)
     on, F = space["grown"](size, P, ("#000000",) * 4, **kw)
     return on[2::4, 2::4], {k: v[2::4, 2::4] for k, v in F.items()}
@@ -133,26 +133,50 @@ def rust_fields(size, P, preset, seed, extra):
     d = np.array(json.loads(out.stdout), float); return dict(zip(NAMES, np.moveaxis(d, -1, 0)))
 
 
+def offsets(R, size, P, kw):
+    """What the constants inside Python's two widest noises did for this drawing, as our numbers: where the colour ends
+    (mm), `open`, and whether the speed sat on its lower limit (then the faster side did nothing)."""
+    import shapely
+    M = R.Mat(size, 10.); g, _ = outline(P); on = shapely.contains_xy(g, M.x, M.y) & (M.on > 0)
+    q = shapely.get_coordinates(shapely.segmentize(g.boundary, 2.)); q = q[((q > 1) & (q < np.array(size) - 1)).all(1)]
+    v = M.fract(150, kw["sd"] + 40, 2)[(q[:, 1] * 2).astype(int), (q[:, 0] * 2).astype(int)]; big = M.fract(120, kw["sd"], 2)[on].mean()
+    speed = np.clip(kw["uneven"] * v.mean(), -1.2, 1.2); held = float((kw["uneven"] * v + kw["lean"] * .5 < -1.2).mean()); c = np.exp(-kw.get("calm", 1.) * .1 * big)
+    return dict(depth=float(kw["deep"] * np.exp(speed) * (1 + .16 * big) / c), open=float(c), held=held)
+
+
+def level(R, size, preset_kw):
+    """Mat whose two widest noises have, for every seed, the constant they have for the preset's own seed: other seeds of
+    the SAME drawing. (Untouched, a seed changes Python's depth by a factor of 2 to 3 either way.)"""
+    sd = preset_kw["sd"]; M = R.Mat(size, 10.); want = {150: M.fract(150, sd + 40, 2).mean(), 120: M.fract(120, sd, 2).mean()}
+
+    class Level(R.Mat):
+        def fract(s, mm, seed, n=4, fall=.6):
+            g = R.Mat.fract(s, mm, seed, n, fall); return g - g.mean() + want[mm] if mm in want else g
+    return Level
+
+
 def fields(a):
     """The skin's fields inside the shapes, over several seeds: mean and spread, and the share left bare (f > 1.04)."""
     R, C = cases()
     for name, (size, P, (ink, kw)) in C.items():
         if a.only and a.only not in name:
             continue
-        A, B = [], []
+        A, B = [], []; kw = {**kw, **json.loads(a.kw)}; o = offsets(R, size, P, kw); Lv = None if a.raw else level(R, size, kw)
+        print(f"\n{name}: Python's constants amount to depth {o['depth']:.1f} mm, open {o['open']:.2f}, speed on its limit along {100 * o['held']:.0f} % of the edge")
+        extra = {**(dict(depth=o["depth"], open=o["open"]) if a.match else {}), **json.loads(a.extra)}
         for sd in range(101, 101 + 10 * a.seeds, 10):
-            on, F = python_fields(R, size, P, {**kw, "sd": sd}); G = rust_fields(size, P, name.split("-")[1], sd, json.loads(a.extra)); y, x = on.shape
+            on, F = python_fields(R, size, P, {**kw, "sd": sd}, Lv); G = rust_fields(size, P, name.split("-")[1], sd, extra); y, x = on.shape
             yy, xx = np.mgrid[0:y, 0:x] * 2 + 1; on = on & (xx > 10) & (yy > 10) & (xx < size[0] - 10) & (yy < size[1] - 10)
             for T, V in ((A, F), (B, G)):
                 T.append([(V[k][:y, :x][on].mean(), V[k][:y, :x][on].std()) for k in NAMES] + [(100 * (V["f"][:y, :x][on] > 1.04).mean(), 0)])
         A, B = np.array(A), np.array(B)
-        print(f"\n{name}, {a.seeds} seeds       Python: mean (spread inside)   +- between seeds      Rust")
+        print(f"{name}, {a.seeds} seeds       Python: mean (spread inside)   +- between seeds      Rust")
         for i, k in enumerate(NAMES + ("bare %",)):
             print(f"  {k:7}" + "".join(f"   {T[:, i, 0].mean():8.3f} ({T[:, i, 1].mean():6.3f}) +-{T[:, i, 0].std():6.3f}" for T in (A, B)))
 
 
 RUN = os.environ.get("FINISH_RUN", str(REPO / "native/engine/target/release/finish-run"))
 if __name__ == "__main__":
-    p = argparse.ArgumentParser(); p.add_argument("what", choices=("ref", "compare", "fields")); p.add_argument("--only"); p.add_argument("--main", type=Path); p.add_argument("--seeds", type=int, default=6); p.add_argument("--extra", default="{}"); p.add_argument("--quiet", action="store_true"); a = p.parse_args()
+    p = argparse.ArgumentParser(); p.add_argument("what", choices=("ref", "compare", "fields")); p.add_argument("--only"); p.add_argument("--main", type=Path); p.add_argument("--seeds", type=int, default=6); p.add_argument("--extra", default="{}", help="Rust params over the preset, JSON"); p.add_argument("--kw", default="{}", help="grown() arguments over the preset, JSON"); p.add_argument("--raw", action="store_true", help="Python with its per-seed constants untouched"); p.add_argument("--match", action="store_true", help="Rust at this drawing's own depth and open, not the preset's"); p.add_argument("--quiet", action="store_true"); a = p.parse_args()
     a.out = (a.main or main_checkout()) / ".local/matter/out/finishes"
     dict(ref=ref, compare=compare, fields=fields)[a.what](a)
