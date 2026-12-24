@@ -147,3 +147,8 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **How it ran.** A page of eight hits, Ian's picks, three questions in chat, a one-picture trial on foreign outlines (`r23_lead_fills.py`), then a helper built all four fills in the native Finishes bench from a design page.
 - **Learned.** Compare a port twice: with Python's own noise handed in (every ink within 2 points, so the port is right), then over several seeds with its own noise, since one drawing differs from another as much as seeds do.
 - **Learned.** Settings made for an A2 sheet need fitting to small shapes: spread, patch size and where the scrape lies now start from the shapes.
+
+## Round 23 (2026-12-24): curve divisions, slits as a melting ground
+- **How it ran.** The lead alone: a division generator, three flat plates of 48, nine dyed, eight kept; four slit sheets. Opened raw, numbered 1 to 12.
+- **Learned.** Choosing on flat plates costs seconds, dyeing 20 s a sheet: judge the division first. Lines with uneven handles gave far more usable divisions than the old film (5 kept of 96).
+- **Learned.** Three inks over the same place average to beige; give each its own country.

@@ -42,3 +42,6 @@ D rose and olive (r18 a01, without the pull). Each on the three rough outlines o
 ## Built, 24 December
 All four are in the Finishes bench (`native/app/RESULTS-finishes.md`, second half); step 2 of the order is done, Ian's hand test is open.
 Next is step 3, the Waxed picture round.
+
+## Step 3, the picture round (round 23, 24 December)
+Twelve sheets, eight waxed on new curve divisions and four with slits as a melting ground; read in `tools/matter/results/round23-lead-read.md`. Waiting for Ian's word.
