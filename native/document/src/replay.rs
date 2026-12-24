@@ -11,7 +11,7 @@ use crate::model::id_of;
 use crate::ops::{Applied, Coalesce, Document};
 
 /// Every operation name `apply` accepts.
-pub const OPS: [&str; 40] = [
+pub const OPS: [&str; 41] = [
     "add_fill_layer", "keep_gesture_study_group", "keep_synthesis_group", "patch_layer", "regenerate", "add_generator_layer", "delete_layers", "delete_targets",
     "duplicate_layer", "duplicate_targets", "group_targets", "ungroup_targets", "transform_targets", "patch_group", "reorder_layers",
     "reparent_targets", "update_project", "set_bed", "append_shape_op", "assign_pen", "insert_gallery_asset", "undo", "redo", "noop",
@@ -20,6 +20,8 @@ pub const OPS: [&str; 40] = [
     // the tray (ops::staging)
     "capture_to_staging", "rename_capture_group", "delete_capture_group", "duplicate_capture_group", "reorder_capture_groups",
     "rebake_capture_group", "insert_staged_sheet",
+    // a finish on drawn shapes (ops::finish_ops)
+    "keep_finish_group",
     // several eyes in one step (ops::visibility_ops)
     "set_visibility",
 ];
@@ -87,6 +89,10 @@ pub fn apply(doc: &mut Document, op: &Value) -> Result<Applied, String> {
         }
         "keep_gesture_study_group" => doc.keep_gesture_study_group(&op.get("params").and_then(Value::as_object).cloned().ok_or("`params`: an object")?),
         "keep_synthesis_group" => doc.keep_synthesis_group(&op.get("params").and_then(Value::as_object).cloned().ok_or("`params`: an object")?, op.get("replace").and_then(Value::as_str)),
+        "keep_finish_group" => {
+            let outlines = op.get("outlines").filter(|v| !v.is_null()).map(crate::finish_ops::outlines_of).transpose()?;
+            doc.keep_finish_group(op.get("recipe").unwrap_or(&Value::Null), &strings(&op, "sources")?, outlines, op.get("hide").and_then(Value::as_bool).unwrap_or(true), op.get("replace").and_then(Value::as_str))
+        }
         "add_generator_layer" if op.get("assets").is_some_and(Value::is_object) && op.get("module").and_then(Value::as_str) == Some("mosca") => {
             doc.add_mosca_layer(&op.get("params").and_then(Value::as_object).cloned().unwrap_or_default(), op.get("assets").and_then(Value::as_object))
         }

@@ -633,10 +633,14 @@ fn source_body(ui: &mut Ui, state: &mut State, layer: &ProjectLayer, input: &Inp
             "svg" => format!("Drawn from an SVG file{}", source.file.as_ref().map(|f| format!(": {f}")).unwrap_or_default()),
             "baked" => "Baked geometry: transform and effects consolidated into the source".to_owned(),
             "tween" => "An interpolation between two layers; its controls are not in this inspector yet".to_owned(),
+            "generator" if source.generator.as_deref() == Some(axibridge_engine::finish::MODULE) => "One ink of a finish; its shapes, inks and dials are in its bench".to_owned(),
             "generator" => format!("Generator `{}` is not one the engine offers", source.generator.as_deref().unwrap_or("?")),
             other => format!("Source: {other}"),
         };
         Text::new(line).shade(Shade::Muted).show(ui);
+        if source.generator.as_deref() == Some(axibridge_engine::finish::MODULE) {
+            let _ = Button::command(crate::AppCmd::OpenBench).id_salt("inspector-open-bench").show(ui);
+        }
         return;
     };
     if baked {

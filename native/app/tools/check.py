@@ -1959,6 +1959,10 @@ def reopen(run, name, layer, extra=lambda s: True):
         return f.get("path") == package and not f.get("untitled")
     state = run.settled(is_open, f"the document {name} reopened", timeout=60)
     run.reopens.append(time.monotonic() - t0)
+    # Never-saved documents that earlier steps left behind are offered once at any start: put off, as a person would.
+    if in_dialog(state, "Recover unsaved document"):
+        run.click(*centre(next(t for t in state["texts"] if t["text"] == "Keep for later")))
+        state = run.settled(lambda s: not in_dialog(s, "Recover unsaved document") and is_open(s), "the offer of never-saved documents put off")
     return state
 
 
@@ -4537,6 +4541,13 @@ def step_uiplot(run):
     return check_uiplot.step_uiplot(run, globals())
 
 
+def step_finishes(run):
+    """Finishes on drawn shapes: open, preset, dials, an ink, Keep, undo, redo, a shape moved, reopen, Update group, save
+    and open again (`check_finishes.py`)."""
+    import check_finishes
+    return check_finishes.step_finishes(run, globals())
+
+
 def step_docbed(run):
     """The document's bed (set in the Plot workspace, A2, undo) and the Optimisation section (`check_docbed.py`)."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -5446,6 +5457,7 @@ DOCUMENT_STEPS = {
 
                                      ("14y window: split, options bar, Layers hidden and under, takeover, switcher, double click, palette", step_window),
                                      ("14z linedraw: the sketch in Rust, v3 through the door, guides on the stage, undo in the bench, Keep, Update", step_linedraw),
+                                     ("14f0 finishes: two drawn shapes, a preset, dials, an ink, Keep, undo, redo, a shape moved, Update group, save and open", step_finishes),
                                      ("14ze entry: empty hints, New layer's menu, the bench's picker and its kept tries, the title bar's Bench", step_entry)],
     "15 open another project": [("15 document: open another, re-import", step_document_open),
                                 ("15b plot: estimate, simulator queue, refusals, stage 5", step_plot),

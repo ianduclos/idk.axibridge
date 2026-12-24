@@ -129,9 +129,10 @@ fn sheet(folder: &str, spec: &str, pens: Vec<Value>) -> Result<(), String> {
     Ok(())
 }
 
-/// `axdoc export-web FOLDER OUT`: the imported folder exported for the web app (DOCUMENT.md E3) at OUT.
+/// `axdoc export-web SRC OUT`: SRC (an old folder or a package) exported for the web app (DOCUMENT.md E3) at OUT.
 fn export_web(folder: &str, out: &str, pens: Vec<Value>) -> Result<(), String> {
-    let doc = import_folder(Path::new(folder), pens)?;
+    let (mut doc, _) = load(Path::new(folder))?;
+    doc.pens = pens;
     let assets: Vec<(String, std::sync::Arc<Vec<u8>>)> = doc.assets.iter().filter_map(|(n, a)| a.bytes().ok().map(|b| (n.clone(), b))).collect();
     let w = axibridge_document::export::web_folder(doc.state(), &assets, Path::new(out))?;
     println!("{}", json!({"files": w.files, "bytes": w.bytes}));

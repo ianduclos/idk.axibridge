@@ -485,7 +485,7 @@ pub fn plain_unsupported(what: &[String]) -> String {
 /// Python door runs those).
 pub fn needs_python(state: &State) -> bool {
     state.layers.iter().any(|l| {
-        let generator = axibridge_document::model::generator(l).is_some_and(|g| !axibridge_document::catalog::source_ported(g));
+        let generator = axibridge_document::model::generator(l).is_some_and(|g| !axibridge_document::catalog::source_ported(g) && g != axibridge_engine::finish::MODULE);
         let effect = l.get("effects").and_then(Value::as_array).is_some_and(|steps| {
             steps.iter().any(|s| s.get("effect").and_then(Value::as_str).is_some_and(|e| !axibridge_document::catalog::effect_ported(e)))
         });

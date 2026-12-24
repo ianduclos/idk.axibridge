@@ -401,6 +401,13 @@ fn write_folder(state: &State, assets: &[(String, std::sync::Arc<Vec<u8>>)], dir
                 if let Some(src) = l.get_mut("source").and_then(Value::as_object_mut) {
                     src.insert("file".into(), Value::String(rel));
                     src.insert("svg_layer".into(), Value::Null);
+                    // A finish is this app's own: Python has no such generator and would refuse to regenerate it, so it
+                    // travels as what it is there, frozen lines.
+                    if src.get("generator").and_then(Value::as_str) == Some(axibridge_engine::finish::MODULE) {
+                        src.insert("type".into(), Value::String("baked".into()));
+                        src.insert("generator".into(), Value::Null);
+                        src.insert("params".into(), Value::Null);
+                    }
                 }
             }
         }

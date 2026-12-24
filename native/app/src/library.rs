@@ -644,6 +644,8 @@ pub fn bench_entries(library: &Library) -> Vec<Entry<String>> {
         })
         .filter(|(id, ..)| crate::bench::Kind::bench_for(id).is_some())
         .collect();
+    // Finishes draws on the selected shapes: a bench of this app's own, with no generator in the catalogue.
+    all.push((axibridge_engine::finish::MODULE.into(), "Finishes".into(), vec!["bench".into()], true));
     all.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
     let item = |(id, label, _, available): &(String, String, Vec<String>, bool)| {
         let e = Entry::new(id.clone(), label.clone());
