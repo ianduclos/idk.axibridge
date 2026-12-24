@@ -19,7 +19,8 @@ documents K1 to K8 and `general-K`). Three follow-up questions were answered in 
 - **Waxed** (K3, yes): "shapewise, id make them closer to the first. like i llike the others compositionally but the first has
   better more bezier curves, which id like, and id go further". The first is `r21-skin` d05b, a lobe cut straight. So a picture
   round on new divisions comes before any building. Caution: sheets of only soft bulges were refused (rounds 17 and 20).
-- **Slits** (K8, yes, no note).
+- **Slits** (K8, yes). In chat, later the same day: "slits could be part of the generator too". So they belong in the whole-sheet
+  bench. The lead adds, as an idea to try in pictures: slits as one of the grounds Melting ground can use, not only a separate choice.
 - **Melting ground** (K7, yes): "it can wait though, but this is great. maybe we develop it a bit further after."
 
 ## Later
