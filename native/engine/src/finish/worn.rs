@@ -41,6 +41,14 @@ impl Lie {
     }
 }
 
+/// Where the surface has to lie for its scrape to run through `at`. (The blade of Scraped leans: it bites on its lower
+/// side, 45 mm below the surface's middle.)
+pub fn through(at: Pt, p: &Params) -> Pt {
+    let below = if p.preset == "scraped" { 45.0 * p.patches } else { 0.0 };
+    let (sin, cos) = p.turn.to_radians().sin_cos();
+    ((at.0 + sin * below).round(), (at.1 - cos * below).round())
+}
+
 /// The part of the surface that is looked at: noise is made there only, and is the same whatever that part is.
 struct Sheet<'a> {
     area: (f64, f64, f64, f64),
@@ -521,6 +529,10 @@ mod tests {
         // Ten millimetres down the paper is twenty along the surface, which lies a quarter turn round.
         let q = lie.under((100.0, 90.0));
         assert!((q.0 - MIDDLE.0 - 20.0).abs() < 1e-9 && (q.1 - MIDDLE.1).abs() < 1e-9, "{q:?}");
+        // Laid through a place, the scrape's middle is there.
+        p.slide = through((100.0, 80.0), &p);
+        let q = Lie::new(&p).under((100.0, 80.0));
+        assert!((q.0 - MIDDLE.0).abs() < 1.5 && (q.1 - MIDDLE.1 - 45.0).abs() < 1.5, "{q:?}");
     }
 
     #[test]

@@ -19,7 +19,7 @@ use super::dial;
 use crate::canvas::{Line, PAPER, inked};
 use crate::lines::{Frame, Geometry};
 use axibridge_document::finish_ops::{self, Kept, Shapes};
-use axibridge_engine::finish::{self, DIALS, Finish, INKS, PRESETS, Params, Spot, mould};
+use axibridge_engine::finish::{self, DIALS, Finish, INKS, PRESETS, Params, Spot, mould, worn};
 use axibridge_engine::geom::Pt;
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
@@ -159,18 +159,14 @@ fn covered(outlines: &[Vec<Pt>], bed: (f64, f64)) -> (f64, f64, f64, f64) {
     if c.2 > c.0 && c.3 > c.1 { c } else { (0.0, 0.0, bed.0, bed.1) }
 }
 
-/// The shapes' centre of weight on the bed, whole millimetres.
-fn weight(outlines: &[Vec<Pt>], bed: (f64, f64)) -> Pt {
-    let (mut a, mut x, mut y) = (0.0, 0.0, 0.0);
-    for (p, q) in outlines.iter().flat_map(|r| (0..r.len()).map(move |k| (r[k], r[(k + 1) % r.len()]))) {
-        let c = p.0 * q.1 - q.0 * p.1;
-        (a, x, y) = (a + c, x + c * (p.0 + q.0), y + c * (p.1 + q.1));
-    }
-    let (x0, y0, x1, y1) = covered(outlines, bed);
-    if a.abs() < 1e-6 {
-        return (((x0 + x1) / 2.0).round(), ((y0 + y1) / 2.0).round());
-    }
-    ((x / (3.0 * a)).clamp(x0, x1).round(), (y / (3.0 * a)).clamp(y0, y1).round())
+/// The middle of the largest shape on the bed, mm.
+fn largest(outlines: &[Vec<Pt>], bed: (f64, f64)) -> Pt {
+    let on = |r: &Vec<Pt>| covered(std::slice::from_ref(r), bed);
+    let size = |b: &(f64, f64, f64, f64)| (b.2 - b.0) * (b.3 - b.1);
+    // (A ring wholly off the bed counts as the whole bed in `covered`: left out.)
+    let here = outlines.iter().filter(|r| r.iter().any(|q| q.0 > 0.0 && q.1 > 0.0 && q.0 < bed.0 && q.1 < bed.1)).map(on);
+    let (x0, y0, x1, y1) = here.max_by(|a, b| size(a).total_cmp(&size(b))).unwrap_or((0.0, 0.0, bed.0, bed.1));
+    ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
 }
 
 /// How large the worn surface's patches start: as on the A2 sheet when the shapes cover as much of the paper.
@@ -181,8 +177,8 @@ fn patches_for(ground: &Ground) -> f64 {
 
 /// A preset as a recipe on this ground: no deeper than the shapes go (a depth past the middle draws the same, and its
 /// dial would seem dead), its faster side where it was on the sheet as one looks at it. A mould starts in every shape and
-/// leaves some of the largest clean; a worn surface lies with its middle, where the scrape
-/// goes through, under the shapes' centre of weight: in the large one rather than in the gap between two.
+/// leaves some of the largest clean; a worn surface lies so that its scrape runs through the
+/// largest one.
 fn start(id: &str, mark: f64, ground: &Ground) -> Value {
     let mut p = finish::preset(id).unwrap_or(&PRESETS[0]).params();
     let shown = if ground.portrait { 90.0 } else { 0.0 };
@@ -196,9 +192,9 @@ fn start(id: &str, mark: f64, ground: &Ground) -> Value {
             p.spots = Some(mould::places(&ground.outlines, ground.bed, p.seed));
         }
         Finish::Worn => {
-            p.slide = weight(&ground.outlines, ground.bed);
             p.patches = patches_for(ground);
             p.turn = (p.turn - shown).rem_euclid(360.0);
+            p.slide = worn::through(largest(&ground.outlines, ground.bed), &p);
         }
     }
     let mut r = p.to_json();
@@ -836,8 +832,11 @@ mod tests {
     }
 
     #[test]
-    fn a_worn_surface_starts_in_the_large_shape_not_in_the_gap() {
+    fn a_scrape_starts_through_the_largest_shape() {
         let sq = |x: f64, s: f64| vec![(x, 20.0), (x + s, 20.0), (x + s, 20.0 + s), (x, 20.0 + s), (x, 20.0)];
-        assert_eq!(weight(&[sq(20.0, 100.0), sq(200.0, 20.0)], (300.0, 218.0)), (75.0, 68.0));
+        let two = [sq(200.0, 20.0), sq(20.0, 100.0), sq(-900.0, 500.0)];
+        assert_eq!(largest(&two, (300.0, 218.0)), (70.0, 70.0));
+        let ground = Ground { outlines: two.to_vec(), bed: (300.0, 218.0), ..Ground::default() };
+        assert_eq!(start("pelt", 0.5, &ground)["slide"], json!([70.0, 70.0]));
     }
 }
