@@ -1,0 +1,115 @@
+"""Finishes against Python: `grown()` of tools/matter/r22_cover_1.py beside the Rust engine's `finish::grown`.
+Not bit-identical and not meant to be (docs/design/2026-12-23-finishes-bench.md): the drawings must look the same.
+
+    PY=$MAIN/.local/gesture/.venv/bin/python          MAIN is the main checkout (the only one with .local/)
+    $PY native/engine/parity/finishes.py ref          Python's strokes of every case -> OUT/ref/*.npz (about 5 min, once)
+    $PY native/engine/parity/finishes.py compare      Rust's strokes, the table, the pictures -> OUT/*.jpg, OUT/compare.json
+    ... [--only TEXT] [--main DIR]
+
+Cases: the outlines of r22_lead_own.py and of e11, e12, e13, each in all three presets, as Python drew them (A2, cut 10 mm
+from the edge). Both sides are drawn by the same renderer (tools/matter/real_pen.py). Coverage is the share of the shapes'
+own area an ink covers; lengths are of whole marks.
+"""
+import argparse, json, os, subprocess, sys, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve(); REPO = HERE.parents[3]
+import numpy as np
+from PIL import Image, ImageDraw
+
+
+def main_checkout():
+    out = subprocess.run(["git", "-C", str(REPO), "worktree", "list", "--porcelain"], capture_output=True, text=True).stdout
+    return Path(out.splitlines()[0].split(" ", 1)[1])
+
+
+# tools/matter reads pictures of its own from .local/ (relative paths too) when it is imported: run it in the main checkout.
+os.chdir(main_checkout()); sys.path.insert(0, "tools/matter")
+
+
+def cases():
+    import r22_cover_1 as R, r22_lead_own as O
+    shapes = {"own": ((594, 420), [O.blob, O.spike, O.hook]), "e11": R.SH["a1"], "e12": R.SH["b1"], "e13": R.SH["c1"]}
+    return R, {f"{s}-{p}": (size, P, O.SET[p]) for s, (size, P) in shapes.items() for p in ("e11", "e12", "e13")}
+
+
+def outline(P):
+    import shapely
+    from shapely.ops import unary_union
+    g = unary_union(P)
+    return g, [shapely.get_coordinates(r).round(4).tolist() for q in shapely.get_parts(g) for r in (q.exterior, *q.interiors)]
+
+
+def ref(a):
+    R, C = cases()
+    for name, (size, P, (ink, kw)) in C.items():
+        f = a.out / "ref" / f"{name}.npz"
+        if (a.only and a.only not in name) or f.exists():
+            continue
+        t = time.time(); S, z = R.grown(size, P, ink, **kw); f.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(f, p=np.vstack([s["p"] for s in S]), n=[len(s["p"]) for s in S], ink=[ink.index(s["c"]) for s in S], w=[s["w"] for s in S], seconds=time.time() - t)
+        print(name, len(S), "strokes", round(time.time() - t, 1), "s", flush=True)
+
+
+def load(f, ink):
+    d = np.load(f); at = np.r_[0, np.cumsum(d["n"])]
+    return [dict(p=d["p"][i:j], w=float(w), c=ink[k]) for i, j, k, w in zip(at[:-1], at[1:], d["ink"], d["w"])], float(d["seconds"])
+
+
+def rust(a, name, size, P, ink, kw, extra=None):
+    """One case through `finish-run`, with Python's numbers as they are (`raw`)."""
+    g, rings = outline(P)
+    W = (1.5, 1., 1., .7)
+    req = dict(outlines=rings, bed=[*size], margin=10, params=dict(preset=name.split("-")[1], inks=[dict(color=c, width=w) for c, w in zip(ink, W)], **(extra or {})))
+    out = subprocess.run([os.environ.get("FINISH_RUN", str(REPO / "native/engine/target/release/finish-run")), "--times", "3"], input=json.dumps(req), capture_output=True, text=True)
+    if out.returncode:
+        raise SystemExit(out.stderr)
+    d = json.loads(out.stdout)
+    return [dict(p=np.array(p), w=W[i], c=ink[i]) for i, l in enumerate(d["inks"]) for p in l["strokes"]], d["ms"], g
+
+
+def stats(S, ink, g, size, k=6):
+    """Per ink: share of the shapes covered by its ink, metres, marks, and the mark lengths at 10, 50, 90 %."""
+    import shapely
+    y, x = np.mgrid[0:size[1] * k, 0:size[0] * k]; m = shapely.contains_xy(shapely.intersection(g, shapely.box(10, 10, size[0] - 10, size[1] - 10)), (x + .5) / k, (y + .5) / k); out = []; allm = np.zeros(m.shape, bool)
+    for c in ink:
+        q = [s for s in S if s["c"] == c]; im = Image.new("1", (size[0] * k, size[1] * k)); d = ImageDraw.Draw(im)
+        for s in q:
+            d.line([tuple(p) for p in s["p"] * k], fill=1, width=max(1, round(s["w"] * k)))
+        a = np.asarray(im) & m; allm |= a; L = np.array([np.hypot(*np.diff(s["p"], axis=0).T).sum() for s in q]) if q else np.zeros(1)
+        out.append(dict(cover=round(100 * a.sum() / m.sum(), 1), metres=round(L.sum() / 1000, 2), marks=len(q), length=[round(v, 1) for v in np.percentile(L, (10, 50, 90))]))
+    return out, round(100 * allm.sum() / m.sum(), 1)
+
+
+def compare(a):
+    import r14_lib as L14, shapely
+    _, C = cases(); table = {}
+    for name, (size, P, (ink, kw)) in C.items():
+        if a.only and a.only not in name:
+            continue
+        A, sec = load(a.out / "ref" / f"{name}.npz", ink); B, ms, g = rust(a, name, size, P, ink, kw)
+        sa, ca = stats(A, ink, g, size); sb, cb = stats(B, ink, g, size)
+        worst = 0.
+        for s in B:
+            d = shapely.distance(shapely.points(s["p"]), g); worst = max(worst, float(d.max()))
+        table[name] = dict(python=sa, rust=sb, all=(ca, cb), python_s=round(sec, 1), rust_ms=ms, outside_mm=round(worst, 3))
+        print(f"\n{name}: Python {sec:.1f} s, Rust {ms['total']:.0f} ms; covered {ca} % / {cb} %; farthest outside {worst:.3f} mm")
+        for i, (p, r) in enumerate(zip(sa, sb)):
+            print(f"  ink {i + 1}  cover {p['cover']:5} {r['cover']:5} %   metres {p['metres']:6} {r['metres']:6}   marks {p['marks']:6} {r['marks']:6}   length {p['length']} {r['length']}")
+        if not a.quiet:
+            b = shapely.intersection(g, shapely.box(10, 10, size[0] - 10, size[1] - 10)).bounds
+            box = {"own": (60, 60, 150, 110), "e11": (60, 200, 120, 88), "e12": (245, 170, 120, 88), "e13": (170, 230, 120, 88)}[name.split("-")[0]]
+            ims = [[L14.paint(S, size, 4 if q is None else 12, q) for S in (A, B)] for q in (None, box)]
+            w = 900; rows = [[i.resize((w, round(i.height * w / i.width)), Image.LANCZOS) for i in r] for r in ims]
+            sheet = Image.new("RGB", (2 * w + 20, sum(r[0].height for r in rows) + 60), "#888580"); d = ImageDraw.Draw(sheet); y = 40
+            d.text((10, 12), f"{name}: Python (left), Rust (right)", fill="white")
+            for r in rows:
+                sheet.paste(r[0], (0, y)); sheet.paste(r[1], (w + 20, y)); y += r[0].height + 20
+            f = a.out / f"compare-{name}.jpg"; sheet.save(f, quality=90)
+    (a.out / f"compare{'-' + a.only.strip('-') if a.only else ''}.json").write_text(json.dumps(table, indent=1))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(); p.add_argument("what", choices=("ref", "compare")); p.add_argument("--only"); p.add_argument("--main", type=Path); p.add_argument("--quiet", action="store_true"); a = p.parse_args()
+    a.out = (a.main or main_checkout()) / ".local/matter/out/finishes"
+    dict(ref=ref, compare=compare)[a.what](a)
