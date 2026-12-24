@@ -159,6 +159,20 @@ fn covered(outlines: &[Vec<Pt>], bed: (f64, f64)) -> (f64, f64, f64, f64) {
     if c.2 > c.0 && c.3 > c.1 { c } else { (0.0, 0.0, bed.0, bed.1) }
 }
 
+/// The shapes' centre of weight on the bed, whole millimetres.
+fn weight(outlines: &[Vec<Pt>], bed: (f64, f64)) -> Pt {
+    let (mut a, mut x, mut y) = (0.0, 0.0, 0.0);
+    for (p, q) in outlines.iter().flat_map(|r| (0..r.len()).map(move |k| (r[k], r[(k + 1) % r.len()]))) {
+        let c = p.0 * q.1 - q.0 * p.1;
+        (a, x, y) = (a + c, x + c * (p.0 + q.0), y + c * (p.1 + q.1));
+    }
+    let (x0, y0, x1, y1) = covered(outlines, bed);
+    if a.abs() < 1e-6 {
+        return (((x0 + x1) / 2.0).round(), ((y0 + y1) / 2.0).round());
+    }
+    ((x / (3.0 * a)).clamp(x0, x1).round(), (y / (3.0 * a)).clamp(y0, y1).round())
+}
+
 /// How large the worn surface's patches start: as on the A2 sheet when the shapes cover as much of the paper.
 fn patches_for(ground: &Ground) -> f64 {
     let (x0, y0, x1, y1) = covered(&ground.outlines, ground.bed);
@@ -167,7 +181,8 @@ fn patches_for(ground: &Ground) -> f64 {
 
 /// A preset as a recipe on this ground: no deeper than the shapes go (a depth past the middle draws the same, and its
 /// dial would seem dead), its faster side where it was on the sheet as one looks at it. A mould starts in every shape and
-/// leaves some of the largest clean; a worn surface lies with its middle under the middle of the shapes.
+/// leaves some of the largest clean; a worn surface lies with its middle, where the scrape
+/// goes through, under the shapes' centre of weight: in the large one rather than in the gap between two.
 fn start(id: &str, mark: f64, ground: &Ground) -> Value {
     let mut p = finish::preset(id).unwrap_or(&PRESETS[0]).params();
     let shown = if ground.portrait { 90.0 } else { 0.0 };
@@ -177,12 +192,11 @@ fn start(id: &str, mark: f64, ground: &Ground) -> Value {
             p.angle = (p.angle - shown).rem_euclid(360.0);
         }
         Finish::Mould => {
-            p.spread = mould::fitting(&ground.outlines, ground.bed, p.spread);
+            p.spread = mould::fitting(&ground.outlines, ground.bed, id, p.spread);
             p.spots = Some(mould::places(&ground.outlines, ground.bed, p.seed));
         }
         Finish::Worn => {
-            let (x0, y0, x1, y1) = covered(&ground.outlines, ground.bed);
-            p.slide = (((x0 + x1) / 2.0).round(), ((y0 + y1) / 2.0).round());
+            p.slide = weight(&ground.outlines, ground.bed);
             p.patches = patches_for(ground);
             p.turn = (p.turn - shown).rem_euclid(360.0);
         }
@@ -345,7 +359,7 @@ impl Finishes {
     pub fn surprise(&self, recipe: &Value, locked: &dyn Fn(&str) -> bool, roll: &mut dyn FnMut() -> f64) -> Value {
         let mut p = Params::from_json(recipe);
         let mut r = recipe.clone();
-        let fit = mould::fitting(&self.ground.outlines, self.ground.bed, 120.0);
+        let fit = mould::fitting(&self.ground.outlines, self.ground.bed, p.preset, 120.0);
         let patches = patches_for(&self.ground);
         let ranges: &[(&str, f64, f64)] = match p.finish {
             Finish::Grown => &[("depth", 10.0, 60.0), ("bands", 0.36, 0.62), ("rim", 0.08, 0.22), ("angle", 0.0, 360.0), ("lean", 0.0, 0.9), ("uneven", 0.4, 1.7)],
@@ -768,5 +782,62 @@ mod tests {
         assert!(gone.said.unwrap().contains("stored at Keep"));
         assert_eq!(gone.ground.outlines, s.outlines);
         assert_eq!((recipe["preset"].as_str(), recipe["mark"].as_f64()), (Some("e12"), Some(0.5)));
+    }
+
+    #[test]
+    fn every_finish_reads_its_rows_back_in_both_views() {
+        for portrait in [false, true] {
+            let (mut f, first) = Finishes::on(square(20.0, 60.0), (300.0, 218.0), portrait, 0);
+            for finish in Finish::ALL {
+                for preset in finish.presets() {
+                    let recipe = start(preset.id, 0.5, &f.ground);
+                    let (rows, fields) = f.rows(&recipe);
+                    assert_eq!(rows.len(), finish.dials().len() + preset.inks.len());
+                    assert_eq!(f.read(&recipe, &fields), recipe, "{}", preset.id);
+                    assert!(!draw(&recipe, &f.ground).unwrap().strokes.is_empty());
+                }
+                assert_eq!(f.change(&first, finish, 0.5)["finish"], finish.id());
+            }
+        }
+    }
+
+    #[test]
+    fn another_finish_keeps_the_seed_and_the_pens_chosen_by_hand() {
+        let (mut f, mut recipe) = Finishes::on(square(20.0, 60.0), (300.0, 218.0), false, 0);
+        f.pens = vec![json!({"id": "fine", "name": "Fine", "color": "#205ea6", "line_diameter_mm": 0.3})];
+        recipe["seed"] = json!(77);
+        let (_, mut fields) = f.rows(&recipe);
+        fields.set("ink:3", FieldValue::Text("fine".into()));
+        recipe = f.read(&recipe, &fields);
+        let damp = f.change(&recipe, Finish::Mould, 0.5);
+        assert_eq!((damp["seed"].as_i64(), damp["inks"][3]["pen_id"].as_str(), damp["inks"][0]["color"].as_str()), (Some(77), Some("fine"), Some("#E2DDC6")));
+        // The seed also threw the spots, so Surprise may throw them again.
+        let thrown = f.surprise(&damp, &|_| false, &mut || 0.5);
+        assert_ne!(thrown["spots"], damp["spots"]);
+        let mut by_hand = damp.clone();
+        by_hand["spots"] = json!([[40.0, 40.0, 0.0, 0.0]]);
+        assert_eq!(f.surprise(&by_hand, &|_| false, &mut || 0.5)["spots"], by_hand["spots"]);
+        // A finish of three inks has no row for the fourth; the next one gets the pen back.
+        let drop = json!({"finish": "mould", "preset": "drop", "seed": 77, "mark": 0.5});
+        let worn = f.change(&drop, Finish::Worn, 0.5);
+        assert_eq!(worn["inks"][3]["pen_id"], "fine");
+        assert_eq!(f.change(&worn, Finish::Grown, 0.5)["inks"][3]["width"], 0.3);
+    }
+
+    #[test]
+    fn delete_takes_the_chosen_spot_and_never_reaches_the_layers_from_a_mould() {
+        let (mut f, grown) = Finishes::on(square(20.0, 60.0), (300.0, 218.0), false, 0);
+        assert_eq!(f.delete(&grown), None);
+        let damp = f.change(&grown, Finish::Mould, 0.5);
+        assert_eq!(f.delete(&damp), Some(damp.clone()));
+        f.spot = Some(0);
+        assert_eq!(f.delete(&damp).unwrap()["spots"], json!([]));
+        assert_eq!(f.spot, None);
+    }
+
+    #[test]
+    fn a_worn_surface_starts_in_the_large_shape_not_in_the_gap() {
+        let sq = |x: f64, s: f64| vec![(x, 20.0), (x + s, 20.0), (x + s, 20.0 + s), (x, 20.0 + s), (x, 20.0)];
+        assert_eq!(weight(&[sq(20.0, 100.0), sq(200.0, 20.0)], (300.0, 218.0)), (75.0, 68.0));
     }
 }

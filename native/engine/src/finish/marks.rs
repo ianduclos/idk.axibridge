@@ -4,6 +4,7 @@ use super::field::{inside, near, shore, Dice, Grid, Shore};
 use super::{Drawn, Ink};
 use crate::geom::Pt;
 use rayon::prelude::*;
+use std::sync::{Arc, Mutex};
 
 /// Between a mark's own edge and the outline, mm: what simplifying and rounding a mark can move it.
 pub const CLEAR: f64 = 0.035;
@@ -49,6 +50,29 @@ pub fn cut(b: (f64, f64, f64, f64), bed: (f64, f64), e: f64) -> (f64, f64, f64, 
     (b.0.max(-e), b.1.max(-e), b.2.min(bed.0 + e), b.3.min(bed.1 + e))
 }
 
+/// The last thing made, for as long as it is asked for with the same key. While a dial or a spot is dragged the shapes
+/// stay, and what is measured on them alone (distances, which shape is where) need not be measured again.
+pub struct Last<K, V>(Mutex<Option<(K, Arc<V>)>>);
+
+impl<K: PartialEq, V> Last<K, V> {
+    pub const fn new() -> Self {
+        Last(Mutex::new(None))
+    }
+    pub fn get(&self, key: K, make: impl FnOnce() -> V) -> Arc<V> {
+        // (A panic elsewhere leaves nothing half made here.)
+        let held = |l: &Mutex<Option<(K, Arc<V>)>>| l.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone());
+        if let Some(v) = held(&self.0) {
+            return v;
+        }
+        let v = Arc::new(make());
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((key, v.clone()));
+        v
+    }
+}
+
+/// The outlines and the numbers a thing was made from.
+pub type Shapes = (Vec<Vec<Pt>>, [f64; 6]);
+
 /// The fine cells over the shapes, on which tones are decided and marks laid.
 pub struct Plate {
     pub rings: Vec<Vec<Pt>>,
@@ -93,8 +117,14 @@ pub type Cell = ([f32; 4], [f32; 4], [f32; 4]);
 
 impl Plate {
     /// `None` when no shape reaches the bed.
-    pub fn new(outlines: &[Vec<Pt>], bed: (f64, f64), size: f64, widest: f64) -> Option<Plate> {
+    pub fn new(outlines: &[Vec<Pt>], bed: (f64, f64), size: f64, widest: f64) -> Option<Arc<Plate>> {
+        static LAST: Last<Shapes, Option<Arc<Plate>>> = Last::new();
         let (rings, b) = clean(outlines);
+        let key = (rings.clone(), [bed.0, bed.1, size, widest, 0.0, 0.0]);
+        LAST.get(key, || Plate::over(rings, b, bed, size, widest).map(Arc::new)).as_ref().clone()
+    }
+
+    fn over(rings: Vec<Vec<Pt>>, b: (f64, f64, f64, f64), bed: (f64, f64), size: f64, widest: f64) -> Option<Plate> {
         let tight = cut(b, bed, 1.0);
         if !(tight.2 > tight.0 && tight.3 > tight.1) {
             return None;

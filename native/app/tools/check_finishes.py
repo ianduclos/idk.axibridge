@@ -252,8 +252,7 @@ def step_mould_worn(run, g):
             run.call("ui.move", {"x": x0 + (x1 - x0) * i / steps, "y": y0 + (y1 - y0) * i / steps})
             g["time"].sleep(0.08)
             s = run.inspect()
-            if g["BENCH_READY"].match(s["status"]):
-                seen.add(json.dumps(fin(s)["drawing"]))
+            seen.add(json.dumps(fin(s)["drawing"]))
         run.call("ui.release", {"x": x1, "y": y1})
         return len(seen)
 
@@ -352,7 +351,8 @@ def step_mould_worn(run, g):
     notes.append(f"Damp drawn in {damp_ms:.0f} ms; a spot dragged ({seen} drawings on the way), held inside, one added and deleted; kept, undone, redone, reopened, updated")
 
     # -- One drop: three inks --------------------------------------------------------------------------------------------
-    state = ready("still open")
+    # (The status line says "kept as a group" now, not the drawing's readout.)
+    state = run.settled(lambda s: fin(s) and not s["workbench"]["waiting"], "the bench still open after Update group")
     run.click(*centre(texts(state, "One drop")[0]))
     state = ready("One drop", lambda s: fin(s)["recipe"]["preset"] == "drop")
     check(len(fin(state)["drawing"]["metres"]) == 3 == len(fin(state)["recipe"]["inks"]), f"One drop has {fin(state)['drawing']}")
@@ -387,7 +387,8 @@ def step_mould_worn(run, g):
     check(seen >= 2 and abs(b[0] - a[0]) > 5 and abs(b[1] - a[1]) > 3, f"slid from {a} to {b}, {seen} drawings on the way")
     x, y, w, h = state["workbench"]["controls"]["turn"]
     run.click(x + w / 2, y + h / 2 + 9)
-    state = ready("turned", lambda s: abs(fin(s)["recipe"]["turn"] - 90.0) < 1e-6)
+    want = 0.0 if fin(state)["portrait"] else 90.0
+    state = ready("turned", lambda s: abs(fin(s)["recipe"]["turn"] - want) < 1e-6)
     run.shot("worn-turned")
     run.click(*centre(texts(state, "Rose and olive")[0]))
     state = ready("Rose and olive", lambda s: fin(s)["recipe"]["preset"] == "pelt")

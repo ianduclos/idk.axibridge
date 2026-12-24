@@ -133,9 +133,21 @@ impl Path {
         let d2 = |i: usize| (q.0 - self.p[i].0).powi(2) + (q.1 - self.p[i].1).powi(2);
         let n = self.p.len();
         const JUMP: usize = 24;
-        let near = |r: &mut dyn Iterator<Item = usize>| r.map(|i| (d2(i), i)).fold((f64::INFINITY, 0), |a, b| if b.0 < a.0 { b } else { a }).1;
-        let c = near(&mut (0..n).step_by(JUMP).chain([n - 1]));
-        let i = near(&mut (c.saturating_sub(JUMP)..(c + JUMP + 1).min(n)));
+        // The nearest of every JUMPth point, then the nearest around that one.
+        let near = |from: usize, to: usize, step: usize| {
+            let (mut best, mut at, mut i) = (f64::INFINITY, from, from);
+            while i < to {
+                let d = d2(i);
+                if d < best {
+                    (best, at) = (d, i);
+                }
+                i += step;
+            }
+            at
+        };
+        let c = near(0, n, JUMP);
+        let c = if d2(n - 1) < d2(c) { n - 1 } else { c };
+        let i = near(c.saturating_sub(JUMP), (c + JUMP + 1).min(n), 1);
         let (e, t) = ((q.0 - self.p[i].0, q.1 - self.p[i].1), self.t[i]);
         (i as f64 + e.0 * t.0 + e.1 * t.1, e.1 * t.0 - e.0 * t.1, t.1.atan2(t.0) as f32)
     }

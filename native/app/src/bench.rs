@@ -922,6 +922,10 @@ impl Bench {
                         self.land(drawn);
                         self.waiting = false;
                         self.since = None;
+                    } else if self.kind == Kind::Finishes && self.waiting {
+                        // On the way of a drag: the hand is ahead by a drawing or two, and still sees it follow. (Keep
+                        // waits for the recipe's own.)
+                        self.shown = Some(drawn);
                     }
                 }
                 Err(e) => {

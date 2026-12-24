@@ -10,7 +10,7 @@
 //! their stains. What has a length in the research drawing (rings, bands of colour) keeps its share of the spread.
 
 use super::field::{arrival, blur, blur_in, inside, Dice, Given, Grid, Noise, Shore};
-use super::marks::{clean, cut, mix, sig, twice, Cell, Hand, Plate};
+use super::marks::{clean, cut, mix, sig, twice, Cell, Hand, Last, Plate, Shapes};
 use super::{Drawn, Params, Spot, INKS, LAG_TOP, MOST_SPOTS};
 use crate::geom::Pt;
 use std::cmp::Reverse;
@@ -171,7 +171,8 @@ fn grow(gr: &Ground, seeds: &[(usize, f64)], slow: &[f32]) -> (Vec<f32>, Vec<u16
 }
 
 /// How far a stain should get at first, mm: over about two thirds of the largest shape, so that some paper stays clean.
-pub fn fitting(outlines: &[Vec<Pt>], bed: (f64, f64), most: f64) -> f64 {
+/// A drop goes straight out from its spot to all sides, a growth finds its way and leaves the dry places: so a drop less.
+pub fn fitting(outlines: &[Vec<Pt>], bed: (f64, f64), preset: &str, most: f64) -> f64 {
     let (rings, b) = clean(outlines);
     let tight = cut(b, bed, 0.0);
     // The longest way across one shape on the bed.
@@ -180,7 +181,7 @@ pub fn fitting(outlines: &[Vec<Pt>], bed: (f64, f64), most: f64) -> f64 {
         .map(|r| r.iter().fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |b, q| (b.0.min(q.0), b.1.min(q.1), b.2.max(q.0), b.3.max(q.1))))
         .map(|b| (b.2.min(tight.2) - b.0.max(tight.0)).max(0.0).hypot((b.3.min(tight.3) - b.1.max(tight.1)).max(0.0)))
         .fold(0.0, f64::max);
-    (0.45 * long).clamp(8.0, most).round()
+    (if preset == "drop" { 0.33 } else { 0.42 } * long).clamp(8.0, most).round()
 }
 
 /// Starting spots for these shapes: one in each, the largest first and oldest, to one side of its middle and never at its
@@ -266,7 +267,9 @@ pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params, given
     let Some(plate) = Plate::new(outlines, bed, p.mark, widest) else { return Drawn::nothing(p.inks.len()) };
     // What hangs over the bed is a way for the stain too, as far as it can matter.
     let (_, b) = clean(outlines);
-    let gr = Ground::new(&plate.rings, &plate.edge, cut(b, bed, 40.0), p.crossing);
+    static LAST: Last<Shapes, Ground> = Last::new();
+    let a = cut(b, bed, 40.0);
+    let gr = LAST.get((plate.rings.clone(), [a.0, a.1, a.2, a.3, p.crossing, 0.0]), || Ground::new(&plate.rings, &plate.edge, a, p.crossing));
     let spots = match &p.spots {
         Some(s) => settle(s, outlines),
         None => places(outlines, bed, p.seed),
@@ -542,7 +545,7 @@ mod tests {
 
     #[test]
     fn a_wide_shape_keeps_some_clean_paper_at_first() {
-        assert!((30.0..60.0).contains(&fitting(&[square(20.0, 20.0, 80.0)], (300.0, 218.0), 96.0)));
-        assert_eq!(fitting(&[square(0.0, 0.0, 400.0)], (594.0, 420.0), 96.0), 96.0);
+        assert!((30.0..60.0).contains(&fitting(&[square(20.0, 20.0, 80.0)], (300.0, 218.0), "damp", 96.0)));
+        assert_eq!(fitting(&[square(0.0, 0.0, 400.0)], (594.0, 420.0), "drop", 96.0), 96.0);
     }
 }
