@@ -136,3 +136,9 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **Learned.** Flat layouts judged apart from their surface led nowhere: 'not really sexy', 'busy and random', 'not really there'. What worked was one event that makes outline, surface and arrangement together.
 - **Learned.** One raw sheet shown early was worth more than plates of options.
 - **Uploading a review page.** Upload everything `review.py` writes: `index.html`, `full/*.webp` and every `top-*.json`. The `top-*.json` files hold the pictures; round 18 went up without them and showed no images. Compare with `list_files` of the round before.
+
+## Rounds 19 to 22 (2026-12-23): raw sheets, answers in words
+- **How they ran.** The same two helpers (`cover`, `skin`), 7, 10, 9 and 12 sheets, opened raw with no page; Ian answered in a few lines. Reads and answers: `results/round19..22-*.md`, briefs `briefs/r19..r22/`.
+- **Learned.** Small rounds with a word from Ian between them converged; each brief kept what he had just liked. The realism of round 19 cost hours and was not worth it to him.
+- **Learned.** Number the sheets once per round: two sheets called d01 made his answer ambiguous.
+- **From sheet to tool.** Before a port, look at what the numbers really did: a hidden constant had decided the depth of e11. The comparison script froze the Mac twice (an open npz read inside a loop, four at a time); measure the memory of a new script on one case first, `tools/memory_guard.py`.

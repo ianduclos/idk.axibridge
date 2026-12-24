@@ -1,12 +1,12 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-12-23
+updated: 2026-12-24
 machine: mac+pi
-summary: Matter, the visual research line, has 14 rounds reviewed, the last one made with real pens only; the native Rust app and the UUNA TEK 3.0 preparation are unchanged and wait for Ian's hand test and for the machine.
+summary: The native app has a Finishes bench that puts Matter's grown-in surface on Ian's own closed shapes, merged and waiting for his hand test; Matter has 22 rounds reviewed; the UUNA TEK 3.0 preparation waits for the machine.
 next:
-  - Matter — the Finishes bench for his own shapes is being built on branch native/finishes (HANDOFF.md)
-  - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, rebuilt 2026-12-11 with the Pens list Z columns); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
+  - Ian — try Layer > Finishes on his own closed shapes (native/app/RESULTS-finishes.md, last section)
+  - Ian — try the rebuilt bundle by hand (native/app/dist/AxiBridge Native.app, rebuilt 2026-12-24 with the Finishes bench); reports per area are native/app/RESULTS-*.md and native/engine/RESULTS-*.md
   - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
   - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
   - When the UUNA TEK 3.0 arrives (about late January 2027) — the 11-step bring-up in docs/UUNATEK.md (step 4 now uses the pen-height ladder), before any real plot
@@ -14,6 +14,13 @@ handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**24 December, Finishes bench** (native app, on `main`, `d1b6419`, not pushed):
+
+- Layer > Finishes fills the selected layers' closed shapes with "Grown in", live, in Rust; Keep makes a group of one
+  layer per ink. Not tried by hand, nothing plotted.
+- Unit tests pass (133, 87, 67). No full `check.py` run was green; the steps that failed passed by themselves, except
+  15d, which fails with the December 18 build too and was not run again. Details: `native/app/RESULTS-finishes.md`.
 
 **22 to 23 December, Matter** (`tools/matter/`, on `main`, not pushed; no app code touched, app tests not run):
 

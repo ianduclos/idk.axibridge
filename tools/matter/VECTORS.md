@@ -175,3 +175,8 @@ Open questions
 - V34 is the strongest thing since round 17: all five sheets of areas that share their edges are "really getting somewhere" ("amazing", "very good work").
 - The thin shape with a finish growing in from its edge, and mould in dabs, go on too.
 - Visible strokes are fine when they fill clear coloured areas; in grey lamplight with ruled marks the sheets were meh.
+
+## Round 22 (twelve raw sheets, words only; `results/round22-review.md`)
+- V36, a guess: **a thin or simple shape with a finish growing in from its edge** is the favourite now ("tbh the thin shapes are my favourites"), over the waxed sheets the lead had put first.
+- He wants the finish on shapes of his own: the outline is his, the surface is the tool's.
+- Found while porting: in e11 the "faster side" never acted; what he liked there is an even growth from all sides that stops and leaves the middle bare.
