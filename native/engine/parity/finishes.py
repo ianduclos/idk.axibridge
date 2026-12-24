@@ -81,7 +81,7 @@ def stats(S, ink, g, size, k=6):
         for s in q:
             d.line([tuple(p) for p in s["p"] * k], fill=1, width=max(1, round(s["w"] * k)))
         a = np.asarray(im) & m; allm |= a; L = np.array([np.hypot(*np.diff(s["p"], axis=0).T).sum() for s in q]) if q else np.zeros(1)
-        out.append(dict(cover=round(100 * a.sum() / m.sum(), 1), metres=round(L.sum() / 1000, 2), marks=len(q), length=[round(v, 1) for v in np.percentile(L, (10, 50, 90))]))
+        out.append(dict(cover=round(100 * a.sum() / m.sum(), 1), metres=round(L.sum() / 1000, 2), marks=len(q), length=[round(v, 1) for v in np.percentile(L, (10, 50, 90)).tolist()]))
     return out, round(100 * allm.sum() / m.sum(), 1)
 
 

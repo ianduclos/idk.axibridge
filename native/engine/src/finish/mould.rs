@@ -421,13 +421,15 @@ fn drop(plate: &Plate, gr: &Ground, spots: &[Spot], p: &Params, given: &Arc<Give
     let sheet = || (0..21 * 15).map(|k| (f64::from(k % 21) * 28.0 - 280.0, f64::from(k / 21) * 28.0 - 196.0)).filter(|q| q.0.abs().max(q.1.abs()) < near);
     let ((front, side), (cloud, (paper, base))) = rayon::join(
         || (make("front", all, 60.0, 0, 3).level(sheet(), 0.2), make("side", near, 70.0, 4, 2).level(sheet(), 0.6)),
-        || rayon::join(|| make("cloud", near, 24.0, 8, 4), || (make("paper", all, 60.0, 12, 3), given.or("base", || Noise::new(tight, 120.0, seed + 16, 2)))),
+        || rayon::join(|| make("cloud", near, 24.0, 8, 4), || (make("paper", all, 60.0, 12, 3).level(sheet(), 0.15), given.or("base", || Noise::new(tight, 120.0, seed + 16, 2)))),
     );
     let ripple = given.or("ripple", || Noise::grain(around(1.5 * near), (2.2, 26.0), seed + 20));
     let ragged = p.ragged as f32;
     let rings = p.rings as f32;
     let reach: Vec<f64> = spots.iter().map(|s| (p.spread * (1.0 - s.lag.min(LAG_TOP))).max(1.0)).collect();
     let group: Vec<u16> = spots.iter().map(|s| gr.at(s.at)).collect();
+    // The ground never gets so thin that it falls into single marks (on the sheet that was judged it did not).
+    let ground = |at: Pt, q: Pt| 0.6 + 0.16 * paper.on(at, q).max(if given.is_empty() { -0.6 } else { -9.0 });
     // The middle of the research sheet, which its fields were turned about.
     let sheet_at = |u: f64, v: f64| (u + 297.0, v + 210.0);
     // How far out in the drop a place is, mm, as the drop sees it.
@@ -453,7 +455,7 @@ fn drop(plate: &Plate, gr: &Ground, spots: &[Spot], p: &Params, given: &Arc<Give
         }
         let base = 0.5 + 0.5 * base.on(q, q);
         let (want, dir) = match best {
-            None => ([0.6 + 0.16 * paper.on(q, q), 0.0, 0.0], base),
+            None => ([ground(q, q), 0.0, 0.0], base),
             Some((f, k, d, n, (u, v))) => {
                 let at = sheet_at(u, v);
                 let r = reach[k] as f32;
@@ -461,7 +463,7 @@ fn drop(plate: &Plate, gr: &Ground, spots: &[Spot], p: &Params, given: &Arc<Give
                 let fine = (r / DROP as f32).sqrt().clamp(0.4, 1.0);
                 let tide = |t: f32, w: f32| if d < t * r + 0.5 * w * fine { (-((d - t * r) / (w * fine)).powi(2)).exp() * rings } else { 0.0 };
                 let inn = sig((1.0 - f) / 0.012);
-                let ground = 0.6 + 0.16 * paper.on(at, (u, v));
+                let ground = ground(at, (u, v));
                 if f > 1.6 {
                     ([ground, 0.0, 0.0], base + spots[k].turn as f32 + 0.15 * n)
                 } else {

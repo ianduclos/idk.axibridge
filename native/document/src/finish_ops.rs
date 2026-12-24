@@ -16,16 +16,13 @@
 use super::*;
 use axibridge_engine::compose::{build_mask, Resolver, ResolveOptions};
 use axibridge_engine::context::Exactness;
-use axibridge_engine::finish::{self, Drawn, Params, INKS, MODULE};
+use axibridge_engine::finish::{self, Drawn, Finish, Params, INKS, MODULE};
 use axibridge_engine::geom::{fast, poly, rpoly, Pt};
 
 /// Ends this close close an outline: a freehand loop's last point is rarely exactly its first, mm.
 const CLOSES: f64 = 0.5;
 /// How the ids of the pens a finish makes for a document alone begin.
 const OWN_PEN: &str = "finish-";
-/// The members' names, innermost first.
-pub const INK_NAMES: [&str; INKS] = ["Innermost", "Inner", "Outer", "Edge"];
-
 /// The closed outlines of some layers on the paper: the rings of one region (even-odd, holes kept, overlapping shapes
 /// joined), how many open lines were left out, and the layers that gave a shape (one with only open lines is no source:
 /// Keep leaves it alone).
@@ -38,9 +35,8 @@ pub struct Shapes {
 }
 
 /// The finish's name, which its group takes.
-pub fn name_of(_recipe: &Value) -> &'static str {
-    // One finish today; a second one names itself here by its `finish` id.
-    "Grown in"
+pub fn name_of(recipe: &Value) -> &'static str {
+    Finish::of(recipe).unwrap_or(Finish::Grown).name()
 }
 
 /// One layer's region: a line inside another is a hole, inside that an island, and lines that only overlap are joined
@@ -166,7 +162,9 @@ pub fn kept(state: &State, id: &str) -> Option<Kept> {
         let l = &state.layers[i];
         // (Its own colour kept on a pen of the document's alone is no pen he chose.)
         if let (Some(ink), Some(pen)) = (ink_of(l), get_str(l, "pen_id").filter(|p| !p.starts_with(OWN_PEN))) {
-            recipe["inks"][ink]["pen_id"] = json!(pen);
+            if let Some(ink) = recipe.get_mut("inks").and_then(|v| v.get_mut(ink)).and_then(Value::as_object_mut) {
+                ink.insert("pen_id".into(), json!(pen));
+            }
         }
     }
     let sources = params.get("sources").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
@@ -177,7 +175,8 @@ pub fn kept(state: &State, id: &str) -> Option<Kept> {
 pub fn redraw(params: &Value, bed: (f64, f64)) -> Result<Vec<Path>, String> {
     let ink = params.get("ink").and_then(Value::as_u64).filter(|i| (*i as usize) < INKS).ok_or("a finish layer names its ink, 0 to 3")? as usize;
     let mut drawn = finish::run(&outlines_of(params.get("outlines").unwrap_or(&Value::Null))?, bed, 0.0, params)?;
-    Ok(std::mem::take(&mut drawn.inks[ink]).into_iter().map(Path::open).collect())
+    // (A layer whose ink its finish no longer has draws nothing.)
+    Ok(drawn.inks.get_mut(ink).map(std::mem::take).unwrap_or_default().into_iter().map(Path::open).collect())
 }
 
 /// The recipe with each ink's colour and width taken from its pen, where it has one this document knows: a pen's real
@@ -230,7 +229,7 @@ impl Document {
 
     /// Keeps the finish `recipe` on the shapes of the layers `sources`: a new group on top, or, with `replace`, the
     /// kept group changed in place (its members keep their ids, places, effects and transforms; an ink whose layer was
-    /// deleted comes back). `outlines` are the ones shown when it is kept; without them they are read from the layers
+    /// deleted comes back, and one the finish no longer has goes; a name nobody changed follows the finish). `outlines` are the ones shown when it is kept; without them they are read from the layers
     /// now. `hide` hides the shape layers in the same step.
     pub fn keep_finish_group(&mut self, recipe: &Value, sources: &[String], outlines: Option<Vec<Vec<Pt>>>, hide: bool, replace: Option<&str>) -> Result<Applied, String> {
         let outlines = match outlines {
@@ -275,6 +274,15 @@ impl Document {
                 gid
             }
         };
+        let names = params.ink_names();
+        // What the group and its members were called when they were kept, to tell a name somebody gave.
+        let before = old.first().and_then(|i| source(&self.state.layers[*i]).get("params").cloned()).unwrap_or(Value::Null);
+        let names_before = Params::from_json(&before).ink_names();
+        if replace.is_some() && name_of(&before) != name_of(recipe) {
+            if let Some(g) = p.groups.iter_mut().find(|g| id_of(g) == gid && get_str(g, "name") == Some(name_of(&before))) {
+                Arc::make_mut(g).insert("name".into(), json!(name_of(recipe)));
+            }
+        }
         let mut ids = Vec::new();
         // Where the next member goes: after the one before it, or with a new group on top.
         let mut at = old.first().copied().unwrap_or(p.layers.len());
@@ -288,6 +296,9 @@ impl Document {
                 let l = p.layer_mut(*i);
                 l.get_mut("source").and_then(Value::as_object_mut).ok_or("source")?.insert("params".into(), own.clone());
                 l.insert("pen_id".into(), json!(pens[k]));
+                if get_str(l, "name") == names_before.get(k).copied() {
+                    l.insert("name".into(), json!(names[k]));
+                }
                 let id = id_of(l).to_string();
                 p.geometry.insert(id.clone(), Block::generated(paths.clone(), MODULE));
                 ids.push(id);
@@ -301,7 +312,7 @@ impl Document {
                     }
                 };
                 let mut layer = complete_layer(
-                    &json!({"id": id, "name": INK_NAMES[k], "group_id": gid, "pen_id": pens[k],
+                    &json!({"id": id, "name": names[k], "group_id": gid, "pen_id": pens[k],
                             "source": {"type": "generator", "generator": MODULE, "params": own}}),
                     None,
                 )?;
@@ -314,6 +325,12 @@ impl Document {
                 at += 1;
             }
         }
+        // An ink this finish does not have (One drop has three): its layer goes.
+        let over: Vec<String> = p.layers.iter().filter(|l| group_id(l) == Some(gid.as_str()) && is_member(l) && ink_of(l).is_none_or(|k| k >= names.len())).map(|l| id_of(l).to_string()).collect();
+        p.layers.retain(|l| !over.iter().any(|id| id == id_of(l)));
+        over.iter().for_each(|id| {
+            p.geometry.remove(id);
+        });
         if hide {
             for id in sources {
                 let Some(i) = p.layer_index(id).filter(|i| get_bool(&p.layers[*i], "visible", true)) else { continue };
@@ -458,5 +475,64 @@ mod tests {
         // The shapes gone: the stored outlines are still there.
         let k = kept(doc.state(), &id).unwrap();
         assert!(shapes(doc.state(), &[], &k.sources).unwrap().outlines.is_empty() && !k.outlines.is_empty());
+    }
+
+    /// Every new finish: kept, undone, redone, replaced on a moved shape, and its members drawn again as stored.
+    #[test]
+    fn mould_and_worn_surface_keep_reopen_and_update_like_the_first() {
+        for (preset, group, names) in [
+            ("damp", "Mould", vec!["Ground", "Front", "Growth", "Rings"]),
+            ("drop", "Mould", vec!["Ground", "Halo", "Core"]),
+            ("scraped", "Worn surface", vec!["Ground", "Second", "Third", "Top"]),
+            ("pelt", "Worn surface", vec!["Ground", "Second", "Third", "Top"]),
+        ] {
+            let mut doc = document();
+            let a = rect(&mut doc, 20.0, 20.0, 60.0, 60.0);
+            let recipe = json!({"preset": preset, "mark": 0.4, "patches": 0.4, "spread": 30, "slide": [50, 50], "spots": [[40, 40, 0, 0]]});
+            let gid = doc.keep_finish_group(&recipe, &[a.clone()], None, true, None).unwrap().select.unwrap()[0].clone();
+            let of = |doc: &Document| -> Vec<String> { doc.state().layers.iter().skip(1).map(|l| get_str(l, "name").unwrap().to_string()).collect() };
+            assert_eq!((doc.state().groups[0]["name"].as_str(), of(&doc)), (Some(group), names.iter().map(|n| (*n).to_string()).collect()), "{preset}");
+            let state = doc.state().clone();
+            let ids: Vec<String> = state.layers.iter().skip(1).map(|l| id_of(l).to_string()).collect();
+            assert!(ids.iter().any(|id| !state.geometry[id].paths.is_empty()));
+            doc.undo().unwrap();
+            assert_eq!((doc.state().layers.len(), doc.state().groups.len(), visible(&doc, &a)), (1, 0, true));
+            doc.redo().unwrap();
+            assert_eq!(of(&doc).len(), names.len());
+            // Drawn again from what a member stores: the same lines.
+            let was = doc.state().geometry[&ids[0]].paths.clone();
+            doc.regenerate(&ids[0], None, Coalesce::No).unwrap();
+            assert!(doc.state().geometry[&ids[0]].paths == was, "{preset}");
+            doc.patch_layer(&a, json!({"transform": {"a": 1, "b": 0, "c": 0, "d": 1, "e": 90, "f": 0}}).as_object().unwrap()).unwrap();
+            let k = kept(doc.state(), &ids[0]).unwrap();
+            let now = shapes(doc.state(), &[], &k.sources).unwrap();
+            let rev = doc.rev();
+            doc.keep_finish_group(&k.recipe, &k.sources, Some(now.outlines), true, Some(&gid)).unwrap();
+            assert_eq!((doc.rev(), doc.state().layers.len()), (rev + 1, 1 + names.len()));
+            assert!(ids.iter().flat_map(|id| &doc.state().geometry[id].paths).flat_map(|p| &p.points).all(|q| q.0 > 109.0), "{preset}: marks where the shape was");
+        }
+    }
+
+    /// A kept group given another finish takes its name and its number of layers; names somebody gave stay.
+    #[test]
+    fn a_group_changes_its_finish_in_place() {
+        let mut doc = document();
+        let a = rect(&mut doc, 20.0, 20.0, 60.0, 60.0);
+        // As a group kept before there was a second finish stored it: no word of which one it is but its own.
+        let gid = doc.keep_finish_group(&recipe(), &[a.clone()], None, true, None).unwrap().select.unwrap()[0].clone();
+        let ids: Vec<String> = doc.state().layers.iter().skip(1).map(|l| id_of(l).to_string()).collect();
+        doc.patch_layer(&ids[0], json!({"name": "My paper"}).as_object().unwrap()).unwrap();
+        let drop = json!({"finish": "mould", "preset": "drop", "mark": 0.4, "spread": 30});
+        doc.keep_finish_group(&drop, &[a.clone()], None, true, Some(&gid)).unwrap();
+        let names = |doc: &Document| -> Vec<String> { doc.state().layers.iter().skip(1).map(|l| get_str(l, "name").unwrap().to_string()).collect() };
+        assert_eq!((doc.state().groups[0]["name"].as_str(), names(&doc)), (Some("Mould"), vec!["My paper".to_string(), "Halo".into(), "Core".into()]));
+        assert!(!doc.state().geometry.contains_key(&ids[3]));
+        let k = kept(doc.state(), &ids[1]).unwrap();
+        assert_eq!((k.recipe["finish"].as_str(), k.recipe["inks"].as_array().map(Vec::len)), (Some("mould"), Some(3)));
+        doc.keep_finish_group(&json!({"preset": "scraped", "mark": 0.4}), &[a], None, true, Some(&gid)).unwrap();
+        assert_eq!((doc.state().groups[0]["name"].as_str(), names(&doc)), (Some("Worn surface"), vec!["My paper".to_string(), "Second".into(), "Third".into(), "Top".into()]));
+        doc.undo().unwrap();
+        doc.undo().unwrap();
+        assert_eq!((doc.state().groups[0]["name"].as_str(), names(&doc)[3].as_str()), (Some("Grown in"), "Edge"));
     }
 }

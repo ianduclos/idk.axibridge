@@ -32,7 +32,11 @@ NAMES = dict(
     scraped={"f120-7": "low", "f26-17": "mid", "f170-67": "wide", "f9-75": "rub", "s95": "streak", "n120-99": "flow"},
     pelt={"f150-1": "low", "f36-11": "mid", "f5-21": "fine", "n70-31": "lane", "f120-3": "border", "n24-7": "way1", "n30-8": "way2", "n18-9": "way3", "n95-77": "nap",
           "s71": "a:g", "s78": "a:g2", "s80": "a:g3", "f5-131": "a:rag", "s40": "b:g", "s47": "b:g2", "s49": "b:g3", "f5-100": "b:rag"})
-MARK = dict(own=1., thin=1.)
+
+
+# One of damp's four places on the thin set was 8 mm outside its blade, where Python's mould crawls in late; the bench
+# never starts outside a shape. Python's sheet is drawn again from a place inside.
+THIN = [(420, 150, 0), (165, 120, 14), (262, 330, 34), (560, 250, 44)]
 
 
 def record(fill, key):
@@ -59,6 +63,7 @@ def record(fill, key):
     firsts = []; grow = D.grow
     def grown(M, s, v, *a, **k): firsts.extend([float(x) for x in q] for q in s); return grow(M, s, v, *a, **k)
     D.grow = grown
+    if fill == "damp": R.SEEDS = {**R.SEEDS, "thin": THIN}
     t = time.time(); S = getattr(R, fill)(R.SETS[key], key); dt = time.time() - t
     return S, kept, firsts, dt
 
@@ -88,14 +93,15 @@ def load(n):
 
 
 def shapes(key):
-    import r23_lead_fills as R
-    return F1.outline(R.SETS[key])
+    # The thin set goes on past the sheet: Python cut it 5 mm outside, but knew the sheet's edge is no edge of a shape.
+    import r23_lead_fills as R, shapely
+    return F1.outline(R.SETS[key] if key == "own" else [g.intersection(shapely.box(-60, -60, 654, 480)) for g in R.SH["c3"][1]])
 
 
 def spots(fill, key, taken):
     """Python's starting places as the recipe has them: x, y, its lag as a share of the spread, its turn (radians)."""
     if fill == "damp":
-        s = [[x, y, t / 96, 0.] for x, y, t in taken.tolist()]; return s[:4], s[4:]
+        s = taken.tolist(); return [[x, y, t / 96, 0.] for x, y, t in s[:4]], s[4:]
     at = {"own": [(200, 215, 0., 104), (452, 118, .9, 62), (300, 262, -.6, 80)], "thin": [(196, 150, .8, 80), (430, 160, 0., 112)]}[key]
     return ([[x, y, 1 - r / 112, t] for x, y, t, r in at], []) if fill == "drop" else ([], [])
 
@@ -118,13 +124,31 @@ def base(fill, key, taken):
     return (dict(spots=s, **(dict(spread=112) if fill == "drop" else {}), crossing=0) if s else dict(at=[297, 210], patches=1, turn=0)), firsts
 
 
+def mask(g, k=4):
+    """Which pixels (k to a millimetre) are in the shapes, 10 mm off the sheet's edge: made once a case, row by row."""
+    import shapely
+    q = shapely.intersection(g, shapely.box(10, 10, SIZE[0] - 10, SIZE[1] - 10)); shapely.prepare(q); x = (np.arange(SIZE[0] * k) + .5) / k
+    return np.stack([shapely.contains_xy(q, x, np.full(len(x), (j + .5) / k)) for j in range(SIZE[1] * k)])
+
+
+def stats(S, ink, m, k=4):
+    """As finishes.py's: per ink its share of the shapes, metres, marks and lengths; and what all of them cover."""
+    out = []; allm = np.zeros(m.shape, bool)
+    for c in ink:
+        q = [s for s in S if s["c"] == c]; im = Image.new("1", (SIZE[0] * k, SIZE[1] * k)); d = ImageDraw.Draw(im)
+        for s in q: d.line([tuple(p) for p in s["p"] * k], fill=1, width=max(1, round(s["w"] * k)))
+        hit = np.asarray(im) & m; allm |= hit; L = np.array([np.hypot(*np.diff(s["p"], axis=0).T).sum() for s in q]) if q else np.zeros(1)
+        out.append(dict(cover=round(100 * hit.sum() / m.sum(), 1), metres=round(L.sum() / 1000, 2), marks=len(q), length=[round(float(v), 1) for v in np.percentile(L, (10, 50, 90))]))
+    return out, round(100 * allm.sum() / m.sum(), 1)
+
+
 def compare(a):
     import r14_lib as L14, shapely
     f = OUT / "compare.json"; table = json.loads(f.read_text()) if f.exists() else {}
     for n in names(a):
         fill, key = n.split("-"); A, ink, taken, noise, sec = load(n); g, rings = shapes(key); par, firsts = base(fill, key, taken); par.update(json.loads(a.extra))
         B, ms = rust(n, rings, ink, par, noise, firsts); del noise; C, ms = rust(n, rings, ink, par)
-        st = [F1.stats(S, ink, g, SIZE) for S in (A, B, C)]
+        m = mask(g); st = [stats(S, ink, m) for S in (A, B, C)]; del m
         edge = max(float(shapely.distance(shapely.points(s["p"]), g).max()) for S in (B, C) for s in S)
         table[n] = dict(python=st[0], same=st[1], own=st[2], python_s=round(sec, 1), rust_ms=round(ms), outside_mm=round(edge, 3))
         print(f"\n{n}: Python {sec:.1f} s, Rust {ms:.0f} ms; covered {st[0][1]} / {st[1][1]} / {st[2][1]} % (Python / same noise / own noise); farthest outside {edge:.3f} mm")
@@ -145,8 +169,8 @@ def compare(a):
 def seeds(a):
     f = OUT / "seeds.json"; table = json.loads(f.read_text()) if f.exists() else {}
     for n in names(a):
-        fill, key = n.split("-"); A, ink, taken, noise, _ = load(n); del noise; g, rings = shapes(key); par, _ = base(fill, key, taken); par.update(json.loads(a.extra)); own = F1.stats(A, ink, g, SIZE, 3)[0]; T = []
-        for i in range(a.seeds): T.append([q["cover"] for q in F1.stats(rust(n, rings, ink, {**par, "seed": 100 * i + 5}, times=1)[0], ink, g, SIZE, 3)[0]])
+        fill, key = n.split("-"); A, ink, taken, noise, _ = load(n); del noise; g, rings = shapes(key); par, _ = base(fill, key, taken); par.update(json.loads(a.extra)); m = mask(g); own = stats(A, ink, m)[0]; T = []
+        for i in range(a.seeds): T.append([q["cover"] for q in stats(rust(n, rings, ink, {**par, "seed": 100 * i + 5}, times=1)[0], ink, m)[0]])
         table[n] = dict(python=[q["cover"] for q in own], rust=T); print(f"{n}: Python {[q['cover'] for q in own]}, Rust over {a.seeds} seeds {np.mean(T, 0).round(1).tolist()} +- {np.std(T, 0).round(1).tolist()}", flush=True)
     f.write_text(json.dumps(table, indent=1))
 
