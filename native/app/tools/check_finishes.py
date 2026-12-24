@@ -43,20 +43,31 @@ def step_finishes(run, g):
             run.click(*centre(row_of(state, "Layers", n)), **({"command": True} if i else {}))
         return run.settled(lambda s: len(s["selected"]) == len(names), f"{names} selected")
 
+    def refused(words):
+        """Finishes does not open and says `words`. The status line is a passing message (a pen library read again says
+        "pens"), so it is asked again when another message covered the answer."""
+        for _ in range(5):
+            command("finishes")
+            for _ in range(10):
+                state = run.inspect()
+                check(not state.get("workbench"), f"Finishes opened, though it should say `{words}`")
+                if words in state["status"]:
+                    return
+                g["time"].sleep(0.1)
+        raise g["Failed"](f"Finishes never said `{words}`: `{state['status']}`")
+
     run.python.request("POST", "/api/pens", {"id": "check-fine", "name": "Check fine", "color": "#205EA6", "line_diameter_mm": 0.4})
     run.call("doc.new", {"recovery_action": "discard"})
     run.settled(lambda s: not layers(), "a new, empty document")
 
     # -- nothing to finish ---------------------------------------------------------------------------------------------
-    command("finishes")
-    run.settled(lambda s: not s.get("workbench") and "select one or more layers with closed shapes" in s["status"], "Finishes says it needs shapes")
+    refused("select one or more layers with closed shapes")
     run.call("doc.apply", {"op": "add_generator_layer", "module": "pen", "params": {"subpaths": [{"closed": False, "anchors": [
         {"x": 20.0, "y": 200.0, "in_handle": None, "out_handle": None}, {"x": 120.0, "y": 205.0, "in_handle": None, "out_handle": None}]}]}})
     line = layers()[-1]["id"]
     run.call("doc.apply", {"op": "patch_layer", "id": line, "patch": {"name": "FI line"}})
     pick(["FI line"])
-    command("finishes")
-    run.settled(lambda s: not s.get("workbench") and "no closed shape (1 open line)" in s["status"], "Finishes says the line is open")
+    refused("no closed shape (1 open line)")
 
     # -- two shapes drawn by hand --------------------------------------------------------------------------------------
     names = {}
