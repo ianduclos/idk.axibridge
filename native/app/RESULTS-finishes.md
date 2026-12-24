@@ -48,11 +48,13 @@ Proof, eight seeds each, Python / Rust at the depth Python had with that seed / 
 
 Pictures, Python left and Rust right: `.local/matter/out/finishes/compare-*.jpg` (main checkout); numbers: `seeds.json`.
 
-## Speed (quick build, M2 Max)
+## Speed (M2 Max)
 
-Three medium shapes 25 to 45 ms; with 0.3 mm pens and half-size marks 40 to 60 ms; a whole A2 sheet 130 to 300 ms. So
-there is no coarser grid while dragging: every redraw is the full one. An ink stops at 60,000 marks (the bench says so);
-without that the finest pen and smallest marks on A2 made 2.5 million marks and took 2 GB.
+In the release app, three medium shapes redraw in **21 ms**, 25 times in a row. While Blender rendered on eight cores
+beside it the same redraws took 25 to 215 ms, mostly 60 to 130: drawing uses every core, so it feels other heavy work.
+The engine alone: 0.3 mm pens with half-size marks 40 ms, a whole A2 sheet 115 ms. So there is no coarser grid while
+dragging; every redraw is the full one. An ink stops at 60,000 marks (the bench says so): without that the finest pen
+and smallest marks on A2 made 2.5 million marks and took 2 GB.
 
 ## Deviations from the design page
 
@@ -81,6 +83,32 @@ without that the finest pen and smallest marks on A2 made 2.5 million marks and 
   over the bed's corner); no centre line leaves a shape in any of the twelve comparison cases.
 - The shapes are read again when the document changes while the bench is open (an undo).
 - Finishes needs a document; engine mode says so.
+
+## What was checked, and how it went
+
+| Check | Result |
+|---|---|
+| Engine, document, app unit tests | 133, 87 and 67 passed |
+| `parity/finishes.py` (document): keep, save, verify, reopen, export, load in the Python app | passed |
+| `check.py` step 14f0, on the release build: the whole walk, pictures looked at | passed in 9 of 11 runs; both failures below |
+| `check.py`, every other step | each passed at least once on this branch, except 15d |
+
+**No single run of the full `check.py` was green.** The best had 36 of 43 steps passing. What stopped the runs:
+
+- **15d (uiplot) fails every time, with the build of 18 December too**: the Pens dialog re-centres when "saved" appears
+  and `check_uiplot.py:260` looks for the row at its old height. Not touched here.
+- 14f0 once read the status line after another message had covered it: the check's fault, fixed.
+- 14d (recovery offer) and 14v (a click on "+" lost) failed once each and passed in other runs. The report on the
+  benches of November names the same 14d timeout.
+- Two runs in a row (1b and 14f0) found the **Pen tool taken** though nothing in the script takes it. Eight repeats, four
+  on each build, passed. The window holds the keyboard for about 0.3 s when it starts, so a "p" typed elsewhere just
+  then would do it; that is a guess, not a finding.
+
+The machine was busy during these runs (Blender, load 12), which may be behind some of the timeouts.
+
+Not checked: anything by hand; a tween or an image layer as a shape; the bench with the UUNA TEK's bed; a real plot. The
+bundle in `native/app/dist` was not built. This worktree has a `.venv` link to the main checkout's (git-ignored), which
+the check needs.
 
 ## What only Ian's hand can judge
 
