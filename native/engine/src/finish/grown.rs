@@ -30,7 +30,52 @@ struct Tone {
     s: Vec<f32>,
 }
 
-pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params, draft: bool) -> Drawn {
+/// The skin over one drawing's shapes: everything a colour is decided from.
+pub struct Skin {
+    rings: Vec<Vec<Pt>>,
+    edge: Vec<Vec<Shore>>,
+    /// The part of the bed the shapes cover, and the cells of 1 mm the wide fields are on.
+    tight: (f64, f64, f64, f64),
+    g: Grid,
+    arrive: Vec<f32>,
+    half: (Grid, Vec<f32>),
+    /// Twice the direction from the outline.
+    c2: Vec<f32>,
+    s2: Vec<f32>,
+    big: Noise,
+    mid: Noise,
+    fine: Noise,
+    deep: f32,
+    calm: f32,
+}
+
+/// The skin at one place: when it arrives (mm at the usual speed), how far it gets around here, how deep the colour
+/// goes, the depth as a share of that (0 the edge, over 1 bare), and the noises.
+#[derive(Clone, Copy, Debug)]
+pub struct Here {
+    pub arrive: f32,
+    pub half: f32,
+    pub full: f32,
+    pub f: f32,
+    pub big: f32,
+    pub mid: f32,
+    pub fine: f32,
+}
+
+impl Skin {
+    #[inline]
+    pub fn at(&self, x: f64, y: f64) -> Here {
+        let (big, mid, fine) = (self.big.at(x, y), self.mid.at(x, y), self.fine.at(x, y));
+        let half = self.half.0.sample(&self.half.1, x, y);
+        let arrive = self.g.sample(&self.arrive, x, y);
+        let full = half.clamp(4.0, (self.deep * (1.0 + 0.16 * big)).max(4.0));
+        let f = arrive / full * (-self.calm * (0.10 * big + 0.10 * mid + 0.05 * fine)).exp();
+        Here { arrive, half, full, f, big, mid, fine }
+    }
+}
+
+/// The skin of `outlines` on `bed`; `None` when no shape reaches the bed.
+pub fn skin(outlines: &[Vec<Pt>], bed: (f64, f64), p: &Params) -> Option<Skin> {
     let rings: Vec<Vec<Pt>> = outlines
         .iter()
         .filter(|r| r.iter().all(|q| q.0.is_finite() && q.1.is_finite()))
@@ -47,11 +92,8 @@ pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params, draft
     let cut = |b: (f64, f64, f64, f64), e: f64| (b.0.max(-e), b.1.max(-e), b.2.min(bed.0 + e), b.3.min(bed.1 + e));
     let (wide, tight) = (cut(b, BEYOND), cut(b, 1.0));
     if !(tight.2 > tight.0 && tight.3 > tight.1) {
-        return Drawn::default();
+        return None;
     }
-    let size = p.mark;
-    let area = (tight.2 - tight.0) * (tight.3 - tight.1);
-    let h = (0.5 * size.clamp(0.4, 1.0) * if draft { 2.0 } else { 1.0 }).max((area / MOST_CELLS).sqrt());
 
     // ---- the outline: normals, and the speed the skin comes in with.
     let far = (wide.0 - 2.0, wide.1 - 2.0, wide.2 + 2.0, wide.3 + 2.0);
@@ -105,16 +147,24 @@ pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params, draft
         },
     );
 
+    let (big, (mid, fine)) = rayon::join(|| Noise::new(tight, 120.0, p.seed, 2), || rayon::join(|| Noise::new(tight, 26.0, p.seed + 2, 3), || Noise::new(tight, 6.0, p.seed + 5, 3)));
+    Some(Skin { rings, edge, tight, g, arrive: soft, half, c2, s2, big, mid, fine, deep: p.depth as f32, calm: calm as f32 })
+}
+
+pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params, draft: bool) -> Drawn {
+    let Some(skin) = skin(outlines, bed, p) else { return Drawn::default() };
+    let Skin { rings, edge, tight, g, c2, s2, .. } = &skin;
+    let size = p.mark;
+    let area = (tight.2 - tight.0) * (tight.3 - tight.1);
+    let h = (0.5 * size.clamp(0.4, 1.0) * if draft { 2.0 } else { 1.0 }).max((area / MOST_CELLS).sqrt());
     // ---- on the fine cells: the tone of each ink and the direction of its marks.
-    let t = Grid::over(tight, h);
-    let ton = inside(&t, &rings);
+    let t = Grid::over(*tight, h);
+    let ton = inside(&t, rings);
     let w: [f64; INKS] = std::array::from_fn(|i| p.inks[i].width);
     let widest = w.iter().fold(0f64, |a, b| a.max(*b));
-    let (dist, face) = near(&t, &ton, &edge, 0.5 * widest + 2.0 * h + 1.0);
-    let (big, (mid, fine)) = rayon::join(|| Noise::new(tight, 120.0, p.seed, 2), || rayon::join(|| Noise::new(tight, 26.0, p.seed + 2, 3), || Noise::new(tight, 6.0, p.seed + 5, 3)));
+    let (dist, face) = near(&t, &ton, edge, 0.5 * widest + 2.0 * h + 1.0);
     let (a3, a1) = (p.bands as f32, p.rim as f32);
     let a2 = a1 + 0.58 * (a3 - a1);
-    let (deep, calm) = (p.depth as f32, calm as f32);
     type Cell = ([f32; INKS], [f32; INKS], [f32; INKS]);
     let rows: Vec<Vec<Cell>> = (0..t.n)
         .into_par_iter()
@@ -126,10 +176,7 @@ pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params, draft
                         return Cell::default();
                     }
                     let (x, y) = t.at(i, j);
-                    let (big, mid, fine) = (big.at(x, y), mid.at(x, y), fine.at(x, y));
-                    let half1 = half.0.sample(&half.1, x, y);
-                    let full = half1.clamp(4.0, (deep * (1.0 + 0.16 * big)).max(4.0));
-                    let f = g.sample(&soft, x, y) / full * (-calm * (0.10 * big + 0.10 * mid + 0.05 * fine)).exp();
+                    let Here { half: half1, full, f, mid, fine, .. } = skin.at(x, y);
                     let band = |c: f32, w: f32| (-((f - c) / w).powi(2)).exp();
                     let spot = if full > 14.0 && f < 0.7 { 0.5 * sig((fine + 0.5 * mid - 1.6) / 0.2) } else { 0.0 };
                     let open = sig((1.04 - f) / 0.035);
@@ -143,7 +190,7 @@ pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params, draft
                             + 0.34 * spot * band(0.42, 0.2),
                     ];
                     // Twice the direction across the edge, turned a little by the noise.
-                    let (c, s) = (g.sample(&c2, x, y), g.sample(&s2, x, y));
+                    let (c, s) = (g.sample(c2, x, y), g.sample(s2, x, y));
                     let l = c.hypot(s).max(1e-9);
                     let turned = |a: f32| {
                         let (sa, ca) = (2.0 * a).sin_cos();

@@ -52,7 +52,9 @@ def ref(a):
 
 
 def load(f, ink):
-    d = np.load(f); at = np.r_[0, np.cumsum(d["n"])]
+    # Unpack once: `d["p"]` inside the loop unpacks the whole drawing per stroke and keeps every copy (5 to 42 GB a case;
+    # four of these at once froze the Mac twice, 23 and 24 December 2026).
+    d = dict(np.load(f)); at = np.r_[0, np.cumsum(d["n"])]
     return [dict(p=d["p"][i:j], w=float(w), c=ink[k]) for i, j, k, w in zip(at[:-1], at[1:], d["ink"], d["w"])], float(d["seconds"])
 
 
@@ -61,7 +63,7 @@ def rust(a, name, size, P, ink, kw, extra=None):
     g, rings = outline(P)
     W = (1.5, 1., 1., .7)
     req = dict(outlines=rings, bed=[*size], margin=10, params=dict(preset=name.split("-")[1], inks=[dict(color=c, width=w) for c, w in zip(ink, W)], **(extra or {})))
-    out = subprocess.run([os.environ.get("FINISH_RUN", str(REPO / "native/engine/target/release/finish-run")), "--times", "3"], input=json.dumps(req), capture_output=True, text=True)
+    out = subprocess.run([RUN, "--times", "3"], input=json.dumps(req), capture_output=True, text=True)
     if out.returncode:
         raise SystemExit(out.stderr)
     d = json.loads(out.stdout)
@@ -109,7 +111,48 @@ def compare(a):
     (a.out / f"compare{'-' + a.only.strip('-') if a.only else ''}.json").write_text(json.dumps(table, indent=1))
 
 
+NAMES = ("arrive", "half", "full", "f", "big", "mid", "fine")
+INK_DEFAULTS = dict(deep=34., uneven=.35, calm=1., lean=.45, fast=0., at=(.5, .36, .16))
+
+
+def python_fields(R, size, P, kw):
+    """grown()'s own fields: its source, cut right after f."""
+    import inspect
+    src = inspect.getsource(R.grown); head, _ = src.split("; b = lambda c, w", 1); space = dict(vars(R))
+    exec(head + "\n    return on, dict(arrive=arr, half=half, full=full, f=f, big=big, mid=mid, fine=fine)\n", space)
+    on, F = space["grown"](size, P, ("#000000",) * 4, **kw)
+    return on[2::4, 2::4], {k: v[2::4, 2::4] for k, v in F.items()}
+
+
+def rust_fields(size, P, preset, seed, extra):
+    g, rings = outline(P)
+    req = dict(outlines=rings, bed=[*size], params=dict(preset=preset, seed=seed, **extra))
+    out = subprocess.run([RUN, "--fields"], input=json.dumps(req), capture_output=True, text=True)
+    if out.returncode:
+        raise SystemExit(out.stderr)
+    d = np.array(json.loads(out.stdout), float); return dict(zip(NAMES, np.moveaxis(d, -1, 0)))
+
+
+def fields(a):
+    """The skin's fields inside the shapes, over several seeds: mean and spread, and the share left bare (f > 1.04)."""
+    R, C = cases()
+    for name, (size, P, (ink, kw)) in C.items():
+        if a.only and a.only not in name:
+            continue
+        A, B = [], []
+        for sd in range(101, 101 + 10 * a.seeds, 10):
+            on, F = python_fields(R, size, P, {**kw, "sd": sd}); G = rust_fields(size, P, name.split("-")[1], sd, json.loads(a.extra)); y, x = on.shape
+            yy, xx = np.mgrid[0:y, 0:x] * 2 + 1; on = on & (xx > 10) & (yy > 10) & (xx < size[0] - 10) & (yy < size[1] - 10)
+            for T, V in ((A, F), (B, G)):
+                T.append([(V[k][:y, :x][on].mean(), V[k][:y, :x][on].std()) for k in NAMES] + [(100 * (V["f"][:y, :x][on] > 1.04).mean(), 0)])
+        A, B = np.array(A), np.array(B)
+        print(f"\n{name}, {a.seeds} seeds       Python: mean (spread inside)   +- between seeds      Rust")
+        for i, k in enumerate(NAMES + ("bare %",)):
+            print(f"  {k:7}" + "".join(f"   {T[:, i, 0].mean():8.3f} ({T[:, i, 1].mean():6.3f}) +-{T[:, i, 0].std():6.3f}" for T in (A, B)))
+
+
+RUN = os.environ.get("FINISH_RUN", str(REPO / "native/engine/target/release/finish-run"))
 if __name__ == "__main__":
-    p = argparse.ArgumentParser(); p.add_argument("what", choices=("ref", "compare")); p.add_argument("--only"); p.add_argument("--main", type=Path); p.add_argument("--quiet", action="store_true"); a = p.parse_args()
+    p = argparse.ArgumentParser(); p.add_argument("what", choices=("ref", "compare", "fields")); p.add_argument("--only"); p.add_argument("--main", type=Path); p.add_argument("--seeds", type=int, default=6); p.add_argument("--extra", default="{}"); p.add_argument("--quiet", action="store_true"); a = p.parse_args()
     a.out = (a.main or main_checkout()) / ".local/matter/out/finishes"
-    dict(ref=ref, compare=compare)[a.what](a)
+    dict(ref=ref, compare=compare, fields=fields)[a.what](a)
