@@ -18,7 +18,7 @@ use crate::lines::{Frame, Geometry};
 use axibridge_document::finish_ops::{self, INK_NAMES, Kept, Shapes};
 use axibridge_engine::finish::{self, DIALS, INKS, PRESETS, Params};
 use axibridge_engine::geom::Pt;
-use craft::ui::choice::{Segmented, Swatch};
+use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft::ui::display::{Shade, Text};
 use craft::ui::layout_components::Row;
@@ -120,27 +120,36 @@ pub fn time_words(minutes: f64) -> String {
     if m < 60 { format!("about {m} min") } else { format!("about {} h {} min", m / 60, m % 60) }
 }
 
-/// The mark size a new bench starts with: 1 on shapes as wide as an A2 sheet's, smaller on smaller ones.
-fn mark_for(outlines: &[Vec<Pt>]) -> f64 {
+/// How wide the shapes are, roughly, mm (the side of a square, the diameter of a circle).
+fn wide_of(outlines: &[Vec<Pt>]) -> f64 {
     let round: f64 = outlines.iter().map(|r| r.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>()).sum();
-    let wide = 4.0 * outline_area(outlines) / round.max(1e-6);
-    ((wide / 80.0).clamp(0.4, 1.0) * 20.0).round() / 20.0
+    4.0 * outline_area(outlines) / round.max(1e-6)
 }
 
-/// A preset as a recipe on these shapes.
-fn start(id: &str, mark: f64) -> Value {
-    let mut r = finish::preset(id).unwrap_or(&PRESETS[0]).params().to_json();
+/// The mark size a new bench starts with: 1 on shapes as wide as an A2 sheet's, smaller on smaller ones.
+fn mark_for(outlines: &[Vec<Pt>]) -> f64 {
+    ((wide_of(outlines) / 120.0).clamp(0.4, 1.0) * 20.0).round() / 20.0
+}
+
+/// A preset as a recipe on this ground: no deeper than the shapes go (a depth past the middle draws the same, and its
+/// dial would seem dead), its faster side where it was on the sheet as one looks at it.
+fn start(id: &str, mark: f64, ground: &Ground) -> Value {
+    let p = finish::preset(id).unwrap_or(&PRESETS[0]).params();
+    let mut r = p.to_json();
     r["preset"] = json!(id);
     r["mark"] = json!(mark);
+    r["depth"] = json!(p.depth.min((0.55 * wide_of(&ground.outlines)).round().max(DIALS[0].lo)));
+    r["angle"] = json!((p.angle - if ground.portrait { 90.0 } else { 0.0 }).rem_euclid(360.0));
     r
 }
 
 impl Finishes {
     /// A bench on the closed shapes of some layers, and its first recipe.
     pub fn on(shapes: Shapes, bed: (f64, f64), portrait: bool, seen: u64) -> (Finishes, Value) {
-        let recipe = start(PRESETS[0].id, mark_for(&shapes.outlines));
+        let mark = mark_for(&shapes.outlines);
         let mut f = Finishes { ground: Arc::default(), sources: shapes.sources.clone(), shapes: 0, open: 0, group: None, hide: true, said: None, seen, pens: crate::local::pen_library() };
         f.take(shapes, bed, portrait);
+        let recipe = start(PRESETS[0].id, mark, &f.ground);
         (f, recipe)
     }
 
@@ -229,10 +238,9 @@ impl Finishes {
         if let Some(id) = recipe["inks"][k]["pen_id"].as_str().filter(|id| !self.pens.iter().any(|p| axibridge_document::pens::id(p) == *id)) {
             entries.push(Entry::new(id.to_owned(), format!("{hex} · {}", mm(width))).swatch(crate::layer_form::hex(Some(hex))));
         }
-        let (shown, key) = (crate::layer_form::hex(Some(hex)), format!("ink:{k}"));
+        let key = format!("ink:{k}");
         let draw = move |ui: &mut Ui, fields: &mut DialogFields, _: &mut craft::ui::patterns::form_dialogs::CustomContext| -> egui::Response {
             Row::new().fill_width().show(ui, |ui, _| {
-                Swatch::new("Ink colour", shown).show(ui);
                 let now = fields.text(&key).map(str::to_owned).unwrap_or_default();
                 if let Some(v) = Select::new(INK_NAMES[k], Bind::given(now), &entries).sizing(Sizing::FillWidth).id_salt(("finish-ink", k)).show(ui).value().cloned() {
                     fields.set(key.as_str(), FieldValue::Text(v));
@@ -314,7 +322,7 @@ impl Finishes {
         ui.add_space(6.0);
         picked.and_then(|i| PRESETS.get(usize::from(i))).map(|p| {
             // The shapes stay the same, so the mark size that suits them does too.
-            start(p.id, recipe.get("mark").and_then(Value::as_f64).unwrap_or(1.0))
+            start(p.id, recipe.get("mark").and_then(Value::as_f64).unwrap_or(1.0), &self.ground)
         })
     }
 
@@ -423,10 +431,10 @@ fn angle_row(label: &'static str, note: &'static str) -> Param {
             dial::lock_toggle(ui, "angle", &Label::from(label), &dial::lock_key("angle"), fields);
             let mut now = fields.number("angle").unwrap_or(0.0);
             let acts = fields.number("lean").unwrap_or(0.0) > 0.0;
-            let (rect, resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click_and_drag());
+            let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click_and_drag());
             if let Some(at) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked()) {
                 let d = at - rect.center();
-                if d.length() > 3.0 {
+                if d.length() > 2.0 {
                     // Five degrees at a time; Shift turns freely.
                     let free = ui.input(|i| i.modifiers.shift);
                     let a = f64::from(d.y.atan2(d.x)).to_degrees().rem_euclid(360.0);
@@ -437,11 +445,11 @@ fn angle_row(label: &'static str, note: &'static str) -> Param {
             let v = ui.visuals();
             let (ink, faint) = (v.text_color(), v.weak_text_color());
             let hand = if !acts { faint.gamma_multiply(0.6) } else { ink };
-            let (c, r) = (rect.center(), 16.0);
+            let (c, r) = (rect.center(), 12.0);
             let dir = vec2((now.to_radians().cos()) as f32, (now.to_radians().sin()) as f32);
             ui.painter().circle_stroke(c, r, Stroke::new(1.0, faint));
-            ui.painter().line_segment([c, c + dir * (r - 3.0)], Stroke::new(2.0, hand));
-            ui.painter().circle_filled(c + dir * (r - 3.0), 2.5, hand);
+            ui.painter().line_segment([c, c + dir * (r - 2.5)], Stroke::new(2.0, hand));
+            ui.painter().circle_filled(c + dir * (r - 2.5), 2.5, hand);
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("finish-dial-at"), rect));
             let typed = NumberField::new(label, Bind::given(Some(now))).range(0.0..=360.0).step(1.0).snap_typed(true).id_salt("finish-angle").show(ui);
             if let Some(v) = typed.edit.value().cloned().flatten().filter(|v| (v - now).abs() > 1e-9) {
@@ -492,7 +500,7 @@ mod tests {
     #[test]
     fn a_drawing_reports_its_metres_and_time_and_marks_fit_the_shapes() {
         let (f, recipe) = Finishes::on(square(20.0, 60.0), (300.0, 218.0), false, 0);
-        assert_eq!(recipe["mark"], json!(0.75));
+        assert_eq!(recipe["mark"], json!(0.5));
         let d = draw(&recipe, &f.ground).unwrap();
         assert_eq!(d.strokes.len(), d.inks.len());
         assert_eq!(d.geometry.runs.len(), 4);
@@ -505,7 +513,7 @@ mod tests {
     #[test]
     fn a_kept_finish_says_what_became_of_its_shapes() {
         let s = square(20.0, 60.0);
-        let kept = || Kept { group: Some("g".into()), recipe: start("e12", 0.5), sources: vec!["a".into()], outlines: s.outlines.clone() };
+        let kept = || Kept { group: Some("g".into()), recipe: start("e12", 0.5, &Ground::default()), sources: vec!["a".into()], outlines: s.outlines.clone() };
         let again = |now: Shapes| Finishes::again(kept(), now, (300.0, 218.0), false, 0, &|_| None);
         assert_eq!(again(s.clone()).0.said, None);
         assert!(again(square(30.0, 60.0)).0.said.unwrap().contains("changed since Keep"));
