@@ -235,6 +235,8 @@ fn DEFAULT_SIZE(place: &str) -> f64 {
 }
 /// Drawings kept by recipe, so going back to values already drawn shows at once.
 const CACHE: usize = 24;
+/// The most strokes the kept drawings hold together (the newest always stays).
+const CACHE_STROKES: usize = 400_000;
 /// How long a stale Python request may run before a newer one stops it.
 const STALE_AFTER: Duration = Duration::from_millis(1000);
 /// The ink of a stroke with none of its own: the document canvas's (`canvas.rs`).
@@ -908,6 +910,14 @@ impl Bench {
                     self.cache.retain(|x| x.recipe != drawn.recipe);
                     self.cache.push_front(drawn.clone());
                     self.cache.truncate(CACHE);
+                    // Dense drawings (a finish with fine pens) are kept by what they weigh, not by their number.
+                    let mut weight = 0;
+                    let fits = self.cache.iter().take_while(|d| {
+                        weight += d.strokes.len();
+                        weight <= CACHE_STROKES
+                    });
+                    let fits = fits.count().max(1);
+                    self.cache.truncate(fits);
                     if d.id == self.sent {
                         self.land(drawn);
                         self.waiting = false;

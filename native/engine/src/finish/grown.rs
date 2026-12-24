@@ -18,6 +18,9 @@ const TRIES: [f64; INKS] = [1.60, 2.41, 2.81, 4.81];
 const CLEAR: f64 = 0.035;
 /// Most places tried for one ink, whatever the area and the pens.
 const MOST_TRIES: f64 = 8.0e6;
+/// Most marks one ink lays: hours of plotting, and what keeps a hair-fine pen on a whole A2 sheet from filling the
+/// memory (without it the bounds allow 2.5 million marks). Reached, the ink stays as thin as it got, evenly.
+pub const MOST_MARKS: usize = 60_000;
 /// Most cells of the fine grid: a very large bed is computed on larger cells.
 const MOST_CELLS: f64 = 3.0e6;
 
@@ -264,6 +267,9 @@ fn walk(g: &Grid, tone: &Tone, dist: &[f32], w: f64, n: usize, (lo, hi): (f64, f
     let clear = (0.5 * w + CLEAR) as f32;
     let (gw, gn) = (g.w as f64, g.n as f64);
     for t in 0..n {
+        if out.len() >= MOST_MARKS {
+            break;
+        }
         let mut dice = Dice::new(seed, t as u64);
         let (u, v) = (dice.unit() * gw, dice.unit() * gn);
         let at = v as usize * g.w + u as usize;

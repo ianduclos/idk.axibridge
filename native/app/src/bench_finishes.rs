@@ -315,6 +315,9 @@ impl Finishes {
             on += &format!(" · {:.1} m · {} marks · {}", sum("metres"), sum("marks") as usize, time_words(r["minutes"].as_f64().unwrap_or(0.0)));
         }
         Text::new(on).shade(Shade::Muted).show(ui);
+        if report.is_some_and(|r| r["marks"].as_array().into_iter().flatten().filter_map(Value::as_u64).any(|n| n as usize >= finish::grown::MOST_MARKS)) {
+            Text::new("An ink reached its most marks and stays thin: take a wider pen or larger marks").shade(Shade::Muted).show(ui);
+        }
         if let Some(said) = &self.said {
             Text::new(said.clone()).shade(Shade::Muted).show(ui);
         }

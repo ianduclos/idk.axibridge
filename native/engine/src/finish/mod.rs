@@ -245,6 +245,14 @@ mod tests {
     }
 
     #[test]
+    fn the_finest_pens_on_a_whole_sheet_stop_at_the_most_marks() {
+        let ink = json!({"color": "#000000", "width": 0.05});
+        let d = run(&[square(1.0, 1.0, 415.0)], (594.0, 420.0), 0.0, &json!({"preset": "e12", "mark": 0.2, "inks": [ink, ink, ink, ink]})).unwrap();
+        let marks = d.inks.iter().map(Vec::len).max().unwrap();
+        assert!(marks >= grown::MOST_MARKS && marks < grown::MOST_MARKS + 1000, "{marks}");
+    }
+
+    #[test]
     fn the_same_recipe_draws_the_same_and_another_seed_does_not() {
         let rings = [square(20.0, 20.0, 60.0)];
         let p = PRESETS[1].params();
