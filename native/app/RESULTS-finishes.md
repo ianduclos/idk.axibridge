@@ -130,3 +130,105 @@ the check needs.
 5. Are "Bands", "Edge ink", "How much", "Innermost" the right words? Are the preset names?
 6. Is the first mark size right on small shapes, and is e11's depth?
 7. Keep, move a shape, open the group again, Update group.
+
+---
+
+# Mould and Worn surface (24 December 2026, second build)
+
+The task: `docs/design/2026-12-24-finishes-mould-worn.md`. The Finishes bench now has a row that chooses the finish:
+Grown in, **Mould** (Damp, One drop) or **Worn surface** (Scraped, Rose and olive). **Not tried by hand.** The bundle in
+`native/app/dist` was not rebuilt.
+
+## What was built
+
+| Where | What |
+|---|---|
+| `native/engine/src/finish/mould.rs`, `worn.rs` | the two finishes |
+| `marks.rs` | what all three share: clean outlines, both ways of laying marks (`walk` as before, `lay` new), cutting at the bed, `Last` (what depends on the shapes alone is kept while a dial moves) |
+| `field.rs` | grain (noise longer one way), levelled noise, `Given` (noise handed in, for the comparison only) |
+| `mod.rs` | `Finish`, its dials, starting points and inks; spots and slide in the recipe, in millimetres, bounded |
+| `native/engine/parity/finishes2.py` | the comparison with Python (`ref`, `compare`, `seeds`) |
+| `finish_ops.rs` | three or four inks; a group given another finish gains or loses layers and takes the new name, unless he renamed it |
+| `bench_finishes.rs` | the finish row, handles, sliding, Delete |
+| `check_finishes.py`, step 14f1 | the walk below; `tools/fixtures/finishes-before.tgz` is a document saved by the build before this one |
+
+No new dependency.
+
+## Against Python
+
+Each case was drawn twice. With **Python's own noise** handed to Rust, every ink covers within 2 points of Python in all
+eight cases (four fills, both sets of shapes), mark lengths agree, and no centre line leaves a shape. That is the proof of
+the port. With **its own noise**, which is what the bench draws, the patches lie elsewhere, so one drawing differs by as
+much as one seed does from another. Over eleven seeds on the `own` shapes (coverage in %, ground first):
+
+| | Python's sheet | Rust, mean +- between seeds |
+|---|---|---|
+| Damp | 81, 31, 24, 4 | 79 +- 2, 27 +- 7, 22 +- 4, 3 +- 1 |
+| One drop | 75, 36, 19 | 73 +- 2, 37 +- 4, 16 +- 4 |
+| Scraped | 76, 24, 20, 56 | 75 +- 1, 28 +- 6, 25 +- 6, 51 +- 3 |
+| Rose and olive | 82, 33, 24, 15 | 82 +- 1, 24 +- 3, 30 +- 4, 12 +- 2 |
+
+Rose and olive had too little rose, so its border was moved after this table; its preset then gave 80, 29, 26, 14. The
+eleven seeds were not repeated, nor were Damp's after the change in point 3 below. The largest single difference left is
+Scraped's rust on the thin shapes: 17 % where Python's sheet has 33.
+
+One of Python's own starting places on the thin set lay 8 mm outside its blade; that reference was drawn again from a
+place inside. Pictures (main checkout): `.local/matter/out/finishes2/stage1.jpg`, `compare-*.jpg`, `seeds-*.jpg`.
+
+## Speed (M2 Max)
+
+Three medium shapes, everything but the first draw, on a quiet Mac: Damp 38 ms, One drop 32, Scraped 20, Rose and olive 27
+(Grown in 26). A full A2 rectangle, measured with other work running: 120 to 275 ms, the first draw up to 530. There is no
+coarser grid while dragging. With Blender on eight cores the same redraws took 100 to 290 ms. For that case the bench now
+shows every drawing that is finished during a drag, not only the newest one asked for; this holds for Grown in too.
+
+## Deviations from the design page
+
+1. **Patches zooms the whole surface**, the blade's lane with it; marks and fine grain keep their size. Patches alone
+   would have left a lane as wide as the shapes on a small bed.
+2. **A spot has a lag and a turn** besides its place: the first is the oldest and gets furthest. In Damp only the oldest
+   stains have rings, as in Python; a spot he adds counts as old.
+3. **The paper is damp around a starting spot.** In Python a spot on dry paper stays a dot, which would feel like a dead
+   handle.
+4. Damp also throws a few small first spots with the seed. They have no handles.
+5. Raggedness at 0 also takes away the dry places.
+6. A drop goes straight out from its spot, also across a notch in its shape. Damp goes round.
+7. The surface starts so that the scrape runs through the largest shape. It is dragged from anywhere on the drawing; the
+   small cross is the point Turn turns it about.
+8. Changing the finish keeps seed and pens, as asked. Picking another starting point **within** a finish resets seed and
+   inks, as Grown in always did.
+9. Surprise leaves Crossing, Frayed edge, the slide and any spot placed by hand.
+10. In Mould, Delete never reaches the document: with no spot chosen it does nothing, since the shape layers are still
+    selected behind the bench.
+
+**Grown in**: six drawings compared before and after are byte for byte the same. It has one small fault, found on the way
+and left alone: at a sharp corner its ink can lap over the outline by up to a tenth of a millimetre. The new ones don't.
+
+## What was checked
+
+| Check | Result |
+|---|---|
+| Unit tests: engine, document, app | 139, 88 and 71 passed |
+| Step 14f1: both finishes, a spot dragged, added, deleted, the surface slid and turned, frayed edge, keep, undo, redo, a shape moved, reopen, update, save and open, the old group; pictures looked at | passed 3 of 3 in the release build, and once more after the last change |
+| Step 14f0 (Grown in) | passed 3 of 3, and once more after the last change |
+| The old document | its group opens as Grown in; Update group gives the very same lines |
+| `document/parity/finishes.py`, each of the four and e13 | save, reopen, export, load in the Python app: passed |
+| Full `check.py`, once | 42 passed, 15d failed (as before, `check_uiplot.py:260`), 15e skipped after it |
+
+The full run and the release timings came before the last change (where Scraped starts); that change was checked with
+the quicker build. While Blender ran, the memory guard stopped five runs of the check because the whole Mac was below 20 %
+free; the check itself uses about half a gigabyte.
+
+Not checked: anything by hand; Crossing in the app (a unit test covers it); the UUNA TEK's bed; a real plot. A try left in
+a parked bench can show "..." as its thumbnail until it is picked. The shell clears tries when the shapes are read again;
+that was so before.
+
+## What only Ian's hand can judge
+
+1. Drag a starting spot slowly through a shape. Does the stain follow, or jump?
+2. Drag the surface under two shapes. Do they read as one surface, and is the cross in the way?
+3. Is the first Spread right: some clean paper, not too much?
+4. Do Rings, Raggedness and Crossing do what their names say? Try Crossing on two shapes a few millimetres apart.
+5. Damp's ground is a 3 mm pen and its front 2 mm, as on the sheet. With his real pens, is the tone still right?
+6. Frayed edge at about 0.3, 0.6 and 1.
+7. Are "Ground, Front, Growth, Rings", "Ground, Halo, Core" and "Ground, Second, Third, Top" good names for the inks?

@@ -214,3 +214,219 @@ def step_finishes(run, g):
     run.call("doc.save", {})
     notes.append("saved, opened again the same; shapes deleted: the bench opens on the stored outlines")
     return "; ".join(notes)
+
+
+def step_mould_worn(run, g):
+    """Step 14f1: Mould and Worn surface (docs/design/2026-12-24-finishes-mould-worn.md), one walk on two shapes:
+
+    - Mould from the finish row, keeping seed and a pen chosen by hand; a starting spot dragged under the hand, one added
+      by a double click, taken away with Delete (the shape layers stay); One drop has three ink rows;
+    - Worn surface: slid by a drag on the drawing, turned, its scrape and frayed edge;
+    - each kept, undone, redone, a shape moved, opened again (same recipe, the spots where they were put), updated in
+      place; a kept Worn surface made a One drop: three layers, the group's name with it;
+    - saved, opened again: the same drawing;
+    - a document kept before there was a second finish (`fixtures/finishes-before.tgz`, saved by that build): opens with
+      the same lines, its group opens as Grown in and updates in place.
+    """
+    import json
+    import tarfile
+
+    check, centre, wait, find, row_of = g["check"], g["centre"], g["wait"], g["find"], g["row_of"]
+    one_step, click, texts = g["one_step"], g["bench_click"], g["bench_texts"]
+    layers = lambda: run.engine.project()["layers"]  # noqa: E731
+    groups = lambda: run.engine.project()["groups"]  # noqa: E731
+    members = lambda gid=None: [l for l in layers() if l["source"].get("generator") == "finishes" and gid in (None, l["group_id"])]  # noqa: E731
+    fin = lambda s: (s.get("workbench") or {}).get("finishes")  # noqa: E731
+    command = lambda name: run.call("app.command", {"id": name})  # noqa: E731
+    lines = lambda ids: {l["id"]: [p["points"] for p in l["paths"]] for l in run.engine.resolved(exact=True)["layers"] if l["id"] in ids}  # noqa: E731
+    notes = []
+
+    def ready(what, probe=lambda s: True):
+        return run.settled(lambda s: fin(s) and g["BENCH_READY"].match(s["status"]) and not s["workbench"]["waiting"] and probe(s), f"the finish drawn ({what})", 30)
+
+    def follow(x0, y0, x1, y1, steps=14):
+        """A drag on the drawing, slow enough to see it follow: the different drawings shown on the way."""
+        seen = set()
+        run.call("ui.click", {"x": x0, "y": y0, "hold": True})
+        for i in range(1, steps + 1):
+            run.call("ui.move", {"x": x0 + (x1 - x0) * i / steps, "y": y0 + (y1 - y0) * i / steps})
+            g["time"].sleep(0.08)
+            s = run.inspect()
+            seen.add(json.dumps(fin(s)["drawing"]))
+        run.call("ui.release", {"x": x1, "y": y1})
+        return len(seen)
+
+    def select(name):
+        state = run.settled(lambda s: not s.get("workbench") and find(s, "Layers", name), f"`{name}` listed")
+        run.click(*centre(row_of(state, "Layers", name)))
+        run.settled(lambda s: s["selected"], f"`{name}` selected")
+
+    def keep_move_update(name, words, inks, moved):
+        """Keep, undo, redo, a shape moved by `moved` (mm), the group opened again, Update group."""
+        chosen = fin(run.inspect())["recipe"]
+        had = {l["id"] for l in layers()}
+        rev = run.engine.rev()
+        click(run, "Keep as group")
+        wait(f"the kept {name}", lambda: len(members()) == inks)
+        one_step(run, rev, "Keep as group")
+        gid, ids = members()[0]["group_id"], [l["id"] for l in members()]
+        check(next(q["name"] for q in groups() if q["id"] == gid) == name, f"the group is not called {name}: {groups()}")
+        check([l["name"] for l in members()] == words, f"members {[l['name'] for l in members()]}")
+        command("edit.undo")
+        wait("undo", lambda: {l["id"] for l in layers()} == had and all(run.engine.layer(i)["visible"] for i in shapes))
+        command("edit.redo")
+        wait("redo", lambda: [l["id"] for l in members()] == ids and not any(run.engine.layer(i)["visible"] for i in shapes))
+        click(run, "Close")
+        select(name)
+        before = lines(ids)
+        run.call("doc.apply", {"op": "transform_targets", "targets": [{"kind": "layer", "id": shapes[0]}], "delta": {"a": 1, "b": 0, "c": 0, "d": 1, "e": moved[0], "f": moved[1]}})
+        command("axibridge.finishes")
+        state = ready(f"{name} opened again")
+        f = fin(state)
+        check(f["group"] == gid and "changed since Keep" in (f["said"] or ""), f"the bench says `{f['said']}`")
+        check(f["recipe"] == chosen, f"another recipe came back: {f['recipe']} for {chosen}")
+        rev = run.engine.rev()
+        click(run, "Update group")
+        wait("the members swapped", lambda: run.engine.rev() > rev)
+        one_step(run, rev, "Update group")
+        check([l["id"] for l in members(gid)] == ids, "Update group did not keep the members in place")
+        check(lines(ids) != before, "the drawing did not change with the shape")
+        return gid, ids
+
+    # -- two shapes, one of them wide ------------------------------------------------------------------------------------
+    run.call("doc.new", {"recovery_action": "discard"})
+    run.settled(lambda s: not layers(), "a new, empty document")
+    corner = lambda x, y: {"x": x, "y": y, "in_handle": None, "out_handle": None}  # noqa: E731
+    shapes = []
+    for name, pts in (("MW wide", [(20, 20), (150, 30), (165, 120), (70, 135), (25, 100)]), ("MW tall", [(200, 25), (265, 40), (250, 190), (190, 170)])):
+        run.call("doc.apply", {"op": "add_generator_layer", "module": "pen", "params": {"subpaths": [{"closed": True, "anchors": [corner(float(x), float(y)) for x, y in pts]}]}})
+        shapes.append(layers()[-1]["id"])
+        run.call("doc.apply", {"op": "patch_layer", "id": shapes[-1], "patch": {"name": name}})
+    state = run.settled(lambda s: find(s, "Layers", "MW wide") and find(s, "Layers", "MW tall"), "the shapes listed")
+    run.click(*centre(row_of(state, "Layers", "MW wide")))
+    run.click(*centre(row_of(state, "Layers", "MW tall")), command=True)
+    run.settled(lambda s: len(s["selected"]) == 2, "both selected")
+    command("axibridge.finishes")
+    state = ready("Grown in")
+    check(fin(state)["recipe"]["finish"] == "grown" and not fin(state)["handles"], "the bench does not start on Grown in")
+
+    # -- Mould -----------------------------------------------------------------------------------------------------------
+    run.click(*centre(texts(state, "Mould")[0]))
+    state = ready("Damp", lambda s: fin(s)["recipe"]["preset"] == "damp")
+    f = fin(state)
+    check(f["recipe"]["seed"] == 8 and len(f["handles"]) == 2 == len(f["recipe"]["spots"]), f"{len(f['handles'])} handles for {f['recipe']['spots']}")
+    check(all(texts(state, w) for w in ("Spread", "Rings", "Raggedness", "Crossing", "Mark size")), "a dial of Mould is missing")
+    check(not texts(state, "Depth") and all(m > 0 for m in f["drawing"]["metres"]), f"{f['drawing']}")
+    damp_ms = state["workbench"]["drawn_ms"]
+    run.shot("mould-damp")
+    x, y = f["handles"][0]
+    tries = state["workbench"]["tries"]
+    seen = follow(x, y, x + 70, y + 25)
+    state = ready("the spot dragged")
+    moved = fin(state)
+    check(seen >= 2, f"the stain did not follow the spot: {seen} drawings")
+    check(moved["recipe"]["spots"][0] != f["recipe"]["spots"][0] and moved["recipe"]["spots"][1] == f["recipe"]["spots"][1], "another spot moved, or none")
+    check(state["workbench"]["tries"] == tries, "a drag made new tries")
+    # Dragged far outside it stays in the shape.
+    x, y = moved["handles"][0]
+    follow(x, y, x, 2.0, 6)
+    state = ready("the spot dragged off the shape")
+    y_mm = fin(state)["recipe"]["spots"][0][1]
+    check(y_mm > 20.0, f"the spot left the shapes: {fin(state)['recipe']['spots'][0]}")
+    x, y = fin(state)["handles"][1]
+    run.click(x, y + 40, count=2)
+    state = ready("a spot added", lambda s: len(fin(s)["recipe"]["spots"]) == 3)
+    check(fin(state)["spot"] == 2, "the new spot is not the chosen one")
+    run.shot("mould-spots")
+    command("edit.delete")
+    state = ready("the spot taken away", lambda s: len(fin(s)["recipe"]["spots"]) == 2)
+    command("edit.delete")
+    g["time"].sleep(0.3)
+    check([l["id"] for l in layers()] == shapes, "Delete without a spot took a shape layer")
+    _, r0, r1 = g["bench_dial"](run, "Rings", 40)
+    check(float(r1) != float(r0), "the Rings dial did not move")
+    ready("the rings")
+    mould, mould_ids = keep_move_update("Mould", ["Ground", "Front", "Growth", "Rings"], 4, (0, 60))
+    run.shot("mould-updated")
+    notes.append(f"Damp drawn in {damp_ms:.0f} ms; a spot dragged ({seen} drawings on the way), held inside, one added and deleted; kept, undone, redone, reopened, updated")
+
+    # -- One drop: three inks --------------------------------------------------------------------------------------------
+    # (The status line says "kept as a group" now, not the drawing's readout.)
+    state = run.settled(lambda s: fin(s) and not s["workbench"]["waiting"], "the bench still open after Update group")
+    run.click(*centre(texts(state, "One drop")[0]))
+    state = ready("One drop", lambda s: fin(s)["recipe"]["preset"] == "drop")
+    check(len(fin(state)["drawing"]["metres"]) == 3 == len(fin(state)["recipe"]["inks"]), f"One drop has {fin(state)['drawing']}")
+    run.shot("mould-drop")
+    click(run, "Update group")
+    wait("the fourth layer gone", lambda: [l["name"] for l in members(mould)] == ["Ground", "Halo", "Core"])
+    command("edit.undo")
+    wait("undo brings it back", lambda: [l["id"] for l in members(mould)] == mould_ids)
+    click(run, "Close")
+    run.call("doc.apply", {"op": "delete_layers", "ids": mould_ids})
+    for i in shapes:
+        run.call("doc.apply", {"op": "patch_layer", "id": i, "patch": {"visible": True}})
+
+    # -- Worn surface ----------------------------------------------------------------------------------------------------
+    select("MW wide")
+    state = run.inspect()
+    run.click(*centre(row_of(state, "Layers", "MW tall")), command=True)
+    run.settled(lambda s: len(s["selected"]) == 2, "both selected again")
+    command("axibridge.finishes")
+    state = ready("a new bench")
+    run.click(*centre(texts(state, "Worn surface")[0]))
+    state = ready("Scraped", lambda s: fin(s)["recipe"]["preset"] == "scraped")
+    f = fin(state)
+    check(len(f["handles"]) == 1 and all(texts(state, w) for w in ("Turn", "Scrape", "Patches", "Frayed edge")), "a control of Worn surface is missing")
+    worn_ms = state["workbench"]["drawn_ms"]
+    run.shot("worn-scraped")
+    paper = state["workbench"]["controls"]["paper"]
+    x, y = paper[0] + 0.2 * paper[2], paper[1] + 0.3 * paper[3]
+    seen = follow(x, y, x + 90, y + 45)
+    state = ready("the surface slid")
+    a, b = f["recipe"]["slide"], fin(state)["recipe"]["slide"]
+    check(seen >= 2 and abs(b[0] - a[0]) > 5 and abs(b[1] - a[1]) > 3, f"slid from {a} to {b}, {seen} drawings on the way")
+    x, y, w, h = state["workbench"]["controls"]["turn"]
+    run.click(x + w / 2, y + h / 2 + 9)
+    want = 0.0 if fin(state)["portrait"] else 90.0
+    state = ready("turned", lambda s: abs(fin(s)["recipe"]["turn"] - want) < 1e-6)
+    run.shot("worn-turned")
+    run.click(*centre(texts(state, "Rose and olive")[0]))
+    state = ready("Rose and olive", lambda s: fin(s)["recipe"]["preset"] == "pelt")
+    whole = sum(fin(state)["drawing"]["metres"])
+    run.shot("worn-pelt")
+    g["bench_dial"](run, "Frayed edge", 60)
+    state = ready("frayed", lambda s: fin(s)["recipe"]["fray"] > 0)
+    check(sum(fin(state)["drawing"]["metres"]) < whole, "a frayed edge takes nothing away")
+    run.shot("worn-frayed")
+    worn, worn_ids = keep_move_update("Worn surface", ["Ground", "Second", "Third", "Top"], 4, (0, -40))
+    click(run, "Close")
+    run.settled(lambda s: not s.get("workbench"), "the bench closed")
+    run.shot("worn-updated")
+    notes.append(f"Scraped drawn in {worn_ms:.0f} ms, slid {a} -> {b} ({seen} drawings), turned, frayed; kept, undone, redone, reopened, updated")
+
+    # -- saved and opened again ------------------------------------------------------------------------------------------
+    now = lines(worn_ids)
+    run.call("doc.save_as", {"name": "check-mould-worn", "replace": True})
+    g["reopen"](run, "check-mould-worn", "Worn surface")
+    check(lines(worn_ids) == now, "the reopened document draws the finish differently")
+
+    # -- a group from before ---------------------------------------------------------------------------------------------
+    with tarfile.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "finishes-before.tgz")) as t:
+        t.extractall(run.projects, filter="data")
+    run.call("doc.open", {"name": "old-group", "recovery_action": "discard"})
+    run.settled(lambda s: find(s, "Layers", "Grown in"), "the old document")
+    old, gid = [l["id"] for l in members()], members()[0]["group_id"]
+    was = lines(old)
+    select("Grown in")
+    command("axibridge.finishes")
+    state = ready("the old group")
+    f = fin(state)
+    check(f["group"] == gid and f["recipe"]["finish"] == "grown" and not f["said"] and texts(state, "Slipped"), f"the old group opened as {f}")
+    run.shot("finishes-before")
+    click(run, "Update group")
+    wait("the old group updated", lambda: [l["id"] for l in members()] == old and lines(old) == was)
+    check(groups()[0]["name"] == "Grown in" and [l["name"] for l in members()] == ["Innermost", "Inner", "Outer", "Edge"], "the old group changed its names")
+    click(run, "Close")
+    run.settled(lambda s: not s.get("workbench"), "the bench closed")
+    notes.append("saved and opened again the same; a group of the first build opens and updates to the very same lines")
+    return "; ".join(notes)

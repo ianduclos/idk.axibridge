@@ -37,4 +37,8 @@ D rose and olive (r18 a01, without the pull). Each on the three rough outlines o
 - No stroke leaves a shape by more than .6 mm in any of the eight. 3 to 9 s each to compute in Python, 30 to 110 m of line.
 - C holds best on both sets (lead's read). B needs a drop placed inside the shapes, so the drop has to be a handle on the canvas.
 - D: the first sheet's "dried" corner erased part of a shape; left out. A covers a small shape whole unless spread is held back.
-- Not tried: very small shapes, overlapping shapes, frayed edges. Waiting for Ian's word before anything is built.
+- Not tried: very small shapes, overlapping shapes, frayed edges. Ian: "continue", taken as yes to all four.
+
+## Built, 24 December
+All four are in the Finishes bench (`native/app/RESULTS-finishes.md`, second half); step 2 of the order is done, Ian's hand test is open.
+Next is step 3, the Waxed picture round.

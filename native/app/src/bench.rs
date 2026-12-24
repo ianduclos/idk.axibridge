@@ -631,7 +631,7 @@ impl Bench {
             Kind::Finishes => {
                 if let Some(f) = self.fin.as_ref() {
                     (self.rows, self.fields) = f.rows(&self.recipe);
-                    for (key, label) in std::iter::once(("seed", "Seed")).chain(axibridge_engine::finish::DIALS.iter().map(|d| (d.key, d.label))) {
+                    for (key, label) in std::iter::once(("seed", "Seed")).chain(axibridge_engine::finish::Finish::of(&self.recipe).unwrap_or(axibridge_engine::finish::Finish::Grown).dials().iter().map(|d| (d.key, d.label))) {
                         let key = dial::lock_key(key);
                         self.locks.push(Param::new(key.clone(), Label::from(label), ParamKind::bool(false)));
                         lock_fields.set(key.as_str(), FieldValue::Bool(self.lock_fields.bool(&key).unwrap_or(false)));
@@ -922,6 +922,10 @@ impl Bench {
                         self.land(drawn);
                         self.waiting = false;
                         self.since = None;
+                    } else if self.kind == Kind::Finishes && self.waiting {
+                        // On the way of a drag: the hand is ahead by a drawing or two, and still sees it follow. (Keep
+                        // waits for the recipe's own.)
+                        self.shown = Some(drawn);
                     }
                 }
                 Err(e) => {
@@ -1115,6 +1119,14 @@ impl Bench {
     /// Edit › Undo, Redo and Delete while the bench is open: the instrument's own, when it keeps a history (Linedraw's
     /// guides); false leaves them to the document.
     pub fn edit(&mut self, what: &str) -> bool {
+        if what == "delete"
+            && let Some(r) = self.fin.as_mut().and_then(|f| f.delete(&self.recipe))
+        {
+            if r != self.recipe {
+                self.edited(r);
+            }
+            return true;
+        }
         let Some(mut inst) = self.inst.take() else { return false };
         let at = self.at();
         let asked = match what {
@@ -1954,6 +1966,11 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
             }
         });
     }
+    // A mould's starting spots and the worn surface, worked on the drawing.
+    let recipe = bench.recipe.clone();
+    if let Some(r) = bench.fin.as_mut().and_then(|f| f.stage(ui, paper, &recipe)) {
+        bench.edited(r);
+    }
     // The magnets on the sheet, placed and edited there (the Magnetic field).
     if let Some(m) = bench.mag.as_mut()
         && let Some(r) = m.stage(ui, paper, &bench.recipe)
@@ -2267,9 +2284,9 @@ pub fn show(ui: &mut Ui, scene: &mut Scene) {
     let pass = ui.ctx().cumulative_pass_nr();
     bench.lock_at = bench.locks.iter().filter_map(|p| dial::drawn_at(ui.ctx(), &p.key).filter(|(_, at)| *at == pass).map(|(r, _)| (p.key.clone(), r))).collect();
     if bench.fin.is_some()
-        && let Some(r) = finishes::dial_at(ui.ctx())
+        && let Some((key, r)) = finishes::dial_at(ui.ctx())
     {
-        bench.drawn.insert("angle", r);
+        bench.drawn.insert(key, r);
     }
     if let Some(r) = bench.drawn.get("seed_lock").copied() {
         bench.lock_at.retain(|(k, _)| k != "lock:seed");

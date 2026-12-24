@@ -142,3 +142,8 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **Learned.** Small rounds with a word from Ian between them converged; each brief kept what he had just liked. The realism of round 19 cost hours and was not worth it to him.
 - **Learned.** Number the sheets once per round: two sheets called d01 made his answer ambiguous.
 - **From sheet to tool.** Before a port, look at what the numbers really did: a hidden constant had decided the depth of e11. The comparison script froze the Mac twice (an open npz read inside a loop, four at a time); measure the memory of a new script on one case first, `tools/memory_guard.py`.
+
+## Hits to benches (2026-12-24): Mould and Worn surface
+- **How it ran.** A page of eight hits, Ian's picks, three questions in chat, a one-picture trial on foreign outlines (`r23_lead_fills.py`), then a helper built all four fills in the native Finishes bench from a design page.
+- **Learned.** Compare a port twice: with Python's own noise handed in (every ink within 2 points, so the port is right), then over several seeds with its own noise, since one drawing differs from another as much as seeds do.
+- **Learned.** Settings made for an A2 sheet need fitting to small shapes: spread, patch size and where the scrape lies now start from the shapes.

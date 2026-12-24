@@ -68,8 +68,9 @@ package (`DOCUMENT.md` section D). The window starts on a new document and `--op
   calibration is on and each pass's shift. Report: `app/PENS-RESULTS.md`.
 
 - **Finishes (Layer > Finishes…, document mode):** a surface of Matter's on the closed shapes of the selected layers, in
-  a bench of its own: three starting points, a few dials, four inks (the preset's or a library pen), drawn live by the
-  engine's `finish` module. Keep makes a group of one layer per ink and hides the shapes, one undo step; opened again it
+  a bench of its own: Grown in, Mould (its starting spots are handles on the drawing) or Worn surface (dragged about under
+  the shapes), each with its starting points, a few dials and three or four inks (the preset's or a library pen), drawn
+  live by the engine's `finish` module. Keep makes a group of one layer per ink and hides the shapes, one undo step; opened again it
   takes the shapes as they are now, and Update group swaps the members in place. Native only: the web app gets such
   layers baked. Report: `app/RESULTS-finishes.md`.
 

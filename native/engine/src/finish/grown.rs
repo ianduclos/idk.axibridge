@@ -3,7 +3,8 @@
 //! the rim. Written after the Python, not transcribed: the skin's arrival comes from exact outline points instead of
 //! distance transforms, noise belongs to the paper, and each mark throws its own dice.
 
-use super::field::{arrival, blur, blur_in, highest, inside, near, shore, Dice, Grid, Noise, Shore};
+use super::field::{arrival, blur, blur_in, highest, inside, near, shore, Grid, Noise, Shore};
+use super::marks::{clean, crop, cut, sig, simplify, walk, Tone, CLEAR, MOST_CELLS, MOST_TRIES};
 use super::{Drawn, Params, INKS, PRESET_WIDTHS};
 use crate::geom::Pt;
 use rayon::prelude::*;
@@ -12,28 +13,10 @@ use rayon::prelude::*;
 const LONG: [(f64, f64); INKS] = [(5.0, 24.0), (4.0, 18.0), (3.0, 15.0), (2.5, 12.0)];
 /// How far around a mark its ink is counted, mm.
 const REACH: [f64; INKS] = [2.0, 1.5, 1.4, 1.1];
+/// How much a mark bends away from the direction.
+const TURN: f64 = 0.09;
 /// Places tried per mm2 (Python tried 0.4, 0.6, 0.7 and 1.2 million on an A2 sheet).
 const TRIES: [f64; INKS] = [1.60, 2.41, 2.81, 4.81];
-/// Between a mark's own edge and the outline, mm: what simplifying and rounding a mark can move it.
-const CLEAR: f64 = 0.035;
-/// Most places tried for one ink, whatever the area and the pens.
-const MOST_TRIES: f64 = 8.0e6;
-/// Most marks one ink lays: hours of plotting, and what keeps a hair-fine pen on a whole A2 sheet from filling the
-/// memory (without it the bounds allow 2.5 million marks). Reached, the ink stays as thin as it got, evenly.
-pub const MOST_MARKS: usize = 60_000;
-/// Most cells of the fine grid: a very large bed is computed on larger cells.
-const MOST_CELLS: f64 = 3.0e6;
-
-fn sig(x: f32) -> f32 {
-    1.0 / (1.0 + (-x.clamp(-40.0, 40.0)).exp())
-}
-
-/// What one ink should lay (1 = a closed surface) and twice the direction of its marks, per cell.
-struct Tone {
-    want: Vec<f32>,
-    c: Vec<f32>,
-    s: Vec<f32>,
-}
 
 /// The skin over one drawing's shapes: everything a colour is decided from.
 pub struct Skin {
@@ -83,21 +66,11 @@ impl Skin {
 
 /// The skin of `outlines` on `bed`; `None` when no shape reaches the bed.
 pub fn skin(outlines: &[Vec<Pt>], bed: (f64, f64), p: &Params) -> Option<Skin> {
-    let rings: Vec<Vec<Pt>> = outlines
-        .iter()
-        .filter(|r| r.iter().all(|q| q.0.is_finite() && q.1.is_finite()))
-        .map(|r| if r.len() > 1 && r.first() == r.last() { r[..r.len() - 1].to_vec() } else { r.clone() })
-        .filter(|r| r.len() >= 3)
-        .collect();
-    let mut b = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for q in rings.iter().flatten() {
-        b = (b.0.min(q.0), b.1.min(q.1), b.2.max(q.0), b.3.max(q.1));
-    }
+    let (rings, b) = clean(outlines);
     // The skin of a shape that hangs over the bed is the whole shape's as far as it can matter; marks are laid on the
     // bed only.
     const BEYOND: f64 = 60.0;
-    let cut = |b: (f64, f64, f64, f64), e: f64| (b.0.max(-e), b.1.max(-e), b.2.min(bed.0 + e), b.3.min(bed.1 + e));
-    let (wide, tight) = (cut(b, BEYOND), cut(b, 1.0));
+    let (wide, tight) = (cut(b, bed, BEYOND), cut(b, bed, 1.0));
     if !(tight.2 > tight.0 && tight.3 > tight.1) {
         return None;
     }
@@ -166,7 +139,7 @@ pub fn skin(outlines: &[Vec<Pt>], bed: (f64, f64), p: &Params) -> Option<Skin> {
 }
 
 pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params) -> Drawn {
-    let Some(skin) = skin(outlines, bed, p) else { return Drawn::default() };
+    let Some(skin) = skin(outlines, bed, p) else { return Drawn::nothing(INKS) };
     let Skin { rings, edge, tight, g, c2, s2, .. } = &skin;
     let size = p.mark;
     let area = (tight.2 - tight.0) * (tight.3 - tight.1);
@@ -234,162 +207,10 @@ pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params) -> Dr
                 }
             }
             let tries = (TRIES[k] * t.len() as f64 * h * h * (PRESET_WIDTHS[k] / w[k]).clamp(0.5, 12.0) / size).min(MOST_TRIES);
-            let marks = walk(&t, &tone, &dist, w[k], tries as usize, (LONG[k].0 * size, LONG[k].1 * size), 0.6 * size.clamp(0.4, 1.0), (REACH[k] * size).max(0.6 * w[k]), p.seed as u64 * 8 + k as u64);
+            let marks = walk(&t, &tone, &dist, w[k], CLEAR, tries as usize, (LONG[k].0 * size, LONG[k].1 * size), TURN, 0.6 * size.clamp(0.4, 1.0), (REACH[k] * size).max(0.6 * w[k]), p.seed as u64 * 8 + k as u64);
             let e = margin + w[k] / 2.0;
             marks.iter().flat_map(|m| crop(&simplify(m, 0.03), (e, e, bed.0 - e, bed.1 - e))).collect()
         })
         .collect();
-    Drawn { inks: inks.try_into().expect("one list per ink") }
-}
-
-/// Lays marks where their ink is still missing: a mark follows the direction both ways from a place thrown at random,
-/// and ends where enough is laid already. Its ink is counted over a wide surrounding, so a light tone means marks far
-/// apart, not a patch of full ones.
-#[allow(clippy::too_many_arguments)]
-fn walk(g: &Grid, tone: &Tone, dist: &[f32], w: f64, n: usize, (lo, hi): (f64, f64), ds: f64, reach: f64, seed: u64) -> Vec<Vec<Pt>> {
-    const TURN: f64 = 0.09;
-    let h = g.h;
-    let r = (reach / h).ceil() as i64;
-    let mut kernel: Vec<f32> = Vec::new();
-    for v in -r..=r {
-        for u in -r..=r {
-            let q = (u * u + v * v) as f64;
-            kernel.push(if q <= (r * r) as f64 { (-q / (0.32 * (r * r) as f64 + 0.3)).exp() as f32 } else { 0.0 });
-        }
-    }
-    let k = (w * ds / (h * h)) as f32 / kernel.iter().sum::<f32>();
-    kernel.iter_mut().for_each(|v| *v *= k);
-    let span = (2 * r + 1) as usize;
-    let mut laid = vec![0f32; g.len()];
-    let mut out: Vec<Vec<Pt>> = Vec::new();
-    let mut side: [Vec<(Pt, usize)>; 2] = Default::default();
-    // The pen's own half: no point of a mark comes closer to the outline than this.
-    let clear = (0.5 * w + CLEAR) as f32;
-    let (gw, gn) = (g.w as f64, g.n as f64);
-    for t in 0..n {
-        if out.len() >= MOST_MARKS {
-            break;
-        }
-        let mut dice = Dice::new(seed, t as u64);
-        let (u, v) = (dice.unit() * gw, dice.unit() * gn);
-        let at = v as usize * g.w + u as usize;
-        let want = tone.want[at];
-        if want < 0.03 || want - laid[at] < 0.5 * want * (1.0 - 0.6 * t as f32 / n as f32) {
-            continue;
-        }
-        let len = lo + (hi - lo) * dice.unit().powf(1.6);
-        let dev = dice.normal() * TURN;
-        for (q, pts) in side.iter_mut().enumerate() {
-            pts.clear();
-            let (mut x, mut y) = (g.x0 + u * h, g.y0 + v * h);
-            let a = 0.5 * f64::from(tone.s[at]).atan2(f64::from(tone.c[at]));
-            let sign = if q == 0 { 1.0 } else { -1.0 };
-            let (mut px, mut py) = (sign * a.cos(), sign * a.sin());
-            let mut d = 0.0;
-            while d < len / 2.0 {
-                let (i, j) = ((x - g.x0) / h, (y - g.y0) / h);
-                if i < 0.0 || j < 0.0 || i >= gw || j >= gn {
-                    break;
-                }
-                let at = j as usize * g.w + i as usize;
-                if tone.want[at] < 0.03 || (d > 0.0 && laid[at] > tone.want[at] * 1.02) || g.sample(dist, x, y) < clear {
-                    break;
-                }
-                pts.push(((x, y), at));
-                // Half the doubled angle, without a trigonometric call per step; the way that goes on is taken.
-                let (c, s) = (f64::from(tone.c[at]), f64::from(tone.s[at]));
-                let mut cx = ((1.0 + c) * 0.5).max(0.0).sqrt();
-                let mut cy = ((1.0 - c) * 0.5).max(0.0).sqrt().copysign(s);
-                if cx * px + cy * py < 0.0 {
-                    (cx, cy) = (-cx, -cy);
-                }
-                (px, py) = (cx, cy);
-                x += (cx - dev * cy) * ds;
-                y += (cy + dev * cx) * ds;
-                d += ds;
-            }
-        }
-        let count = side[0].len() + side[1].len().saturating_sub(1);
-        if (count as f64) * ds < lo * 0.6 || count < 2 {
-            continue;
-        }
-        let all: Vec<(Pt, usize)> = side[1].iter().skip(1).rev().chain(side[0].iter()).copied().collect();
-        for (_, at) in &all {
-            let (i, j) = ((at % g.w) as i64, (at / g.w) as i64);
-            let (i0, i1) = ((i - r).max(0), (i + r).min(g.w as i64 - 1));
-            for q in (j - r).max(0)..=(j + r).min(g.n as i64 - 1) {
-                let row = &mut laid[q as usize * g.w + i0 as usize..=q as usize * g.w + i1 as usize];
-                let from = (q - j + r) as usize * span + (i0 - i + r) as usize;
-                row.iter_mut().zip(&kernel[from..]).for_each(|(l, k)| *l += k);
-            }
-        }
-        out.push(all.into_iter().map(|(p, _)| p).collect());
-    }
-    out
-}
-
-/// Fewer points, none of the left-out ones further than `tol` from the line (Douglas-Peucker).
-fn simplify(p: &[Pt], tol: f64) -> Vec<Pt> {
-    let mut keep = vec![false; p.len()];
-    let mut todo = vec![(0, p.len() - 1)];
-    (keep[0], keep[p.len() - 1]) = (true, true);
-    while let Some((a, b)) = todo.pop() {
-        let (dx, dy) = (p[b].0 - p[a].0, p[b].1 - p[a].1);
-        let l = dx.hypot(dy);
-        let mut far = (tol, 0);
-        for (i, q) in p.iter().enumerate().take(b).skip(a + 1) {
-            let (x, y) = (q.0 - p[a].0, q.1 - p[a].1);
-            let e = if l > 1e-9 { (x * dy - y * dx).abs() / l } else { x.hypot(y) };
-            if e > far.0 {
-                far = (e, i);
-            }
-        }
-        if far.1 > 0 {
-            keep[far.1] = true;
-            todo.push((a, far.1));
-            todo.push((far.1, b));
-        }
-    }
-    p.iter().zip(&keep).filter(|(_, k)| **k).map(|(q, _)| *q).collect()
-}
-
-/// A mark cut at a window's edge (pieces under 0.3 mm dropped), its points rounded to a thousandth of a millimetre.
-fn crop(p: &[Pt], (x0, y0, x1, y1): (f64, f64, f64, f64)) -> Vec<Vec<Pt>> {
-    let round = |q: Pt| ((q.0 * 1000.0).round() / 1000.0, (q.1 * 1000.0).round() / 1000.0);
-    let within = |q: &Pt| q.0 >= x0 && q.0 <= x1 && q.1 >= y0 && q.1 <= y1;
-    if p.iter().all(within) {
-        return vec![p.iter().map(|q| round(*q)).collect()];
-    }
-    let mut out: Vec<Vec<Pt>> = Vec::new();
-    let mut run: Vec<Pt> = Vec::new();
-    for s in p.windows(2) {
-        let (a, d) = (s[0], (s[1].0 - s[0].0, s[1].1 - s[0].1));
-        let (mut t0, mut t1) = (0f64, 1f64);
-        for (p, d, lo, hi) in [(a.0, d.0, x0, x1), (a.1, d.1, y0, y1)] {
-            if d.abs() < 1e-12 {
-                if p < lo || p > hi {
-                    t1 = -1.0;
-                }
-            } else {
-                let (u, v) = ((lo - p) / d, (hi - p) / d);
-                t0 = t0.max(u.min(v));
-                t1 = t1.min(u.max(v));
-            }
-        }
-        if t1 <= t0 {
-            out.push(std::mem::take(&mut run));
-            continue;
-        }
-        let at = |t: f64| (a.0 + t * d.0, a.1 + t * d.1);
-        if run.is_empty() {
-            run.push(at(t0));
-        }
-        run.push(at(t1));
-        if t1 < 1.0 {
-            out.push(std::mem::take(&mut run));
-        }
-    }
-    out.push(run);
-    let long = |r: &Vec<Pt>| r.windows(2).map(|s| (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1)).sum::<f64>() >= 0.3;
-    out.into_iter().filter(long).map(|r| r.into_iter().map(round).collect()).collect()
+    Drawn { inks }
 }

@@ -3,10 +3,10 @@ project: idk.axibridge
 state: active
 updated: 2026-12-24
 machine: mac+pi
-summary: The native app has a Finishes bench that puts Matter's grown-in surface on Ian's own closed shapes, merged and waiting for his hand test; Matter has 22 rounds reviewed; the UUNA TEK 3.0 preparation waits for the machine.
+summary: The native app's Finishes bench has three finishes for Ian's own closed shapes (Grown in, Mould, Worn surface), merged and waiting for his hand test; Matter has 22 rounds reviewed; the UUNA TEK 3.0 preparation waits for the machine.
 next:
-  - Ian — judge the four trial fills A to D (.local/matter/out/r23-lead/fills.png), then build the chosen ones into Finishes (docs/design/2026-12-24-matter-next-benches-ideas.md)
   - Ian — try the rebuilt native app by hand, Layer > Finishes on his own closed shapes first (native/app/dist/AxiBridge Native.app; native/app/RESULTS-finishes.md last section, other areas in native/app/RESULTS-*.md and native/engine/RESULTS-*.md)
+  - Matter — a picture round on Waxed divisions with more bezier curves, slits also as a ground for Melting ground, before the whole-sheet bench (docs/design/2026-12-24-matter-next-benches-ideas.md)
   - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
   - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
   - When the UUNA TEK 3.0 arrives (about late January 2027) — the 11-step bring-up in docs/UUNATEK.md (step 4 now uses the pen-height ladder), before any real plot
@@ -14,6 +14,14 @@ handoff_for: ian
 ---
 
 # idk.axibridge — status
+
+**24 December, Mould and Worn surface** (native app, on `main`, not pushed):
+
+- Two more finishes in Layer > Finishes: Mould (Damp, One drop; starting spots dragged on the drawing) and Worn surface
+  (Scraped, Rose and olive; the surface slides under the shapes). Not tried by hand, nothing plotted.
+- On the merged build: unit tests pass (139, 88, 71) and check steps 14f0 and 14f1 pass. The one full `check.py`, on the
+  branch before its last change: 42 passed, 15d failed as before, 15e skipped (it needs 15d's document).
+  Details: `native/app/RESULTS-finishes.md`, second half.
 
 **24 December, Finishes bench** (native app, on `main`, `d1b6419`, not pushed):
 
