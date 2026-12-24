@@ -90,7 +90,7 @@ and smallest marks on A2 made 2.5 million marks and took 2 GB.
 |---|---|
 | Engine, document, app unit tests | 133, 87 and 67 passed |
 | `parity/finishes.py` (document): keep, save, verify, reopen, export, load in the Python app | passed |
-| `check.py` step 14f0, on the release build: the whole walk, pictures looked at | passed in 9 of 11 runs; both failures below |
+| `check.py` step 14f0: the whole walk, pictures looked at | passed in 11 of 13 runs (release and quick builds); both failures below |
 | `check.py`, every other step | each passed at least once on this branch, except 15d |
 
 **No single run of the full `check.py` was green.** The best had 36 of 43 steps passing. What stopped the runs:
