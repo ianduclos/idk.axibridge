@@ -147,6 +147,7 @@ def step_finishes(run, g):
     check(library() == before_keep, "Keep changed the pen library file")
     hidden = lambda: [not run.engine.layer(i)["visible"] for i in shapes]  # noqa: E731
     check(hidden() == [True, True], "Keep did not hide the shapes")
+    check(run.engine.layer(line)["visible"], "Keep hid the open line, which is no part of the finish")
     command_undo = lambda what: run.call("app.command", {"id": f"edit.{what}"})  # noqa: E731
     command_undo("undo")
     wait("undo takes the group back and shows the shapes", lambda: not members() and hidden() == [False, False])
@@ -169,6 +170,7 @@ def step_finishes(run, g):
     check(f["group"] == group["id"] and "changed since Keep" in (f["said"] or ""), f"the bench says `{f['said']}`")
     same = {k: v for k, v in f["recipe"].items() if k != "inks"} == {k: v for k, v in chosen.items() if k != "inks"}
     check(same and f["recipe"]["inks"][3]["pen_id"] == "check-fine", f"another recipe came back: {f['recipe']}")
+    check([i["pen_id"] for i in f["recipe"]["inks"][:3]] == [None] * 3, f"the preset's inks came back as pens: {f['recipe']['inks']}")
     run.shot("finishes-again")
     rev = run.engine.rev()
     g["bench_click"](run, "Update group")

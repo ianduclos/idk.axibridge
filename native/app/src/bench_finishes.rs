@@ -162,7 +162,7 @@ impl Finishes {
         let said = if gone {
             Some("The shape layers are gone: drawn on the outlines stored at Keep".to_owned())
         } else if left < had {
-            Some(format!("{} of the {had} shape layers are gone: drawn on the ones left", had - left))
+            Some(format!("{} of the {had} shape layers gone or no longer closed: drawn on the others", had - left))
         } else if now.outlines != kept.outlines {
             Some("Your shapes changed since Keep: drawn on them as they are now".to_owned())
         } else {

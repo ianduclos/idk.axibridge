@@ -21,11 +21,14 @@ use axibridge_engine::geom::{fast, poly, rpoly, Pt};
 
 /// Ends this close close an outline: a freehand loop's last point is rarely exactly its first, mm.
 const CLOSES: f64 = 0.5;
+/// How the ids of the pens a finish makes for a document alone begin.
+const OWN_PEN: &str = "finish-";
 /// The members' names, innermost first.
 pub const INK_NAMES: [&str; INKS] = ["Innermost", "Inner", "Outer", "Edge"];
 
 /// The closed outlines of some layers on the paper: the rings of one region (even-odd, holes kept, overlapping shapes
-/// joined), how many open lines were left out, and which layers there still are.
+/// joined), how many open lines were left out, and the layers that gave a shape (one with only open lines is no source:
+/// Keep leaves it alone).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shapes {
     pub outlines: Vec<Vec<Pt>>,
@@ -98,11 +101,14 @@ pub fn shapes(state: &State, pens: &[Value], ids: &[String]) -> Result<Shapes, S
     let drawing = crate::resolve::resolve(&p, pens, &[], &mut resolver, None)?.map_err(|what| format!("these shapes need modules the Rust engine lacks: {}", what.join(", ")))?;
     let mut open = 0;
     let mut regions = Vec::new();
-    for (id, paths) in &drawing.layers {
-        if sources.contains(id) {
-            regions.extend(region(paths, &mut open)?);
+    let mut gave: HashSet<&str> = HashSet::new();
+    for (id, paths) in drawing.layers.iter().filter(|(id, _)| sources.contains(id)) {
+        if let Some(r) = region(paths, &mut open)? {
+            regions.push(r);
+            gave.insert(id);
         }
     }
+    let sources: Vec<String> = sources.iter().filter(|id| gave.contains(id.as_str())).cloned().collect();
     let whole = fast::shapes_of(&poly::unary_union(&regions)?);
     // Rounded to a thousandth of a millimetre: what a member stores is what it was drawn on.
     let round = |q: &Pt| ((q.0 * 1000.0).round() / 1000.0, (q.1 * 1000.0).round() / 1000.0);
@@ -158,7 +164,8 @@ pub fn kept(state: &State, id: &str) -> Option<Kept> {
     // A pen given to a member since (the inspector, the Pens rows) is the ink's pen now.
     for i in gid.as_deref().map(|g| members(state, g)).unwrap_or_default() {
         let l = &state.layers[i];
-        if let (Some(ink), Some(pen)) = (ink_of(l), get_str(l, "pen_id")) {
+        // (Its own colour kept on a pen of the document's alone is no pen he chose.)
+        if let (Some(ink), Some(pen)) = (ink_of(l), get_str(l, "pen_id").filter(|p| !p.starts_with(OWN_PEN))) {
             recipe["inks"][ink]["pen_id"] = json!(pen);
         }
     }
@@ -212,7 +219,7 @@ impl Document {
             self.snapshot_pen(p, Some(&id));
             return Ok(id);
         }
-        let id = format!("finish-{}-{:03}", ink.color[1..].to_ascii_lowercase(), (ink.width * 100.0).round() as i64);
+        let id = format!("{OWN_PEN}{}-{:03}", ink.color[1..].to_ascii_lowercase(), (ink.width * 100.0).round() as i64);
         let pen = pens::completed(&json!({"id": id, "name": format!("{} {} mm", ink.color, ink.width), "color": ink.color, "line_diameter_mm": ink.width}))?;
         let meta = Arc::make_mut(&mut p.meta);
         if let Some(used) = meta.entry("pens_used").or_insert_with(|| json!({})).as_object_mut() {
@@ -371,7 +378,7 @@ mod tests {
         let line = json!({"subpaths": [{"anchors": [{"x": 0.0, "y": 0.0}, {"x": 50.0, "y": 9.0}], "closed": false}]});
         let open = doc.add_generator_layer("pen", line.as_object().unwrap()).unwrap().select.unwrap()[0].clone();
         let s = shapes(doc.state(), &[], &[a.clone(), b, open, "gone".into()]).unwrap();
-        assert_eq!((s.shapes, s.outlines.len(), s.open, s.sources.len()), (1, 1, 1, 3));
+        assert_eq!((s.shapes, s.outlines.len(), s.open, s.sources.len()), (1, 1, 1, 2));
         assert!((area(&s) - (3600.0 + 1200.0 - 400.0)).abs() < 0.1, "{}", area(&s));
         // Hidden, moved, and masked by nothing: the shape as it stands on the paper.
         doc.patch_layer(&a, json!({"visible": false, "transform": {"a": 1, "b": 0, "c": 0, "d": 1, "e": 5, "f": 0}}).as_object().unwrap()).unwrap();
@@ -416,6 +423,7 @@ mod tests {
         let k = kept(doc.state(), &ids[3]).unwrap();
         assert_eq!((k.group.as_deref(), k.sources.as_slice()), (Some(gid.as_str()), &[a.clone()][..]));
         assert_eq!(k.recipe["inks"][3]["pen_id"], "fine");
+        assert!(k.recipe["inks"][0]["pen_id"].is_null(), "the preset's own ink is no chosen pen");
         let now = shapes(doc.state(), &[], &k.sources).unwrap();
         assert_ne!(now.outlines, k.outlines);
         let rev = doc.rev();
