@@ -162,12 +162,12 @@ pub fn skin(outlines: &[Vec<Pt>], bed: (f64, f64), p: &Params) -> Option<Skin> {
     Some(Skin { level: (sum / n.max(1) as f64) as f32, open: p.open as f32, rings, edge, tight, g, arrive: soft, half, c2, s2, big, mid, fine, deep: p.depth as f32, calm: p.uneven as f32 })
 }
 
-pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params, draft: bool) -> Drawn {
+pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, p: &Params) -> Drawn {
     let Some(skin) = skin(outlines, bed, p) else { return Drawn::default() };
     let Skin { rings, edge, tight, g, c2, s2, .. } = &skin;
     let size = p.mark;
     let area = (tight.2 - tight.0) * (tight.3 - tight.1);
-    let h = (0.5 * size.clamp(0.4, 1.0) * if draft { 2.0 } else { 1.0 }).max((area / MOST_CELLS).sqrt());
+    let h = (0.5 * size.clamp(0.4, 1.0)).max((area / MOST_CELLS).sqrt());
     // ---- on the fine cells: the tone of each ink and the direction of its marks.
     let t = Grid::over(*tight, h);
     let ton = inside(&t, rings);

@@ -1,4 +1,4 @@
-//! `finish-run [--draft] [--times N] [--fields] < CASE.json > MARKS.json`: draws one finish, for `parity/finishes.py` and timing.
+//! `finish-run [--times N] [--fields] < CASE.json > MARKS.json`: draws one finish, for `parity/finishes.py` and timing.
 //!
 //! CASE is `{"outlines": [[[x, y], ...], ...], "bed": [w, h], "margin"?: mm, "params": {"preset"?, ...}}`; the answer is
 //! `{"inks": [{"color", "width", "strokes"}] x 4, "ms": {"total"}}` (the best of N runs).
@@ -9,7 +9,6 @@ use std::io::Read as _;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let draft = args.iter().any(|a| a == "--draft");
     let times: usize = args.iter().position(|a| a == "--times").and_then(|i| args.get(i + 1)?.parse().ok()).unwrap_or(1);
     let mut text = String::new();
     std::io::stdin().read_to_string(&mut text).expect("stdin");
@@ -33,7 +32,7 @@ fn main() {
     let mut drawn = None;
     for _ in 0..times.max(1) {
         let t = std::time::Instant::now();
-        drawn = Some(run(&outlines, bed, case["margin"].as_f64().unwrap_or(0.0), &recipe.to_json(), draft).unwrap_or_else(|e| {
+        drawn = Some(run(&outlines, bed, case["margin"].as_f64().unwrap_or(0.0), &recipe.to_json()).unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(1)
         }));

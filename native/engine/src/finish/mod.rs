@@ -80,11 +80,11 @@ pub struct Preset {
 
 /// The settings of round 22, as Python really drew them. Its widest noises were measured on a sheet hardly larger than
 /// themselves, so every seed gave them a large constant besides their pattern: e11's asked for 58 mm and a faster side,
-/// but the constant slowed the skin to its limit everywhere, and what Ian saw and liked goes some 28 mm in, evenly from
+/// but the constant slowed the skin to its limit everywhere, and what Ian saw and liked goes 20 to 30 mm in, evenly from
 /// all sides. Here noise has no constant (another seed is another pattern, not another depth) and the presets carry what
 /// it did: in the depth, in `open`, and in e11's `lean` of 0 (`parity/finishes.py offsets` measures it).
 pub const PRESETS: [Preset; 3] = [
-    Preset { id: "e11", name: "Slow bend", v: [28.0, 0.46, 0.13, 0.0, 0.0, 1.0, 0.82, 0.6, 8.0], inks: ["#DCD8D2", "#B3AED6", "#CF8A2E", "#1C3640"] },
+    Preset { id: "e11", name: "Slow bend", v: [22.0, 0.46, 0.13, 0.0, 0.0, 1.0, 0.86, 0.6, 8.0], inks: ["#DCD8D2", "#B3AED6", "#CF8A2E", "#1C3640"] },
     Preset { id: "e12", name: "Slipped", v: [67.0, 0.5, 0.16, 270.0, 0.75, 0.6, 0.81, 0.47, 15.0], inks: ["#DAD8CE", "#9DB9DB", "#B95F30", "#26282E"] },
     Preset { id: "e13", name: "Stops short", v: [30.0, 0.5, 0.16, 0.0, 0.6, 1.0, 1.08, 0.75, 23.0], inks: ["#DCD9CC", "#D3B553", "#A8466A", "#25305C"] },
 ];
@@ -189,11 +189,10 @@ pub struct Drawn {
 }
 
 /// Draws the finish `recipe` names on `outlines` (rings of a region, even-odd, first point need not be repeated).
-/// `margin` keeps the marks that far inside the bed besides half a pen's width. `draft` computes on a grid twice as
-/// coarse, for a dial being dragged.
-pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, recipe: &Value, draft: bool) -> Result<Drawn, String> {
+/// `margin` keeps the marks that far inside the bed besides half a pen's width.
+pub fn run(outlines: &[Vec<Pt>], bed: (f64, f64), margin: f64, recipe: &Value) -> Result<Drawn, String> {
     match recipe.get("finish").and_then(Value::as_str).unwrap_or("grown") {
-        "grown" => Ok(grown::run(outlines, bed, margin, &Params::from_json(recipe), draft)),
+        "grown" => Ok(grown::run(outlines, bed, margin, &Params::from_json(recipe))),
         other => Err(format!("this build has no finish named {other}")),
     }
 }
@@ -233,7 +232,7 @@ mod tests {
         let rings = [square(230.0, 150.0, 100.0), square(250.0, 170.0, 20.0)];
         let bed = (300.0, 218.0);
         for p in &PRESETS {
-            let d = run(&rings, bed, 0.0, &p.params().to_json(), false).unwrap();
+            let d = run(&rings, bed, 0.0, &p.params().to_json()).unwrap();
             for (i, marks) in d.inks.iter().enumerate() {
                 assert!(!marks.is_empty(), "{} ink {i} drew nothing", p.id);
                 let r = width(i) / 2.0 - 0.05;
@@ -249,7 +248,7 @@ mod tests {
     fn the_same_recipe_draws_the_same_and_another_seed_does_not() {
         let rings = [square(20.0, 20.0, 60.0)];
         let p = PRESETS[1].params();
-        let draw = |p: &Params| run(&rings, (300.0, 218.0), 0.0, &p.to_json(), false).unwrap();
+        let draw = |p: &Params| run(&rings, (300.0, 218.0), 0.0, &p.to_json()).unwrap();
         let a = draw(&p);
         assert_eq!(a, draw(&p));
         assert_ne!(a, draw(&Params { seed: 16, ..p }));
@@ -259,9 +258,9 @@ mod tests {
     fn nothing_and_slivers_draw_nothing_without_a_fuss() {
         let r = PRESETS[0].params().to_json();
         for rings in [vec![], vec![vec![(1.0, 1.0)]], vec![square(10.0, 10.0, 0.2)], vec![square(900.0, 900.0, 50.0)], vec![square(f64::NAN, 0.0, 5.0)]] {
-            let d = run(&rings, (300.0, 218.0), 0.0, &r, false).unwrap();
+            let d = run(&rings, (300.0, 218.0), 0.0, &r).unwrap();
             assert!(d.inks.iter().all(Vec::is_empty));
         }
-        assert!(run(&[], (300.0, 218.0), 0.0, &json!({"finish": "mould"}), false).is_err());
+        assert!(run(&[], (300.0, 218.0), 0.0, &json!({"finish": "mould"})).is_err());
     }
 }
