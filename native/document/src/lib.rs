@@ -53,5 +53,7 @@ pub mod version_ops;
 pub use ops::{Applied, Coalesce, Document};
 /// Pens: the library, `pens_used`, and the library file (`ops::pens`).
 pub use ops::pens;
+/// Finishes on drawn shapes (`ops::finish_ops`).
+pub use ops::finish_ops;
 /// The tray (`ops::staging`).
 pub use ops::staging;

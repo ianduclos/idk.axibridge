@@ -43,6 +43,10 @@ pub use door_layer::made_with_python;
 #[path = "fill_ops.rs"]
 pub mod fill_ops;
 
+// Finishes: a surface kept on drawn shapes as a group, one layer per ink (finish_ops.rs).
+#[path = "finish_ops.rs"]
+pub mod finish_ops;
+
 // Pens: several layers given one pen in one step, the machine library replaced, its file written (DOCUMENT.md B1).
 #[path = "pens.rs"]
 pub mod pens;
@@ -464,6 +468,9 @@ impl Document {
         let Some(gen) = crate::model::generator(&layer).map(String::from).filter(|_| ty == "generator" || ty == "baked") else {
             return Err("layer was not generated; nothing to regenerate".into());
         };
+        if gen == axibridge_engine::finish::MODULE {
+            return self.regenerate_finish(id, params, coalesce);
+        }
         if crate::gesture_route::handles(&gen) {
             return self.regenerate_gesture(id, params, coalesce);
         }
@@ -569,6 +576,9 @@ impl Document {
 
     /// `add_generated_layer(module, params)`.
     pub fn add_generator_layer(&mut self, module: &str, params: &Obj) -> Result<Applied, String> {
+        if module == axibridge_engine::finish::MODULE {
+            return Err("a finish is kept on shapes: select closed shapes and open Layer > Finishes".into());
+        }
         if crate::gesture_route::handles(module) {
             return self.add_gesture_layer(module, params);
         }
