@@ -11,12 +11,15 @@
 //!   again takes its shapes as they are now, or the outlines stored at Keep when they are gone, and says which.
 //! - An ink is the preset's colour and width, or a pen of the library, whose real width then counts. The library itself
 //!   is only read here.
+//! - There are three finishes (docs/design/2026-12-24-finishes-mould-worn.md), each with its starting points, dials and
+//!   inks. Two are also worked on the drawing itself ([`Finishes::stage`]): Mould's starting spots are handles, and Worn
+//!   surface is dragged about under the shapes.
 
 use super::dial;
 use crate::canvas::{Line, PAPER, inked};
 use crate::lines::{Frame, Geometry};
-use axibridge_document::finish_ops::{self, INK_NAMES, Kept, Shapes};
-use axibridge_engine::finish::{self, DIALS, INKS, PRESETS, Params};
+use axibridge_document::finish_ops::{self, Kept, Shapes};
+use axibridge_engine::finish::{self, DIALS, Finish, INKS, PRESETS, Params, Spot, mould};
 use axibridge_engine::geom::Pt;
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _, Sizing};
@@ -55,6 +58,21 @@ pub struct Finishes {
     /// The document state the outlines were read from (`Scene::generation`).
     seen: u64,
     pens: Vec<Value>,
+    /// The pens chosen for the ink rows, by row: another finish takes them over, one with fewer inks keeps the rest here.
+    chosen: [Option<finish::Ink>; INKS],
+    /// The starting spot taken last (Delete takes it away).
+    spot: Option<usize>,
+    drag: Option<Drag>,
+    /// The handles on the screen, for `ui.inspect`: the spots, or the surface's middle.
+    on_screen: Vec<[f32; 2]>,
+}
+
+/// What the pointer holds: a spot, or the surface; where it was when taken, and where the pointer took it (mm).
+#[derive(Clone, Copy)]
+struct Drag {
+    spot: Option<usize>,
+    was: Pt,
+    from: Pt,
 }
 
 /// A finish's drawing as the bench shows and reports it.
@@ -65,6 +83,9 @@ pub struct Made {
     /// `{"minutes", "metres": [4], "marks": [4]}`.
     pub report: Value,
 }
+
+/// The handles' colour on the paper (Flexoki's blue, 600).
+const HANDLE: Color32 = Color32::from_rgb(0x20, 0x5E, 0xA6);
 
 fn color(hex: &str) -> Color32 {
     Color32::from_hex(hex).unwrap_or(Color32::BLACK)
@@ -90,7 +111,7 @@ pub fn draw(recipe: &Value, ground: &Ground) -> Result<Made, String> {
     made.geometry = Geometry::build(&lines);
     let marks: Vec<usize> = drawn.inks.iter().map(Vec::len).collect();
     let area = outline_area(&ground.outlines);
-    made.report = json!({"minutes": minutes(&made.strokes, area), "metres": metres, "marks": marks});
+    made.report = json!({"minutes": minutes(&made.strokes, area, p.inks.len()), "metres": metres, "marks": marks});
     Ok(made)
 }
 
@@ -103,14 +124,14 @@ fn outline_area(outlines: &[Vec<Pt>]) -> f64 {
 /// trapezoidal speed at 25 % down and 75 % up of 279.4 mm/s, 75 % of 4000 mm/s2, the pen's servo), with the way from
 /// mark to mark taken as the marks' mean spacing, since the plot sorts them. The Plot workspace estimates the kept
 /// drawing exactly.
-fn minutes(strokes: &[Vec<[f64; 2]>], area: f64) -> f64 {
+fn minutes(strokes: &[Vec<[f64; 2]>], area: f64, inks: usize) -> f64 {
     const ACCEL: f64 = 3000.0;
     let (down, up) = (0.25 * 279.4, 0.75 * 279.4);
     let run = |len: f64, v: f64| if len > v * v / ACCEL { len / v + v / ACCEL } else { 2.0 * (len / ACCEL).sqrt() };
     let servo = 0.15 * 0.2 * (100.0 / 75.0 + 100.0 / 50.0);
     let n = strokes.len().max(1) as f64;
-    // Four inks, one pass each: a mark's neighbour is one of its own ink.
-    let gap = (area * INKS as f64 / n).sqrt();
+    // One pass for each ink: a mark's neighbour is one of its own ink.
+    let gap = (area * inks as f64 / n).sqrt();
     strokes.iter().map(|s| run(super::ink_mm(std::slice::from_ref(s)), down) + servo + run(gap, up)).sum::<f64>() / 60.0
 }
 
@@ -131,15 +152,44 @@ fn mark_for(outlines: &[Vec<Pt>]) -> f64 {
     ((wide_of(outlines) / 120.0).clamp(0.4, 1.0) * 20.0).round() / 20.0
 }
 
+/// The corners of what the shapes cover on the bed, mm.
+fn covered(outlines: &[Vec<Pt>], bed: (f64, f64)) -> (f64, f64, f64, f64) {
+    let b = outlines.iter().flatten().fold((f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY), |b, q| (b.0.min(q.0), b.1.min(q.1), b.2.max(q.0), b.3.max(q.1)));
+    let c = (b.0.max(0.0), b.1.max(0.0), b.2.min(bed.0), b.3.min(bed.1));
+    if c.2 > c.0 && c.3 > c.1 { c } else { (0.0, 0.0, bed.0, bed.1) }
+}
+
+/// How large the worn surface's patches start: as on the A2 sheet when the shapes cover as much of the paper.
+fn patches_for(ground: &Ground) -> f64 {
+    let (x0, y0, x1, y1) = covered(&ground.outlines, ground.bed);
+    (((x1 - x0).hypot(y1 - y0) / 550.0).clamp(0.3, 1.0) * 20.0).round() / 20.0
+}
+
 /// A preset as a recipe on this ground: no deeper than the shapes go (a depth past the middle draws the same, and its
-/// dial would seem dead), its faster side where it was on the sheet as one looks at it.
+/// dial would seem dead), its faster side where it was on the sheet as one looks at it. A mould starts in every shape and
+/// leaves some of the largest clean; a worn surface lies with its middle under the middle of the shapes.
 fn start(id: &str, mark: f64, ground: &Ground) -> Value {
-    let p = finish::preset(id).unwrap_or(&PRESETS[0]).params();
+    let mut p = finish::preset(id).unwrap_or(&PRESETS[0]).params();
+    let shown = if ground.portrait { 90.0 } else { 0.0 };
+    match p.finish {
+        Finish::Grown => {
+            p.depth = p.depth.min((0.55 * wide_of(&ground.outlines)).round().max(DIALS[0].lo));
+            p.angle = (p.angle - shown).rem_euclid(360.0);
+        }
+        Finish::Mould => {
+            p.spread = mould::fitting(&ground.outlines, ground.bed, p.spread);
+            p.spots = Some(mould::places(&ground.outlines, ground.bed, p.seed));
+        }
+        Finish::Worn => {
+            let (x0, y0, x1, y1) = covered(&ground.outlines, ground.bed);
+            p.slide = (((x0 + x1) / 2.0).round(), ((y0 + y1) / 2.0).round());
+            p.patches = patches_for(ground);
+            p.turn = (p.turn - shown).rem_euclid(360.0);
+        }
+    }
     let mut r = p.to_json();
     r["preset"] = json!(id);
     r["mark"] = json!(mark);
-    r["depth"] = json!(p.depth.min((0.55 * wide_of(&ground.outlines)).round().max(DIALS[0].lo)));
-    r["angle"] = json!((p.angle - if ground.portrait { 90.0 } else { 0.0 }).rem_euclid(360.0));
     r
 }
 
@@ -147,7 +197,7 @@ impl Finishes {
     /// A bench on the closed shapes of some layers, and its first recipe.
     pub fn on(shapes: Shapes, bed: (f64, f64), portrait: bool, seen: u64) -> (Finishes, Value) {
         let mark = mark_for(&shapes.outlines);
-        let mut f = Finishes { ground: Arc::default(), sources: shapes.sources.clone(), shapes: 0, open: 0, group: None, hide: true, said: None, seen, pens: crate::local::pen_library() };
+        let mut f = Finishes { ground: Arc::default(), sources: shapes.sources.clone(), shapes: 0, open: 0, group: None, hide: true, said: None, seen, pens: crate::local::pen_library(), chosen: Default::default(), spot: None, drag: None, on_screen: Vec::new() };
         f.take(shapes, bed, portrait);
         let recipe = start(PRESETS[0].id, mark, &f.ground);
         (f, recipe)
@@ -156,7 +206,10 @@ impl Finishes {
     /// A kept finish opened again: on its shapes as they are now, or on the outlines stored when they are gone.
     pub fn again(kept: Kept, now: Shapes, bed: (f64, f64), portrait: bool, seen: u64, pen: &dyn Fn(&str) -> Option<Value>) -> (Finishes, Value) {
         let mut recipe = finish_ops::on_pens(&kept.recipe, pen).to_json();
-        recipe["preset"] = kept.recipe.get("preset").cloned().unwrap_or_else(|| json!(PRESETS[0].id));
+        // (Without a preset of its own, the one it was read as.)
+        if let Some(preset) = kept.recipe.get("preset") {
+            recipe["preset"] = preset.clone();
+        }
         let (had, left) = (kept.sources.len(), now.sources.len());
         let gone = now.outlines.is_empty();
         let said = if gone {
@@ -169,8 +222,13 @@ impl Finishes {
             None
         };
         let shapes = if gone { Shapes { shapes: 0, open: now.open, outlines: kept.outlines, sources: Vec::new() } } else { now };
-        let mut f = Finishes { ground: Arc::default(), sources: kept.sources, shapes: 0, open: 0, group: kept.group, hide: true, said, seen, pens: crate::local::pen_library() };
+        let mut f = Finishes { ground: Arc::default(), sources: kept.sources, shapes: 0, open: 0, group: kept.group, hide: true, said, seen, pens: crate::local::pen_library(), chosen: Default::default(), spot: None, drag: None, on_screen: Vec::new() };
         f.take(shapes, bed, portrait);
+        // A mould kept without a word about its spots (an agent's) shows the ones it drew itself.
+        if Finish::of(&recipe) == Some(Finish::Mould) && recipe.get("spots").is_none() {
+            let seed = recipe["seed"].as_i64().unwrap_or(0);
+            recipe["spots"] = finish::spots_json(&mould::places(&f.ground.outlines, bed, seed));
+        }
         (f, recipe)
     }
 
@@ -206,33 +264,39 @@ impl Finishes {
         let p = Params::from_json(recipe);
         let mut rows = Vec::new();
         let mut f = DialogFields::new();
-        for d in &DIALS {
+        for d in p.finish.dials() {
             let v = p.get(d.key);
-            if d.key == "angle" {
-                f.set("angle", FieldValue::Number((v + self.turn()).rem_euclid(360.0)));
-                rows.push(angle_row(d.label, d.note));
+            if d.key == "angle" || d.key == "turn" {
+                f.set(d.key, FieldValue::Number((v + self.turn()).rem_euclid(360.0)));
+                rows.push(angle_row(d.key, d.label, d.note));
                 continue;
             }
             f.set(d.key, FieldValue::Number(v));
             let row = Param::new(d.key, Label::from(d.label), ParamKind::range(d.lo, d.hi, v, SliderScale::Linear)).decimals(d.places);
             rows.push(dial::locked(row, Some(d.places), Some(Label::from(d.note))));
         }
+        let names = p.ink_names();
         for (k, ink) in p.inks.iter().enumerate() {
             f.set(format!("ink:{k}").as_str(), FieldValue::Text(ink.pen_id.clone().unwrap_or_default()));
-            rows.push(self.ink_row(k, &ink.color, ink.width, recipe));
+            rows.push(self.ink_row(k, names[k], &ink.color, ink.width, recipe));
         }
         (rows, f)
     }
 
+    /// The starting point a recipe came from.
+    fn preset_of(recipe: &Value) -> &'static finish::Preset {
+        finish::preset(Params::from_json(recipe).preset).unwrap_or(&PRESETS[0])
+    }
+
     /// What an ink row says of a colour and a width.
-    fn ink_row(&self, k: usize, hex: &str, width: f64, recipe: &Value) -> Param {
-        let own = finish::preset(recipe.get("preset").and_then(Value::as_str).unwrap_or("")).unwrap_or(&PRESETS[0]).params().inks[k].clone();
+    fn ink_row(&self, k: usize, name: &'static str, hex: &str, width: f64, recipe: &Value) -> Param {
+        let own = Self::preset_of(recipe).params().inks[k].clone();
         let mm = |w: f64| format!("{} mm", crate::layer_form::short(w, 2));
         let mut entries: Vec<Entry<String>> = vec![Entry::new(String::new(), format!("Preset · {}", mm(own.width))).swatch(crate::layer_form::hex(Some(&own.color)))];
         entries.extend(self.pens.iter().map(|p| {
-            let name = p.get("name").and_then(Value::as_str).unwrap_or("pen");
+            let pen = p.get("name").and_then(Value::as_str).unwrap_or("pen");
             let w = p.get("line_diameter_mm").and_then(Value::as_f64).unwrap_or(0.4);
-            Entry::new(axibridge_document::pens::id(p).to_owned(), format!("{name} · {}", mm(w))).swatch(crate::layer_form::hex(p.get("color").and_then(Value::as_str)))
+            Entry::new(axibridge_document::pens::id(p).to_owned(), format!("{pen} · {}", mm(w))).swatch(crate::layer_form::hex(p.get("color").and_then(Value::as_str)))
         }));
         // A pen the document knows and the library does not (one another Keep made): listed so the row can show it.
         if let Some(id) = recipe["inks"][k]["pen_id"].as_str().filter(|id| !self.pens.iter().any(|p| axibridge_document::pens::id(p) == *id)) {
@@ -242,26 +306,26 @@ impl Finishes {
         let draw = move |ui: &mut Ui, fields: &mut DialogFields, _: &mut craft::ui::patterns::form_dialogs::CustomContext| -> egui::Response {
             Row::new().fill_width().show(ui, |ui, _| {
                 let now = fields.text(&key).map(str::to_owned).unwrap_or_default();
-                if let Some(v) = Select::new(INK_NAMES[k], Bind::given(now), &entries).sizing(Sizing::FillWidth).id_salt(("finish-ink", k)).show(ui).value().cloned() {
+                if let Some(v) = Select::new(name, Bind::given(now), &entries).sizing(Sizing::FillWidth).id_salt(("finish-ink", k)).show(ui).value().cloned() {
                     fields.set(key.as_str(), FieldValue::Text(v));
                 }
             }).output
         };
-        Param::custom(format!("ink:{k}"), Label::from(INK_NAMES[k]), draw).tooltip(Label::from("The preset's ink, or a pen of your library; its real width is what the fill counts with"))
+        Param::custom(format!("ink:{k}"), Label::from(name), draw).tooltip(Label::from("The preset's ink, or a pen of your library; its real width is what the fill counts with"))
     }
 
     /// The recipe the rows show.
     pub fn read(&self, recipe: &Value, f: &DialogFields) -> Value {
         let mut r = recipe.clone();
         let mut p = Params::from_json(recipe);
-        for d in &DIALS {
+        for d in p.finish.dials() {
             if let Some(v) = super::num(f.get(d.key)) {
-                p.set(d.key, if d.key == "angle" { (v - self.turn()).rem_euclid(360.0) } else { v });
+                p.set(d.key, if d.key == "angle" || d.key == "turn" { (v - self.turn()).rem_euclid(360.0) } else { v });
                 r[d.key] = json!(p.get(d.key));
             }
         }
-        let own = finish::preset(recipe.get("preset").and_then(Value::as_str).unwrap_or("")).unwrap_or(&PRESETS[0]).params();
-        for k in 0..INKS {
+        let own = Self::preset_of(recipe).params();
+        for k in 0..p.inks.len() {
             let Some(id) = f.text(&format!("ink:{k}")) else { continue };
             if Some(id) == p.inks[k].pen_id.as_deref().or(Some("")) {
                 continue;
@@ -279,20 +343,32 @@ impl Finishes {
 
     /// A new seed and new dials within what looks like something; `locked` ones stay. Inks and pens stay.
     pub fn surprise(&self, recipe: &Value, locked: &dyn Fn(&str) -> bool, roll: &mut dyn FnMut() -> f64) -> Value {
-        const RANGES: [(&str, f64, f64); 6] = [("depth", 10.0, 60.0), ("bands", 0.36, 0.62), ("rim", 0.08, 0.22), ("angle", 0.0, 360.0), ("lean", 0.0, 0.9), ("uneven", 0.4, 1.7)];
         let mut p = Params::from_json(recipe);
         let mut r = recipe.clone();
-        for (key, lo, hi) in RANGES {
+        let fit = mould::fitting(&self.ground.outlines, self.ground.bed, 120.0);
+        let patches = patches_for(&self.ground);
+        let ranges: &[(&str, f64, f64)] = match p.finish {
+            Finish::Grown => &[("depth", 10.0, 60.0), ("bands", 0.36, 0.62), ("rim", 0.08, 0.22), ("angle", 0.0, 360.0), ("lean", 0.0, 0.9), ("uneven", 0.4, 1.7)],
+            // Crossing says what belongs together and the frayed edge what the shapes are: those stay his.
+            Finish::Mould => &[("spread", 0.6 * fit, 1.5 * fit), ("rings", 0.3, 1.7), ("ragged", 0.4, 1.7)],
+            Finish::Worn => &[("turn", 0.0, 360.0), ("scrape", 0.3, 1.3), ("patches", 0.6 * patches, 1.5 * patches)],
+        };
+        for (key, lo, hi) in ranges {
             let v = lo + (hi - lo) * roll();
             if !locked(key) {
-                let k = 10f64.powi(DIALS.iter().find(|d| d.key == key).map_or(2, |d| d.places as i32));
+                let k = 10f64.powi(p.finish.dials().iter().find(|d| d.key == *key).map_or(2, |d| d.places as i32));
                 p.set(key, (v * k).round() / k);
-                r[key] = json!(p.get(key));
+                r[*key] = json!(p.get(key));
             }
         }
         let seed = 1.0 + (roll() * 9999.0).floor();
         if !locked("seed") {
             r["seed"] = json!(seed as i64);
+            // Spots nobody touched are thrown again with the seed; ones he placed stay where they are.
+            let thrown = |seed: i64| finish::spots_json(&mould::places(&self.ground.outlines, self.ground.bed, seed));
+            if p.finish == Finish::Mould && recipe.get("spots").is_none_or(|s| *s == thrown(p.seed)) {
+                r["spots"] = thrown(seed as i64);
+            }
         }
         r
     }
@@ -300,9 +376,15 @@ impl Finishes {
     /// The column's own part, above the dials: the starting points, and what the bench draws on. A recipe when a
     /// starting point was picked (a new try).
     pub fn head(&mut self, ui: &mut Ui, recipe: &Value, report: Option<&Value>) -> Option<Value> {
-        let now = recipe.get("preset").and_then(Value::as_str).unwrap_or("");
-        let at = PRESETS.iter().position(|p| p.id == now).unwrap_or(0) as u8;
-        let entries: Vec<Entry<u8>> = PRESETS.iter().enumerate().map(|(i, p)| Entry::new(i as u8, p.name)).collect();
+        let finish = Finish::of(recipe).unwrap_or(Finish::Grown);
+        let kind = Finish::ALL.iter().position(|f| *f == finish).unwrap_or(0) as u8;
+        let entries: Vec<Entry<u8>> = Finish::ALL.iter().enumerate().map(|(i, f)| Entry::new(i as u8, f.name())).collect();
+        let other = Segmented::new("Finish", Bind::given(kind), &entries).id_salt("finish-kind").show(ui).value().copied().filter(|i| *i != kind);
+        ui.add_space(4.0);
+        let now = Self::preset_of(recipe).id;
+        let presets = finish.presets();
+        let at = presets.iter().position(|p| p.id == now).unwrap_or(0) as u8;
+        let entries: Vec<Entry<u8>> = presets.iter().enumerate().map(|(i, p)| Entry::new(i as u8, p.name)).collect();
         let picked = Segmented::new("Start from", Bind::given(at), &entries).id_salt("finish-preset").show(ui).value().copied().filter(|i| *i != at);
         ui.add_space(4.0);
         let n = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
@@ -315,18 +397,180 @@ impl Finishes {
             on += &format!(" · {:.1} m · {} marks · {}", sum("metres"), sum("marks") as usize, time_words(r["minutes"].as_f64().unwrap_or(0.0)));
         }
         Text::new(on).shade(Shade::Muted).show(ui);
-        if report.is_some_and(|r| r["marks"].as_array().into_iter().flatten().filter_map(Value::as_u64).any(|n| n as usize >= finish::grown::MOST_MARKS)) {
+        if report.is_some_and(|r| r["marks"].as_array().into_iter().flatten().filter_map(Value::as_u64).any(|n| n as usize >= finish::marks::MOST_MARKS)) {
             Text::new("An ink reached its most marks and stays thin: take a wider pen or larger marks").shade(Shade::Muted).show(ui);
         }
         if let Some(said) = &self.said {
             Text::new(said.clone()).shade(Shade::Muted).show(ui);
         }
+        match finish {
+            Finish::Grown => {}
+            Finish::Mould => {
+                Text::new("Drag a starting spot on the drawing; double-click in a shape adds one, Delete takes the chosen one away").shade(Shade::Faint).show(ui);
+            }
+            Finish::Worn => {
+                Text::new("Drag on the drawing to slide the surface under the shapes").shade(Shade::Faint).show(ui);
+            }
+        }
         let _ = craft::ui::choice::Checkbox::new(Bind::bound(&mut self.hide)).label("Hide my shapes").tooltip("Keep hides the shape layers in the same step; they stay in the document").id_salt("finish-hide").show(ui);
         ui.add_space(6.0);
-        picked.and_then(|i| PRESETS.get(usize::from(i))).map(|p| {
-            // The shapes stay the same, so the mark size that suits them does too.
-            start(p.id, recipe.get("mark").and_then(Value::as_f64).unwrap_or(1.0), &self.ground)
-        })
+        // The shapes stay the same, so the mark size that suits them does too.
+        let mark = recipe.get("mark").and_then(Value::as_f64).unwrap_or(1.0);
+        if let Some(f) = other.and_then(|i| Finish::ALL.get(usize::from(i))) {
+            return Some(self.change(recipe, *f, mark));
+        }
+        picked.and_then(|i| presets.get(usize::from(i))).map(|p| start(p.id, mark, &self.ground))
+    }
+
+    /// Another finish on the same shapes: its first starting point, with the seed and the pens chosen by hand.
+    fn change(&mut self, recipe: &Value, to: Finish, mark: f64) -> Value {
+        let was = Params::from_json(recipe);
+        for (k, ink) in was.inks.iter().enumerate() {
+            self.chosen[k] = Some(ink.clone()).filter(|i| i.pen_id.is_some());
+        }
+        (self.spot, self.drag) = (None, None);
+        let mut r = start(to.presets()[0].id, mark, &self.ground);
+        r["seed"] = json!(was.seed);
+        if to == Finish::Mould {
+            r["spots"] = finish::spots_json(&mould::places(&self.ground.outlines, self.ground.bed, was.seed));
+        }
+        let mut p = Params::from_json(&r);
+        for (ink, chosen) in p.inks.iter_mut().zip(&self.chosen) {
+            if let Some(c) = chosen {
+                *ink = c.clone();
+            }
+        }
+        r["inks"] = p.to_json()["inks"].clone();
+        r
+    }
+
+    /// The starting spots of a mould as they are drawn (inside the shapes).
+    fn spots(&self, recipe: &Value) -> Vec<Spot> {
+        mould::settle(&Params::from_json(recipe).spots.unwrap_or_default(), &self.ground.outlines)
+    }
+
+    /// The drawing worked by hand: Mould's starting spots (drag, double-click in a shape, Delete: [`Finishes::delete`]),
+    /// Worn surface dragged about under the shapes. The changed recipe, while something moves.
+    pub fn stage(&mut self, ui: &mut Ui, paper: Rect, recipe: &Value) -> Option<Value> {
+        const REACH: f32 = 11.0;
+        let finish = Finish::of(recipe).unwrap_or(Finish::Grown);
+        self.on_screen.clear();
+        if finish == Finish::Grown {
+            return None;
+        }
+        let m = self.to_screen(paper);
+        let back = m.inverse();
+        let place = |p: Pos2| {
+            let q = back * Point::new(f64::from(p.x), f64::from(p.y));
+            (q.x, q.y)
+        };
+        let shown = |q: Pt| {
+            let p = m * Point::new(q.0, q.1);
+            Pos2::new(p.x as f32, p.y as f32)
+        };
+        let tenth = |v: f64| (v * 10.0).round() / 10.0;
+        let resp = ui.interact(paper, ui.make_persistent_id("finish-stage"), Sense::click_and_drag());
+        let pointer = resp.interact_pointer_pos();
+        let painter = ui.painter_at(paper.expand(REACH));
+        // Where the button went down: by the time a drag is one, the pointer has left it.
+        let pressed = ui.input(|i| i.pointer.press_origin()).or(pointer);
+        if finish == Finish::Worn {
+            let mut out = None;
+            let at = Params::from_json(recipe).slide;
+            if resp.drag_started()
+                && let Some(p) = pressed
+            {
+                self.drag = Some(Drag { spot: None, was: at, from: place(p) });
+            }
+            if let (Some(d), Some(p), true) = (self.drag, pointer, resp.dragged()) {
+                let q = place(p);
+                let far = |v: f64| tenth(v.clamp(-finish::FAR, finish::FAR));
+                let to = (far(d.was.0 + q.0 - d.from.0), far(d.was.1 + q.1 - d.from.1));
+                if to != at {
+                    let mut r = recipe.clone();
+                    r["slide"] = json!([to.0, to.1]);
+                    out = Some(r);
+                }
+            }
+            if resp.hovered() || resp.dragged() {
+                ui.ctx().set_cursor_icon(if resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+            }
+            // Its middle, which Turn turns it about.
+            let c = shown(at);
+            self.on_screen.push([c.x, c.y]);
+            for (r, ink) in [(3.0, Color32::from_white_alpha(230)), (1.2, HANDLE)] {
+                painter.line_segment([c - vec2(8.0, 0.0), c + vec2(8.0, 0.0)], Stroke::new(r, ink));
+                painter.line_segment([c - vec2(0.0, 8.0), c + vec2(0.0, 8.0)], Stroke::new(r, ink));
+            }
+            if resp.drag_stopped() {
+                self.drag = None;
+            }
+            out
+        } else {
+            let mut out = None;
+            let mut spots = self.spots(recipe);
+            let hit = |p: Pos2, spots: &[Spot]| spots.iter().enumerate().map(|(i, s)| (shown(s.at).distance(p), i)).filter(|(d, _)| *d <= REACH).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i)| i);
+            if resp.double_clicked()
+                && let Some(p) = pointer.filter(|p| hit(*p, &spots).is_none() && spots.len() < finish::MOST_SPOTS)
+            {
+                let q = place(p);
+                let new = Spot { at: (tenth(q.0), tenth(q.1)), lag: 0.0, turn: (spots.len() as f64 * 2.4).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI };
+                // Only in a shape: a place that would have to move is none.
+                if mould::settle(&[new], &self.ground.outlines)[0] == new {
+                    self.spot = Some(spots.len());
+                    spots.push(new);
+                    out = Some(());
+                }
+            } else if resp.drag_started() || resp.clicked() {
+                let taken = pressed.and_then(|p| hit(p, &spots).map(|i| (i, p)));
+                self.spot = taken.map(|t| t.0);
+                self.drag = taken.filter(|_| resp.drag_started()).map(|(i, p)| Drag { spot: Some(i), was: spots[i].at, from: place(p) });
+            }
+            if let (Some(Drag { spot: Some(i), was, from }), Some(p), true) = (self.drag, pointer, resp.dragged())
+                && i < spots.len()
+            {
+                let q = place(p);
+                let moved = Spot { at: (tenth(was.0 + q.0 - from.0), tenth(was.1 + q.1 - from.1)), ..spots[i] };
+                let moved = mould::settle(&[moved], &self.ground.outlines)[0];
+                if moved != spots[i] {
+                    spots[i] = moved;
+                    out = Some(());
+                }
+            }
+            if resp.hover_pos().and_then(|p| hit(p, &spots)).is_some() {
+                ui.ctx().set_cursor_icon(if self.drag.is_some() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+            }
+            for (i, s) in spots.iter().enumerate() {
+                let c = shown(s.at);
+                self.on_screen.push([c.x, c.y]);
+                let on = self.spot == Some(i);
+                painter.circle(c, 6.0, if on { HANDLE } else { Color32::from_white_alpha(235) }, Stroke::new(3.5, Color32::from_white_alpha(230)));
+                painter.circle_stroke(c, 6.0, Stroke::new(1.6, HANDLE));
+            }
+            if resp.drag_stopped() {
+                self.drag = None;
+            }
+            out.map(|()| {
+                let mut r = recipe.clone();
+                r["spots"] = finish::spots_json(&spots);
+                r
+            })
+        }
+    }
+
+    /// Edit > Delete while a mould is open: the chosen spot goes. `None` leaves the key to the document; with no spot
+    /// chosen a mould takes it all the same, since the shape layers are still selected behind the bench.
+    pub fn delete(&mut self, recipe: &Value) -> Option<Value> {
+        if Finish::of(recipe) != Some(Finish::Mould) {
+            return None;
+        }
+        let mut spots = self.spots(recipe);
+        let mut r = recipe.clone();
+        if let Some(i) = self.spot.take().filter(|i| *i < spots.len()) {
+            spots.remove(i);
+            r["spots"] = finish::spots_json(&spots);
+        }
+        Some(r)
     }
 
     /// The part of the paper the bench shows (mm): the shapes on the bed with some air.
@@ -422,18 +666,18 @@ impl Finishes {
     }
 
     pub fn report(&self) -> Value {
-        json!({"shapes": self.shapes, "open": self.open, "sources": self.sources, "group": self.group, "hide": self.hide, "said": self.said, "portrait": self.ground.portrait})
+        json!({"shapes": self.shapes, "open": self.open, "sources": self.sources, "group": self.group, "hide": self.hide, "said": self.said, "handles": self.on_screen, "spot": self.spot, "portrait": self.ground.portrait})
     }
 }
 
-/// The faster side's dial: a ring with a hand that points to it on the screen, and the angle as a number. Without
+/// A direction's dial (the faster side, the surface's turn): a ring with a hand that points to it on the screen, and the angle as a number. Without
 /// "How much" the side makes no difference, so the hand is dim.
-fn angle_row(label: &'static str, note: &'static str) -> Param {
+fn angle_row(key: &'static str, label: &'static str, note: &'static str) -> Param {
     let draw = move |ui: &mut Ui, fields: &mut DialogFields, _: &mut craft::ui::patterns::form_dialogs::CustomContext| -> egui::Response {
         Row::new().fill_width().show(ui, |ui, _| {
-            dial::lock_toggle(ui, "angle", &Label::from(label), &dial::lock_key("angle"), fields);
-            let mut now = fields.number("angle").unwrap_or(0.0);
-            let acts = fields.number("lean").unwrap_or(0.0) > 0.0;
+            dial::lock_toggle(ui, key, &Label::from(label), &dial::lock_key(key), fields);
+            let mut now = fields.number(key).unwrap_or(0.0);
+            let acts = key != "angle" || fields.number("lean").unwrap_or(0.0) > 0.0;
             let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click_and_drag());
             if let Some(at) = resp.interact_pointer_pos().filter(|_| resp.dragged() || resp.clicked()) {
                 let d = at - rect.center();
@@ -442,7 +686,7 @@ fn angle_row(label: &'static str, note: &'static str) -> Param {
                     let free = ui.input(|i| i.modifiers.shift);
                     let a = f64::from(d.y.atan2(d.x)).to_degrees().rem_euclid(360.0);
                     now = if free { a.round() } else { (a / 5.0).round() * 5.0 } % 360.0;
-                    fields.set("angle", FieldValue::Number(now));
+                    fields.set(key, FieldValue::Number(now));
                 }
             }
             let v = ui.visuals();
@@ -453,19 +697,19 @@ fn angle_row(label: &'static str, note: &'static str) -> Param {
             ui.painter().circle_stroke(c, r, Stroke::new(1.0, faint));
             ui.painter().line_segment([c, c + dir * (r - 2.5)], Stroke::new(2.0, hand));
             ui.painter().circle_filled(c + dir * (r - 2.5), 2.5, hand);
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("finish-dial-at"), rect));
-            let typed = NumberField::new(label, Bind::given(Some(now))).range(0.0..=360.0).step(1.0).snap_typed(true).id_salt("finish-angle").show(ui);
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("finish-dial-at"), (key, rect)));
+            let typed = NumberField::new(label, Bind::given(Some(now))).range(0.0..=360.0).step(1.0).snap_typed(true).id_salt(("finish-angle", key)).show(ui);
             if let Some(v) = typed.edit.value().cloned().flatten().filter(|v| (v - now).abs() > 1e-9) {
-                fields.set("angle", FieldValue::Number(v % 360.0));
+                fields.set(key, FieldValue::Number(v % 360.0));
             }
         }).output
     };
-    Param::custom("angle", Label::from(label), draw).companions(std::iter::once(dial::lock_key("angle"))).tooltip(Label::from(note))
+    Param::custom(key, Label::from(label), draw).companions(std::iter::once(dial::lock_key(key))).tooltip(Label::from(note))
 }
 
-/// Where the angle's dial was drawn (`ui.inspect`'s `workbench.controls`).
-pub fn dial_at(ctx: &egui::Context) -> Option<Rect> {
-    ctx.data(|d| d.get_temp::<Rect>(egui::Id::unique("finish-dial-at")))
+/// Which direction's dial was drawn, and where (`ui.inspect`'s `workbench.controls`).
+pub fn dial_at(ctx: &egui::Context) -> Option<(&'static str, Rect)> {
+    ctx.data(|d| d.get_temp::<(&'static str, Rect)>(egui::Id::unique("finish-dial-at")))
 }
 
 #[cfg(test)]
