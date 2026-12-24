@@ -67,6 +67,12 @@ package (`DOCUMENT.md` section D). The window starts on a new document and `--op
   in its pen's colour, line width and opacity (as a tint toward the paper). The Plot dialog shows whether holder
   calibration is on and each pass's shift. Report: `app/PENS-RESULTS.md`.
 
+- **Finishes (Layer > Finishes…, document mode):** a surface of Matter's on the closed shapes of the selected layers, in
+  a bench of its own: three starting points, a few dials, four inks (the preset's or a library pen), drawn live by the
+  engine's `finish` module. Keep makes a group of one layer per ink and hides the shapes, one undo step; opened again it
+  takes the shapes as they are now, and Update group swaps the members in place. Native only: the web app gets such
+  layers baked. Report: `app/RESULTS-finishes.md`.
+
 `--engine` (or `--url`) is the old way: the window edits the Python engine's project over
 HTTP, as described below. Agents reach a document-mode window through the control channel's
 `doc.*` methods (`src/control.rs`, including `doc.save`, `doc.save_as`, `doc.open`, `doc.new`
