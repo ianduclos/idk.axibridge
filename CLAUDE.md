@@ -201,7 +201,7 @@ npm run typecheck                      # tsc --noEmit; a lint pass, never a comp
 - Read `STATUS.md` (state) and `HANDOFF.md` (mid-flight work) first — the
   wrapup skill keeps them current; this section only holds durable
   operating notes.
-- The repo lives on GitHub (`github.com/ianduclos/idk.axibridge`, private);
+- The repo lives on GitHub (`github.com/ianduclos/idk.axibridge`, **public** since 5 August 2026: no personal data, hosts or paths in new files);
   `main` is the shared trunk. For explicitly requested Pi execution work,
   consult `.claude/skills/pi`; deployment roles are defined in Hardware notes.
 - The generator/effect direction (uncanny, Cohen, Oehlen regime collision)
