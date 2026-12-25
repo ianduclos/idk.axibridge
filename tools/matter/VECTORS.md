@@ -180,3 +180,7 @@ Open questions
 - V36, a guess: **a thin or simple shape with a finish growing in from its edge** is the favourite now ("tbh the thin shapes are my favourites"), over the waxed sheets the lead had put first.
 - He wants the finish on shapes of his own: the outline is his, the surface is the tool's.
 - Found while porting: in e11 the "faster side" never acted; what he liked there is an even growth from all sides that stops and leaves the middle bare.
+
+## Round 23 (twelve raw sheets, words only; `results/round23-review.md`)
+- Waxed on curve divisions: "good enough", all eight. V34 holds, but this is milder than rounds 21 and 22.
+- Slits as a melting ground: "i dont like at all", all four. He liked each of the two on the hits page; crossed, he didn't. No reason given; the lead's guess is that the black rows read as visible line structure again.

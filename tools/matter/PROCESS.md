@@ -152,3 +152,5 @@ deterministic, with a `PARAMS` dict (default, min, max or choices, one plain sen
 - **How it ran.** The lead alone: a division generator, three flat plates of 48, nine dyed, eight kept; four slit sheets. Opened raw, numbered 1 to 12.
 - **Learned.** Choosing on flat plates costs seconds, dyeing 20 s a sheet: judge the division first. Lines with uneven handles gave far more usable divisions than the old film (5 kept of 96).
 - **Learned.** Three inks over the same place average to beige; give each its own country.
+- **Ian's word** (25 December): 1 to 8 "good enough", 9 to 12 refused (`results/round23-review.md`).
+- **Learned.** Two liked things crossed are a new thing: show one sheet before making four.

@@ -44,4 +44,7 @@ All four are in the Finishes bench (`native/app/RESULTS-finishes.md`, second hal
 Next is step 3, the Waxed picture round.
 
 ## Step 3, the picture round (round 23, 24 December)
-Twelve sheets, eight waxed on new curve divisions and four with slits as a melting ground; read in `tools/matter/results/round23-lead-read.md`. Waiting for Ian's word.
+Twelve sheets, eight waxed on new curve divisions and four with slits as a melting ground; read in `tools/matter/results/round23-lead-read.md`. Ian, 25 December: "9-12 i dont like at all, rest are good enough".
+- **Waxed** goes to the bench, on the round 23 divisions (`r23_curves_div.py`).
+- **Slits as a ground for Melting ground** is dropped.
+- The lead's call: the whole-sheet bench starts with Waxed alone. Slits, in the form of the hits page (K8), joins later as its own generator, after one sheet he likes.

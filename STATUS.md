@@ -1,12 +1,12 @@
 ---
 project: idk.axibridge
 state: active
-updated: 2026-12-24
+updated: 2026-12-25
 machine: mac+pi
-summary: The native app's Finishes bench has three finishes for Ian's own closed shapes (Grown in, Mould, Worn surface), merged and waiting for his hand test; Matter has 22 rounds reviewed and round 23 waiting for him; the UUNA TEK 3.0 preparation waits for the machine.
+summary: The native app's Finishes bench has three finishes for Ian's own closed shapes (Grown in, Mould, Worn surface), merged and waiting for his hand test; Matter has 23 rounds reviewed, and Waxed is next as a whole-sheet bench; the UUNA TEK 3.0 preparation waits for the machine.
 next:
   - Ian — try the rebuilt native app by hand, Layer > Finishes on his own closed shapes first (native/app/dist/AxiBridge Native.app; native/app/RESULTS-finishes.md last section, other areas in native/app/RESULTS-*.md and native/engine/RESULTS-*.md)
-  - Ian — judge Matter round 23, twelve sheets on curve divisions and slits (.local/matter/out/r23/overview.jpg); then design the whole-sheet bench from what holds (docs/design/2026-12-24-matter-next-benches-ideas.md)
+  - Design the whole-sheet bench for the native app, starting with Waxed alone on the round 23 divisions (docs/design/2026-12-24-matter-next-benches-ideas.md)
   - First plot from the native app on real hardware is Ian's, small, after an isolated simulator run
   - Timeline redesign with lanes and parameter diamonds (design note of 23 November, W4 and W12); the last unbuilt part of that note
   - When the UUNA TEK 3.0 arrives (about late January 2027) — the 11-step bring-up in docs/UUNATEK.md (step 4 now uses the pen-height ladder), before any real plot
